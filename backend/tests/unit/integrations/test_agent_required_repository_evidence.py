@@ -35,6 +35,7 @@ from oh_goon.core.product_identity import stable_id
 from oh_goon.engine.command import CommandResult, CommandSupervisorReceipt
 from oh_goon.engine.command_supervision import CommandRuntimeSupervision
 from oh_goon.engine.errors import OperationCancelledError
+from oh_goon.engine.git import GitService
 from oh_goon.integrations._fleet_plan_step_outcome import settle_step_execution
 from oh_goon.integrations.fleet_plan_step_execution import (
     CommandRunner,
@@ -75,7 +76,9 @@ def test_foreign_task_readback_is_rejected_before_any_agent_dispatch(
     handoff, step, process, runtime = _case(tmp_path, "provider-review", forbidden)
     step = step.model_copy(update={**captured_task_readback(handoff.task), field: value})
     with pytest.raises(FleetPlanInvalid, match="task readback differs"):
-        _execute_typed_step(tmp_path / "unavailable-checkout", step, process, runtime)
+        _execute_typed_step(
+            tmp_path / "unavailable-checkout", step, process, runtime, attempt_number=1
+        )
 
 
 def _tree(kind: str, entries: dict[str, bytes]) -> FrozenSourceTree:
@@ -97,6 +100,7 @@ def _case(
     *,
     cancelled: Callable[[], bool] | None = None,
     supervision: CommandRuntimeSupervision | None = None,
+    repository_files: dict[str, bytes] | None = None,
 ) -> tuple[FrozenAgentStepHandoff, ResolvedAgentStep, _StepProcess, StepRuntime]:
     provider = harness.startswith("provider-")
     handoff = FrozenAgentStepHandoff(
@@ -109,7 +113,9 @@ def _case(
             authored_skill_reference="review-skill",
             repository=_tree(
                 "repository",
-                {
+                repository_files
+                if repository_files is not None
+                else {
                     "code.py": b"def needle():\n    return 1\n",
                     "other.txt": b"entire review scope\n",
                 },
@@ -162,20 +168,26 @@ def _case(
         command_runner=runner,
         managed_runtime=None,
     )
-    runtime = SimpleNamespace(
+    runtime = StepRuntime(
+        git=GitService(),
+        extensions=None,
+        tools=None,
         agent_delivery_for=lambda *_: packet,
         cancel_requested=cancelled,
         runtime_supervision=supervision,
     )
-    return handoff, step, cast(_StepProcess, process), cast(StepRuntime, runtime)
+    return handoff, step, cast(_StepProcess, process), runtime
 
 
 def _native_reply(args: tuple[str, ...], kwargs: dict[str, Any]) -> CommandResult:
     tool = args[args.index("--tool") + 1]
     capture = args[args.index("--capture-identity") + 1]
-    query = next(
-        (value.removeprefix("--query=") for value in args if value.startswith("--query=")), None
-    )
+    if "--query-file" in args:
+        query = Path(args[args.index("--query-file") + 1]).read_text(encoding="utf-8")
+    else:
+        query = next(
+            (value.removeprefix("--query=") for value in args if value.startswith("--query=")), None
+        )
     packet = repository_observation(kwargs["cwd"], tool=tool, query=query, capture_identity=capture)
     return CommandResult(argv=args, stderr="", returncode=0, stdout=json.dumps(packet))
 
@@ -211,11 +223,15 @@ def test_hashmarks_failure_stops_every_model_harness_before_dispatch(
 
     _, step, process, runtime = _case(tmp_path, harness, runner)
     if failure == "unavailable":
-        outcome = _execute_typed_step(tmp_path / "unavailable-checkout", step, process, runtime)
+        outcome = _execute_typed_step(
+            tmp_path / "unavailable-checkout", step, process, runtime, attempt_number=1
+        )
         assert outcome.returncode == 65
     else:
         with pytest.raises(FleetPlanInvalid, match="Invalid Hashmarks task evidence"):
-            _execute_typed_step(tmp_path / "unavailable-checkout", step, process, runtime)
+            _execute_typed_step(
+                tmp_path / "unavailable-checkout", step, process, runtime, attempt_number=1
+            )
     assert len(calls) == 1
     assert all(not root.exists() for root in roots)
 
@@ -245,6 +261,12 @@ def test_initial_evidence_precedes_every_reasoning_turn_without_reducing_scope(
             "oh_goon.integrations.hashmarks",
         ):
             observations.append((args[args.index("--tool") + 1], kwargs["cwd"]))
+            if observations[-1][0] == "task_evidence":
+                assert all(handoff.task not in arg for arg in args)
+                query_file = Path(args[args.index("--query-file") + 1])
+                assert query_file.parent == kwargs["cwd"]
+                assert query_file.read_bytes() == handoff.task.encode("utf-8")
+                assert query_file.stat().st_mode & 0o777 == 0o600
             result = _native_reply(args, kwargs)
             if observations[-1][0] != "task_evidence":
                 followup_disclosures.append(
@@ -291,7 +313,9 @@ def test_initial_evidence_precedes_every_reasoning_turn_without_reducing_scope(
     handoff, step, process, runtime = _case(
         tmp_path, harness, runner, cancelled=cancellation, supervision=token
     )
-    outcome = _execute_typed_step(tmp_path / "unavailable-checkout", step, process, runtime)
+    outcome = _execute_typed_step(
+        tmp_path / "unavailable-checkout", step, process, runtime, attempt_number=1
+    )
     assert outcome.returncode == (23 if provider else 0)
     assert len([name for name, _ in observations if name == "task_evidence"]) == 1
     assert len({root for _, root in observations}) == 1
@@ -367,7 +391,7 @@ def test_compound_agent_stops_at_the_original_unsettled_model_process(
         return result
 
     _, step, process, runtime = _case(tmp_path, "local-model-review", runner)
-    outcome = _execute_typed_step(tmp_path, step, process, runtime)
+    outcome = _execute_typed_step(tmp_path, step, process, runtime, attempt_number=1)
     settlement = settle_step_execution(step, outcome)
     assert selected_result is not None
     if expected == "SUCCESS":
@@ -409,7 +433,7 @@ def test_unknown_supervisor_reason_stops_before_model_or_output_publication(tmp_
 
     _, step, process, runtime = _case(tmp_path, "local-model-review", runner)
     with pytest.raises(FleetPlanInvalid, match="supervisor cleanup reason"):
-        _execute_typed_step(tmp_path, step, process, runtime)
+        _execute_typed_step(tmp_path, step, process, runtime, attempt_number=1)
     assert len(calls) == 1
     assert not list(process.paths.tmp.iterdir())
 
@@ -443,7 +467,9 @@ def test_cancellation_after_initial_observation_prevents_model_disclosure(
 
     _, step, process, runtime = _case(tmp_path, harness, runner, cancelled=lambda: cancelled)
     with pytest.raises(OperationCancelledError, match="after repository observation"):
-        _execute_typed_step(tmp_path / "unavailable-checkout", step, process, runtime)
+        _execute_typed_step(
+            tmp_path / "unavailable-checkout", step, process, runtime, attempt_number=1
+        )
     assert len(calls) == 1
 
 
@@ -457,7 +483,9 @@ def test_frozen_timeout_mismatch_prevents_initial_observation_and_model_dispatch
     _, step, process, runtime = _case(tmp_path, harness, runner)
     step = step.model_copy(update={"timeout_seconds": 31})
     with pytest.raises(FleetPlanInvalid, match="timeout differs from frozen delivery"):
-        _execute_typed_step(tmp_path / "unavailable-checkout", step, process, runtime)
+        _execute_typed_step(
+            tmp_path / "unavailable-checkout", step, process, runtime, attempt_number=1
+        )
 
 
 @pytest.mark.parametrize("phase", ("initial", "followup"))
@@ -515,7 +543,9 @@ def test_repository_python_imports_cannot_replace_internal_evidence(
         tmp_path, "provider-review" if phase == "initial" else "local-model-tools", runner
     )
     if phase == "initial":
-        outcome = _execute_typed_step(tmp_path / "unavailable-checkout", step, process, runtime)
+        outcome = _execute_typed_step(
+            tmp_path / "unavailable-checkout", step, process, runtime, attempt_number=1
+        )
         assert outcome.returncode == 23
         assert packets[0]["evidence"]["evidence_packet_identity"]
     else:

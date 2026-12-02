@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 
 import pytest
 
@@ -35,6 +36,27 @@ def _case(tmp_path, monkeypatch, *, model_replies):
         tmp_path, monkeypatch, model_replies=model_replies, proposal=True
     )
     return plan, repo, opts
+
+
+def test_symbol_read_does_not_admit_a_whole_file_proposal(tmp_path, monkeypatch):
+    original = "def run():\n    return 17\n\nOTHER = 93\n"
+    plan, repo, opts = _case(
+        tmp_path,
+        monkeypatch,
+        model_replies=[
+            '{"tool":"read_file","path":"repo/handlers.py","symbol":"run"}',
+            _payload(
+                path="repo/handlers.py", source_sha256=hashlib.sha256(original.encode()).hexdigest()
+            ),
+        ],
+    )
+    (repo / "handlers.py").write_text(original)
+    subprocess.run(["git", "add", "handlers.py"], cwd=repo, check=True)
+    _lock(plan, opts)
+    detail = _run(plan, repo, opts, fleet_run_id="symbol-read-proposal")
+    assert detail.game_tape.status.value != "PASSED"
+    assert "return 17" in (tmp_path / "prompt-2.txt").read_text()
+    assert (repo / "handlers.py").read_text() == original
 
 
 def test_proposal_is_durable_evidence_but_repository_stays_unchanged(tmp_path, monkeypatch):

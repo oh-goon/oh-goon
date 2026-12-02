@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, Protocol, TypedDict, Unpack, cast
 
 from oh_goon.core.agent_model_selection import (
+    MAX_LOCAL_MODEL_CONTEXT_CHARS,
     LocalModelReviewDecision,
     LocalModelToolAction,
     LocalModelToolDecision,
@@ -615,7 +616,8 @@ def _execute_typed_step(
                         "task_evidence",
                         "--capture-identity",
                         handoff.source.repository.content_identity,
-                        "--query=" + handoff.task,
+                        "--query-file",
+                        str(prepared.write_initial_task_query()),
                     ),
                     timeout_seconds=handoff.timeout_seconds,
                     success_codes=(0,),
@@ -631,7 +633,7 @@ def _execute_typed_step(
                     max_chars=(
                         step.workload.connection.provider.max_request_bytes
                         if isinstance(step.workload, ResolvedProviderAgentWorkload)
-                        else 6000
+                        else MAX_LOCAL_MODEL_CONTEXT_CHARS
                     ),
                 )
                 outcome = _execute_model_agent(
@@ -958,13 +960,14 @@ def _run_local_model_review(
             selected_query=action.query,
             tool_kind=action.tool,
             selected_path=action.path,
+            selected_symbol=action.symbol,
             workspace=workspace,
         ) as (root, tool_step):
             if tool_step.timeout_seconds != step.timeout_seconds:
                 raise FleetPlanInvalid("Agent Step timeout differs from frozen delivery")
             result = _execute_command_step(root, tool_step, process, runtime)
         if action.tool == "read_file" and result.returncode != 0:
-            # The Agent no-match exit semantics apply only to rg searches, never head.
+            # A failed captured read cannot become a successful model observation.
             # Preserve the physical exit in stderr and publish a failing Step status.
             return replace(
                 result,
@@ -975,6 +978,7 @@ def _run_local_model_review(
             return result  # physical failure cannot be reclassified by a model
         if (
             action.tool == "read_file"
+            and action.symbol is None
             and action.path is not None
             and action.path.startswith("repo/")
         ):
@@ -983,8 +987,9 @@ def _run_local_model_review(
             prompt_observation(
                 result.stdout,
                 expected_capture_identity=handoff.source.repository.content_identity,
+                expected_source_locator=action.source_locator,
             )
-            if action.tool in ("search_text", "list_paths")
+            if action.tool in ("search_text", "list_paths") or action.symbol is not None
             else result.stdout
         )
         transcript.append(
@@ -1035,6 +1040,7 @@ def _run_local_model_review(
                     "tool": action.tool,
                     "query": action.query,
                     "path": action.path,
+                    **({"symbol": action.symbol} if action.symbol is not None else {}),
                     "returncode": result.returncode,
                     "stdout_excerpt": disclosed_stdout[:350],
                 }
@@ -1788,6 +1794,7 @@ def prepare_frozen_readonly_skill_search(
         "search_text", "list_paths", "list_skill_paths", "read_file"
     ] = "search_text",
     selected_path: str | None = None,
+    selected_symbol: str | None = None,
     workspace: PreparedAgentEvidence | None = None,
 ) -> Generator[tuple[Path, ResolvedCommandStep], None, None]:
     """Prepare one fixed read-only tool Step from original Resolver-captured bytes.
@@ -1877,7 +1884,13 @@ def prepare_frozen_readonly_skill_search(
         from oh_goon.core.agent_model_selection import parse_local_model_tool_action
 
         file_action = parse_local_model_tool_action(
-            json.dumps({"tool": "read_file", "path": selected_path}),
+            json.dumps(
+                {
+                    "tool": "read_file",
+                    "path": selected_path,
+                    **({"symbol": selected_symbol} if selected_symbol is not None else {}),
+                }
+            ),
             allow_file=True,
             allow_skill_file=handoff.harness
             in ("local-model-skill-resources", "local-model-proposal"),
@@ -1890,8 +1903,9 @@ def prepare_frozen_readonly_skill_search(
             allowed_paths.update("skill/" + member.path for member in handoff.source.skill.members)
         if file_action.path not in allowed_paths:
             raise FleetPlanInvalid("read_file target is not a captured repository member")
-    elif selected_path is not None:
-        raise FleetPlanInvalid("only read_file may select a frozen member path")
+        query = file_action.source_locator
+    elif selected_path is not None or selected_symbol is not None:
+        raise FleetPlanInvalid("only read_file may select a frozen member path or symbol")
 
     context = prepare_agent_evidence(handoff) if workspace is None else nullcontext(workspace)
     with context as prepared:
@@ -1900,7 +1914,7 @@ def prepare_frozen_readonly_skill_search(
         root = prepared.root
         argv = (
             ("head", "-c", "2048", "--", cast(str, selected_path))
-            if tool_kind == "read_file"
+            if tool_kind == "read_file" and selected_symbol is None
             else ("rg", "--files", "--hidden", "--no-ignore", "--", "skill")
             if tool_kind == "list_skill_paths"
             else (
@@ -1909,7 +1923,7 @@ def prepare_frozen_readonly_skill_search(
                 "-m",
                 "oh_goon.integrations.hashmarks",
                 "--tool",
-                tool_kind,
+                "read_symbol" if selected_symbol is not None else tool_kind,
                 "--capture-identity",
                 handoff.source.repository.content_identity,
                 *(("--query=" + query,) if query is not None else ()),

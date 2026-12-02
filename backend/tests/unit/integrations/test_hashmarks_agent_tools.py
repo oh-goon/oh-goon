@@ -18,6 +18,51 @@ from oh_goon.integrations.hashmarks import (
 )
 
 
+def test_source_followup_preserves_budget_refusal_and_checks_requested_identity(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    locator = "widget.py::large"
+    (repo / "widget.py").write_text("def large():\n    return '" + "w" * 2048 + "'\n")
+    packet = repository_observation(
+        tmp_path, tool="read_symbol", query=locator, capture_identity="frozen"
+    )
+
+    def disclose(locator: str, *, capture: str = "frozen", max_chars: int = 16000) -> str:
+        return prompt_observation(
+            json.dumps(packet),
+            expected_capture_identity=capture,
+            expected_source_locator=locator,
+            max_chars=max_chars,
+        )
+
+    source = packet["source_read"]
+    assert source["too_large"] and source["budget"] == 128
+    assert "content" not in source
+    assert json.loads(disclose(locator))["source_read"] == source
+    with pytest.raises(FleetPlanInvalid, match="requested symbol"):
+        disclose("other.py::large")
+    with pytest.raises(FleetPlanInvalid, match="admitted source"):
+        disclose(locator, capture="other")
+    with pytest.raises(FleetPlanInvalid, match="prompt budget"):
+        disclose(locator, max_chars=50)
+    packet["producer_implementation_identity"] = "other-producer"
+    with pytest.raises(FleetPlanInvalid, match="loaded runtime"):
+        disclose(locator)
+
+
+def test_source_followup_honors_captured_visibility_policy(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "hidden.py").write_text("def private(): return 42\n")
+    (repo / ".hashmarks-context.toml").write_text(
+        '[[rule]]\npattern="hidden.py"\nindex=false\nvisibility="deny"\n'
+    )
+    with pytest.raises((ValueError, PermissionError)):
+        repository_observation(
+            tmp_path, tool="read_symbol", query="hidden.py::private", capture_identity="frozen"
+        )
+
+
 @pytest.mark.process
 def test_query_file_transport_delivers_private_task_without_argv_text(tmp_path: Path) -> None:
     import subprocess
