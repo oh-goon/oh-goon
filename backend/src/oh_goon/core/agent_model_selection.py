@@ -266,7 +266,7 @@ def _parse_local_model_tool_object(
             or len(path) <= 5
             or "\\" in path
             or any(part in ("", ".", "..") for part in path.split("/"))
-            or any(ord(ch) < 33 or ord(ch) == 127 for ch in path)
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
         ):
             raise FleetPlanInvalid("local model requested an invalid frozen member path")
         if "symbol" in data:

@@ -50,21 +50,22 @@ def test_exact_frozen_file_read_then_evaluation_persists(tmp_path, monkeypatch):
     assert detail.operations[0].evidence.plan.steps[0].returncode == 0
 
 
-def test_list_then_read_exact_path_and_final_evaluation(tmp_path, monkeypatch):
+def test_list_then_read_captured_path_with_spaces(tmp_path, monkeypatch):
     plan, repo, opts = _files_case(
         tmp_path,
         monkeypatch,
         model_replies=[
             '{"tool":"list_paths"}',
-            '{"decision":"tool","tool":"read_file","path":"repo/code.txt"}',
+            '{"decision":"tool","tool":"read_file","path":"repo/review notes.txt"}',
             '{"decision":"finish","summary":"Confirmed captured file"}',
         ],
     )
+    subprocess.run(["git", "mv", "--", "code.txt", "review notes.txt"], cwd=repo, check=True)
     _lock(plan, opts)
     detail = _run(plan, repo, opts, fleet_run_id="agent01b3e-two")
     assert detail.game_tape.status.value == "PASSED"
     assert (tmp_path / "calls").read_text().strip() == "3"
-    assert "repo/code.txt" in (tmp_path / "prompt-2.txt").read_text()
+    assert "repo/review notes.txt" in (tmp_path / "prompt-2.txt").read_text()
     assert "needle from real original Fleet" in (tmp_path / "prompt-3.txt").read_text()
 
 
@@ -74,14 +75,22 @@ def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, mon
         monkeypatch,
         model_replies=[
             '{"tool":"list_paths"}',
-            '{"decision":"tool","tool":"read_file","path":"repo/handlers.py","symbol":"Handler.run"}',
+            json.dumps(
+                {
+                    "decision": "tool",
+                    "tool": "read_file",
+                    "path": "repo/worker tools/handlers.py",
+                    "symbol": "Handler.run",
+                }
+            ),
             '{"decision":"finish","summary":"Reviewed captured handler"}',
         ],
     )
     filler = "# unrelated prefix\n" * 160
-    member = repo / "handlers.py"
+    member = repo / "worker tools" / "handlers.py"
+    member.parent.mkdir()
     member.write_text(filler + "class Handler:\n    def run(self):\n        return 731\n")
-    subprocess.run(["git", "add", "handlers.py"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "--", "worker tools/handlers.py"], cwd=repo, check=True)
     _lock(plan, opts)
     detail = _run(plan, repo, opts, fleet_run_id="agent-symbol-followup")
     assert detail.game_tape.status.value == "PASSED"
@@ -90,8 +99,9 @@ def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, mon
     prompt = (tmp_path / "prompt-3.txt").read_text()
     observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n")[1])
     assert observation["symbol"] == "Handler.run"
+    assert observation["path"] == "repo/worker tools/handlers.py"
     source = json.loads(observation["stdout"])["source_read"]
-    assert source["symbol_id"] == "handlers.py::Handler.run"
+    assert source["symbol_id"] == "worker tools/handlers.py::Handler.run"
     assert source["lines"] == [162, 163]
     assert "return 731" in source["content"]
     assert "unrelated prefix" not in source["content"]
@@ -131,6 +141,15 @@ def test_legacy_harness_does_not_accept_new_tool():
         '{"tool":"read_file","path":"repo/code.txt"}',
         allow_file=True,
     ) == LocalModelToolAction(tool="read_file", path="repo/code.txt")
+
+
+@pytest.mark.parametrize("control", ["\t", "\x1f", "\x7f"])
+def test_read_file_rejects_control_characters_in_paths(control):
+    with pytest.raises(FleetPlanInvalid, match="invalid frozen member path"):
+        parse_local_model_tool_action(
+            json.dumps({"tool": "read_file", "path": f"repo/review{control}notes.txt"}),
+            allow_file=True,
+        )
 
 
 @pytest.mark.parametrize(
