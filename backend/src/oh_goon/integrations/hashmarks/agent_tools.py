@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from oh_goon.core.agent_model_selection import MAX_LOCAL_MODEL_CONTEXT_CHARS
 from oh_goon.integrations.hashmarks.repository_scope import repository_evidence_scope
 from oh_goon.integrations.hashmarks.runtime_contract import (
     loaded_hashmarks_version,
@@ -25,6 +26,14 @@ if TYPE_CHECKING:
 class PreparedAgentEvidence:
     root: Path
     handoff: FrozenAgentStepHandoff
+
+    def write_initial_task_query(self) -> Path:
+        """Supply the captured task to the evidence process outside its argv."""
+        path = self.root / "initial-task.txt"
+        with path.open("xb") as stream:
+            path.chmod(0o600)
+            stream.write(self.handoff.task.encode("utf-8"))
+        return path
 
 
 @contextmanager
@@ -112,6 +121,16 @@ def repository_observation(
                     "discovery_coverage": native.files.discovery_coverage(len(paths)),
                     "paths": ["repo/" + path for path in paths],
                 }
+            if tool == "read_symbol":
+                if not query or "::" not in query:
+                    raise ValueError("Source read requires an exact repository symbol locator")
+                try:
+                    source = native.source.read(query, token_budget=128)
+                except KeyError as exc:
+                    raise ValueError("Requested repository symbol is unavailable") from exc
+                if source.get("symbol_id") != query:
+                    raise ValueError("Source read did not return the requested repository symbol")
+                return {**envelope, "source_read": source}
             if tool != "search_text" or not query:
                 raise ValueError("Repository evidence requires a supported tool and query")
             retrieval = cast(dict[str, Any], native.search.packet(query, limit=2))
@@ -131,7 +150,7 @@ def repository_observation(
 
 
 def task_evidence_prompt(
-    stdout: str, *, expected_capture_identity: str, max_chars: int = 6000
+    stdout: str, *, expected_capture_identity: str, max_chars: int = MAX_LOCAL_MODEL_CONTEXT_CHARS
 ) -> str:
     """Disclose the native initial presentation intact within a caller budget.
 
@@ -186,7 +205,11 @@ def task_evidence_prompt(
 
 
 def prompt_observation(
-    stdout: str, *, expected_capture_identity: str, max_chars: int = 16000
+    stdout: str,
+    *,
+    expected_capture_identity: str,
+    expected_source_locator: str | None = None,
+    max_chars: int = 16000,
 ) -> str:
     """Disclose canonical producer projections without reselecting their facts.
 
@@ -196,6 +219,7 @@ def prompt_observation(
     repository-evidence presentations either fit intact or fail disclosure.
     """
     from hashmarks.evidence_presentation import present_repository_evidence
+    from hashmarks.operation_contract import validate_operation_response
 
     from oh_goon.core.errors import FleetPlanInvalid
 
@@ -224,24 +248,36 @@ def prompt_observation(
                 "repository_absence",
             )
         }
-        for kind in ("retrieval", "source", "correlation"):
-            if kind == "correlation" and kind not in packet:
-                continue
-            native = packet.get(kind)
-            if native is None:
-                projected[kind] = None
-                continue
-            if not isinstance(native, dict):
-                raise ValueError(f"native {kind} evidence is not an object")
-            presentation = present_repository_evidence(native, format="compact")
-            if presentation.get("supported") is not True:
-                raise ValueError(f"native {kind} presentation is unsupported")
-            projected[kind] = presentation
-        if "paths" in packet:
-            projected["paths"] = list(packet["paths"])
-            projected["discovery_coverage"] = packet["discovery_coverage"]
-            projected["omitted_paths"] = 0
-    except (KeyError, TypeError, ValueError) as exc:
+        if expected_source_locator is not None or "source_read" in packet:
+            source = validate_operation_response("source", packet.get("source_read"))
+            if (
+                expected_source_locator is None
+                or source.get("query") != expected_source_locator
+                or source.get("symbol_id") != expected_source_locator
+                or (source.get("path"), source.get("qualname"))
+                != tuple(expected_source_locator.split("::", 1))
+            ):
+                raise ValueError("source read differs from the requested symbol")
+            projected["source_read"] = source
+        else:
+            for kind in ("retrieval", "source", "correlation"):
+                if kind == "correlation" and kind not in packet:
+                    continue
+                native = packet.get(kind)
+                if native is None:
+                    projected[kind] = None
+                    continue
+                if not isinstance(native, dict):
+                    raise ValueError(f"native {kind} evidence is not an object")
+                presentation = present_repository_evidence(native, format="compact")
+                if presentation.get("supported") is not True:
+                    raise ValueError(f"native {kind} presentation is unsupported")
+                projected[kind] = presentation
+            if "paths" in packet:
+                projected["paths"] = list(packet["paths"])
+                projected["discovery_coverage"] = packet["discovery_coverage"]
+                projected["omitted_paths"] = 0
+    except (KeyError, RuntimeError, TypeError, ValueError) as exc:
         raise FleetPlanInvalid(f"Invalid Hashmarks repository evidence: {exc}") from exc
     while True:
         encoded = json.dumps(projected, ensure_ascii=True, separators=(",", ":"))
@@ -258,7 +294,7 @@ def agent_evidence_main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--tool",
-        choices=("task_evidence", "search_text", "list_paths", "correlate_evidence"),
+        choices=("task_evidence", "search_text", "list_paths", "correlate_evidence", "read_symbol"),
         required=True,
     )
     query = parser.add_mutually_exclusive_group()

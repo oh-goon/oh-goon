@@ -266,6 +266,13 @@ initialization does not download Ollama or models. Model prompts are delivered
 to the selected local recipient; a Skill file does not select another recipient
 or grant shell, network, or repository-write capabilities.
 
+File-capable local models can request an exact Python symbol with
+`{"tool":"read_file","path":"repo/handlers.py","symbol":"Handler.run"}`.
+Hashmarks reads the qualified symbol from the captured repository under its source
+visibility policy and a 128-token source budget. The model receives the native
+line range and body or the producer's over-budget observation. A path-only request
+still returns the first 2,048 bytes. Whole-file proposals require a full file read.
+
 ## Current execution surface
 
 | Capability | Current behavior | Boundary |

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+
 import pytest
 
 from oh_goon.core.agent_model_selection import (
@@ -65,6 +68,35 @@ def test_list_then_read_exact_path_and_final_evaluation(tmp_path, monkeypatch):
     assert "needle from real original Fleet" in (tmp_path / "prompt-3.txt").read_text()
 
 
+def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, monkeypatch):
+    plan, repo, opts = _files_case(
+        tmp_path,
+        monkeypatch,
+        model_replies=[
+            '{"tool":"list_paths"}',
+            '{"decision":"tool","tool":"read_file","path":"repo/handlers.py","symbol":"Handler.run"}',
+            '{"decision":"finish","summary":"Reviewed captured handler"}',
+        ],
+    )
+    filler = "# unrelated prefix\n" * 160
+    member = repo / "handlers.py"
+    member.write_text(filler + "class Handler:\n    def run(self):\n        return 731\n")
+    subprocess.run(["git", "add", "handlers.py"], cwd=repo, check=True)
+    _lock(plan, opts)
+    detail = _run(plan, repo, opts, fleet_run_id="agent-symbol-followup")
+    assert detail.game_tape.status.value == "PASSED"
+    for turn in (1, 2):
+        assert '"symbol":"Class.method"' in (tmp_path / f"prompt-{turn}.txt").read_text()
+    prompt = (tmp_path / "prompt-3.txt").read_text()
+    observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n")[1])
+    assert observation["symbol"] == "Handler.run"
+    source = json.loads(observation["stdout"])["source_read"]
+    assert source["symbol_id"] == "handlers.py::Handler.run"
+    assert source["lines"] == [162, 163]
+    assert "return 731" in source["content"]
+    assert "unrelated prefix" not in source["content"]
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -99,6 +131,25 @@ def test_legacy_harness_does_not_accept_new_tool():
         '{"tool":"read_file","path":"repo/code.txt"}',
         allow_file=True,
     ) == LocalModelToolAction(tool="read_file", path="repo/code.txt")
+
+
+@pytest.mark.parametrize(
+    ("path", "symbol"),
+    [
+        ("skill/handlers.py", "run"),
+        ("repo/other.txt", "run"),
+        ("repo/handlers.py", ""),
+        ("repo/handlers.py", None),
+        ("repo/handlers.py", "other.py::run"),
+        ("repo/handlers.py::other.py", "run"),
+    ],
+)
+def test_symbol_reads_require_a_repository_python_member_and_distinct_name(path, symbol):
+    with pytest.raises(FleetPlanInvalid):
+        parse_local_model_tool_action(
+            json.dumps({"tool": "read_file", "path": path, "symbol": symbol}),
+            allow_skill_file=True,
+        )
 
 
 def test_duplicate_file_action_rejected_before_third_tool(tmp_path, monkeypatch):

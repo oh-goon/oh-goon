@@ -625,8 +625,7 @@ def execute_native_agent_step(
     state = (
         Path("/tmp/oh-goon-hashmarks-state") if sandboxed else process.paths.tmp / "hashmarks-state"
     )
-    query_file = materialized.root / "initial-task.txt"
-    _write_private(query_file, prepared.task.encode("utf-8"))
+    query_file = materialized.write_initial_task_query()
     evidence = process.command_runner(
         sys.executable,
         "-I",
