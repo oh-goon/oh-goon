@@ -592,14 +592,23 @@ def admit_change(
         if repository_members or nomination_required
         else {}
     )
-    static_candidates = tuple(
-        path for path in static_project_candidates(authored) if path not in removed_paths
+    static_candidates = set(static_project_candidates(authored)) - removed_paths
+    static_project_observations = [
+        row
+        for row in evidence.get("observations", [])
+        if row.get("changed_path") in static_candidates and "changed_set" in row
+    ]
+    static_projects = admitted_static_projects(
+        authored,
+        {"static_project_evidence": [row["changed_set"] for row in static_project_observations]},
     )
-    if static_candidates:
+    if static_projects:
+        # The original observations retain every packet. Only admitted static
+        # projects need a second reference in the current transport schema.
         evidence["static_project_evidence"] = [
             row["changed_set"]
-            for row in evidence.get("observations", [])
-            if row.get("changed_path") in static_candidates and "changed_set" in row
+            for row in static_project_observations
+            if row["changed_path"] in static_projects
         ]
     documents = documentation_proof_paths(changed)
     if documents:
@@ -615,7 +624,6 @@ def admit_change(
             "consumer_coverage": "not-claimed",
         }
     accepted_assets = admitted_documentation_assets(authored, evidence)
-    static_projects = admitted_static_projects(authored, evidence)
     owner_proofs = get_bounded_owner_proofs(root, base_sha, authored, evidence)
     owner_paths = {path for route in owner_proofs["routes"] for path in route["paths"]}
     if owner_proofs["routes"]:

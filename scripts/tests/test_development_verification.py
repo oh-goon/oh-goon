@@ -494,16 +494,18 @@ def test_type_only_project_admission_retains_native_fact_without_runtime_nominat
 
     plan = owner.admit_change(repository, base="HEAD", nominator=nominate)
     assert observed == [(repository, (path,))]
-    assert plan.evidence["static_project_evidence"] == [packet]
-    assert plan.evidence["static_project_evidence"][0] is packet
+    assert plan.evidence["observations"][0]["changed_set"] is packet
     assert not plan.pytest and not plan.frontend
     assert plan.behavioral_status == "REQUIRED"
     assert set(plan.static) == {"frontend", "architecture"}
     assert (STATIC_PROJECT_OBLIGATION in plan.obligations) == qualified
     if qualified:
+        assert plan.evidence["static_project_evidence"] == [packet]
+        assert plan.evidence["static_project_evidence"][0] is packet
         assert not plan.unverified
         owner.require_merge_selection(repository, plan)
     else:
+        assert "static_project_evidence" not in plan.evidence
         assert f"NO_QUALIFIED_VERIFIER:{path}" in plan.unverified
         with pytest.raises(ValueError, match="SELECTION_UNVERIFIED"):
             owner.require_merge_selection(repository, plan)
