@@ -189,8 +189,9 @@ def test_fleet_cancel_acknowledges_private_pi_without_publishing_task_evidence(
     original = stopped.model_dump(mode="json")
     assert original["target"]["plan"]["steps"][0]["task_summary"] == _PRIVATE_PI_TASK
 
-    def cancel(fleet_run_id: str) -> CancelledFleetRun:
+    def cancel(fleet_run_id: str, *, require_managed_owner: bool) -> CancelledFleetRun:
         assert fleet_run_id == live.fleet_run_id
+        assert require_managed_owner is True
         return stopped
 
     api = FastAPI()
