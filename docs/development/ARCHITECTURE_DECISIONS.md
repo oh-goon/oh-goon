@@ -220,6 +220,12 @@ existing lifecycle/recovery owners; a persisted token does not preserve process 
 custody. A workspace ID identifies its durable allocation: stale references, lifecycle versions,
 checkpoints, assignments, leases, or physical bindings can be rejected without replacing that ID.
 
+Ordinary Plan rerun from history admits current source for the selected original
+repository instances. When a historical observation has changed, review the
+current targets and start a fresh Run. A retried Shared Run request using an
+already admitted Run ID matches the original instance selection in the Journal,
+even if live repository metadata has changed since admission.
+
 Branch advancement binds the dedicated bare Git owner's local storage under
 `RepositoryWorkspaceAuthority`. Git may change the bare root directory timestamp
 while publishing a ref. The bare owner binding tracks the Git storage and its
@@ -295,7 +301,9 @@ Strict CI/CD validates the entire frozen target set and execution requirements b
 
 Every Fleet Plan repository admission carries one first-class `RepositorySourceAuthority`. It
 contains the exact repository-subject instance identity and filtered source snapshot admitted
-before effects. The semantic Plan preview identity contains only repository-resolvable Plan
+before effects. When the caller supplies reviewed repository instance tokens, Fleet admission
+matches each token to the corresponding captured source authority before publishing the Run.
+The semantic Plan preview identity contains only repository-resolvable Plan
 semantics; source identity must never be hidden inside that preview hash. The durable
 repository/Plan admission derives one admission identity from the semantic preview plus the
 source authority. Direct verification and strict CI/CD must consume the same source-authority

@@ -6,6 +6,7 @@ export function GameTapeProjectSource({ project, uv }: { project?: CapturedProje
   const { t } = useTranslation();
   if (!project && !uv) return null;
   const application = project?.application;
+  const extras = uv?.extras ?? [];
   return <section className="game-tape-provenance" aria-label={t("gameTape.inspector.projectSource")}>
     <strong>{t("gameTape.inspector.projectSource")}</strong>
     <dl className="game-tape-inspector__facts">
@@ -24,7 +25,14 @@ export function GameTapeProjectSource({ project, uv }: { project?: CapturedProje
       {uv ? <>
         <div><dt>{t("gameTape.inspector.uvProject")}</dt><dd><code>{uv.project ?? "."}</code></dd></div>
         <div><dt>{t("gameTape.inspector.uvLockMode")}</dt><dd><code>{uv.lock_mode}</code></dd></div>
-        <div><dt>{t("gameTape.inspector.uvGroup")}</dt><dd><code>{uv.group ?? t("gameTape.inspector.uvBaseOnly")}</code></dd></div>
+        {uv.group || extras.length === 0 ? <div>
+          <dt>{t("gameTape.inspector.uvGroup")}</dt>
+          <dd><code>{uv.group ?? t("gameTape.inspector.uvBaseOnly")}</code></dd>
+        </div> : null}
+        {extras.length > 0 ? <div className="game-tape-inspector__wide">
+          <dt>{t("gameTape.inspector.uvExtras")}</dt>
+          <dd><code>{extras.join(", ")}</code></dd>
+        </div> : null}
       </> : null}
     </dl>
   </section>;

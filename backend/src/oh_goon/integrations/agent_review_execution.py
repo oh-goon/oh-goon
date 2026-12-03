@@ -12,6 +12,7 @@ import os
 import secrets
 import stat
 import sys
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,6 +26,9 @@ from oh_goon.core.models.model_usage import MAX_MODEL_USAGE_RECEIPT_BYTES, Model
 
 _HEADERS_ENV = "OH_GOON_AGENT_STEP_HEADERS"
 _USAGE_INVOCATION_ENV = "OH_GOON_AGENT_STEP_USAGE_ID"
+_REQUEST_JSON = json.JSONEncoder(ensure_ascii=True, separators=(",", ":"))
+_REQUEST_BUDGET_ERROR = "complete Agent source exceeds the selected provider request budget"
+_PROMPT_TEXT_CHUNK_CHARS = 4096
 
 
 def _usage_path(request_path: Path) -> Path:
@@ -125,11 +129,16 @@ if TYPE_CHECKING:
     from oh_goon.integrations.fleet_plan_step_execution import StepRuntime, _StepProcess
 
 
-def _prompt_member(member: FrozenSourceMember, *, prefix: str) -> dict[str, str]:
+def _prompt_member(member: FrozenSourceMember, *, prefix: str, remaining: int) -> dict[str, str]:
+    # Neither ASCII JSON escaping of UTF-8 nor base64 can shrink the source bytes.
+    if len(member.data) > remaining:
+        raise FleetPlanInvalid(_REQUEST_BUDGET_ERROR)
     try:
         content = member.data.decode("utf-8")
         encoding = "utf-8"
     except UnicodeDecodeError:
+        if 4 * ((len(member.data) + 2) // 3) > remaining:
+            raise FleetPlanInvalid(_REQUEST_BUDGET_ERROR) from None
         content = base64.b64encode(member.data).decode("ascii")
         encoding = "base64"
     return {
@@ -138,6 +147,48 @@ def _prompt_member(member: FrozenSourceMember, *, prefix: str) -> dict[str, str]
         "encoding": encoding,
         "content": content,
     }
+
+
+class _ProviderPrompt:
+    """Accumulate compact ASCII prompt JSON within its enclosing request budget."""
+
+    def __init__(self, remaining: int) -> None:
+        self.remaining = remaining
+        self.parts: list[str] = []
+
+    def append(self, fragment: str) -> None:
+        # The outer request stores this ASCII JSON as a string. Every quote and
+        # backslash needs one extra byte in the outer encoding.
+        size = len(fragment) + fragment.count('"') + fragment.count("\\")
+        if size > self.remaining:
+            raise FleetPlanInvalid(_REQUEST_BUDGET_ERROR)
+        self.remaining -= size
+        self.parts.append(fragment)
+
+    def append_json(self, value: object) -> None:
+        for fragment in _REQUEST_JSON.iterencode(value):
+            self.append(fragment)
+
+    def append_string(self, value: str) -> None:
+        self.append('"')
+        for start in range(0, len(value), _PROMPT_TEXT_CHUNK_CHARS):
+            chunk = value[start : start + _PROMPT_TEXT_CHUNK_CHARS]
+            self.append(_REQUEST_JSON.encode(chunk)[1:-1])
+        self.append('"')
+
+    def append_members(self, members: Sequence[FrozenSourceMember], *, prefix: str) -> None:
+        self.append("[")
+        for index, member in enumerate(members):
+            if index:
+                self.append(",")
+            fields = _prompt_member(member, prefix=prefix, remaining=self.remaining)
+            content = fields.pop("content")
+            # Insert the bounded content into the native encoding of the metadata object.
+            self.append(_REQUEST_JSON.encode(fields)[:-1])
+            self.append(',"content":')
+            self.append_string(content)
+            self.append("}")
+        self.append("]")
 
 
 def provider_agent_request(
@@ -153,29 +204,13 @@ def provider_agent_request(
         raise FleetPlanInvalid("provider Agent lacks its frozen connection")
     if type(repository_evidence) is not str or not repository_evidence.strip():
         raise FleetPlanInvalid("provider Agent requires initial Hashmarks repository evidence")
-    repository = [
-        _prompt_member(member, prefix="repo/") for member in handoff.source.repository.members
-    ]
-    skill = [_prompt_member(member, prefix="skill/") for member in handoff.source.skill.members]
     identity = {
         "reviewer": step.step_id,
         "candidate_identity": handoff.source.repository.content_identity,
         "scope_identity": review_scope(handoff),
         "skill_identity": handoff.source.skill.content_identity,
     }
-    prompt = json.dumps(
-        {
-            "repository_evidence": repository_evidence,
-            "identity": identity,
-            "task": handoff.task,
-            "skill": skill,
-            "repository": repository,
-            "context": decode_agent_record(step.review_context or "{}"),
-        },
-        ensure_ascii=True,
-        separators=(",", ":"),
-    )
-    return {
+    request: dict[str, Any] = {
         "connection": step.workload.connection.model_dump(mode="json"),
         "messages": [
             {
@@ -185,9 +220,32 @@ def provider_agent_request(
                 "Hashmarks evidence is bounded orientation, not a replacement for reviewing the complete supplied scope. "
                 + agent_phase_output_contract(step),
             },
-            {"role": "user", "content": prompt},
+            {"role": "user", "content": ""},
         ],
     }
+    # Include the exact connection, system instructions, and empty prompt field
+    # in the byte budget before formatting any captured member.
+    remaining = step.workload.connection.provider.max_request_bytes
+    for fragment in _REQUEST_JSON.iterencode(request):
+        remaining -= len(fragment)
+        if remaining < 0:
+            raise FleetPlanInvalid(_REQUEST_BUDGET_ERROR)
+    prompt = _ProviderPrompt(remaining)
+    prompt.append('{"repository_evidence":')
+    prompt.append_string(repository_evidence)
+    prompt.append(',"identity":')
+    prompt.append_json(identity)
+    prompt.append(',"task":')
+    prompt.append_string(handoff.task)
+    prompt.append(',"skill":')
+    prompt.append_members(handoff.source.skill.members, prefix="skill/")
+    prompt.append(',"repository":')
+    prompt.append_members(handoff.source.repository.members, prefix="repo/")
+    prompt.append(',"context":')
+    prompt.append_json(decode_agent_record(step.review_context or "{}"))
+    prompt.append("}")
+    request["messages"][1]["content"] = "".join(prompt.parts)
+    return request
 
 
 def agent_phase_output_contract(step: ResolvedAgentStep) -> str:
@@ -259,10 +317,8 @@ def execute_provider_agent(
     from oh_goon.integrations.agent_provider_client import resolve_agent_connection
 
     payload = provider_agent_request(step, handoff, repository_evidence=repository_evidence)
-    encoded = json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    encoded = _REQUEST_JSON.encode(payload).encode("ascii")
     connection = step.workload.connection
-    if len(encoded) > connection.provider.max_request_bytes:
-        raise FleetPlanInvalid("complete Agent source exceeds the selected provider request budget")
     selected = resolve_agent_connection(connection, process.host_environment)
     invocation_id = secrets.token_hex(16)
     request_file = process.paths.tmp / "agent-provider-request.json"

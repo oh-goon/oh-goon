@@ -253,6 +253,10 @@ class JournalReadView:
     def active_run_details(self) -> tuple[FleetRunDetail, ...]:
         return tuple(self.required_run_detail(run_id) for run_id in self._index.active_run_ids)
 
+    def pending_reconciliation_run_ids(self) -> frozenset[str]:
+        """Return Runs with a durable STARTED fact and no terminal reconciliation fact."""
+        return self._index.pending_reconciliation_run_ids
+
     def active_run_detail(self) -> FleetRunDetail | None:
         state = self.active_run()
         return self.run_detail(state.fleet_run_id) if state is not None else None

@@ -62,7 +62,7 @@ if [ "$1" != run ]; then exit 3; fi
 n=$(cat '{tmp_path / "calls"}' 2>/dev/null || echo 0)
 n=$((n + 1))
 printf '%s\\n' "$n" > '{tmp_path / "calls"}'
-printf '%s' "$3" > "{tmp_path}/prompt-$n.txt"
+cat > "{tmp_path}/prompt-$n.txt"
 printf '%s\\0' "$@" > "{tmp_path}/argv-$n.bin"
 case "$n" in
 {"".join(commands)}
@@ -246,14 +246,18 @@ def test_original_fleet_search_observation_review_finish_persists(tmp_path, monk
     assert "needle from real original Fleet" in review
     assert "UNTRUSTED DATA" in review
     assert '"stdout_truncated": false' in review
-    for ordinal, prompt in enumerate((initial, review), 1):
+    for ordinal in (1, 2):
         arguments = (tmp_path / f"argv-{ordinal}.bin").read_bytes().split(b"\0")
         assert arguments[-1] == b""
         argv = [argument.decode("utf-8") for argument in arguments[:-1]]
-        assert argv[:3] == ["run", frozen.steps[0].workload.model, prompt]
-        assert argv[argv.index("--format") + 1] == "json"
-        assert "--hidethinking" in argv[3:]
-        assert "--nowordwrap" in argv[3:]
+        assert argv == [
+            "run",
+            frozen.steps[0].workload.model,
+            "--format",
+            "json",
+            "--hidethinking",
+            "--nowordwrap",
+        ]
     step = detail.operations[0].evidence.plan.steps[0]
     assert step.returncode == 0
     assert step.stdout_evidence.byte_count > 0
@@ -358,7 +362,8 @@ def test_repeated_search_refused_without_second_tool(tmp_path, monkeypatch):
     assert (tmp_path / "calls").read_text().strip() == "2"
 
 
-def test_model_review_process_failure_never_passes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failed_turn", (1, 2), ids=("initial", "followup"))
+def test_failed_model_turn_does_not_persist_prompt_arguments(tmp_path, monkeypatch, failed_turn):
     plan, repo, opts = _review_case(
         tmp_path,
         monkeypatch,
@@ -366,12 +371,22 @@ def test_model_review_process_failure_never_passes(tmp_path, monkeypatch):
             '{"query":"needle"}',
             '{"decision":"finish","summary":"ok"}',
         ],
-        exits={2: 9},
+        exits={failed_turn: 9},
     )
     _lock(plan, opts)
     detail = _run(plan, repo, opts)
     assert detail.game_tape.status.value != "PASSED"
-    assert (tmp_path / "calls").read_text().strip() == "2"
+    assert (tmp_path / "calls").read_text().strip() == str(failed_turn)
+    marker = "Offline read-only skill"
+    prompt = (tmp_path / f"prompt-{failed_turn}.txt").read_text()
+    assert marker in prompt
+    operation = detail.operations[0].evidence
+    assert isinstance(operation, FleetPlanOperationEvidence)
+    attempt = operation.plan.steps[0].attempts[0]
+    assert attempt.argv[:2] == ("ollama", "run")
+    assert attempt.observed_returncode == 9
+    assert marker not in "\n".join(attempt.argv)
+    assert marker.encode() not in (tmp_path / f"argv-{failed_turn}.bin").read_bytes()
 
 
 def test_cancellation_of_review_model_is_original_run_cancellation(tmp_path, monkeypatch):

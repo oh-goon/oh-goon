@@ -53,7 +53,7 @@ printf '%s\\n' "$1" >> "{tmp_path / "model-calls.log"}"
 printf '%s\\n' "$OLLAMA_HOST" >> "{tmp_path / "model-hosts.log"}"
 if [ "$1" = show ]; then exit {show_status}; fi
 if [ "$1" = run ]; then
-  printf '%s' "$3" > "{tmp_path / "model-prompt.txt"}"
+  cat > "{tmp_path / "model-prompt.txt"}"
   printf '%s\\n' '{reply}'
   exit 0
 fi

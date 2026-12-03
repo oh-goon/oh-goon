@@ -23,6 +23,7 @@ from oh_goon.core.models.agent_review import (
     review_scope,
 )
 from oh_goon.core.models.fleet_plan import (
+    ResolvedAgentStep,
     ResolvedCommandStep,
     ResolvedFleetPlan,
 )
@@ -55,7 +56,10 @@ from oh_goon.core.models.target import AgentStepDeliveryReference, FleetPlanTarg
 from oh_goon.core.time import utc_now
 from oh_goon.core.vocabulary import FleetRunFailureStage, FleetRunStatus, OperationAction, Verdict
 from oh_goon.integrations._fleet_plan_step_outcome import StepOutcome
-from oh_goon.integrations.agent_review_execution import accept_agent_phase_output
+from oh_goon.integrations.agent_review_execution import (
+    accept_agent_phase_output,
+    provider_agent_request,
+)
 from oh_goon.services.fleet_plan_repair import AgentReviewRepairCampaign, completed_phase_steps
 from tests.factories.agent_review import agent_review_case
 from tests.factories.capabilities import capability_snapshot
@@ -144,6 +148,43 @@ def test_provider_credential_refuses_capture_before_reading_sources(tmp_path, mo
     )
     with pytest.raises(AgentProviderError, match="Provider API key file overlaps|Cannot establish"):
         resolver.resolve_frozen_agents(path, **options)
+
+
+@pytest.mark.parametrize("relative", [".env", "nested/.env.local"])
+def test_provider_refuses_live_dotenv_before_opening_member(tmp_path, monkeypatch, relative):
+    resolver, path, repository, options = agent_review_case(tmp_path)
+    dotenv = repository / relative
+    dotenv.parent.mkdir(parents=True, exist_ok=True)
+    dotenv.write_text("SYNTHETIC_OPTION=placeholder\n")
+    original_open = os.open
+
+    def refuse_dotenv_open(path, flags, mode=0o777, *, dir_fd=None):
+        if os.path.basename(path) == dotenv.name:
+            pytest.fail("Provider source capture opened the live dotenv file")
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", refuse_dotenv_open)
+    with pytest.raises(FleetPlanInvalid, match="live dotenv state") as refused:
+        resolver.resolve_frozen_agents(path, **options)
+    assert "SYNTHETIC_OPTION=placeholder" not in str(refused.value)
+
+
+def test_provider_request_includes_authored_dotenv_example(tmp_path):
+    resolver, path, repository, options = agent_review_case(tmp_path)
+    example = b"SYNTHETIC_OPTION=placeholder\n"
+    (repository / ".env.example").write_bytes(example)
+
+    plan, handoffs, _ = resolver.resolve_frozen_agents(path, **options)
+
+    steps = [step for step in plan.steps if isinstance(step, ResolvedAgentStep)]
+    assert steps
+    for step in steps:
+        request = provider_agent_request(
+            step, handoffs[step.step_id], repository_evidence="Synthetic repository evidence"
+        )
+        members = json.loads(request["messages"][1]["content"])["repository"]
+        (template,) = (member for member in members if member["path"] == "repo/.env.example")
+        assert template["content"].encode() == example
 
 
 def test_native_apply_argument_bounds_are_checked_before_the_first_phase(tmp_path):

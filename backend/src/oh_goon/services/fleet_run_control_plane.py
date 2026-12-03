@@ -36,6 +36,7 @@ from oh_goon.core.errors import (
     JournalConflict,
     OwnershipLost,
     StateConflict,
+    TargetSelectionError,
 )
 from oh_goon.core.file_digest import sha256_file_with_size
 from oh_goon.core.game_tape_comparison import compare_game_tapes
@@ -797,6 +798,7 @@ class FleetRunControlPlane:
                 readmitted_from_run_id=readmitted_from_run_id,
                 rerun_from_run_id=rerun_from_run_id,
                 requested_priority=requested_priority,
+                expected_repository_instance_ids=expected_repository_instance_ids,
             )
             if existing is not None:
                 return existing
@@ -935,6 +937,7 @@ class FleetRunControlPlane:
                                 readmitted_from_run_id=readmitted_from_run_id,
                                 rerun_from_run_id=rerun_from_run_id,
                                 requested_priority=requested_priority,
+                                expected_repository_instance_ids=expected_repository_instance_ids,
                             )
                             if existing is None:
                                 raise
@@ -970,9 +973,13 @@ class FleetRunControlPlane:
         *,
         expected_launch: ManagedApplicationLaunchReceipt | None = None,
         expected_state: ExistingDatabaseAppendContext | None = None,
+        require_managed_owner: bool = False,
     ) -> FleetRunState:
         return self._lifecycle.cancel(
-            fleet_run_id, expected_launch=expected_launch, expected_state=expected_state
+            fleet_run_id,
+            expected_launch=expected_launch,
+            expected_state=expected_state,
+            require_managed_owner=require_managed_owner,
         )
 
     def get(
@@ -1728,17 +1735,43 @@ def _rerun_run(
             raise StateConflict(
                 f"{detail.run.capability.action.value} is not repeatable through Run history"
             )
+        repository_scope = rerun_repository_scope(detail)
+        expected_instances = None
+        if isinstance(detail.run.target, FleetPlanTarget):
+            selected = (
+                set(repository_scope.repository_ids)
+                if isinstance(repository_scope, ExplicitRepositoryScope)
+                else {target.repository_id for target in detail.run.targets}
+            )
+            expected_instances = {
+                repository_id: subject
+                for repository_id, subject in _admitted_repository_instances(detail).items()
+                if repository_id in selected
+            }
+            if expected_instances.keys() != selected:
+                raise TargetSelectionError(
+                    "Original repository instance is unavailable. Review the current targets "
+                    "and start a fresh Run."
+                )
         try:
             # _start_intent owns the idempotency lookup and JournalConflict replay.
             # Do not duplicate the same durable read at the public rerun boundary.
             return manager._start_intent(
                 intent,
-                repository_scope=rerun_repository_scope(detail),
+                repository_scope=repository_scope,
                 fleet_run_id=new_fleet_run_id,
+                expected_repository_instance_ids=expected_instances,
                 source=FleetRunSource.MANUAL,
                 readmitted_from_run_id=None,
                 rerun_from_run_id=fleet_run_id,
             )
+        except TargetSelectionError as error:
+            if expected_instances is None:
+                raise
+            raise TargetSelectionError(
+                "Original repository instance could not be verified. Review the current targets "
+                "and start a fresh Run."
+            ) from error
         except JournalConflict as error:
             # JournalConflict is the storage-level identity invariant. Rerun owns a
             # public child-command boundary, so an already-bound child identity is a
@@ -1839,6 +1872,7 @@ def _matching_existing_run(
     readmitted_from_run_id: str | None,
     rerun_from_run_id: str | None,
     requested_priority: SchedulingPriority = SchedulingPriority.NORMAL,
+    expected_repository_instance_ids: dict[str, str] | None = None,
 ) -> FleetRunState | None:
     detail = journal.read_view().run_detail(fleet_run_id)
     if detail is None:
@@ -1857,4 +1891,19 @@ def _matching_existing_run(
         rerun_from_run_id=rerun_from_run_id,
     )
     require_fleet_run_scheduling_binding(detail, requested_priority)
+    if (
+        isinstance(target, FleetPlanTarget)
+        and expected_repository_instance_ids is not None
+        and expected_repository_instance_ids != _admitted_repository_instances(detail)
+    ):
+        raise TargetSelectionError(
+            "Repository instance selection differs from the original Fleet admission"
+        )
     return detail.run
+
+
+def _admitted_repository_instances(detail: FleetRunDetail) -> dict[str, str]:
+    return {
+        evidence.repository_id: evidence.source_authority.subject_instance_id
+        for evidence in detail.repository_admissions
+    }

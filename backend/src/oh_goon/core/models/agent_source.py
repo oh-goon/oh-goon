@@ -20,7 +20,7 @@ from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_providers import PiSessionIntent
 from oh_goon.core.models.fleet_plan import AgentStepRequestedEffects
 from oh_goon.core.product_identity import stable_id
-from oh_goon.core.source_tree_policy import is_grader_private_source_path
+from oh_goon.core.source_tree_policy import is_grader_private_source_path, is_live_dotenv_state
 
 MAX_SOURCE_ENTRIES = 4096
 MAX_REPOSITORY_BYTES = 64 * 1024 * 1024
@@ -127,6 +127,8 @@ class FrozenSourceTree:
             raise FleetPlanInvalid("AG-02 captured tree contains duplicate/unordered paths")
         if any(is_grader_private_source_path(path) for path in paths):
             raise FleetPlanInvalid("Agent source includes grader-only material")
+        if any(is_live_dotenv_state(path) for path in paths):
+            raise FleetPlanInvalid("Agent source includes live dotenv state")
         total = sum(len(item.data) for item in self.members)
         if total > (MAX_REPOSITORY_BYTES if self.kind == "repository" else MAX_SKILL_BYTES):
             raise FleetPlanInvalid("AG-02 captured tree exceeds byte budget")

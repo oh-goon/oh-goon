@@ -152,36 +152,48 @@ def inspect_run_configuration(
     ) -> list[dict[str, Any]]:
         selections = []
         definitions = {definition.name: definition for definition in node.compiled.inputs}
+
+        def redacts_input(value: str | None) -> bool:
+            reference = input_reference(value)
+            definition = definitions.get(reference) if reference is not None else None
+            return reference is not None and (
+                definition is None or definition.input_type is PlanInputType.STRING
+            )
+
         for step in node.compiled.steps:
             if not isinstance(step, CommandPlanStep) or step.uv is None:
                 continue
             effective = resolved_commands.get(".".join((*lineage, step.step_id)))
-            reference = input_reference(step.uv.group)
-            definition = definitions.get(reference) if reference is not None else None
+            uv = effective.uv if effective is not None else None
             group = None
             if resolved is None:
                 state = "unresolved"
-            elif effective is None or effective.uv is None:
+            elif uv is None:
                 state = "omitted"
-            elif reference is not None and (
-                definition is None or definition.input_type is PlanInputType.STRING
-            ):
-                state = "resolved-redacted"
             else:
-                group = effective.uv.group
                 state = "resolved"
-            selections.append(
-                {
-                    "step": step.step_id,
-                    "lock_mode": step.uv.lock_mode,
-                    "freshness": "not_checked"
-                    if step.uv.lock_mode == "frozen"
-                    else "not_established",
-                    "declared_group": step.uv.group,
-                    "group": group,
-                    "group_state": state,
-                }
-            )
+            group_state = state
+            if uv is not None:
+                if redacts_input(step.uv.group):
+                    group_state = "resolved-redacted"
+                else:
+                    group = uv.group
+            selection: dict[str, Any] = {
+                "step": step.step_id,
+                "lock_mode": step.uv.lock_mode,
+                "freshness": "not_checked" if step.uv.lock_mode == "frozen" else "not_established",
+                "declared_group": step.uv.group,
+                "group": group,
+                "group_state": group_state,
+            }
+            if step.uv.extras:
+                redacted = uv is not None and any(redacts_input(extra) for extra in step.uv.extras)
+                selection.update(
+                    declared_extras=step.uv.extras,
+                    extras=uv.extras if uv is not None and not redacted else None,
+                    extras_state="resolved-redacted" if redacted else state,
+                )
+            selections.append(selection)
         return selections
 
     def source_report(

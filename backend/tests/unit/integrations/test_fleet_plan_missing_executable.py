@@ -7,13 +7,19 @@ import pytest
 from pydantic import ValidationError
 
 from oh_goon.core.models.fleet_plan import (
+    PLAN_CONTRACT_RETURN_CODE,
     PLAN_EXECUTABLE_NOT_FOUND_RETURN_CODE,
     PLAN_EXECUTABLE_NOT_RUNNABLE_RETURN_CODE,
+    PlanPublishedOutput,
     ResolvedCommandStep,
+    ResolvedFleetPlan,
+    StepFailurePolicy,
 )
+from oh_goon.core.models.fleet_plan_execution_policy import MaintenanceExecutionPolicy
 from oh_goon.engine.git import GitService
 from oh_goon.integrations._fleet_plan_step_outcome import settle_step_execution
 from oh_goon.integrations.fleet_plan_step_execution import StepRuntime, execute_direct_step
+from tests.factories.fleet_plan_executor import PhysicalFleetPlanExecutorHarness
 
 
 def test_direct_command_missing_executable_is_normal_step_failure(tmp_path: Path) -> None:
@@ -41,6 +47,62 @@ def test_direct_command_missing_executable_is_normal_step_failure(tmp_path: Path
     settled = settle_step_execution(step, outcome)
     assert settled.outcome == "FAILED" and settled.reason == "FAILED_TO_START"
     assert settled.cleanup == "VERIFIED"
+
+
+@pytest.mark.parametrize("launched", [False, True], ids=["missing-executable", "native-failure"])
+def test_direct_continue_exports_scalar_only_after_command_launch(
+    tmp_path: Path, launched: bool
+) -> None:
+    diagnostic = tmp_path / "diagnostic.txt"
+    diagnostic.write_text("stale diagnostic", encoding="utf-8")
+    (tmp_path / "producer.sh").write_text(
+        "printf 'fresh diagnostic' > diagnostic.txt\nexit 9\n", encoding="utf-8"
+    )
+    (tmp_path / "consumer.sh").write_text('printf "%s" "$1" > consumed.txt\n', encoding="utf-8")
+    plan = ResolvedFleetPlan.create(
+        name="diagnostic-outputs",
+        description="",
+        execution=MaintenanceExecutionPolicy(),
+        steps=(
+            ResolvedCommandStep(
+                step_id="producer",
+                argv=("/bin/sh", "producer.sh") if launched else ("./missing-producer",),
+                on_failure=StepFailurePolicy.CONTINUE,
+                outputs=(PlanPublishedOutput(name="DIAGNOSTIC", path="diagnostic.txt"),),
+            ),
+            ResolvedCommandStep(
+                step_id="consumer",
+                argv=(
+                    "/bin/sh",
+                    "consumer.sh",
+                    "${{ steps.producer.outputs.DIAGNOSTIC }}",
+                ),
+            ),
+        ),
+    )
+
+    result = PhysicalFleetPlanExecutorHarness(GitService()).execute(
+        tmp_path, plan, cancel_requested=None
+    )
+
+    producer, consumer = result.steps
+    consumed = tmp_path / "consumed.txt"
+    assert producer.status == "FAILED"
+    if launched:
+        assert producer.returncode == 9
+        assert [output.name for output in producer.outputs] == ["DIAGNOSTIC"]
+        assert consumer.status == "COMPLETED"
+        assert consumed.read_text(encoding="utf-8") == "fresh diagnostic"
+    else:
+        assert producer.returncode == PLAN_EXECUTABLE_NOT_FOUND_RETURN_CODE
+        assert producer.settlement.reason == "FAILED_TO_START"
+        assert not consumed.exists(), "unlaunched producer must not publish the stale diagnostic"
+        assert diagnostic.read_text(encoding="utf-8") == "stale diagnostic"
+        assert producer.outputs == ()
+        assert consumer.status == "FAILED"
+        assert consumer.returncode == PLAN_CONTRACT_RETURN_CODE
+        assert consumer.attempts == ()
+        assert "requires unavailable output producer.DIAGNOSTIC" in result.stderr
 
 
 def test_missing_executable_return_code_cannot_be_declared_success() -> None:

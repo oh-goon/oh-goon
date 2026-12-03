@@ -1,28 +1,34 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
 
+import { ApiClientProvider } from "@/app/ApiClientProvider";
 import { RunDetail } from "@/features/history/components/RunDetail";
 import { FleetRunStatus, GameTapeStatus } from "@generated/enums";
-import { operations, operationUrl } from "@generated/operations";
 import { runDetail, runState } from "../../../../e2e/fixtures/runProjection";
 import { PRIMARY_REPOSITORY } from "../../../../e2e/fixtures/identities";
 import { fixtureRunFeedback } from "../../../../e2e/fixtures/runFeedback";
+import { InMemoryApiClient } from "../../../../tests/support/InMemoryApiClient";
 
-const receiptPath = Object.getOwnPropertyDescriptor(operations.get_fleet_run_enforcer_receipt, "path")!;
-afterEach(() => Object.defineProperty(operations.get_fleet_run_enforcer_receipt, "path", receiptPath));
+function renderDetail(detail: ComponentProps<typeof RunDetail>["detail"], onReadmit = vi.fn()) {
+  const client = new InMemoryApiClient();
+  render(<ApiClientProvider client={client}><RunDetail
+    detail={detail} summary={null} actionsDisabled={false}
+    onRunAgain={vi.fn()} onReadmit={onReadmit} onOpenRecovery={vi.fn()}
+  /></ApiClientProvider>);
+  return client;
+}
 
-describe("RunDetail receipt navigation", () => {
-  it.each([false, true])("uses the generated receipt path after contract changes: %s", (changedPath) => {
-    if (changedPath) Object.defineProperty(operations.get_fleet_run_enforcer_receipt, "path", {
-      value: "/recorded-receipts/{fleet_run_id}/enforcer",
-    });
+describe("RunDetail receipt download", () => {
+  it("requests the available receipt for the recorded Run", async () => {
     const runId = "recorded run ?#snow";
     const detail = runDetail(runState(runId, FleetRunStatus.COMPLETED, [PRIMARY_REPOSITORY], 1, 1), GameTapeStatus.PASSED, false);
     detail.game_tape.enforcer_receipt_available = true;
-    render(<RunDetail detail={detail} summary={null} actionsDisabled={false} onRunAgain={vi.fn()} onReadmit={vi.fn()} onOpenRecovery={vi.fn()} />);
-    expect(screen.getByRole("link", { name: "Download enforcer.yml" })).toHaveAttribute(
-      "href", `/api${operationUrl(operations.get_fleet_run_enforcer_receipt.operationId, { path: { fleet_run_id: runId } })}`,
-    );
+    const client = renderDetail(detail);
+    const download = vi.spyOn(client, "downloadEnforcerReceipt").mockRejectedValue(new Error("unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: "Download enforcer.yml" }));
+    expect(download).toHaveBeenCalledWith(runId);
+    await screen.findByRole("alert");
   });
 });
 
@@ -31,7 +37,7 @@ describe("RunDetail canonical recovery actions", () => {
     const detail = runDetail(runState("run-original", FleetRunStatus.FAILED, [PRIMARY_REPOSITORY], 1, 1), GameTapeStatus.FAILED, true);
     detail.feedback = fixtureRunFeedback("run-original", { recovery_action: "readmit-placement" });
     const onReadmit = vi.fn();
-    render(<RunDetail detail={detail} summary={null} actionsDisabled={false} onRunAgain={vi.fn()} onReadmit={onReadmit} onOpenRecovery={vi.fn()} />);
+    renderDetail(detail, onReadmit);
     fireEvent.click(screen.getByRole("button", { name: "Retry placement" }));
     expect(onReadmit).toHaveBeenCalledWith("run-original");
     expect(screen.queryByRole("button", { name: /^Run .* again$/ })).toBeNull();
@@ -43,7 +49,7 @@ describe("RunDetail canonical recovery actions", () => {
     detail.feedback = fixtureRunFeedback(condition === "foreign" ? "another-run" : "run-original", { recovery_action: condition === "denied" ? "none" : "run-same-target" });
     if (condition === "missing") Reflect.deleteProperty(detail, "feedback");
     if (condition === "stale") detail.journal_revision = 204;
-    render(<RunDetail detail={detail} summary={null} actionsDisabled={false} onRunAgain={vi.fn()} onReadmit={vi.fn()} onOpenRecovery={vi.fn()} />);
+    renderDetail(detail);
     expect(screen.queryByRole("button", { name: /^Run .* again$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry placement" })).toBeNull();
   });

@@ -6,7 +6,10 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, PrivateAttr, TypeAdapter, field_validator, model_validator
 
-from oh_goon.core.fleet_plan_validation import validate_resolved_plan
+from oh_goon.core.fleet_plan_validation import (
+    require_fleet_plan_filesystem_lineage,
+    validate_resolved_plan,
+)
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
     PiSessionIntent,
@@ -118,9 +121,11 @@ from oh_goon.core.models.fleet_plan_oci_tag_steps import (
     ResolvedOciTagAssertStep as ResolvedOciTagAssertStep,
 )
 from oh_goon.core.models.fleet_plan_requirements import (
+    UV_EXTRA_NAME_PATTERN,
     UV_PROJECT_SELECTION_SWITCHES,
     RepositoryRequirement,
     UvLockMode,
+    uv_dependency_arguments,
 )
 from oh_goon.core.models.fleet_plan_resources import CapturedProjectSource
 from oh_goon.core.models.fleet_plan_resources import (
@@ -223,10 +228,19 @@ DEFAULT_PRE_COMMIT_REQUIREMENT = "pre-commit==4.6.2"
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 3600.0
 
 
+type UvExtraSelection = Annotated[
+    str,
+    Field(
+        max_length=240,
+        pattern=rf"^(?:{UV_EXTRA_NAME_PATTERN}|\$\{{\{{\s*inputs\.[A-Za-z_][A-Za-z0-9_-]*\s*\}}\}})$",
+    ),
+]
+
+
 class UvExecutionEnvironment(ImmutableModel):
     """One explicit native UV selection, materialized by the authoring compiler.
 
-    Authoring selects the repository-relative uv project plus dependency group.
+    Authoring selects the uv project, dependency group and optional extras.
     Lock enforcement, native materialization, cache lineage, and the concrete
     ``uv run`` argv remain resolved execution concerns.
     """
@@ -240,6 +254,9 @@ class UvExecutionEnvironment(ImmutableModel):
         default=None,
         pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}|\$\{\{\s*inputs\.[A-Za-z_][A-Za-z0-9_-]*\s*\}\})$",
     )
+    extras: tuple[UvExtraSelection, ...] = Field(
+        default=(), max_length=32, exclude_if=lambda value: not value
+    )
 
     @field_validator("project")
     @classmethod
@@ -248,6 +265,22 @@ class UvExecutionEnvironment(ImmutableModel):
         if path.is_absolute() or ".." in path.parts:
             raise ValueError("Goon uv.project must be repository-relative")
         return path.as_posix()
+
+    def require_extras_in_run_argv(self, argv: tuple[str, ...]) -> None:
+        if not self.extras:
+            return
+        selection = uv_dependency_arguments(self.group, self.extras)
+        command = 6 + len(selection)
+        if (
+            argv[3:5] != ("--no-default-groups", "--project")
+            or argv[6:command] != selection
+            or len(argv) <= command
+            or not argv[command]
+            or argv[command].startswith("-")
+        ):
+            raise ValueError(
+                "Resolved uv argv must retain its selected dependency group, extras and command"
+            )
 
 
 class CommandPlanStep(ImmutableModel):
@@ -621,6 +654,10 @@ class ResolvedCommandStep(CommandPlanStep):
             )
         ):
             raise ValueError("Resolved uv project and dependency group must be concrete")
+        if self.uv is not None and self.uv.extras:
+            if any(re.fullmatch(UV_EXTRA_NAME_PATTERN, extra) is None for extra in self.uv.extras):
+                raise ValueError("Resolved uv extras must be concrete")
+            self.uv.require_extras_in_run_argv(self.argv)
         return self
 
 
@@ -966,6 +1003,7 @@ class ResolvedFleetPlan(ImmutableModel):
         configuration: PlanConfigurationEvidence | None = None,
         native_agent: ResolvedNativeAgent | None = None,
     ) -> ResolvedFleetPlan:
+        require_fleet_plan_filesystem_lineage(execution.purpose, steps)
         payload = {
             "contract_version": FLEET_PLAN_CONTRACT_VERSION,
             "name": name,

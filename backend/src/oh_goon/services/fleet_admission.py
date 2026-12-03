@@ -23,6 +23,7 @@ from oh_goon.core.errors import (
     TargetSelectionError,
 )
 from oh_goon.core.execution_environment import ResolvedExecutionEnvironment
+from oh_goon.core.fleet_plan_validation import require_fleet_plan_filesystem_lineage
 from oh_goon.core.models.candidate_execution import CandidateWorkspaceAdmission
 from oh_goon.core.models.capability import (
     CapabilityRequirement,
@@ -833,6 +834,17 @@ class FleetAdmissionPlanner:
         repository_admissions = self._validate_plan_repository_admission(
             intent.target, list(targets)
         )
+        if expected_repository_instance_ids is not None:
+            stale = [
+                evidence.repository_id
+                for evidence in repository_admissions
+                if evidence.source_authority.subject_instance_id
+                != expected_repository_instance_ids.get(evidence.repository_id)
+            ]
+            if stale:
+                raise TargetSelectionError(
+                    "Repository instance changed since the Fleet snapshot: " + ", ".join(stale)
+                )
         self.require_effects_for_cut(
             self._runtime_safety,
             admitted_cut,
@@ -999,6 +1011,7 @@ class FleetAdmissionPlanner:
         if not isinstance(target, FleetPlanTarget):
             return ()
 
+        require_fleet_plan_filesystem_lineage(target.plan.execution.purpose, target.plan.steps)
         if target.candidate_workspace is not None and (
             len(selected) != 1
             or selected[0].repository.repository_id

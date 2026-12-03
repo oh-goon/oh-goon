@@ -38,7 +38,7 @@ def test_direct_step_runtime_uses_full_admitted_lock_identity(tmp_path: Path, mo
         def __init__(self, repository, runtime, observer):
             self.runtime = runtime
 
-        def run_direct(self, step):
+        def run_direct(self, step, *, imported_reason=None):
             seen.append(self.runtime.execution_identity)
 
     monkeypatch.setattr(

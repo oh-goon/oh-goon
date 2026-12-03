@@ -15,7 +15,11 @@ from oh_goon.core.models.fleet_plan import (
 )
 from oh_goon.core.models.fleet_plan_evidence import PlanToolEvidence
 from oh_goon.core.models.fleet_plan_execution_policy import CicdExecutionPolicy
-from oh_goon.core.models.fleet_plan_requirements import UV_PROJECT_SELECTION_SWITCHES, UvLockMode
+from oh_goon.core.models.fleet_plan_requirements import (
+    UV_PROJECT_SELECTION_SWITCHES,
+    UvLockMode,
+    uv_dependency_arguments,
+)
 from oh_goon.core.path_authority import (
     ContainedPathSpace,
     RepositoryPathSpace,
@@ -124,6 +128,7 @@ class UvProjectManagedRuntime:
     python: Path
     package_source: Path | None = None
     isolated_preparation: bool = False
+    extras: tuple[str, ...] = ()
 
     @property
     def readonly_paths(self) -> tuple[Path, ...]:
@@ -207,7 +212,7 @@ def prepare_uv_project_runtimes(
         raise FleetPlanInvalid(
             "Strict native uv preparation could not select one system Python authority"
         )
-    prepared: set[tuple[str, str | None, str | None, UvLockMode]] = set()
+    prepared: set[tuple[str, str | None, str | None, UvLockMode, tuple[str, ...]]] = set()
     runtimes: dict[str, UvProjectManagedRuntime] = {}
     native_uv = (
         None
@@ -234,6 +239,7 @@ def prepare_uv_project_runtimes(
                 step.uv.group,
                 step.project_source.content_sha256 if step.project_source else None,
                 step.uv.lock_mode,
+                step.uv.extras,
             )
             if key not in prepared:
                 project = RepositoryPathSpace.from_root(package_source or source_root).resolve(
@@ -249,6 +255,7 @@ def prepare_uv_project_runtimes(
                         "group": step.uv.group,
                         "package": key[2],
                         "lock_mode": step.uv.lock_mode,
+                        **({"extras": step.uv.extras} if step.uv.extras else {}),
                     },
                 ).removeprefix("sha256:")
                 environment = env_root / selection_id
@@ -294,7 +301,7 @@ def prepare_uv_project_runtimes(
                         str(project),
                         f"--{step.uv.lock_mode}",
                         "--no-default-groups",
-                        *(["--group", step.uv.group] if step.uv.group is not None else []),
+                        *uv_dependency_arguments(step.uv.group, step.uv.extras),
                         *(["--no-editable"] if package_source is not None else []),
                         cwd=project,
                         timeout=900.0,
@@ -310,7 +317,7 @@ def prepare_uv_project_runtimes(
                         detail = (result.stderr or result.stdout or "native uv sync failed").strip()
                         raise FleetPlanInvalid(
                             f"Native uv preparation rejected project {step.uv.project!r} "
-                            f"group {step.uv.group!r}: {detail}"
+                            f"group {step.uv.group!r} extras {step.uv.extras!r}: {detail}"
                         )
                 prepared.add(key)
 
@@ -322,6 +329,7 @@ def prepare_uv_project_runtimes(
                 python=python,
                 package_source=package_source,
                 isolated_preparation=isolated_preparation,
+                extras=step.uv.extras,
             )
 
         return runtimes

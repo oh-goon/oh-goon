@@ -19,9 +19,11 @@ import pytest
 from oh_goon.api import dependencies
 from oh_goon.api.app import create_app
 from oh_goon.application import ApplicationRuntime
+from oh_goon.core.models.fleet_plan import ResolvedFleetPlan
 from oh_goon.core.models.goon_plan_source import SharedPlanSource
 from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.core.models.run import FleetRunDetail
+from oh_goon.core.models.run_admission import PlanRepositoryAdmissionEvidence
 from oh_goon.core.models.shared_plan import SharedPlanDocument
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.product_identity import (
@@ -31,9 +33,13 @@ from oh_goon.core.product_identity import (
 )
 from oh_goon.core.time import utc_now
 from oh_goon.core.vocabulary import FleetRunSource, ScheduleExecutionStatus
+from oh_goon.integrations.fleet_plan_preview import repository_plan_admission_evidence
 from oh_goon.runtime import goon_templates
+from oh_goon.runtime.database import LocalDatabase
+from oh_goon.runtime.journal import Journal
 from oh_goon.runtime.league_folders import LeagueFolderStore
 from oh_goon.runtime.shared_plans import SharedPlanFileStore
+from oh_goon.services import fleet_admission
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
 from oh_goon.services.fleet_plans import FleetPlanService
 from oh_goon.services.shared_plan_schedules import SharedPlanScheduleService
@@ -262,6 +268,175 @@ def test_saved_shared_plan_lineup_executes_exact_targets_and_reopens_cli_api_his
     for repository in case.repositories:
         assert (repository / "result.txt").read_text() == repository.name + "\n"
     assert not (case.decoy / "result.txt").exists()
+
+
+def test_shared_run_rejects_replaced_repository_captured_after_instance_check(
+    native_shared_workflow: _NativeSharedWorkflow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = native_shared_workflow
+    runtime, document = case.runtime, case.document
+    selected = sorted(runtime.lineups.repository_ids("selected"))
+    repository = case.repositories[0]
+    original_directory = case.root / "original-repository"
+    original_id = repository_id(repository)
+    replacement: PlanRepositoryAdmissionEvidence | None = None
+
+    def replace_before_capture(
+        entry: RepositoryIdentity, plan: ResolvedFleetPlan
+    ) -> PlanRepositoryAdmissionEvidence:
+        nonlocal replacement
+        if entry.path != repository or replacement is not None:
+            return repository_plan_admission_evidence(entry, plan)
+        original = repository_plan_admission_evidence(entry, plan)
+        assert original.source_authority.subject_instance_id == instances[original_id]
+        repository.rename(original_directory)
+        shutil.copytree(original_directory, repository, symlinks=True)
+        replacement = repository_plan_admission_evidence(entry, plan)
+        assert (
+            replacement.source_authority.source_snapshot
+            == original.source_authority.source_snapshot
+        )
+        return replacement
+
+    run_id = new_fleet_run_id()
+    app = create_app(local_access_token="shared-replaced-repository-test")
+    app.dependency_overrides[dependencies.shared_plan_service] = lambda: runtime.shared_plan
+    with closing(authenticated_api_client(app)) as client:
+        preview = client.post(
+            "/api/league/shared-plan-previews",
+            json={
+                "plan_key": document.plan_key,
+                "expected_revision": document.sha256,
+                "repository_ids": selected,
+            },
+        )
+        assert preview.status_code == 200, preview.text
+        reviewed = preview.json()
+        assert reviewed["ready_count"] == 2 and reviewed["blocked_count"] == 0
+        instances = {
+            team["repository"]["repository_id"]: team["repository_instance_id"]
+            for team in reviewed["teams"]
+        }
+        monkeypatch.setattr(
+            fleet_admission, "repository_plan_admission_evidence", replace_before_capture
+        )
+        refused = client.post(
+            "/api/league/shared-plan-runs",
+            json={
+                "fleet_run_id": run_id,
+                "plan_key": document.plan_key,
+                "repository_ids": selected,
+                "expected_plan_revision": document.sha256,
+                "expected_plan_id": reviewed["plan_id"],
+                "expected_execution_digest": reviewed["execution_digest"],
+                "repository_instance_ids": instances,
+            },
+        )
+    assert replacement is not None
+    assert replacement.source_authority.subject_instance_id != instances[original_id]
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "TARGET_SELECTION_ERROR"
+    assert "instance changed" in refused.json()["message"].lower()
+
+    database = LocalDatabase(Path(case.environment["OH_GOON_DB"]), read_only=True)
+    assert Journal(database).read_view().run_detail(run_id) is None
+    for path in (*case.repositories, case.decoy, original_directory):
+        assert not (path / "result.txt").exists()
+
+
+def test_shared_replay_and_rerun_bind_original_repository_observation(
+    native_shared_workflow: _NativeSharedWorkflow,
+) -> None:
+    case = native_shared_workflow
+    runtime, document = case.runtime, case.document
+    repository = case.repositories[0]
+    output = repository / "result.txt"
+    output.touch()
+    selected = repository_id(repository)
+    app = create_app(local_access_token="shared-history-instance-test")
+    app.dependency_overrides[dependencies.shared_plan_service] = lambda: runtime.shared_plan
+    app.dependency_overrides[dependencies.fleet_run_control_plane] = lambda: runtime.runs
+    with closing(authenticated_api_client(app)) as client:
+
+        def reviewed_request(run_id: str) -> dict[str, Any]:
+            response = client.post(
+                "/api/league/shared-plan-previews",
+                json={
+                    "plan_key": document.plan_key,
+                    "expected_revision": document.sha256,
+                    "repository_ids": [selected],
+                },
+            )
+            assert response.status_code == 200, response.text
+            preview = response.json()
+            return {
+                "fleet_run_id": run_id,
+                "plan_key": document.plan_key,
+                "repository_ids": [selected],
+                "expected_plan_revision": document.sha256,
+                "expected_plan_id": preview["plan_id"],
+                "expected_execution_digest": preview["execution_digest"],
+                "repository_instance_ids": {
+                    selected: preview["teams"][0]["repository_instance_id"]
+                },
+            }
+
+        parent_id, child_id = new_fleet_run_id(), new_fleet_run_id()
+        original = reviewed_request(parent_id)
+        admitted = client.post("/api/league/shared-plan-runs", json=original)
+        assert admitted.status_code == 202, admitted.text
+        runtime.runs.wait_for_terminal(parent_id, timeout=20)
+
+        # An in-place source edit changes content but preserves the root observation.
+        (repository / "identity.txt").write_text("repaired content\n")
+        rerun = client.post(
+            f"/api/fleet/runs/{parent_id}/rerun", json={"new_fleet_run_id": child_id}
+        )
+        assert rerun.status_code == 202, rerun.text
+        runtime.runs.wait_for_terminal(child_id, timeout=20)
+        assert output.read_text().splitlines() == [repository.name, "repaired content"]
+
+        replacement = case.root / "replacement"
+        shutil.copytree(repository, replacement)
+        repository.rename(case.root / "original-subject")
+        replacement.rename(repository)
+        current = reviewed_request(parent_id)
+        assert current["repository_instance_ids"] != original["repository_instance_ids"]
+
+        replay = client.post("/api/league/shared-plan-runs", json=original)
+        assert replay.status_code == 202, replay.text
+        assert replay.json()["fleet_run_id"] == parent_id
+        conflict = client.post("/api/league/shared-plan-runs", json=current)
+        assert conflict.status_code == 409, conflict.text
+        assert conflict.json()["code"] == "TARGET_SELECTION_ERROR"
+        (admission,) = runtime.runs.get(parent_id).repository_admissions
+        assert (
+            admission.source_authority.subject_instance_id
+            == original["repository_instance_ids"][selected]
+        )
+
+        declined_id = new_fleet_run_id()
+        stale = client.post(
+            f"/api/fleet/runs/{child_id}/rerun", json={"new_fleet_run_id": declined_id}
+        )
+        assert stale.status_code == 409, stale.text
+        assert stale.json()["code"] == "TARGET_SELECTION_ERROR"
+        assert "fresh Run" in stale.json()["message"]
+        missing = client.get(f"/api/fleet/runs/{declined_id}")
+        assert missing.status_code == 404, missing.text
+        assert output.read_text().splitlines() == [repository.name, "repaired content"]
+
+        fresh_id = new_fleet_run_id()
+        fresh = client.post(
+            "/api/league/shared-plan-runs", json={**current, "fleet_run_id": fresh_id}
+        )
+        assert fresh.status_code == 202, fresh.text
+        runtime.runs.wait_for_terminal(fresh_id, timeout=20)
+        assert output.read_text().splitlines() == [
+            repository.name,
+            "repaired content",
+            "repaired content",
+        ]
 
 
 def test_saved_shared_schedule_ticks_frozen_source_once_per_selected_target_after_restart(

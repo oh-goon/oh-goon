@@ -8,12 +8,17 @@ from pathlib import Path
 
 import pytest
 
+from oh_goon.core.local_access_protocol import LOCAL_ACCESS_ENV
 from oh_goon.runtime.local_launch_context import (
     LOCAL_LAUNCH_ID_ENV,
     LocalLaunchRuntimeContext,
 )
 from oh_goon.runtime.local_launch_owner import LocalLaunchOwner
-from oh_goon.runtime.local_launch_plan import LocalLaunchPlan, LocalServicePlan
+from oh_goon.runtime.local_launch_plan import (
+    LocalLaunchPlan,
+    LocalServicePlan,
+    contributor_dev_plan,
+)
 from oh_goon.runtime.local_launch_state import LocalLaunchEventStore
 from oh_goon.runtime.local_launch_supervisor import stop_process_group
 
@@ -444,49 +449,66 @@ def test_contributor_launch_state_uses_supplied_environment_database(
     running.owner.finish_owned_launch()
 
 
-def test_contributor_launch_transports_one_canonical_runtime_context(
+def test_contributor_launch_scopes_access_token_and_shares_canonical_runtime_context(
     tmp_path: Path, monkeypatch
 ) -> None:
     import oh_goon.runtime.local_launch_supervisor as supervisor
 
     database = tmp_path / "state" / "oh-goon.db"
-    captured_env: dict[str, str] = {}
+    monkeypatch.setenv(LOCAL_ACCESS_ENV, "ambient-test-token")
+    monkeypatch.setenv("OH_GOON_TEST_SHARED_CONTEXT", "shared-fixture")
+    token_alias = LOCAL_ACCESS_ENV.lower()
+    parent_env = {
+        "OH_GOON_DB": str(database),
+        LOCAL_ACCESS_ENV: os.environ[LOCAL_ACCESS_ENV],
+        token_alias: "alternate-ambient-test-token",
+        "OH_GOON_TEST_SHARED_CONTEXT": os.environ["OH_GOON_TEST_SHARED_CONTEXT"],
+    }
+    captured_env: dict[str, dict[str, str]] = {}
 
     class _StartedProcess:
         pid = 43210
+        stdout = None
 
         def poll(self):
             return None
 
-    def spawn(**kwargs):
-        captured_env.update(kwargs["child_env"])
+    def spawn(argv, *, env, pass_fds, **_kwargs):
+        service = argv[argv.index("--service") + 1]
+        captured_env[service] = dict(env)
+        (registration_fd,) = pass_fds
+        os.write(registration_fd, b"1")
         return _StartedProcess()
 
     monkeypatch.setattr(supervisor, "BACKEND_GENERATION", 7)
-    monkeypatch.setattr(supervisor, "_spawn_registered_service", spawn)
+    monkeypatch.setattr(supervisor.subprocess, "Popen", spawn)
     monkeypatch.setattr(supervisor, "wait_for_services_ready", lambda **_kwargs: None)
-    plan = LocalLaunchPlan(
-        profile="test",
-        services=(
-            LocalServicePlan(
-                "backend", 1, ("unused",), tmp_path, "127.0.0.1", 8787, "/healthz", 204
-            ),
-        ),
-    )
 
     running = supervisor.start_contributor_launch(
         root=tmp_path,
-        env={**os.environ, "OH_GOON_DB": str(database)},
-        plan=plan,
-        token="test-token",
+        env=parent_env,
+        plan=contributor_dev_plan(tmp_path),
+        token="selected-test-token",
     )
 
-    context = LocalLaunchRuntimeContext.from_environment(captured_env)
-    assert context is not None
-    assert context.launch_id == running.owner.identity.launch_id
-    assert context.owner_generation == running.owner.identity.owner_generation
-    assert context.backend_generation == 7
-    running.owner.finish_owned_launch()
+    try:
+        assert set(captured_env) == {"backend", "frontend"}
+        expected_context = LocalLaunchRuntimeContext(
+            launch_id=running.owner.identity.launch_id,
+            owner_generation=running.owner.identity.owner_generation,
+            backend_generation=7,
+        )
+        for child_env in captured_env.values():
+            assert child_env["OH_GOON_DB"] == str(database)
+            assert child_env["OH_GOON_TEST_SHARED_CONTEXT"] == "shared-fixture"
+            assert LocalLaunchRuntimeContext.from_environment(child_env) == expected_context
+            assert token_alias not in child_env
+        assert captured_env["backend"][LOCAL_ACCESS_ENV] == "selected-test-token"
+        assert LOCAL_ACCESS_ENV not in captured_env["frontend"]
+        assert parent_env[LOCAL_ACCESS_ENV] == os.environ[LOCAL_ACCESS_ENV] == "ambient-test-token"
+        assert parent_env[token_alias] == "alternate-ambient-test-token"
+    finally:
+        running.owner.finish_owned_launch()
 
 
 def test_contributor_launch_rejects_incomplete_runtime_context_before_spawn(

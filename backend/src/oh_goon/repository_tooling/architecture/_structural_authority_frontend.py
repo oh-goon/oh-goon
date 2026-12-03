@@ -3,6 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from oh_goon.repository_tooling.architecture.common import Violation
+from oh_goon.repository_tooling.architecture.frontend_base_contract import (
+    LOCAL_ACCESS_SESSION_STORAGE_OWNER,
+)
 from oh_goon.repository_tooling.architecture.typescript_semantics import project_typescript
 
 
@@ -71,15 +74,18 @@ def _check_browser_persistence_boundary(root: Path) -> list[Violation]:
         relative = path.relative_to(source).as_posix()
         text = path.read_text(encoding="utf-8")
         facts = project_typescript(text, path=path.name)
-        if relative != "app/preferences.ts" and any(
-            facts.uses(authority)
-            for authority in ("localStorage", "sessionStorage", "indexedDB", "IndexedDB")
-        ):
+        uses_product_storage = relative != "app/preferences.ts" and any(
+            facts.uses(authority) for authority in ("localStorage", "indexedDB", "IndexedDB")
+        )
+        uses_unowned_session_storage = (
+            relative != LOCAL_ACCESS_SESSION_STORAGE_OWNER and facts.uses("sessionStorage")
+        )
+        if uses_product_storage or uses_unowned_session_storage:
             violations.append(
                 Violation(
                     path,
                     "operational identity/lifecycle must not gain browser persistence; "
-                    "only app/preferences.ts may use browser storage",
+                    "browser storage is limited to app preferences and the local access session",
                 )
             )
     return violations

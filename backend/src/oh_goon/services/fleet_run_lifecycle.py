@@ -59,9 +59,6 @@ from oh_goon.core.vocabulary import FleetRunSource, FleetRunTerminalIntent
 from oh_goon.integrations.fleet_content_store import FleetContentStore
 from oh_goon.integrations.fleet_plan_repository_scope import admitted_active_plan
 from oh_goon.runtime.database import ExistingDatabaseAppendContext, LocalDatabase
-from oh_goon.runtime.enforcer_lace_restart_reclaim_fence import (
-    require_no_original_lace_intent_before_reclamation_in,
-)
 from oh_goon.runtime.execution import ExecutionCoordinator, ExecutionSession, ExecutionTicket
 from oh_goon.runtime.executor_pool import FleetExecutorPool
 from oh_goon.runtime.journal import Journal
@@ -1806,11 +1803,29 @@ class FleetRunLifecycle:
             or expected_state.durable_revision > current_state.durable_revision
         ):
             raise RunControlOwnerUnavailable("The selected original Run state is unavailable")
+        if detail.application_launch != expected_launch:
+            raise RunControlOwnerUnavailable("The original Run controller is unavailable")
+        self._require_cancellation_launch(expected_launch)
+
+    @staticmethod
+    def _require_cancellation_launch(
+        expected_launch: ManagedApplicationLaunchReceipt, *, allow_later_endpoint: bool = False
+    ) -> None:
         try:
             current_launch = current_application_launch_receipt()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RunControlOwnerUnavailable):
             raise RunControlOwnerUnavailable("The original Run controller is unavailable") from None
-        if detail.application_launch != expected_launch or current_launch != expected_launch:
+        if (
+            allow_later_endpoint
+            and expected_launch.observed_host is None
+            and isinstance(current_launch, ManagedApplicationLaunchReceipt)
+        ):
+            # The original backend can admit work before the supervisor observes
+            # its listening endpoint. Check its recorded birth across that cut.
+            current_launch = current_launch.model_copy(
+                update={"observed_host": None, "observed_port": None}
+            )
+        if current_launch != expected_launch:
             raise RunControlOwnerUnavailable("The original Run controller is unavailable")
 
     def cancel(
@@ -1819,11 +1834,12 @@ class FleetRunLifecycle:
         *,
         expected_launch: ManagedApplicationLaunchReceipt | None = None,
         expected_state: ExistingDatabaseAppendContext | None = None,
+        require_managed_owner: bool = False,
     ) -> FleetRunState:
         """Cancel atomically and replay canonical cancellation after an ambiguous commit response."""
         if (expected_launch is None) != (expected_state is None):
             raise RunControlOwnerUnavailable("Run cancellation requires both owner and state")
-        owner_validated = expected_launch is None
+        owner_validated = expected_launch is None and not require_managed_owner
         try:
             with self._database.transaction(write=True) as connection:
                 detail = self._journal.read_view_from_connection(connection).required_run_detail(
@@ -1834,7 +1850,13 @@ class FleetRunLifecycle:
                     self._require_cancellation_owner_in(
                         connection, detail, expected_launch, expected_state
                     )
-                    owner_validated = True
+                elif require_managed_owner and isinstance(
+                    detail.application_launch, ManagedApplicationLaunchReceipt
+                ):
+                    self._require_cancellation_launch(
+                        detail.application_launch, allow_later_endpoint=True
+                    )
+                owner_validated = True
                 if state.status.cancel_request_satisfied:
                     return state
                 if state.status.terminal:
@@ -1852,16 +1874,10 @@ class FleetRunLifecycle:
                     raise StateConflict(
                         "original recovery-only LACE custody cannot be cancelled by generic Fleet writer"
                     )
-                # A live owner can receive ordinary cancellation. For a dead
-                # owner, the generic cancel path would erase the original lease;
-                # preserve signed LACE resource custody before that mutation.
-                if self._execution.active_fleet_lease_in(connection, fleet_run_id) is None:
-                    require_no_original_lace_intent_before_reclamation_in(
-                        connection,
-                        fleet_run_id,
-                    )
-                live_owner = self._execution.request_fleet_cancel_in(connection, fleet_run_id)
-                if live_owner:
+                # Only scoped recovery can settle an interrupted claimed Run.
+                if self._execution.request_fleet_cancel_in(
+                    connection, fleet_run_id, defer_claimed_settlement=True
+                ):
                     return self._journal.request_cancel_in(connection, fleet_run_id)
                 state = self._journal.terminalize_run_in(
                     connection,

@@ -17,6 +17,26 @@ _NATIVE_UV_TRANSPORT_ENVIRONMENT = (
     "SSL_CLIENT_CERT",
 )
 _NATIVE_UV_DISCOVERY_ENVIRONMENT = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "PATH")
+_UV_INDEX_CONFIGURATION = frozenset(
+    {"UV_CONFIG_FILE", "UV_INDEX", "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL"}
+)
+
+
+def prepared_uv_workload_environment(
+    step_environment: Mapping[str, str], project_environment: Path
+) -> dict[str, str]:
+    """Bind the prepared environment to the Step's authorized application inputs."""
+    workload: dict[str, str] = {}
+    for name, value in step_environment.items():
+        native_name = name.upper()
+        if native_name in _UV_INDEX_CONFIGURATION or (
+            native_name.startswith("UV_INDEX_") and native_name.endswith(("_USERNAME", "_PASSWORD"))
+        ):
+            continue
+        workload[name] = value
+    workload["UV_PROJECT_ENVIRONMENT"] = str(project_environment)
+    workload["PYTHONDONTWRITEBYTECODE"] = "1"
+    return workload
 
 
 @dataclass(frozen=True, slots=True, repr=False)

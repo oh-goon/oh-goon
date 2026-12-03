@@ -269,6 +269,28 @@ def native_playwright_arguments(project_root: Path, targets: Iterable[str]) -> l
     ]
 
 
+def _playwright_without_git_diff(row: Mapping[str, Any]) -> dict[str, Any]:
+    metadata = row.get("metadata")
+    if not isinstance(metadata, Mapping) or "gitDiff" not in metadata:
+        return dict(row)
+    return {**row, "metadata": {key: value for key, value in metadata.items() if key != "gitDiff"}}
+
+
+def playwright_verification_report(report: dict[str, Any]) -> dict[str, Any]:
+    """Omit Playwright's repeated diagnostic source patch from the verification receipt."""
+    config = report.get("config")
+    if not isinstance(config, Mapping):
+        return report
+    projected = _playwright_without_git_diff(config)
+    projects = projected.get("projects")
+    if isinstance(projects, list):
+        projected["projects"] = [
+            _playwright_without_git_diff(project) if isinstance(project, Mapping) else project
+            for project in projects
+        ]
+    return {**report, "config": projected}
+
+
 def _playwright_context(report: Mapping[str, Any], project_root: Path) -> dict[str, Any]:
     config = report.get("config")
     if not isinstance(config, Mapping):

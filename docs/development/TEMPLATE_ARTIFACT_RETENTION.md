@@ -27,6 +27,10 @@ content store. Run logs, command exit status, execution receipts, Game Tape,
 workspace/cache snapshots and scalar `outputs:` have their own existing
 owners; an `artifacts:` declaration does not replace those authorities.
 
+A direct command that failed to start leaves existing files untouched and
+records no produced artifacts. A command that started and failed can still
+supply diagnostic artifacts after process settlement.
+
 A `content_store` artifact is **also evidence**: one declaration already
 carries both the file hash/size and a retained reference when published. Do
 not duplicate the path with a second `evidence` declaration to get both.

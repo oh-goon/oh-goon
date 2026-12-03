@@ -494,16 +494,18 @@ def test_type_only_project_admission_retains_native_fact_without_runtime_nominat
 
     plan = owner.admit_change(repository, base="HEAD", nominator=nominate)
     assert observed == [(repository, (path,))]
-    assert plan.evidence["static_project_evidence"] == [packet]
-    assert plan.evidence["static_project_evidence"][0] is packet
+    assert plan.evidence["observations"][0]["changed_set"] is packet
     assert not plan.pytest and not plan.frontend
     assert plan.behavioral_status == "REQUIRED"
     assert set(plan.static) == {"frontend", "architecture"}
     assert (STATIC_PROJECT_OBLIGATION in plan.obligations) == qualified
     if qualified:
+        assert plan.evidence["static_project_evidence"] == [packet]
+        assert plan.evidence["static_project_evidence"][0] is packet
         assert not plan.unverified
         owner.require_merge_selection(repository, plan)
     else:
+        assert "static_project_evidence" not in plan.evidence
         assert f"NO_QUALIFIED_VERIFIER:{path}" in plan.unverified
         with pytest.raises(ValueError, match="SELECTION_UNVERIFIED"):
             owner.require_merge_selection(repository, plan)
@@ -5012,12 +5014,13 @@ def _controller_browser_report(root: Path, *, executed: bool) -> dict[str, Any]:
             "forbidOnly": True,
             "projects": [
                 {
-                    "id": "chromium",
-                    "name": "chromium",
+                    "id": name,
+                    "name": name,
                     "repeatEach": 1,
                     "retries": 0,
                     "testDir": str(project / "e2e"),
                 }
+                for name in ("chromium", "firefox", "webkit", "mobile", "tablet")
             ],
         },
         "suites": [
@@ -5131,6 +5134,18 @@ def test_browser_controller_executes_original_owner_and_rejects_partial_receipts
     plan = _controller_browser_plan(repository)
     owner.require_current_plan(repository, plan)
     native = _controller_browser_report(repository, executed=True)
+    metadata = {
+        "actualWorkers": 1,
+        "ci": {"type": "github-actions"},
+        "gitCommit": {"sha": "a" * 40},
+    }
+    config = native["config"]
+    for row in (config, *config["projects"]):
+        row["metadata"] = dict(metadata)
+    expected_report = copy.deepcopy(native)
+    git_diff = "diff --git a/fixture b/fixture\n" * 4096
+    for row in (config, *config["projects"]):
+        row["metadata"]["gitDiff"] = git_diff
     execution_state = {"settled": True}
     calls: list[tuple[str, ...]] = []
     original_command = run_command
@@ -5170,7 +5185,7 @@ def test_browser_controller_executes_original_owner_and_rejects_partial_receipts
     assert len(calls) == 1
     outcome = baseline["outcomes"][0]
     assert outcome["owner"] == "Frontend browser"
-    assert outcome["native_report"] == native
+    assert outcome["native_report"] == expected_report
     assert outcome["native_execution"] == {
         "argv": list(calls[0]),
         "process_group_quiescent": True,

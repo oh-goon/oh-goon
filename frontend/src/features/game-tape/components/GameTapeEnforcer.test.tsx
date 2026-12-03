@@ -1,33 +1,57 @@
-import { render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
+import { ApiClientProvider } from "@/app/ApiClientProvider";
 import type { GameTape } from "@generated/models";
 import { GameTapeEnforcer } from "@/features/game-tape/components/GameTapeEnforcer";
-import { operations, operationUrl } from "@generated/operations";
+import { InMemoryApiClient } from "../../../../tests/support/InMemoryApiClient";
 
-const receiptPath = Object.getOwnPropertyDescriptor(operations.get_fleet_run_enforcer_receipt, "path")!;
-afterEach(() => Object.defineProperty(operations.get_fleet_run_enforcer_receipt, "path", receiptPath));
+function renderEnforcer(available: boolean) {
+  const client = new InMemoryApiClient();
+  render(<ApiClientProvider client={client}><GameTapeEnforcer
+    tape={{ fleet_run_id: "recorded run ?#snow", enforcer_receipt_available: available } as GameTape}
+  /></ApiClientProvider>);
+  return client;
+}
 
 describe("GameTapeEnforcer", () => {
-  it.each([false, true])("uses the generated receipt path after contract changes: %s", (changedPath) => {
-    if (changedPath) Object.defineProperty(operations.get_fleet_run_enforcer_receipt, "path", {
-      value: "/recorded-receipts/{fleet_run_id}/enforcer",
+  it("saves the authenticated response as the Run's receipt file", async () => {
+    const client = renderEnforcer(true);
+    const receipt = new Blob(["verified receipt"]);
+    vi.spyOn(client, "downloadEnforcerReceipt").mockResolvedValue(receipt);
+    const url = "blob:local-receipt";
+    const createObjectURL = vi.fn(() => url);
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static override createObjectURL = createObjectURL;
+      static override revokeObjectURL = revokeObjectURL;
     });
-    const runId = "recorded run ?#snow";
-    render(<GameTapeEnforcer tape={{ fleet_run_id: runId, enforcer_receipt_available: true } as GameTape} />);
-    expect(screen.getByRole("link", { name: "Download enforcer.yml" })).toHaveAttribute(
-      "href", `/api${operationUrl(operations.get_fleet_run_enforcer_receipt.operationId, { path: { fleet_run_id: runId } })}`,
-    );
+    const clicked = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicked(this.href, this.download);
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Download enforcer.yml" }));
+      await waitFor(() => expect(clicked).toHaveBeenCalledWith(url, "recorded run ?#snow-enforcer.yml"));
+      expect(createObjectURL).toHaveBeenCalledWith(receipt);
+      await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith(url));
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
-  it("uses backend receipt availability instead of reconstructing CI/CD policy", () => {
-    render(<GameTapeEnforcer tape={{ fleet_run_id: "run-1", enforcer_receipt_available: true } as GameTape} />);
-    const link = screen.getByRole("link", { name: "Download enforcer.yml" });
-    expect(link.getAttribute("href")).toBe("/api/fleet/runs/run-1/enforcer.yml");
+  it("requests the available receipt for the displayed Run and reports a failed download", async () => {
+    const client = renderEnforcer(true);
+    const download = vi.spyOn(client, "downloadEnforcerReceipt").mockRejectedValue(new Error("unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: "Download enforcer.yml" }));
+    expect(download).toHaveBeenCalledWith("recorded run ?#snow");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The download failed.");
   });
 
   it("states when the backend says no receipt exists", () => {
-    render(<GameTapeEnforcer tape={{ fleet_run_id: "run-2", enforcer_receipt_available: false } as GameTape} />);
+    renderEnforcer(false);
     expect(screen.getByText("This run does not have an Enforcer receipt.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download enforcer.yml" })).toBeNull();
   });
 });

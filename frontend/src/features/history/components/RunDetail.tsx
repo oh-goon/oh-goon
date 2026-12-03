@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { FleetRunDetail, FleetSummary, OperationReport } from "@generated/models";
-import { operations as apiOperations } from "@generated/operations";
-import { operationHref } from "@/domain/api/operationHref";
+import { useApiClient } from "@/app/ApiClientProvider";
+import { DownloadButton } from "@/components/common/DownloadButton";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { fleetRunFailure, fleetRunFinishedAt, fleetRunStartedAt } from "@/domain/fleet/runLifecycle";
 import { OperationResultCard } from "@/features/history/components/OperationResultCard";
@@ -40,6 +40,7 @@ function operationByRepository(detail: FleetRunDetail): Map<string, OperationRep
 
 export function RunDetail({ detail, summary, actionsDisabled, onRunAgain, onReadmit, onOpenRecovery }: RunDetailProps) {
   const { t } = useTranslation();
+  const client = useApiClient();
   const { run } = detail;
   const operations = operationByRepository(detail);
   const trustReceipts = new Map(detail.plan_trust_receipts.map((item) => [item.repository_id, item.receipt]));
@@ -112,14 +113,13 @@ export function RunDetail({ detail, summary, actionsDisabled, onRunAgain, onRead
           </button> : null}
           {rerunBlocked && rerunBlockedReason ? <small role="status">{rerunBlockedReason}</small> : null}
           {hasEnforcerReceipt ? (
-            <a
-              className="button button--secondary"
-              href={operationHref(apiOperations.get_fleet_run_enforcer_receipt.operationId, { path: { fleet_run_id: run.fleet_run_id } })}
-              download={`${run.fleet_run_id}-enforcer.yml`}
+            <DownloadButton
+              filename={`${run.fleet_run_id}-enforcer.yml`}
+              load={() => client.downloadEnforcerReceipt(run.fleet_run_id)}
               title={t("history.enforcerReceiptHint")}
             >
               {t("history.enforcerReceipt")}
-            </a>
+            </DownloadButton>
           ) : null}
         </div>
       ) : null}

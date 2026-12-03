@@ -112,7 +112,7 @@ def is_package_manager_materialization_path(
 
 
 def is_live_dotenv_state(path: Path | PurePosixPath | str) -> bool:
-    """Structural private input names refused by independent application capture."""
+    """Identify live dotenv configuration in an authored source tree."""
     templates = {".env.example", ".env.sample", ".env.template"}
     return any(
         part == ".env" or part.startswith(".env.") and part not in templates

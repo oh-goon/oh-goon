@@ -449,10 +449,14 @@ class ExecutionCoordinator:
         fleet_run_id: str,
         *,
         concurrent_live_admission: RunConcurrencyAdmission | None = None,
+        defer_claimed_settlement: bool = False,
     ) -> bool:
-        """Cancel exact Run custody; another active owner cannot prove its absence."""
+        """Return whether the caller should journal cancellation intent only."""
         return self._leases.request_fleet_cancel_in(
-            connection, fleet_run_id, concurrent_live_admission=concurrent_live_admission
+            connection,
+            fleet_run_id,
+            concurrent_live_admission=concurrent_live_admission,
+            defer_claimed_settlement=defer_claimed_settlement,
         )
 
     def active_lease(self) -> ExecutionLease | None:

@@ -48,7 +48,7 @@ def test_local_turn_receives_complete_large_initial_presentation(
             return result
         reply = ""
         if args[1] == "run":
-            prompts.append(args[3])
+            prompts.append(kwargs["input_data"].decode("utf-8"))
             reply = json.dumps(
                 {"tool": "list_paths"}
                 if len(prompts) == 1

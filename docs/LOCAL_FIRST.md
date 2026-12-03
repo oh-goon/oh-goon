@@ -31,7 +31,7 @@ A built release contains the React application inside the Python package. Normal
 oh-goon app start
 ```
 
-The command binds only to `127.0.0.1:8787`, creates a process-local 256-bit access capability, prints the exact `#access=...` launch URL and saved League preference path, then serves both API and UI from one process. The browser exchanges that fragment for an HttpOnly `SameSite=Strict` cookie and removes the fragment before rendering normal workflows. Node, npm and Vite are contributor/build-time tools only.
+The command binds only to `127.0.0.1:8787`, creates a process-local 256-bit access capability, prints the exact `#access=...` launch URL and saved League preference path, then serves both API and UI from one process. The frontend removes the fragment before verifying the capability. It keeps the verified capability in the current origin's tab session for reload and sends it in the explicit local-access header on same-origin API requests. Node, npm and Vite are contributor/build-time tools only.
 
 `oh-goon app serve` remains the lower-level API/server command. Contributor source checkouts use `make dev` when they want Vite hot reload.
 

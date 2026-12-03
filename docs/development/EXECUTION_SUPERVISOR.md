@@ -129,6 +129,8 @@ original SQLite observation context. `FleetRunLifecycle.cancel` verifies them
 inside its original write transaction before cancellation or idempotent replay,
 including the receiving backend's own native process birth. A copied state
 file or restarted backend cannot redirect the request to a different owner.
+For a browser request without a body, the same writer checks the managed Run's
+recorded controller against the receiving backend before cancellation or replay.
 
 The original lifecycle still owns lease cancellation, Journal ordering,
 recovery-only custody refusal and terminalization. The CLI sends once and
@@ -165,6 +167,12 @@ needs its original resource proof before runtime closure. Database or containmen
 cannot become a fresh database, fabricated cancellation or `CLOSED` runtime.
 Unsettled external effects remain unknown or quarantined; a forced process exit
 never proves rollback.
+
+Run terminalization can commit before automatic reconciliation settles every
+effect. Startup and scoped worker-exit recovery resume the original Run's
+durable reconciliation until its automatic effects settle and its completion
+fact commits. Stable operator-required outcomes retain their original
+quarantine, and reconciliation preserves the terminal Run disposition.
 
 Worker bootstrap reports distinct, fixed diagnostic cuts for handoff refusal,
 runtime identity, database authority, claim refusal, composition, execution and

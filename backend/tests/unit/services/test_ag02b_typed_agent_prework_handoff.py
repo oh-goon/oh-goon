@@ -386,10 +386,33 @@ def test_ag02b2a_lossless_prework_delivery_never_rereads_disk(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize(
-    "private", ("repository-member", "skill-member", "repository-reference", "skill-reference")
+    ("private", "member_path", "policy", "reason"),
+    (
+        (
+            "repository-member",
+            "docs/certification/answers/synthetic.txt",
+            "is_grader_private_source_path",
+            "grader-only",
+        ),
+        (
+            "skill-member",
+            "docs/certification/answers/synthetic.txt",
+            "is_grader_private_source_path",
+            "grader-only",
+        ),
+        ("repository-reference", None, "is_grader_private_source_path", "grader-only"),
+        ("skill-reference", None, "is_grader_private_source_path", "grader-only"),
+        ("repository-dotenv", ".env", "is_live_dotenv_state", "live dotenv"),
+        ("skill-dotenv", "resources/.env.local", "is_live_dotenv_state", "live dotenv"),
+    ),
 )
-def test_retained_identity_valid_grader_delivery_cannot_be_replayed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, private: str
+def test_retained_identity_valid_private_delivery_cannot_be_replayed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    private: str,
+    member_path: str | None,
+    policy: str,
+    reason: str,
 ) -> None:
     from dataclasses import replace
 
@@ -400,9 +423,9 @@ def test_retained_identity_valid_grader_delivery_cannot_be_replayed(
     resolver, plan, options, _, _ = _case(tmp_path)
     safe = resolver.prepare_agent_step_handoff(plan, **options)
     role = "repository" if private.startswith("repository") else "skill"
-    if private.endswith("member"):
+    if member_path is not None:
         tree = getattr(safe.source, role)
-        private_member = replace(tree.members[0], path="docs/certification/answers/synthetic.txt")
+        private_member = replace(tree.members[0], path=member_path)
         members = tuple(sorted((*tree.members, private_member), key=lambda m: m.path))
         private_tree = replace(
             tree,
@@ -424,7 +447,7 @@ def test_retained_identity_valid_grader_delivery_cannot_be_replayed(
     # Construct a fully identity-valid retained delivery under the old privacy
     # rules. The current decoder must reject it even when all digests match.
     with monkeypatch.context() as old_policy:
-        old_policy.setattr(agent_source, "is_grader_private_source_path", lambda _path: False)
+        old_policy.setattr(agent_source, policy, lambda _path: False)
         packet = unsafe.encode_prework_delivery()
         expected = unsafe.handoff_identity
         assert (
@@ -433,9 +456,9 @@ def test_retained_identity_valid_grader_delivery_cannot_be_replayed(
             ).handoff_identity
             == expected
         )
-    with pytest.raises(FleetPlanInvalid, match="grader-only"):
+    with pytest.raises(FleetPlanInvalid, match=reason):
         FrozenAgentStepHandoff.decode_prework_delivery(packet, expected_handoff_identity=expected)
-    with pytest.raises(FleetPlanInvalid, match="grader-only"):
+    with pytest.raises(FleetPlanInvalid, match=reason):
         unsafe.verify()
 
 

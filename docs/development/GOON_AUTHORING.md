@@ -25,8 +25,13 @@ materialization and console-entrypoint execution to native uv. `uv.lock` remains
 dependency authority. Do not copy package lists, lock hashes, cache keys, warm-up Steps,
 `.venv` paths or `uv lock --check` into a Goon.
 
-Omit `uv.group` to install the base project and its runtime dependencies without
-default dependency groups. An explicit group adds that group's dependencies.
+Omit `uv.group` and `uv.extras` for the base project and its runtime dependencies.
+`uv.group` selects a native dependency group. `uv.extras: [telemetry, image]`
+selects named optional dependencies from `[project.optional-dependencies]`.
+Select either or both as the workload needs. Oh-Goon passes each extra as a
+native `--extra` argument. Native uv validates the names and their compatibility
+against the selected project and lock. The execution lock and Step evidence
+retain the selection.
 `uv.lock_mode` defaults to `frozen`, consuming the existing native lock without a
 metadata-freshness check or rewrite. Select `locked` to require native freshness
 refusal. Neither mode updates dependency resolution or falls back to another mode.
@@ -134,8 +139,9 @@ and virtual lock-source paths stay within the captured package.
 `runtime: python` selects this package, independently of the target repository.
 Native uv installs it with the selected `--frozen` or `--locked` mode plus
 `--no-default-groups --no-editable` into an
-owned environment. Omit `uv` for base-only execution; `uv: {group: dev}` selects
-an additional group. `uv.project` is invalid for package-owned runtime. Commands
+owned environment. Omit `uv` for base-only execution. Use `uv.group` for an
+additional dependency group and `uv.extras` for project extras.
+`uv.project` is invalid for package-owned runtime. Commands
 name the installed entry point directly and receive no ambient executable fallback.
 The developer's `.venv` is neither reused nor pruned.
 
@@ -615,8 +621,9 @@ Observe before discovery/review, keep the selection and lock outside the reviewe
 target, and prepare only after approving the exact candidate values. The existing
 admission owner refuses source drift; relocking alone cannot approve a new source.
 
-For target-project Python Goons, reference declared inputs from `uv.project` and
-`uv.group` as needed. Commands default to that project working directory.
+For target-project Python Goons, reference declared inputs from `uv.project`,
+`uv.group`, or individual entries in `uv.extras`. Commands default to that
+project working directory.
 Package-owned Python Goons keep their package source and attempt working roots
 distinct from the target repository. Native tools own their project configuration,
 including discovery and coverage policy. Output/artifact paths are authored

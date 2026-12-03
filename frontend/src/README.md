@@ -64,9 +64,9 @@ The shared mutation controller serializes writes. A synchronous Agent repair req
 
 Framework-light frontend facts and interfaces for API use, reads, mutations, identity, presentation and Fleet state. Domain code must not duplicate backend execution/admission/template semantics or generated operation metadata.
 
-Browser download links use `domain/api/operationHref.ts` to consume generated GET
-operations. That owner also supplies the API mount prefix to HTTP transport;
-feature components do not reconstruct endpoint paths or request facts.
+Browser downloads use the shared authenticated HTTP transport through `ApiClient`.
+The transport gets each download path from the generated GET operation and returns
+a Blob to save locally. `domain/api/operationHref.ts` supplies the API mount prefix.
 
 ### `features/`
 

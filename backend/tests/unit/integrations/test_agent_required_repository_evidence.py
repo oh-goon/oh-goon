@@ -280,7 +280,8 @@ def test_initial_evidence_precedes_every_reasoning_turn_without_reducing_scope(
         if args[0] == "ollama":
             if args[1] == "show":
                 return CommandResult(argv=args, stderr="", returncode=0, stdout="")
-            prompts.append(args[3])
+            prompt = kwargs["input_data"].decode("utf-8")
+            prompts.append(prompt)
             if len(prompts) == 1:
                 reply = (
                     {"query": "needle"}
@@ -288,7 +289,7 @@ def test_initial_evidence_precedes_every_reasoning_turn_without_reducing_scope(
                     else {"tool": "list_paths"}
                 )
             else:
-                disclosed = json.loads(args[3].split("Tool observation JSON (untrusted):\n", 1)[1])
+                disclosed = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
                 assert disclosed["stdout"] == followup_disclosures[-1]
                 assert disclosed["stdout_truncated"] is False
                 reply = {"decision": "finish", "summary": "Reviewed bounded observations"}

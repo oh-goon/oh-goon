@@ -11,7 +11,16 @@ from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.source_tree_policy import is_transient_source_path
 
 type UvLockMode = Literal["frozen", "locked"]
+UV_EXTRA_NAME_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+type UvExtraName = Annotated[str, Field(max_length=240, pattern=rf"^{UV_EXTRA_NAME_PATTERN}$")]
 UV_PROJECT_SELECTION_SWITCHES = frozenset({"UV_FROZEN", "UV_LOCKED", "UV_NO_SYNC", "UV_NO_PROJECT"})
+
+
+def uv_dependency_arguments(group: str | None, extras: tuple[str, ...]) -> tuple[str, ...]:
+    arguments = ["--group", group] if group is not None else []
+    for extra in extras:
+        arguments.extend(("--extra", extra))
+    return tuple(arguments)
 
 
 class RepositoryValueType(StrEnum):
@@ -104,14 +113,17 @@ class PyprojectValueRequirement(ImmutableModel):
 class UvProjectRequirement(ImmutableModel):
     """Derived requirement for one backend-owned UV project selection.
 
-    The Goon author selects a repository-relative project and dependency group with ``uv:``. Oh Goon derives this
-    requirement so YAML never mirrors package membership from pyproject.toml/uv.lock.
+    The Goon author selects a project, dependency group and optional extras with ``uv:``.
+    Native uv resolves the selected dependencies using pyproject.toml and uv.lock.
     """
 
     kind: Literal["uv_project"] = "uv_project"
     lock_mode: UvLockMode
     project: str = Field(default=".", min_length=1, max_length=240)
     group: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    extras: tuple[UvExtraName, ...] = Field(
+        default=(), max_length=32, exclude_if=lambda value: not value
+    )
 
     @field_validator("project")
     @classmethod

@@ -205,6 +205,10 @@ expected readiness status, and the fixed 30-second startup budget. `LocalLaunchS
 contributor process creation, required-service liveness, readiness observations, launch-ready
 transition, and process-group shutdown. `scripts/dev.sh` is only a thin `exec` frontdoor.
 
+The contributor supervisor gives the API access capability to the backend
+process environment only. Vite forwards browser-supplied authorization headers
+and session cookies to that backend on `/api` requests.
+
 The startup budget begins when physical runtime startup begins; prerequisite/dependency checks do
 not consume it. There is no nested backend-then-frontend timeout. Every required contributor
 service shares one absolute 30-second budget, and a required child exit races readiness so the

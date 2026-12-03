@@ -553,6 +553,15 @@ Workflow YAML alone does not enforce branch rules. An unavailable ruleset or
 legacy-protection read means effective enforcement remains unverified. Keep the
 replacement PR in draft until reviewed source, daily execution and the required
 administrator cutover are ready. A green optional workflow is not merge protection.
+
+The default branch's `.github/CODEOWNERS` assigns the workflow definitions and
+the ownership file to repository maintainers. Enable required code-owner reviews
+and stale-approval dismissal on `main` and restrict bypass to the intended
+administrators. The required GitHub Actions context identifies the app that
+reports the check. The code-owner rule protects changes to the workflow that
+publishes it. Verify the hosted policy against a pull request that changes a
+workflow before relying on this protection.
+
 A bounded manual replay uses **Relevant verification → Run workflow** with an
 immutable base SHA. Its final check is **replay-feedback**, because the caller
 selects that base; it cannot publish the required **merge-gate** status or alter

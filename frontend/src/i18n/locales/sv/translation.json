@@ -224,6 +224,7 @@
     "artifactObservation": "oh-goon kunde inte kontrollera tillgängligheten för artefakter."
   },
   "common": {
+    "downloadFailed": "Hämtningen misslyckades. Försök igen.",
     "notAvailable": "—",
     "loading": "Laddar…",
     "remove": "Ta bort",
@@ -857,6 +858,7 @@
       "uvProject": "Valt uv-projekt",
       "uvLockMode": "Valt uv-låsläge",
       "uvGroup": "Vald beroendegrupp",
+      "uvExtras": "Valda extraberoenden",
       "uvBaseOnly": "Grundläggande körningsberoenden",
       "values": "Värdeproveniens",
       "secretRule": "Källor visas; hemliga och litterala värden ingår aldrig i Game Tape-payloaden.",
@@ -1551,7 +1553,7 @@
     "affected": "berörda repon",
     "audit": "Granska fleet",
     "sbom": "Skapa SBOM",
-    "downloadSbom": "Öppna senaste SBOM-paket",
+    "downloadSbom": "Hämta senaste SBOM-paket",
     "noFindings": "Inga aktuella granskningsfynd.",
     "repositories": "{{count}} repon",
     "fixed": "fixad: {{versions}}",

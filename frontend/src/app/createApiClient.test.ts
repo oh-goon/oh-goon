@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createApiClient } from "@/app/createApiClient";
-import { readOperation } from "@/app/api/httpTransport";
+import { readDownload, readOperation } from "@/app/api/httpTransport";
 import { writeOperation } from "@/app/api/mutationTransport";
 import { MutationController } from "@/domain/concurrency/MutationController";
 import { operations as op } from "@generated/operations";
@@ -10,16 +10,26 @@ import { FIXTURE_REPOSITORIES, fixtureRepositoryInstanceId } from "../../e2e/fix
 import { CONTINUATION_CAMPAIGN_ID, fixtureAgentContinuation } from "../../e2e/fixtures/agentContinuation";
 
 vi.mock("@/app/api/mutationTransport", () => ({ writeOperation: vi.fn() }));
-vi.mock("@/app/api/httpTransport", () => ({ readOperation: vi.fn() }));
+vi.mock("@/app/api/httpTransport", () => ({ readDownload: vi.fn(), readOperation: vi.fn() }));
 
 const write = vi.mocked(writeOperation);
 const read = vi.mocked(readOperation);
+const download = vi.mocked(readDownload);
 
 describe("createApiClient write fence transport", () => {
   beforeEach(() => {
     write.mockReset();
     read.mockReset();
+    download.mockReset();
     write.mockResolvedValue({ outcome: "saved", value: undefined, causalityRevision: 1 } as never);
+  });
+
+  it("downloads both protected artifacts through their generated operation bindings", () => {
+    const client = createApiClient(new MutationController());
+    void client.downloadEnforcerReceipt("receipt-run");
+    void client.downloadSbom("sbom-run");
+    expect(download).toHaveBeenNthCalledWith(1, op.get_fleet_run_enforcer_receipt.operationId, { path: { fleet_run_id: "receipt-run" } });
+    expect(download).toHaveBeenNthCalledWith(2, op.fleet_sbom.operationId, { path: { fleet_run_id: "sbom-run" } });
   });
 
   it("transports exact catalog source, candidate and recorded-artifact selections through generated operations", () => {

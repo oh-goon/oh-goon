@@ -1,16 +1,41 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { executeOperation, readOperation } from "@/app/api/httpTransport";
+import { bindLocalAccessToken, executeOperation, readOperation } from "@/app/api/httpTransport";
 import { operations } from "@generated/operations";
 
 const healthOperation = operations.health.operationId;
 
 afterEach(() => {
+  bindLocalAccessToken(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("httpTransport retries", () => {
+  it("uses the same explicit origin-scoped access header on a retry", async () => {
+    vi.useFakeTimers();
+    bindLocalAccessToken("retry-token");
+    const fetch = vi.fn()
+      .mockRejectedValueOnce(new TypeError("disconnected"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: "LOCAL_ACCESS_REQUIRED", kind: "INVALID_REQUEST", message: "Auth failure",
+      }), { status: 401 }));
+    vi.stubGlobal("fetch", fetch);
+
+    const pending = expect(readOperation(healthOperation, {})).rejects.toMatchObject({
+      code: "LOCAL_ACCESS_REQUIRED",
+    });
+    await vi.runAllTimersAsync();
+    await pending;
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetch.mock.calls as [string, RequestInit][]) {
+      expect(url).toBe("/api/health");
+      expect(init).toMatchObject({ credentials: "omit", mode: "same-origin", redirect: "error" });
+      expect(new Headers(init.headers).get("X-Oh-Goon-Local-Access")).toBe("retry-token");
+    }
+  });
+
   it("keeps an explicitly budgeted long request open beyond the ordinary timeout", async () => {
     vi.useFakeTimers();
     let respond: (response: Response) => void = () => { throw new Error("No request"); };

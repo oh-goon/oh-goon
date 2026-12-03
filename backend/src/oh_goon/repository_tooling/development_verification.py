@@ -39,6 +39,7 @@ from oh_goon.repository_tooling.frontend_test_results import (
     collect_native_vitest,
     native_frontend_temporary_base,
     native_playwright_arguments,
+    playwright_verification_report,
     require_native_playwright_collection,
     require_native_playwright_outcome,
     require_native_vitest_collection,
@@ -592,14 +593,23 @@ def admit_change(
         if repository_members or nomination_required
         else {}
     )
-    static_candidates = tuple(
-        path for path in static_project_candidates(authored) if path not in removed_paths
+    static_candidates = set(static_project_candidates(authored)) - removed_paths
+    static_project_observations = [
+        row
+        for row in evidence.get("observations", [])
+        if row.get("changed_path") in static_candidates and "changed_set" in row
+    ]
+    static_projects = admitted_static_projects(
+        authored,
+        {"static_project_evidence": [row["changed_set"] for row in static_project_observations]},
     )
-    if static_candidates:
+    if static_projects:
+        # The original observations retain every packet. Only admitted static
+        # projects need a second reference in the current transport schema.
         evidence["static_project_evidence"] = [
             row["changed_set"]
-            for row in evidence.get("observations", [])
-            if row.get("changed_path") in static_candidates and "changed_set" in row
+            for row in static_project_observations
+            if row["changed_path"] in static_projects
         ]
     documents = documentation_proof_paths(changed)
     if documents:
@@ -615,7 +625,6 @@ def admit_change(
             "consumer_coverage": "not-claimed",
         }
     accepted_assets = admitted_documentation_assets(authored, evidence)
-    static_projects = admitted_static_projects(authored, evidence)
     owner_proofs = get_bounded_owner_proofs(root, base_sha, authored, evidence)
     owner_paths = {path for route in owner_proofs["routes"] for path in route["paths"]}
     if owner_proofs["routes"]:
@@ -1466,7 +1475,9 @@ def execute_change(
                 },
             }
             outcomes.append(outcome)
-            _retain_native_report(outcome, report)
+            native_browser = _retain_native_report(outcome, report)
+            if native_browser:
+                outcome["native_report"] = playwright_verification_report(native_browser)
             if result.returncode:
                 return {"status": "FAIL", "outcomes": outcomes}
             if result.supervisor.final_process_group_quiescent is not True:

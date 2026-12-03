@@ -23,7 +23,10 @@ from oh_goon.core.models.fleet_plan import (
 from oh_goon.core.models.fleet_plan_execution_policy import (
     CicdExecutionPolicy,
     ExecutionPurpose,
+    InspectionExecutionPolicy,
     MaintenanceExecutionPolicy,
+    MigrationExecutionPolicy,
+    PlanExecutionPolicy,
     VerificationExecutionPolicy,
 )
 from oh_goon.core.models.fleet_plan_isolation import (
@@ -41,7 +44,10 @@ from oh_goon.core.models.fleet_plan_requirements import (
 from oh_goon.core.models.fleet_plan_step_contract import (
     PlanStepCache,
     PlanStepCapabilities,
+    PlanStepWorkspace,
     RetainedPlanCacheSource,
+    StepPlanCacheSource,
+    StepWorkspaceSource,
 )
 from oh_goon.core.models.goon_plan_source import PlanFileSource
 from oh_goon.core.models.repository import (
@@ -49,8 +55,13 @@ from oh_goon.core.models.repository import (
     RepositoryCatalogEntry,
     RepositoryIdentity,
 )
+from oh_goon.core.models.run_admission import (
+    DirectFleetExecutionAdmission,
+    FleetRunAdmissionIntent,
+    fleet_repository_scope,
+)
 from oh_goon.core.models.target import AgentStepDeliveryReference, FleetPlanTarget
-from oh_goon.core.vocabulary import FleetScope
+from oh_goon.core.vocabulary import FleetRunTerminalIntent, FleetScope, OperationAction
 from oh_goon.integrations import fleet_plan_preview, fleet_plan_repository_scope
 from oh_goon.integrations.fleet_plan_admission import (
     RejectedCicdRepositoryAdmission,
@@ -60,16 +71,20 @@ from oh_goon.integrations.fleet_plan_preview import (
     repository_plan_admission_evidence,
     require_repository_plan_admission_current,
 )
+from oh_goon.runtime.database import LocalDatabase
+from oh_goon.runtime.journal import Journal
 from oh_goon.services.fleet_admission import FleetAdmissionPlanner
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
+from tests.factories.capabilities import capability_snapshot
 from tests.factories.cicd_repository import seed_cicd_repository
 from tests.factories.fleet_plan_executor import TEST_ISOLATION_BACKEND, prepare_physical_test_run
 from tests.factories.fleet_plan_targets import (
     structural_execution_identity,
     structural_fleet_plan_target,
 )
+from tests.factories.journal import admit_run, terminalize_run
 from tests.factories.path_authority import TEST_PATH_AUTHORITY
-from tests.factories.run_admission import repository_admission_for
+from tests.factories.run_admission import repository_admission_for, repository_admissions_for
 
 
 def _plan(
@@ -629,6 +644,103 @@ def test_required_precommit_config_rejects_before_run_admitted(tmp_path: Path) -
         )
 
     assert ".pre-commit-config.yaml" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "execution",
+    [
+        VerificationExecutionPolicy(),
+        MaintenanceExecutionPolicy(),
+        MigrationExecutionPolicy(),
+        InspectionExecutionPolicy(),
+    ],
+    ids=lambda execution: execution.purpose.value,
+)
+@pytest.mark.parametrize(
+    ("workspace", "cache", "subject"),
+    [
+        pytest.param(
+            PlanStepWorkspace(publish=True), PlanStepCache(), "workspace", id="publish-workspace"
+        ),
+        pytest.param(
+            PlanStepWorkspace(source=StepWorkspaceSource(step_id="prepare")),
+            PlanStepCache(),
+            "workspace",
+            id="consume-workspace",
+        ),
+        pytest.param(PlanStepWorkspace(), PlanStepCache(publish=True), "cache", id="publish-cache"),
+        pytest.param(
+            PlanStepWorkspace(),
+            PlanStepCache(source=StepPlanCacheSource(step_id="prepare")),
+            "cache",
+            id="consume-cache",
+        ),
+    ],
+)
+def test_direct_plan_rejects_explicit_filesystem_lineage(
+    execution: PlanExecutionPolicy, workspace: PlanStepWorkspace, cache: PlanStepCache, subject: str
+) -> None:
+    steps = (
+        ResolvedCommandStep(step_id="prepare", argv=("true",)),
+        ResolvedCommandStep(step_id="lineage", argv=("true",), workspace=workspace, cache=cache),
+    )
+
+    with pytest.raises(
+        FleetPlanInvalid, match=rf"step lineage {subject} lineage requires execution.purpose=cicd"
+    ):
+        ResolvedFleetPlan.create(name="lineage", description="", execution=execution, steps=steps)
+
+
+def test_historical_direct_lineage_is_readable_but_fresh_admission_refuses_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = _entry(tmp_path / "repo")
+    with monkeypatch.context() as previous:
+        # Author the same resolved payload an earlier runtime could record.
+        previous.setattr(
+            "oh_goon.core.models.fleet_plan.require_fleet_plan_filesystem_lineage", lambda *_: None
+        )
+        historical_plan = ResolvedFleetPlan.create(
+            name="historical-lineage",
+            description="",
+            execution=VerificationExecutionPolicy(),
+            steps=(
+                ResolvedCommandStep(
+                    step_id="producer", argv=("true",), workspace=PlanStepWorkspace(publish=True)
+                ),
+                ResolvedCommandStep(
+                    step_id="consumer",
+                    argv=("true",),
+                    workspace=PlanStepWorkspace(source=StepWorkspaceSource(step_id="producer")),
+                ),
+            ),
+        )
+
+    target = structural_fleet_plan_target(historical_plan)
+    database = tmp_path / "history.db"
+    journal = Journal(LocalDatabase(database))
+    repository = entry.repository
+    admit_run(
+        journal,
+        "historical-run",
+        FleetRunAdmissionIntent(
+            target=target,
+            capability=capability_snapshot(OperationAction.EXECUTE_PLAN, target),
+            execution=DirectFleetExecutionAdmission(),
+            repository_admissions=repository_admissions_for(target, [repository]),
+        ),
+        fleet_repository_scope({repository.repository_id}),
+        [repository],
+    )
+    terminalize_run(journal, "historical-run", FleetRunTerminalIntent.CANCEL)
+
+    history = Journal(LocalDatabase(database, read_only=True)).read_view()
+    historical_target = history.required_run_detail("historical-run").run.target
+    assert historical_target == target
+
+    planner = object.__new__(FleetAdmissionPlanner)
+    with pytest.raises(FleetPlanInvalid, match="workspace lineage requires execution.purpose=cicd"):
+        planner._validate_plan_repository_admission(historical_target, [entry])
 
 
 def test_retained_cross_run_cache_is_strict_cicd_only() -> None:

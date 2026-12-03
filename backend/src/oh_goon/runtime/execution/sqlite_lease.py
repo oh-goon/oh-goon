@@ -16,6 +16,9 @@ from oh_goon.core.models.run_resources import RunConcurrencyAdmission, RunResour
 from oh_goon.core.product_identity import stable_id
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.durable_revision import require_durable_revision
+from oh_goon.runtime.enforcer_lace_restart_reclaim_fence import (
+    require_no_original_lace_intent_before_reclamation_in,
+)
 from oh_goon.runtime.execution.lease_environment import LeaseEnvironment, SystemLeaseEnvironment
 
 T = TypeVar("T")
@@ -778,10 +781,12 @@ class SQLiteExecutionLeaseStore:
         fleet_run_id: str,
         *,
         concurrent_live_admission: RunConcurrencyAdmission | None = None,
+        defer_claimed_settlement: bool = False,
     ) -> bool:
-        """Mark one live Fleet owner cancelled inside the caller-owned transaction.
+        """Return whether the caller should journal cancellation intent only.
 
-        A retained dead or closing reservation may resolve only its own Run.
+        Flag a live owner or retain a claimed predecessor for scoped recovery
+        when the Run lifecycle requests deferral.
         Missing custody cannot establish an orphan while another owner is active.
         An exact concurrent admission selects live-only cancellation; recovery
         retains missing, dead or closing custody for that Run.
@@ -795,10 +800,23 @@ class SQLiteExecutionLeaseStore:
                 return False
             if self.concurrency_in(connection, fleet_run_id) != concurrent_live_admission:
                 raise OwnershipLost("Concurrent cancellation differs from the original reservation")
+        preserve_claimed = (
+            defer_claimed_settlement
+            and concurrent_live_admission is None
+            and retained is not None
+            and retained.custody is not None
+            and retained.custody.phase == "WORKER_OWNED"
+        )
         row = self._active_lease_row(
-            connection, remove_dead=concurrent_live_admission is None, fleet_run_id=fleet_run_id
+            connection,
+            remove_dead=concurrent_live_admission is None and not preserve_claimed,
+            fleet_run_id=fleet_run_id,
         )
         if row is None:
+            if defer_claimed_settlement and concurrent_live_admission is None:
+                require_no_original_lace_intent_before_reclamation_in(connection, fleet_run_id)
+            if preserve_claimed:
+                return True
             if (
                 concurrent_live_admission is None
                 and retained is None
@@ -1281,10 +1299,6 @@ class SQLiteExecutionLeaseStore:
                 run_id = row["fleet_run_id"]
                 if type(run_id) is not str or not run_id:
                     raise OwnershipLost("dead Fleet lease has unprovable Run identity")
-                from oh_goon.runtime.enforcer_lace_restart_reclaim_fence import (
-                    require_no_original_lace_intent_before_reclamation_in,
-                )
-
                 require_no_original_lace_intent_before_reclamation_in(connection, run_id)
             cursor = connection.execute(
                 "DELETE FROM execution_lease WHERE lease_token=?"

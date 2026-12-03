@@ -127,6 +127,7 @@ class AgentProviderClient:
         if len(content) > selected.provider.max_request_bytes:
             raise AgentProviderError("Model request exceeds the configured byte limit")
         headers = {name: value.get_secret_value() for name, value in selected.headers}
+        protected_values = _protected_header_values(headers)
         headers.update({"Content-Type": "application/json", "Accept-Encoding": "identity"})
         if selected.provider.api == "anthropic-messages" and not any(
             name.lower() == "anthropic-version" for name in headers
@@ -188,13 +189,38 @@ class AgentProviderClient:
             payload = json.loads(data, object_pairs_hook=_unique_pairs, parse_constant=_nonfinite)
         except (ValueError, UnicodeError, RecursionError):
             raise AgentProviderError("Provider returned invalid JSON") from None
-        usage = _usage(selected, payload, request_identity=request_identity)
+        usage = _usage(
+            selected, payload, request_identity=request_identity, protected_values=protected_values
+        )
         try:
             reply = _reply(selected, payload)
         except AgentProviderError as exc:
             exc.usage = usage
             raise
-        return replace(reply, usage=usage)
+        return replace(
+            reply,
+            response_model=_without_credential_echo(reply.response_model, protected_values),
+            usage=usage,
+        )
+
+
+def _protected_header_values(headers: Mapping[str, str]) -> tuple[str, ...]:
+    # A model-name claim can echo the token alone or include its Authorization scheme.
+    protected: set[str] = set()
+    for name, value in headers.items():
+        protected.update(variant for variant in (value, value.strip()) if variant)
+        if name.lower() == "authorization":
+            parts = value.split(None, 1)
+            if len(parts) == 2:
+                token = parts[1]
+                protected.update(variant for variant in (token, token.strip()) if variant)
+    return tuple(protected)
+
+
+def _without_credential_echo(model: str | None, protected_values: tuple[str, ...]) -> str | None:
+    if model is not None and any(protected in model for protected in protected_values):
+        return None
+    return model
 
 
 def _usage_model_identity(value: object, *, protected_values: tuple[str, ...]) -> str | None:
@@ -203,9 +229,8 @@ def _usage_model_identity(value: object, *, protected_values: tuple[str, ...]) -
         and 1 <= len(value) <= 256
         and value == value.strip()
         and value.isprintable()
-        and not any(protected in value for protected in protected_values)
     ):
-        return value
+        return _without_credential_echo(value, protected_values)
     return None
 
 
@@ -223,6 +248,7 @@ def _usage(
     payload: object,
     *,
     request_identity: str,
+    protected_values: tuple[str, ...],
 ) -> ModelUsageReport | None:
     if not isinstance(payload, dict):
         return None
@@ -273,23 +299,6 @@ def _usage(
     counts, completeness = reported_token_values(values)
     if not isinstance(raw, dict):
         completeness = "malformed"
-    # These are the exact values already resolved for this request, not another
-    # environment/configuration lookup. A model-name claim may echo credential
-    # material, including the raw token rather than the full Authorization value.
-    protected = set()
-    for name, secret in selected.headers:
-        value = secret.get_secret_value()
-        if value:
-            protected.add(value)
-            if value.strip():
-                protected.add(value.strip())
-        if name.lower() == "authorization":
-            parts = value.split(None, 1)
-            if len(parts) == 2 and parts[1]:
-                protected.add(parts[1])
-                if parts[1].strip():
-                    protected.add(parts[1].strip())
-    protected_values = tuple(protected)
     observation = ModelUsageObservation(
         observation_id=stable_id("model-usage", request_identity),
         source=api,

@@ -248,7 +248,11 @@ def _successful_direct_publication(
     outcome: StepOutcome,
     repository: Path,
 ) -> AttemptPublication:
-    if outcome.skipped or process_boundary_settled(outcome) is not True:
+    if (
+        outcome.skipped
+        or outcome.completion == "not_started"
+        or process_boundary_settled(outcome) is not True
+    ):
         return AttemptPublication({}, (), outcome, None, None)
     if not step_succeeded(step, outcome):
         # Retaining a bounded native diagnostic does not grant continuation.

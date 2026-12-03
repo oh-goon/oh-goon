@@ -46,6 +46,7 @@ from oh_goon.engine.git import GitService
 from oh_goon.integrations.fleet_content_store import FleetContentStore
 from oh_goon.integrations.fleet_plan_preview import require_repository_plan_admission_current
 from oh_goon.integrations.fleet_plan_process_isolation import ProcessIsolationBackend
+from oh_goon.integrations.fleet_plan_repository_scope import admitted_active_plan
 from oh_goon.integrations.fleet_plan_run import PreparedPlanRun
 from oh_goon.integrations.fleet_plan_run_execution import FleetPlanRunExecutor, PlanExecutionOutcome
 from oh_goon.integrations.fleet_plan_step_execution import StepLifecycleObserver
@@ -176,6 +177,11 @@ class FleetPlanRunner:
             )
 
         if target.plan.execution.purpose is not ExecutionPurpose.CICD:
+            active_plan = (
+                admitted_active_plan(target.plan, request.repository_admission)
+                if request.repository_admission is not None
+                else target.plan
+            )
             if (
                 target.agent_repair is not None
                 and utc_now() >= target.agent_repair.limits.deadline_at
@@ -185,8 +191,10 @@ class FleetPlanRunner:
                 # Admission already selected this typed Step; verify the exact
                 # retained packet is available before EFFECT_STARTED.
                 delivery_for = self._agent_delivery_for(target, attempt.repository.repository_id)
+                active_step_ids = {step.step_id for step in active_plan.steps}
                 for delivery in target.agent_deliveries:
-                    delivery_for(delivery.step_id, delivery.handoff_identity)
+                    if delivery.step_id in active_step_ids:
+                        delivery_for(delivery.step_id, delivery.handoff_identity)
             if target.candidate_workspace is not None:
                 if (
                     self._candidate_execution_factory is None
@@ -205,7 +213,7 @@ class FleetPlanRunner:
                     candidate.require_current()
                     self._steps.prepare_direct_run(
                         attempt.repository,
-                        target.plan,
+                        active_plan,
                         cancel_requested=request.cancel_requested,
                         execution_workspace=candidate.path,
                         workspace_materialization=candidate.materialization,
@@ -229,7 +237,7 @@ class FleetPlanRunner:
                 )
             self._steps.prepare_direct_run(
                 attempt.repository,
-                target.plan,
+                active_plan,
                 cancel_requested=request.cancel_requested,
             )
             return self
@@ -267,6 +275,7 @@ class FleetPlanRunner:
             attempt.repository.path,
             target.plan,
             cancel_requested=request.cancel_requested,
+            repository_admission=request.repository_admission,
             termination_requested=request.termination_requested,
             output_observer=self._output_observer(request),
             fleet_run_id=attempt.fleet_run_id,
@@ -357,6 +366,7 @@ class FleetPlanRunner:
             candidate.path,
             target.plan,
             cancel_requested=request.cancel_requested,
+            repository_admission=request.repository_admission,
             termination_requested=request.termination_requested,
             output_observer=self._output_observer(request),
             fleet_run_id=attempt.fleet_run_id,

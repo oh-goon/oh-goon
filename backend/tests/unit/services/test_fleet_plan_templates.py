@@ -403,6 +403,7 @@ def test_named_file_plans_preserve_multiple_goon_workspace_publishers(
         )
     path = tmp_path / filename
     path.write_text(
+        "execution: {purpose: cicd}\n"
         "goons:\n- import: general/a\n  from: catalog\n  as: first\n"
         "- import: general/b\n  from: catalog\n  as: second\n"
     )

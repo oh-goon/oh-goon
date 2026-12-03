@@ -89,6 +89,8 @@ export class InMemoryApiClient implements ApiClient {
   catalogPreview(..._args: Parameters<ApiClient["catalogPreview"]>): ReturnType<ApiClient["catalogPreview"]> { return unsupported("catalogPreview"); }
   startCatalogRun(..._args: Parameters<ApiClient["startCatalogRun"]>): ReturnType<ApiClient["startCatalogRun"]> { return unsupported("startCatalogRun"); }
   exportRunArtifact(..._args: Parameters<ApiClient["exportRunArtifact"]>): ReturnType<ApiClient["exportRunArtifact"]> { return unsupported("exportRunArtifact"); }
+  downloadEnforcerReceipt(_runId: string): Promise<Blob> { return unsupported("downloadEnforcerReceipt"); }
+  downloadSbom(_runId: string): Promise<Blob> { return unsupported("downloadSbom"); }
   readonly state: InMemoryApiState;
   private locationsState: string[];
   private unavailableLocationsState: string[];
