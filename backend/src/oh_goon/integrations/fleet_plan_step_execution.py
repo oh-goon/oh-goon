@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import errno
 import hashlib
 import json
@@ -12,10 +13,11 @@ from collections.abc import Callable, Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, Protocol, TypedDict, Unpack, cast
+from typing import Any, Literal, Protocol, TypedDict, Unpack
 
 from oh_goon.core.agent_model_selection import (
     MAX_LOCAL_MODEL_CONTEXT_CHARS,
+    MAX_LOCAL_MODEL_FILE_BYTES,
     LocalModelReviewDecision,
     LocalModelToolAction,
     LocalModelToolDecision,
@@ -955,6 +957,7 @@ def _run_local_model_review(
         if action in previous:
             raise FleetPlanInvalid("model repeated the same search instead of progressing")
         previous.add(action)
+        raw_file_read = action.tool == "read_file" and action.symbol is None
         with prepare_frozen_readonly_skill_search(
             handoff,
             selected_query=action.query,
@@ -965,7 +968,11 @@ def _run_local_model_review(
         ) as (root, tool_step):
             if tool_step.timeout_seconds != step.timeout_seconds:
                 raise FleetPlanInvalid("Agent Step timeout differs from frozen delivery")
-            result = _execute_command_step(root, tool_step, process, runtime)
+            result = _execute_command_step(
+                root, tool_step, process, runtime, preserve_stdout_whitespace=raw_file_read
+            )
+        if raw_file_read and process_boundary_settled(result) is not True:
+            return result
         if action.tool == "read_file" and result.returncode != 0:
             # A failed captured read cannot become a successful model observation.
             # Preserve the physical exit in stderr and publish a failing Step status.
@@ -976,13 +983,25 @@ def _run_local_model_review(
             )
         if result.returncode not in tool_step.success_codes:
             return result  # physical failure cannot be reclassified by a model
+        source_sha256 = None
         if (
-            action.tool == "read_file"
-            and action.symbol is None
+            raw_file_read
+            and handoff.harness == "local-model-proposal"
             and action.path is not None
             and action.path.startswith("repo/")
+            and result.stdout_evidence is not None
         ):
-            inspected_paths.add(action.path)
+            member = next(
+                m for m in handoff.source.repository.members if "repo/" + m.path == action.path
+            )
+            if (
+                len(member.data) <= MAX_LOCAL_MODEL_FILE_BYTES
+                and result.stdout_evidence.byte_count == len(member.data)
+                and result.stdout_evidence.sha256 == member.sha256
+                and result.stdout.encode("utf-8") == member.data
+            ):
+                inspected_paths.add(action.path)
+                source_sha256 = member.sha256
         disclosed_stdout = (
             prompt_observation(
                 result.stdout,
@@ -1028,6 +1047,7 @@ def _run_local_model_review(
                     "local-model-proposal",
                 ),
                 allow_proposal=step.workload.harness == "local-model-proposal",
+                source_sha256=source_sha256,
             )
         else:
             assert action.query is not None
@@ -1041,6 +1061,7 @@ def _run_local_model_review(
                     "query": action.query,
                     "path": action.path,
                     **({"symbol": action.symbol} if action.symbol is not None else {}),
+                    **({"source_sha256": source_sha256} if source_sha256 is not None else {}),
                     "returncode": result.returncode,
                     "stdout_excerpt": disclosed_stdout[:350],
                 }
@@ -1087,6 +1108,7 @@ def _run_local_model_review(
                 return replace(
                     result,
                     returncode=0,
+                    stdout_evidence=None,
                     stdout=(
                         "".join(transcript)
                         + "Agent proposal only; no repository mutation or tests executed\n"
@@ -1124,6 +1146,7 @@ def _run_local_model_review(
             return replace(
                 result,
                 returncode=0,
+                stdout_evidence=None,
                 stdout="".join(transcript) + f"Model evaluation: {decision.summary}\n",
             )
         if tool_mode:
@@ -1138,7 +1161,12 @@ def _run_local_model_review(
 
 
 def _execute_command_step(
-    repository: Path, step: ResolvedCommandStep, process: _StepProcess, runtime: StepRuntime
+    repository: Path,
+    step: ResolvedCommandStep,
+    process: _StepProcess,
+    runtime: StepRuntime,
+    *,
+    preserve_stdout_whitespace: bool = False,
 ) -> StepOutcome:
     argv = step.argv
     is_baseline = is_baseline_verifier_step_id(step.step_id)
@@ -1254,7 +1282,7 @@ def _execute_command_step(
             )
         argv = ("uv", "run", "--no-sync", *rebound[3:])
     capture_options: _CommandCaptureOptions = {}
-    if any(
+    if preserve_stdout_whitespace or any(
         isinstance(output, PlanStreamOutput) and output.stream == "stdout" and output.retain
         for output in step.outputs
     ):
@@ -1785,6 +1813,26 @@ def _isolated_command_runner(
     return run_in_sandbox
 
 
+def _frozen_file_read_limit(data: bytes) -> int:
+    """Keep a capped native read from dividing one valid UTF-8 character."""
+    limit = MAX_LOCAL_MODEL_FILE_BYTES
+    if len(data) <= limit or data[limit] & 0xC0 != 0x80:
+        return limit
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        decoder.decode(data[:limit])
+        pending, _ = decoder.getstate()
+        if pending:
+            # At most three continuation bytes can complete the split character.
+            for byte in data[limit : limit + 3]:
+                if decoder.decode(bytes((byte,))):
+                    return limit - len(pending)
+    except UnicodeDecodeError:
+        # A genuinely invalid prefix retains the native text reader's failure.
+        pass
+    return limit
+
+
 @contextmanager
 def prepare_frozen_readonly_skill_search(
     handoff: FrozenAgentStepHandoff,
@@ -1880,6 +1928,7 @@ def prepare_frozen_readonly_skill_search(
             raise FleetPlanInvalid("AGENT-01A search query must be bounded printable text")
     elif query is not None:
         raise FleetPlanInvalid("non-search tool cannot request a search expression")
+    read_command = None
     if tool_kind == "read_file":
         from oh_goon.core.agent_model_selection import parse_local_model_tool_action
 
@@ -1895,15 +1944,21 @@ def prepare_frozen_readonly_skill_search(
             allow_skill_file=handoff.harness
             in ("local-model-skill-resources", "local-model-proposal"),
         )
-        allowed_paths = {"repo/" + member.path for member in handoff.source.repository.members}
-        if handoff.harness in (
-            "local-model-skill-resources",
-            "local-model-proposal",
-        ):
-            allowed_paths.update("skill/" + member.path for member in handoff.source.skill.members)
-        if file_action.path not in allowed_paths:
+        assert file_action.path is not None
+        role, relative = file_action.path.split("/", 1)
+        tree = handoff.source.repository if role == "repo" else handoff.source.skill
+        member = next((item for item in tree.members if item.path == relative), None)
+        if member is None:
             raise FleetPlanInvalid("read_file target is not a captured repository member")
         query = file_action.source_locator
+        if query is None:
+            read_command = (
+                "head",
+                "-c",
+                str(_frozen_file_read_limit(member.data)),
+                "--",
+                file_action.path,
+            )
     elif selected_path is not None or selected_symbol is not None:
         raise FleetPlanInvalid("only read_file may select a frozen member path or symbol")
 
@@ -1913,8 +1968,8 @@ def prepare_frozen_readonly_skill_search(
             raise FleetPlanInvalid("Agent evidence workspace belongs to a different capture")
         root = prepared.root
         argv = (
-            ("head", "-c", "2048", "--", cast(str, selected_path))
-            if tool_kind == "read_file" and selected_symbol is None
+            read_command
+            if read_command is not None
             else ("rg", "--files", "--hidden", "--no-ignore", "--", "skill")
             if tool_kind == "list_skill_paths"
             else (

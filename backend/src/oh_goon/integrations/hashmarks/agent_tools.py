@@ -279,15 +279,24 @@ def prompt_observation(
                 projected["omitted_paths"] = 0
     except (KeyError, RuntimeError, TypeError, ValueError) as exc:
         raise FleetPlanInvalid(f"Invalid Hashmarks repository evidence: {exc}") from exc
-    while True:
-        encoded = json.dumps(projected, ensure_ascii=True, separators=(",", ":"))
+    encoder = json.JSONEncoder(ensure_ascii=True, separators=(",", ":"))
+    encoded = encoder.encode(projected)
+    if len(encoded) <= max_chars:
+        return encoded
+    if paths := projected.get("paths"):
+        projected["paths"] = []
+        # Reserve the exact envelope, counting the variable-width omission total separately.
+        size = len(encoder.encode(projected)) - len(str(projected["omitted_paths"]))
+        for index, path in enumerate(paths):
+            size += len(encoder.encode(path)) + int(index > 0)
+            if size + len(str(len(paths) - index - 1)) > max_chars:
+                break
+            projected["paths"].append(path)
+        projected["omitted_paths"] = len(paths) - len(projected["paths"])
+        encoded = encoder.encode(projected)
         if len(encoded) <= max_chars:
             return encoded
-        if projected.get("paths"):
-            projected["paths"].pop()
-            projected["omitted_paths"] += 1
-            continue
-        raise FleetPlanInvalid("Native repository evidence presentation exceeds the prompt budget")
+    raise FleetPlanInvalid("Native repository evidence presentation exceeds the prompt budget")
 
 
 def agent_evidence_main() -> int:

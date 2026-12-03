@@ -19,6 +19,7 @@ from oh_goon.core.errors import FleetPlanInvalid
 # repository observations have a separate budget inside the complete context.
 _MAX_AUTHORED_PROMPT_CHARS = 9_000
 MAX_LOCAL_MODEL_CONTEXT_CHARS = 28_000
+MAX_LOCAL_MODEL_FILE_BYTES = 2_048
 _MAX_REPOSITORY_OBSERVATION_CHARS = 16_000
 _MAX_REPLY_CHARS = 4_096
 
@@ -273,7 +274,7 @@ def _parse_local_model_tool_object(
             symbol = data["symbol"]
             if (
                 not path.startswith("repo/")
-                or not path.endswith((".py", ".pyi"))
+                or not path.lower().endswith((".py", ".pyi"))
                 or "::" in path
                 or type(symbol) is not str
                 or not 1 <= len(symbol) <= 200
@@ -370,6 +371,7 @@ def frozen_local_model_tool_observation_prompt(
     allow_skill_file: bool = False,
     history: tuple[dict[str, object], ...] = (),
     allow_proposal: bool = False,
+    source_sha256: str | None = None,
 ) -> str:
     """One bounded observation of the same original supervised process."""
     if returncode not in (0, 1):
@@ -386,6 +388,7 @@ def frozen_local_model_tool_observation_prompt(
             "query": action.query,
             "path": action.path,
             **({"symbol": action.symbol} if action.symbol is not None else {}),
+            **({"source_sha256": source_sha256} if source_sha256 is not None else {}),
             "returncode": returncode,
             "stdout": stdout if repository_observation else stdout[:2048],
             "stderr": stderr[:512],
@@ -418,6 +421,7 @@ def frozen_local_model_tool_observation_prompt(
         choices += (
             " You may instead propose a whole-file replacement for an EXACT "
             "repo/ member you previously read in full (maximum 2048 UTF-8 bytes). "
+            "Copy its source_sha256 from the read observation. "
             'Return ONLY {"decision":"propose","path":"repo/exact-file",'
             '"source_sha256":"64 lowercase hex of original","replacement":'
             '"complete new file text","summary":"printable text"}. '
@@ -495,10 +499,10 @@ def parse_local_model_patch_proposal(
     if type(digest) is not str or digest != expected:
         raise FleetPlanInvalid("patch proposal expected digest differs from frozen original")
     if (
-        len(member.data) > 2048
+        len(member.data) > MAX_LOCAL_MODEL_FILE_BYTES
         or type(replacement) is not str
         or not replacement
-        or len(replacement.encode("utf-8")) > 2048
+        or len(replacement.encode("utf-8")) > MAX_LOCAL_MODEL_FILE_BYTES
         or "\x00" in replacement
         or replacement.encode("utf-8") == member.data
     ):

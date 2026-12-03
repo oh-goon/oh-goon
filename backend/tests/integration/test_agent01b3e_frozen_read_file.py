@@ -66,10 +66,15 @@ def test_list_then_read_captured_path_with_spaces(tmp_path, monkeypatch):
     assert detail.game_tape.status.value == "PASSED"
     assert (tmp_path / "calls").read_text().strip() == "3"
     assert "repo/review notes.txt" in (tmp_path / "prompt-2.txt").read_text()
-    assert "needle from real original Fleet" in (tmp_path / "prompt-3.txt").read_text()
+    prompt = (tmp_path / "prompt-3.txt").read_text()
+    observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
+    assert observation["stdout"].encode() == (repo / "review notes.txt").read_bytes()
+    assert "source_sha256" not in observation
 
 
-def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, monkeypatch):
+@pytest.mark.parametrize("suffix", [".py", ".PY", ".PyI"])
+def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, monkeypatch, suffix):
+    relative = "worker tools/handlers" + suffix
     plan, repo, opts = _files_case(
         tmp_path,
         monkeypatch,
@@ -79,7 +84,7 @@ def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, mon
                 {
                     "decision": "tool",
                     "tool": "read_file",
-                    "path": "repo/worker tools/handlers.py",
+                    "path": "repo/" + relative,
                     "symbol": "Handler.run",
                 }
             ),
@@ -87,10 +92,10 @@ def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, mon
         ],
     )
     filler = "# unrelated prefix\n" * 160
-    member = repo / "worker tools" / "handlers.py"
+    member = repo / relative
     member.parent.mkdir()
     member.write_text(filler + "class Handler:\n    def run(self):\n        return 731\n")
-    subprocess.run(["git", "add", "--", "worker tools/handlers.py"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "--", relative], cwd=repo, check=True)
     _lock(plan, opts)
     detail = _run(plan, repo, opts, fleet_run_id="agent-symbol-followup")
     assert detail.game_tape.status.value == "PASSED"
@@ -99,9 +104,9 @@ def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, mon
     prompt = (tmp_path / "prompt-3.txt").read_text()
     observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n")[1])
     assert observation["symbol"] == "Handler.run"
-    assert observation["path"] == "repo/worker tools/handlers.py"
+    assert observation["path"] == "repo/" + relative
     source = json.loads(observation["stdout"])["source_read"]
-    assert source["symbol_id"] == "worker tools/handlers.py::Handler.run"
+    assert source["symbol_id"] == relative + "::Handler.run"
     assert source["lines"] == [162, 163]
     assert "return 731" in source["content"]
     assert "unrelated prefix" not in source["content"]
@@ -200,6 +205,28 @@ def test_third_file_action_rejected(tmp_path, monkeypatch):
     detail = _run(plan, repo, opts, fleet_run_id="agent01b3e-third")
     assert detail.game_tape.status.value != "PASSED"
     assert (tmp_path / "calls").read_text().strip() == "3"
+
+
+@pytest.mark.parametrize("ascii_bytes", [2046, 2047])
+def test_read_file_prefix_ends_on_a_complete_utf8_codepoint(tmp_path, monkeypatch, ascii_bytes):
+    plan, repo, opts = _files_case(
+        tmp_path,
+        monkeypatch,
+        model_replies=[
+            '{"tool":"read_file","path":"repo/code.txt"}',
+            '{"decision":"finish","summary":"Read bounded text"}',
+        ],
+    )
+    source = b"A" * ascii_bytes + "Ω".encode() + b"\n"
+    (repo / "code.txt").write_bytes(source)
+    subprocess.run(["git", "add", "--", "code.txt"], cwd=repo, check=True)
+    _lock(plan, opts)
+    detail = _run(plan, repo, opts, fleet_run_id="character-boundary-read")
+    assert detail.game_tape.status.value == "PASSED"
+    prompt = (tmp_path / "prompt-2.txt").read_text()
+    observed = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
+    assert observed["stdout"].encode() == (source[:2048] if ascii_bytes == 2046 else source[:2047])
+    assert "source_sha256" not in observed
 
 
 def test_file_read_output_is_physically_bounded_before_model_disclosure(tmp_path, monkeypatch):

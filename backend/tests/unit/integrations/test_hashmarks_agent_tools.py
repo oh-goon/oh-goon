@@ -374,6 +374,57 @@ def test_path_listing_keeps_native_coverage_and_accounts_for_omitted_paths(tmp_p
     assert packet["paths"] == original
 
 
+def test_path_listing_fits_exact_encoded_prefix_with_linear_serialization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for ordinal in range(120):
+        (repo / f"member_λ_{ordinal:03d}.txt").write_text("data\n", encoding="utf-8")
+    packet = repository_observation(tmp_path, tool="list_paths", query=None, capture_identity="c")
+    raw = json.dumps(packet)
+    full = json.loads(prompt_observation(raw, expected_capture_identity="c", max_chars=32000))
+    paths = full["paths"]
+    assert len(paths) == 120
+
+    def prefix(count: int) -> str:
+        return json.dumps(
+            {**full, "paths": paths[:count], "omitted_paths": len(paths) - count},
+            ensure_ascii=True,
+            separators=(",", ":"),
+        )
+
+    for count in (0, 1, 20, 21, 110, 111, 120):
+        expected = prefix(count)
+        assert (
+            prompt_observation(raw, expected_capture_identity="c", max_chars=len(expected))
+            == expected
+        )
+        if count:
+            assert prompt_observation(
+                raw, expected_capture_identity="c", max_chars=len(expected) - 1
+            ) == prefix(count - 1)
+    with pytest.raises(FleetPlanInvalid, match="prompt budget"):
+        prompt_observation(raw, expected_capture_identity="c", max_chars=len(prefix(0)) - 1)
+
+    expected = prefix(20)
+    encoded_volume = 0
+    encode = json.JSONEncoder.encode
+
+    def record_volume(encoder: json.JSONEncoder, value: object) -> str:
+        nonlocal encoded_volume
+        encoded = encode(encoder, value)
+        if isinstance(value, dict) and "omitted_paths" in value:
+            encoded_volume += len(encoded)
+        return encoded
+
+    monkeypatch.setattr(json.JSONEncoder, "encode", record_volume)
+    assert (
+        prompt_observation(raw, expected_capture_identity="c", max_chars=len(expected)) == expected
+    )
+    assert encoded_volume <= 4 * len(raw)
+
+
 def test_empty_retrieval_never_becomes_a_repository_absence_claim(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
