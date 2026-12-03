@@ -1,7 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const runtimeUrl = process.env.OH_GOON_RUNTIME_URL ?? "http://127.0.0.1:8787";
-const runtimeAccessToken = process.env.OH_GOON_RUNTIME_ACCESS_TOKEN;
 
 export default defineConfig({
   testDir: "./e2e-runtime",
@@ -15,7 +14,6 @@ export default defineConfig({
   expect: { timeout: 8_000 },
   use: {
     baseURL: runtimeUrl,
-    extraHTTPHeaders: runtimeAccessToken ? { "X-Oh-Goon-Local-Access": runtimeAccessToken } : {},
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",

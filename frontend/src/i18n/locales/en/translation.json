@@ -224,6 +224,7 @@
     "artifactObservation": "oh-goon could not check artifact availability."
   },
   "common": {
+    "downloadFailed": "The download failed. Try again.",
     "notAvailable": "—",
     "loading": "Loading…",
     "remove": "Remove",
@@ -1552,7 +1553,7 @@
     "affected": "affected repos",
     "audit": "Audit fleet",
     "sbom": "Generate SBOMs",
-    "downloadSbom": "Open latest SBOM bundle",
+    "downloadSbom": "Download latest SBOM bundle",
     "noFindings": "No current audit findings.",
     "repositories": "{{count}} repositories",
     "fixed": "fixed: {{versions}}",

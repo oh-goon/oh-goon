@@ -1,11 +1,7 @@
 from fastapi.testclient import TestClient
 
 from oh_goon.api.app import create_app
-from oh_goon.api.local_access import (
-    LOCAL_ACCESS_COOKIE,
-    LOCAL_ACCESS_EXCHANGE_PATH,
-    LOCAL_ACCESS_HEADER,
-)
+from oh_goon.api.local_access import LOCAL_ACCESS_HEADER, LOCAL_ACCESS_STATUS_PATH
 
 TOKEN = "local-access-test-token"
 
@@ -27,29 +23,30 @@ def test_liveness_is_public_but_domain_api_is_fail_closed() -> None:
     assert authorized.status_code == 404
 
 
-def test_browser_exchange_creates_http_only_strict_api_cookie() -> None:
+def test_browser_session_requires_an_explicit_header_and_issues_no_cookie() -> None:
     app = create_app(local_access_token=TOKEN)
     client = TestClient(app)
 
-    assert client.get(LOCAL_ACCESS_EXCHANGE_PATH).status_code == 401
+    legacy_cookie = {"Cookie": f"oh_goon_local_access={TOKEN}"}
+    assert client.get(LOCAL_ACCESS_STATUS_PATH).status_code == 401
+    assert client.get(LOCAL_ACCESS_STATUS_PATH, headers=legacy_cookie).status_code == 401
+    assert client.get("/api/does-not-exist", headers=legacy_cookie).status_code == 401
     assert (
-        client.post(
-            LOCAL_ACCESS_EXCHANGE_PATH,
+        client.get(
+            LOCAL_ACCESS_STATUS_PATH,
             headers={LOCAL_ACCESS_HEADER: "wrong-token"},
         ).status_code
         == 401
     )
 
-    exchange = client.post(
-        LOCAL_ACCESS_EXCHANGE_PATH,
-        headers={LOCAL_ACCESS_HEADER: TOKEN},
+    status = client.get(
+        LOCAL_ACCESS_STATUS_PATH,
+        headers={LOCAL_ACCESS_HEADER: TOKEN, "Cookie": "oh_goon_local_access=wrong"},
     )
-    assert exchange.status_code == 204
-    cookie = exchange.headers["set-cookie"]
-    assert f"{LOCAL_ACCESS_COOKIE}=" in cookie
-    assert "HttpOnly" in cookie
-    assert "SameSite=strict" in cookie
-    assert "Path=/api" in cookie
+    assert status.status_code == 204
+    assert status.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in status.headers
 
-    assert client.get(LOCAL_ACCESS_EXCHANGE_PATH).status_code == 204
-    assert client.get("/api/does-not-exist").status_code == 404
+    retired_exchange = client.post(LOCAL_ACCESS_STATUS_PATH, headers={LOCAL_ACCESS_HEADER: TOKEN})
+    assert retired_exchange.status_code == 405
+    assert "set-cookie" not in retired_exchange.headers

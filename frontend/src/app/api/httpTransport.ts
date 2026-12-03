@@ -1,6 +1,6 @@
 import { ApiError, ApiUnavailableError } from "@/domain/api/ApiError";
 import type { ReadRequestOptions } from "@/domain/api/ApiClient";
-import { API_ROOT } from "@/domain/api/operationHref";
+import { API_ROOT, operationHref, type GetOperationName } from "@/domain/api/operationHref";
 import {
   decodeResponse,
   operationBody,
@@ -14,6 +14,8 @@ import { decodeTransportError } from "@generated/validators";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const READ_RETRY_DELAYS_MS = [250, 750] as const;
+const LOCAL_ACCESS_HEADER = "X-Oh-Goon-Local-Access";
+let localAccessToken: string | null = null;
 
 export interface OperationTransportOptions {
   readonly timeoutMs?: number;
@@ -26,17 +28,20 @@ export function readOperation<Name extends OperationName>(
 ): Promise<OperationResponse<Name>> {
   return executeOperation(name, call, options?.signal);
 }
+export function bindLocalAccessToken(token: string | null): void {
+  localAccessToken = token;
+}
 
+export async function requestLocalSession(token: string): Promise<boolean> {
+  const response = await fetchApiRaw(`${API_ROOT}/local-session`, {
+    method: "GET", cache: "no-store",
+  }, undefined, token);
+  return response.status === 204;
+}
 
-export async function requestLocalSession(token?: string): Promise<boolean> {
-  const response = await fetchApiRaw("/local-session", {
-    method: token === undefined ? "GET" : "POST",
-    ...(token === undefined
-      ? {}
-      : { headers: { "X-Oh-Goon-Local-Access": token } }),
-    credentials: "same-origin",
-  });
-  return response.ok;
+export async function readDownload<Name extends GetOperationName>(name: Name, call: OperationCall<Name>): Promise<Blob> {
+  const response = await requestRaw(operationHref(name, call), { method: operations[name].method });
+  return response.blob();
 }
 
 export async function executeOperation<Name extends OperationName>(
@@ -46,7 +51,7 @@ export async function executeOperation<Name extends OperationName>(
   options?: OperationTransportOptions,
 ): Promise<OperationResponse<Name>> {
   const metadata = operations[name];
-  const url = operationUrl(name, call);
+  const url = `${API_ROOT}${operationUrl(name, call)}`;
   const body = operationBody(name, call);
   const init: RequestInit = {
     method: metadata.method,
@@ -89,7 +94,9 @@ async function requestRaw(url: string, init: RequestInit, options?: OperationTra
   return response;
 }
 
-async function fetchApiRaw(url: string, init: RequestInit, options?: OperationTransportOptions): Promise<Response> {
+async function fetchApiRaw(
+  url: string, init: RequestInit, options?: OperationTransportOptions, token = localAccessToken,
+): Promise<Response> {
   const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError("Request timeout must be positive and finite");
   const externalSignal = init.signal;
@@ -103,9 +110,15 @@ async function fetchApiRaw(url: string, init: RequestInit, options?: OperationTr
   }
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(`${API_ROOT}${url}`, {
-      headers: { "Content-Type": "application/json" },
+    const headers = new Headers(init.headers);
+    if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    if (token !== null) headers.set(LOCAL_ACCESS_HEADER, token);
+    const response = await fetch(url, {
       ...init,
+      headers,
+      credentials: "omit",
+      mode: "same-origin",
+      redirect: "error",
       signal: controller.signal,
     });
     return response;

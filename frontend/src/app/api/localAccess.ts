@@ -1,28 +1,46 @@
-import { requestLocalSession } from "@/app/api/httpTransport";
+import { bindLocalAccessToken, requestLocalSession } from "@/app/api/httpTransport";
 
 const LOCAL_ACCESS_FRAGMENT = "access=";
+const LOCAL_ACCESS_SESSION_KEY = "oh-goon.local-access";
 export type LocalAccessResult =
   | { readonly status: "ready" }
   | { readonly status: "required" };
 
 export async function ensureLocalAccess(): Promise<LocalAccessResult> {
-  const token = launchAccessToken();
-  if (token !== null) {
-    clearLaunchAccessToken();
-    const accepted = await requestLocalSession(token);
-    if (!accepted) return { status: "required" };
-    return { status: "ready" };
+  const launchToken = launchAccessToken();
+  if (launchToken !== null) clearLaunchAccessToken();
+  const token = launchToken ?? storedAccessToken();
+  bindLocalAccessToken(null);
+  if (!token || !(await requestLocalSession(token))) {
+    storeAccessToken(null);
+    return { status: "required" };
   }
+  bindLocalAccessToken(token);
+  storeAccessToken(token);
+  return { status: "ready" };
+}
 
-  const accepted = await requestLocalSession();
-  return accepted ? { status: "ready" } : { status: "required" };
+function storedAccessToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(LOCAL_ACCESS_SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeAccessToken(token: string | null): void {
+  try {
+    if (token === null) window.sessionStorage.removeItem(LOCAL_ACCESS_SESSION_KEY);
+    else window.sessionStorage.setItem(LOCAL_ACCESS_SESSION_KEY, token);
+  } catch {
+    // The verified token still authorizes requests for the current page.
+  }
 }
 
 function launchAccessToken(): string | null {
   const fragment = window.location.hash.slice(1);
   if (!fragment.startsWith(LOCAL_ACCESS_FRAGMENT)) return null;
-  const token = fragment.slice(LOCAL_ACCESS_FRAGMENT.length);
-  return token.length > 0 ? token : null;
+  return fragment.slice(LOCAL_ACCESS_FRAGMENT.length);
 }
 
 function clearLaunchAccessToken(): void {

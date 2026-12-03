@@ -1,4 +1,4 @@
-import { readOperation } from "@/app/api/httpTransport";
+import { readDownload, readOperation } from "@/app/api/httpTransport";
 import { writeOperation } from "@/app/api/mutationTransport";
 import type { ApiClient } from "@/domain/api/ApiClient";
 import {
@@ -24,6 +24,8 @@ export function createApiClient(mutations: MutationController): ApiClient {
     catalogPreview: (repositoryId, request, options) => readOperation(op.catalog_preview.operationId, { path: { repository_id: repositoryId }, body: request }, options),
     startCatalogRun: (repositoryId, request) => write("fleet-run", op.catalog_run.operationId, { path: { repository_id: repositoryId }, body: request }),
     exportRunArtifact: (runId, request) => write("fleet-run", op.export_run_artifact.operationId, { path: { fleet_run_id: runId }, body: request }),
+    downloadEnforcerReceipt: (runId) => readDownload(op.get_fleet_run_enforcer_receipt.operationId, { path: { fleet_run_id: runId } }),
+    downloadSbom: (runId) => readDownload(op.fleet_sbom.operationId, { path: { fleet_run_id: runId } }),
     scoutOverview: (hours = 24, limit = 20, options) => readOperation(
       op.scout_overview.operationId,
       { query: { hours, limit } },

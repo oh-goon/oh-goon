@@ -17,6 +17,7 @@ FORBIDDEN_BROWSER_APIS = (
     "cookieStore",
     "navigator.sendBeacon",
 )
+LOCAL_ACCESS_SESSION_STORAGE_OWNER = "app/api/localAccess.ts"
 
 
 def _source_files() -> Iterator[Path]:
@@ -33,7 +34,9 @@ def check_frontend_local_only() -> list[Violation]:
         facts = project_typescript(text, path=path.name)
         relative = path.relative_to(FRONTEND_SOURCE_ROOT).as_posix()
         for token in FORBIDDEN_BROWSER_APIS:
-            if facts.uses(token):
+            if facts.uses(token) and (
+                token != "sessionStorage" or relative != LOCAL_ACCESS_SESSION_STORAGE_OWNER
+            ):
                 violations.append(
                     Violation(path, f"unsupported browser persistence/telemetry: {token}")
                 )

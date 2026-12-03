@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from oh_goon.api.local_access import new_local_access_token
+from oh_goon.api.local_access import LOCAL_ACCESS_STATUS_PATH, new_local_access_token
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.process_birth import observe_process_liveness
 from oh_goon.integrations._fleet_plan_cgroup_resources import NESTED_CGROUP_DELEGATED_ENV
@@ -73,16 +73,13 @@ def _http_status(
     url: str,
     *,
     token: str | None = None,
-    cookie: str | None = None,
-    method: str = "GET",
     timeout: float = 1.0,
 ) -> int:
-    headers: dict[str, str] = {}
-    if token is not None:
-        headers["X-Oh-Goon-Local-Access"] = token
-    if cookie is not None:
-        headers["Cookie"] = cookie
-    request = urllib.request.Request(url, headers=headers, method=method)
+    request = (
+        urllib.request.Request(url)
+        if token is None
+        else authorized_request(url, access_token=token)
+    )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return int(response.status)
@@ -124,26 +121,15 @@ def _post_json_expect_error(
     )
 
 
-def _exchange_cookie(base_url: str, token: str) -> str:
-    request = urllib.request.Request(
-        f"{base_url}/api/local-session",
-        headers={"X-Oh-Goon-Local-Access": token},
-        method="POST",
-    )
+def _verify_browser_access(base_url: str, token: str) -> None:
+    request = authorized_request(f"{base_url}{LOCAL_ACCESS_STATUS_PATH}", access_token=token)
     with urllib.request.urlopen(request, timeout=2.0) as response:
         if response.status != 204:
             raise RuntimeError(
-                f"local-session exchange returned HTTP {response.status}, expected 204"
+                f"local-session verification returned HTTP {response.status}, expected 204"
             )
-        raw_cookie: str = response.headers.get("Set-Cookie", "")
-    if "HttpOnly" not in raw_cookie or "SameSite=strict" not in raw_cookie:
-        raise RuntimeError(
-            "local-session exchange did not return the expected HttpOnly SameSite=strict cookie"
-        )
-    pair = raw_cookie.split(";", 1)[0].strip()
-    if "=" not in pair:
-        raise RuntimeError("local-session exchange did not return a usable session cookie")
-    return pair
+        if "Set-Cookie" in response.headers:
+            raise RuntimeError("local-session verification returned a browser cookie")
 
 
 def _wait_status(
@@ -198,11 +184,9 @@ def _exercise_access_boundaries(*, frontend_base: str, token: str, issues: list[
     if wrong != 401:
         issues.append(f"wrong local-access token returned HTTP {wrong}, expected 401")
     _wait_status(f"{frontend_base}/", 200)
+    _wait_status(f"{frontend_base}/api/health", 401)
     _wait_status(f"{frontend_base}/api/health", 200, token=token)
-    cookie = _exchange_cookie(frontend_base, token)
-    cookie_status = _http_status(f"{frontend_base}/api/health", cookie=cookie)
-    if cookie_status != 200:
-        issues.append(f"browser-session cookie returned HTTP {cookie_status}, expected 200")
+    _verify_browser_access(frontend_base, token)
 
 
 def _verify_restart_persistence(

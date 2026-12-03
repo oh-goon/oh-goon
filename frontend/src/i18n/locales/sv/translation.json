@@ -224,6 +224,7 @@
     "artifactObservation": "oh-goon kunde inte kontrollera tillgängligheten för artefakter."
   },
   "common": {
+    "downloadFailed": "Hämtningen misslyckades. Försök igen.",
     "notAvailable": "—",
     "loading": "Laddar…",
     "remove": "Ta bort",
@@ -1552,7 +1553,7 @@
     "affected": "berörda repon",
     "audit": "Granska fleet",
     "sbom": "Skapa SBOM",
-    "downloadSbom": "Öppna senaste SBOM-paket",
+    "downloadSbom": "Hämta senaste SBOM-paket",
     "noFindings": "Inga aktuella granskningsfynd.",
     "repositories": "{{count}} repon",
     "fixed": "fixad: {{versions}}",

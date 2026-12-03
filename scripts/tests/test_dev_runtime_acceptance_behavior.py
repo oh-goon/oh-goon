@@ -110,16 +110,14 @@ def test_http_helpers_preserve_headers_status_and_json(
         acceptance._http_status(
             "http://example.test/check",
             token="token",
-            cookie="sid=abc",
-            method="POST",
             timeout=3.0,
         )
         == 202
     )
     request = observed[-1][0]
     assert request.get_header("X-oh-goon-local-access") == "token"
-    assert request.get_header("Cookie") == "sid=abc"
-    assert request.get_method() == "POST"
+    assert request.get_header("Cookie") is None
+    assert request.get_method() == "GET"
 
     monkeypatch.setattr(
         urllib.request,
@@ -179,13 +177,11 @@ def test_expected_error_helper_accepts_exact_error_and_rejects_drift(
 @pytest.mark.parametrize(
     ("status", "cookie", "message"),
     [
-        (200, "sid=abc; HttpOnly; SameSite=strict", "returned HTTP 200"),
-        (204, "sid=abc; SameSite=strict", "expected HttpOnly"),
-        (204, "sid=abc; HttpOnly", "expected HttpOnly"),
-        (204, "broken; HttpOnly; SameSite=strict", "usable session cookie"),
+        (200, "", "returned HTTP 200"),
+        (204, "sid=abc", "returned a browser cookie"),
     ],
 )
-def test_cookie_exchange_rejects_invalid_session_contract(
+def test_browser_access_probe_rejects_invalid_session_contract(
     monkeypatch: pytest.MonkeyPatch, status: int, cookie: str, message: str
 ) -> None:
     monkeypatch.setattr(
@@ -194,20 +190,21 @@ def test_cookie_exchange_rejects_invalid_session_contract(
         lambda request, timeout: _Response(status=status, cookie=cookie),
     )
     with pytest.raises(RuntimeError, match=message):
-        acceptance._exchange_cookie("http://frontend", "token")
+        acceptance._verify_browser_access("http://frontend", "token")
 
 
-def test_cookie_exchange_returns_only_cookie_pair(
+def test_browser_access_probe_uses_the_explicit_header(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
-        lambda request, timeout: _Response(
-            status=204, cookie="sid=abc; Path=/; HttpOnly; SameSite=strict"
-        ),
-    )
-    assert acceptance._exchange_cookie("http://frontend", "token") == "sid=abc"
+    def open_session(request: urllib.request.Request, timeout: float) -> _Response:
+        assert request.full_url == "http://frontend/api/local-session"
+        assert request.get_method() == "GET"
+        assert request.get_header("X-oh-goon-local-access") == "token"
+        assert request.get_header("Cookie") is None
+        return _Response(status=204)
+
+    monkeypatch.setattr(urllib.request, "urlopen", open_session)
+    acceptance._verify_browser_access("http://frontend", "token")
 
 
 def test_wait_helpers_cover_success_retry_and_timeout(
@@ -276,7 +273,7 @@ def test_pid_liveness_and_wait_dead_cover_observer_and_os_fallback(
     assert acceptance._wait_pid_dead(1, timeout=0.15) is True
 
 
-def test_access_boundaries_collect_wrong_token_and_cookie_failures(
+def test_access_boundaries_verify_both_direct_and_proxied_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     waits: list[tuple[str, int, str | None]] = []
@@ -285,12 +282,12 @@ def test_access_boundaries_collect_wrong_token_and_cookie_failures(
         "_wait_status",
         lambda url, expected, token=None: waits.append((url, expected, token)),
     )
-    statuses = iter([403, 500])
+    monkeypatch.setattr(acceptance, "_http_status", lambda *args, **kwargs: 403)
+    probes: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        acceptance, "_http_status", lambda *args, **kwargs: next(statuses)
-    )
-    monkeypatch.setattr(
-        acceptance, "_exchange_cookie", lambda base_url, token: "sid=abc"
+        acceptance,
+        "_verify_browser_access",
+        lambda base_url, token: probes.append((base_url, token)),
     )
     issues: list[str] = []
 
@@ -298,9 +295,12 @@ def test_access_boundaries_collect_wrong_token_and_cookie_failures(
         frontend_base="http://frontend", token="token", issues=issues
     )
 
-    assert len(waits) == 5
-    assert "wrong local-access token returned HTTP 403" in issues[0]
-    assert "browser-session cookie returned HTTP 500" in issues[1]
+    assert waits[-2:] == [
+        ("http://frontend/api/health", 401, None),
+        ("http://frontend/api/health", 200, "token"),
+    ]
+    assert probes == [("http://frontend", "token")]
+    assert issues == ["wrong local-access token returned HTTP 403, expected 401"]
 
 
 def test_restart_persistence_accepts_complete_state_and_rejects_each_missing_surface(

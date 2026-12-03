@@ -146,6 +146,24 @@ def test_computed_session_storage_access_is_rejected(
     )
 
 
+def test_local_access_owner_can_use_only_session_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(
+        tmp_path,
+        "frontend/src/app/api/localAccess.ts",
+        "window.sessionStorage.getItem('access');\n",
+    )
+    assert not _check_browser_persistence_boundary(tmp_path)
+    assert not _local_only(tmp_path, monkeypatch)
+
+    path.write_text("window.localStorage.getItem('access');\n", encoding="utf-8")
+    assert _check_browser_persistence_boundary(tmp_path)
+    assert "localStorage is owned only by app/preferences.ts" in _local_only(
+        tmp_path, monkeypatch
+    )
+
+
 def test_computed_document_cookie_access_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

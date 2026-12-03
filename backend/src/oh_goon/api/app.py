@@ -19,9 +19,10 @@ from oh_goon.api.errors import (
     validation_exception_handler,
 )
 from oh_goon.api.local_access import (
+    LOCAL_ACCESS_HEADER,
     LocalAccessMiddleware,
     configured_local_access_token,
-    install_local_access_exchange,
+    install_local_access_status,
 )
 from oh_goon.api.routes import (
     capabilities,
@@ -79,7 +80,7 @@ def create_app(
     async def liveness() -> Response:
         return Response(status_code=204)
 
-    install_local_access_exchange(app, token=access_token)
+    install_local_access_status(app)
     # Starlette dispatches these callbacks only for their registered exception
     # class, while its generic registration signature cannot express that pairing.
     app.add_exception_handler(HTTPException, cast(ExceptionHandler, http_exception_handler))
@@ -98,9 +99,8 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
-        allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
-        allow_headers=["Content-Type", "X-Oh-Goon-Local-Access"],
+        allow_headers=["Content-Type", LOCAL_ACCESS_HEADER],
         expose_headers=["X-Request-ID"],
     )
     app.include_router(health.router, prefix="/api", responses=common_error_responses())

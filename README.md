@@ -177,7 +177,7 @@ make init
 make dev
 ```
 
-Open the exact `http://127.0.0.1:5173/#access=...` URL printed by `make dev`. The source frontend runs on Vite and proxies `/api` to the backend on `127.0.0.1:8787`; the fragment is exchanged once for an HttpOnly local-access cookie and removed from browser history. `make diagnostic-system-check` is the read-only diagnostic command when startup prerequisites or lock validation need inspection; it is not an extra required startup step.
+Open the exact `http://127.0.0.1:5173/#access=...` URL printed by `make dev`. The source frontend runs on Vite and proxies `/api` to the backend on `127.0.0.1:8787`. The frontend removes the fragment from browser history, verifies the capability and keeps it in the current origin's tab session for reload. API requests through the proxy carry the explicit local-access header. `make diagnostic-system-check` is the read-only diagnostic command when startup prerequisites or lock validation need inspection; it is not an extra required startup step.
 
 Init and verification frontdoors report elapsed time per phase and suppress recursive Make directory banners, so normal progress does not repeat the operator's absolute checkout path.
 
