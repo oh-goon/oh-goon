@@ -271,7 +271,11 @@ File-capable local models can request an exact Python symbol with
 Hashmarks reads the qualified symbol from the captured repository under its source
 visibility policy and a 128-token source budget. The model receives the native
 line range and body or the producer's over-budget observation. A path-only request
-still returns the first 2,048 bytes. Whole-file proposals require a full file read.
+still reads up to 2,048 bytes and stops before a UTF-8 character that
+straddles that limit. For a complete repository file read in the
+proposal harness, the model receives the original UTF-8 text, including line
+endings and trailing whitespace, and its verified `source_sha256`. The model
+copies that digest into its whole-file proposal.
 
 ## Current execution surface
 

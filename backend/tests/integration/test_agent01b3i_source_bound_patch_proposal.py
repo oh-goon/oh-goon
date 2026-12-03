@@ -55,7 +55,10 @@ def test_symbol_read_does_not_admit_a_whole_file_proposal(tmp_path, monkeypatch)
     _lock(plan, opts)
     detail = _run(plan, repo, opts, fleet_run_id="symbol-read-proposal")
     assert detail.game_tape.status.value != "PASSED"
-    assert "return 17" in (tmp_path / "prompt-2.txt").read_text()
+    prompt = (tmp_path / "prompt-2.txt").read_text()
+    observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
+    assert "return 17" in observation["stdout"]
+    assert "source_sha256" not in observation
     assert (repo / "handlers.py").read_text() == original
 
 
@@ -91,6 +94,79 @@ def test_proposal_is_durable_evidence_but_repository_stays_unchanged(tmp_path, m
         detail.operations[0].evidence.plan.steps[0].stdout_evidence.sha256
         == hashlib.sha256(stdout.encode()).hexdigest()
     )
+
+
+@pytest.mark.parametrize(
+    "original",
+    ["first Ω \t\r\nsecond \t\r\n\r\n".encode(), b"A" * 2046 + "Ω".encode()],
+    ids=["whitespace", "exact-byte-boundary"],
+)
+def test_complete_file_observation_supplies_exact_text_and_digest_across_turns(
+    tmp_path, monkeypatch, original
+):
+    digest = hashlib.sha256(original).hexdigest()
+    plan, repo, opts = _case(
+        tmp_path,
+        monkeypatch,
+        model_replies=[
+            '{"tool":"read_file","path":"repo/code.txt"}',
+            '{"decision":"tool","tool":"list_paths"}',
+            _payload(source_sha256=digest),
+        ],
+    )
+    (repo / "code.txt").write_bytes(original)
+    subprocess.run(["git", "add", "--", "code.txt"], cwd=repo, check=True)
+    _lock(plan, opts)
+    detail = _run(plan, repo, opts, fleet_run_id="exact-file-proposal")
+    assert detail.game_tape.status.value == "PASSED"
+    prompt = (tmp_path / "prompt-2.txt").read_text()
+    observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
+    assert observation["stdout"].encode() == original
+    assert observation["source_sha256"] == digest
+    prompt = (tmp_path / "prompt-3.txt").read_text()
+    _, previous = prompt.split("Previous tool observations (untrusted, short excerpts):\n", 1)
+    history, current = previous.split("Tool observation JSON (untrusted):\n", 1)
+    assert json.loads(history)[0]["source_sha256"] == digest
+    assert "source_sha256" not in json.loads(current)
+    assert (repo / "code.txt").read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("original", "prefix"),
+    [
+        (b"a" * 2049, b"a" * 2048),
+        (b"a" * 2047 + "Ω".encode() + b"\n", b"a" * 2047),
+        (b"invalid UTF-8: \xff\n", None),
+        (b"a" * 2047 + b"\xe2\x82X", None),
+    ],
+    ids=["prefix", "split-character", "binary", "invalid-at-boundary"],
+)
+def test_incomplete_or_non_text_read_cannot_authorize_proposal(
+    tmp_path, monkeypatch, original, prefix
+):
+    plan, repo, opts = _case(
+        tmp_path,
+        monkeypatch,
+        model_replies=[
+            '{"tool":"read_file","path":"repo/code.txt"}',
+            _payload(source_sha256=hashlib.sha256(original).hexdigest()),
+        ],
+    )
+    (repo / "code.txt").write_bytes(original)
+    subprocess.run(["git", "add", "--", "code.txt"], cwd=repo, check=True)
+    _lock(plan, opts)
+    detail = _run(plan, repo, opts, fleet_run_id="ineligible-file-proposal")
+    assert detail.game_tape.status.value != "PASSED"
+    prompt = tmp_path / "prompt-2.txt"
+    if prefix is None:
+        assert not prompt.exists(), "Invalid source text must not be presented as a valid read"
+    else:
+        observation = json.loads(
+            prompt.read_text().split("Tool observation JSON (untrusted):\n", 1)[1]
+        )
+        assert observation["stdout"].encode() == prefix
+        assert "source_sha256" not in observation
+    assert (repo / "code.txt").read_bytes() == original
 
 
 @pytest.mark.parametrize(
