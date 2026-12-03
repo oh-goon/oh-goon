@@ -149,7 +149,7 @@ def _execute(
     )
     # This route observes subprocess exits. It does not bind the working tree
     # to the producer's source identity or verify native pytest membership.
-    diagnostic = {
+    diagnostic: dict[str, object] = {
         "schema": "oh-goon.hashmarks-shard-diagnostic/v1",
         "verification": "UNVERIFIED",
         "selection_identity": selection.membership_identity,
