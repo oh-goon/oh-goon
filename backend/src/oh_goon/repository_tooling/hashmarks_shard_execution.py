@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
-import os
 import platform
 import sys
 from collections.abc import Iterable, Iterator
@@ -14,10 +13,8 @@ from oh_goon.integrations.hashmarks import (
     load_hashmarks_verification_selection,
 )
 from oh_goon.repository_tooling.hashmarks_verification_execution import (
-    HashmarksVerificationExecutionReceipt,
     VerificationExecutionGroupingPolicy,
     build_verification_execution_plan,
-    build_verification_execution_receipt,
 )
 from oh_goon.runtime.execution.shards import (
     ShardExecutionContext,
@@ -79,19 +76,9 @@ def _iter_results(results: Iterable[ShardResult]) -> Iterator[ShardResult]:
         yield from _iter_results(result.children)
 
 
-def _default_state_root() -> Path:
-    base = os.environ.get("XDG_STATE_HOME")
-    if base:
-        return Path(base) / "oh-goon" / "hashmarks-verification"
-    return Path.home() / ".local" / "state" / "oh-goon" / "hashmarks-verification"
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=(
-            "Execute an exact Hashmarks downstream verification selection "
-            "under Oh-Goon-owned batching and execution authority"
-        )
+        description="Run a Hashmarks selection for local diagnostic feedback"
     )
     parser.add_argument("contract", type=Path)
     parser.add_argument("envelope", type=Path)
@@ -111,11 +98,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--retry-environment", action="store_true")
     parser.add_argument("--retry-reason", default="")
     parser.add_argument("--retry-delay", action="append", type=float, default=[])
-    parser.add_argument("--state-root", type=Path, default=_default_state_root())
     parser.add_argument("--runner-toolchain-identity")
     parser.add_argument("--dependency-identity")
     parser.add_argument("--environment-identity")
-    parser.add_argument("--no-resume", action="store_true")
     parser.add_argument("--pytest-arg", action="append", default=[])
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--report-path", type=Path)
@@ -124,7 +109,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _execute(
     args: argparse.Namespace,
-) -> tuple[HashmarksVerificationExecutionReceipt, ShardExecutionReport]:
+) -> tuple[dict[str, object], ShardExecutionReport]:
     selection = load_hashmarks_verification_selection(
         args.contract,
         args.envelope,
@@ -157,19 +142,33 @@ def _execute(
         shard_timeout_seconds=args.shard_timeout,
         suite_timeout_seconds=args.suite_timeout,
         retry_policy=policy,
-        state_root=args.state_root,
-        resume=not args.no_resume,
+        resume=False,
         execution_context=context,
         timeout_refinement=not args.no_timeout_refinement,
         minimum_execution_window_seconds=args.minimum_execution_window,
     )
-    return build_verification_execution_receipt(selection, report), report
+    # This route observes subprocess exits. It does not bind the working tree
+    # to the producer's source identity or verify native pytest membership.
+    diagnostic = {
+        "schema": "oh-goon.hashmarks-shard-diagnostic/v1",
+        "verification": "UNVERIFIED",
+        "selection_identity": selection.membership_identity,
+        "selected": selection.selected_test_nodes,
+        "processes": [
+            {
+                "planned_selectors": result.members,
+                "status": "EXIT_ZERO" if result.status == "PASS" else result.status,
+                "returncodes": [attempt.returncode for attempt in result.attempts],
+            }
+            for result in _iter_results(report.results)
+            if not result.children
+        ],
+    }
+    return diagnostic, report
 
 
-def _publish_receipt(
-    args: argparse.Namespace, receipt: HashmarksVerificationExecutionReceipt
-) -> None:
-    rendered = receipt.to_json()
+def _publish_diagnostic(args: argparse.Namespace, diagnostic: dict[str, object]) -> None:
+    rendered = json.dumps(diagnostic, sort_keys=True, separators=(",", ":"))
     if args.report_path is not None:
         args.report_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = args.report_path.with_suffix(args.report_path.suffix + ".tmp")
@@ -178,34 +177,19 @@ def _publish_receipt(
     if args.json:
         print(rendered)
         return
-    print("=== HASHMARKS VERIFICATION EXECUTION ===")
-    print(f"Hashmarks: {receipt.hashmarks_identity}")
-    print(f"Selection: {receipt.selected_membership_identity}")
-    print(f"Selected: {len(receipt.selected)}")
-    print(f"Attempted: {len(receipt.attempted)}")
-    print(f"Completed: {len(receipt.completed)}")
-    print(f"Missing: {len(receipt.missing)}")
-    print(f"Duplicates: {len(receipt.duplicates)}")
-    print(f"Extras: {len(receipt.extras)}")
-    print(f"Receipt: {receipt.receipt_identity}")
-
-
-def _exit_code(receipt: HashmarksVerificationExecutionReceipt, report: ShardExecutionReport) -> int:
-    if receipt.terminal_success:
-        return 0
-    blocked = {"TIMEOUT", "SUITE_TIMEOUT", "ENVIRONMENT_BLOCKED", "DEADLINE_RESERVED"}
-    return 2 if any(result.status in blocked for result in _iter_results(report.results)) else 1
+    print("=== HASHMARKS SHARD DIAGNOSTIC ===")
+    print(rendered)
 
 
 def main() -> int:
     parser = _parser()
     args = parser.parse_args()
     try:
-        receipt, report = _execute(args)
+        diagnostic, report = _execute(args)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
-    _publish_receipt(args, receipt)
-    return _exit_code(receipt, report)
+    _publish_diagnostic(args, diagnostic)
+    return 1 if any(result.status == "FAIL" for result in report.results) else 2
 
 
 if __name__ == "__main__":

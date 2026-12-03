@@ -145,6 +145,13 @@ The live interoperability surface is the consumer-conformance contract supplied 
 
 Hashmarks selects membership and repository evidence. Oh-Goon chooses whether, when, where, and under what execution/certification policy it runs.
 
+`oh-goon-hashmarks-shards` reports local subprocess diagnostics as `UNVERIFIED`.
+It displays planned selectors and process exit codes. A zero exit can include
+skipped tests, and this command does not prove that the local checkout matches
+the producer's source identity. The diagnostic uses exit `2` for unverified
+execution and never writes or resumes a verification receipt. Source-bound
+verification remains with the ordinary change verification owner.
+
 ## Local evidence consumers
 
 Readiness obtains explanatory authored Python metadata through the public
