@@ -1892,7 +1892,8 @@ def _matching_existing_run(
     )
     require_fleet_run_scheduling_binding(detail, requested_priority)
     if (
-        expected_repository_instance_ids is not None
+        isinstance(target, FleetPlanTarget)
+        and expected_repository_instance_ids is not None
         and expected_repository_instance_ids != _admitted_repository_instances(detail)
     ):
         raise TargetSelectionError(

@@ -12,7 +12,9 @@ from oh_goon.api.app import app as api_app
 from oh_goon.core.models.explanation import ReasonCode
 from oh_goon.core.models.operation import OperationExecution
 from oh_goon.core.models.run import FleetRunDetail
-from oh_goon.core.vocabulary import OperationAction, Verdict
+from oh_goon.core.models.target import OperationTarget
+from oh_goon.core.product_identity import repository_id, repository_subject_instance_id
+from oh_goon.core.vocabulary import OperationAction, UvRecipeId, Verdict
 from oh_goon.engine.errors import OperationCancelledError
 from oh_goon.integrations.fleet_content_store import FleetContentStore
 from oh_goon.runtime.database import LocalDatabase
@@ -31,11 +33,13 @@ class ApiReadyRunner:
         *,
         fleet_run_id: str | None = None,
         cancel_requested: object = None,
+        target: OperationTarget | None = None,
     ) -> OperationExecution:
         report = make_operation_report(
             repository,
             action,
             fleet_run_id=fleet_run_id,
+            target=target,
             verdict=Verdict.READY,
             reason_code=ReasonCode.READY,
         )
@@ -296,6 +300,46 @@ def test_rerun_api_derives_authority_from_existing_run_identity(tmp_path: Path) 
         )
         assert collision.status_code == 409
         assert collision.json()["code"] == "STATE_CONFLICT"
+    finally:
+        client.close()
+        manager.shutdown()
+        api_app.dependency_overrides.clear()
+
+
+def test_same_id_recipe_acknowledges_original_run_with_reviewed_targets(tmp_path: Path) -> None:
+    root = tmp_path / "repos"
+    repository = root / "api"
+    repository.mkdir(parents=True)
+    (repository / ".git").mkdir()
+    (repository / "pyproject.toml").write_text("[project]\nname='api'\nversion='0.1.0'\n")
+    database = LocalDatabase(tmp_path / "recipe-api.db")
+    state = local_state(database)
+    state.add_location(root)
+    _, manager, _, _ = fleet_stack(state, ApiReadyRunner())
+    api_app.dependency_overrides[dependencies.fleet_run_control_plane] = lambda: manager
+    selected = repository_id(repository)
+    run_id = "fleet-api-recipe-idempotency"
+    payload = {
+        "fleet_run_id": run_id,
+        "action": "recipe",
+        "target": {"kind": "recipe", "recipe": UvRecipeId.LOCK_CHECK.value},
+        "repository_ids": [selected],
+        "repository_instance_ids": {selected: repository_subject_instance_id(repository)},
+    }
+
+    client = authenticated_api_client(api_app)
+    try:
+        started = client.post("/api/fleet/runs", json=payload)
+        assert started.status_code == 202, started.text
+        settled = manager.wait_for_terminal(run_id, timeout=2)
+        assert settled.run.status.value == "COMPLETED"
+        revision = database.durable_revision()
+
+        repeated = client.post("/api/fleet/runs", json=payload)
+        assert repeated.status_code == 202, repeated.text
+        assert repeated.json()["fleet_run_id"] == run_id
+        assert repeated.json()["status"] == "COMPLETED"
+        assert database.durable_revision() == revision
     finally:
         client.close()
         manager.shutdown()
