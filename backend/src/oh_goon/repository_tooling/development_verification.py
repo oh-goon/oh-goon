@@ -39,6 +39,7 @@ from oh_goon.repository_tooling.frontend_test_results import (
     collect_native_vitest,
     native_frontend_temporary_base,
     native_playwright_arguments,
+    playwright_verification_report,
     require_native_playwright_collection,
     require_native_playwright_outcome,
     require_native_vitest_collection,
@@ -1474,7 +1475,9 @@ def execute_change(
                 },
             }
             outcomes.append(outcome)
-            _retain_native_report(outcome, report)
+            native_browser = _retain_native_report(outcome, report)
+            if native_browser:
+                outcome["native_report"] = playwright_verification_report(native_browser)
             if result.returncode:
                 return {"status": "FAIL", "outcomes": outcomes}
             if result.supervisor.final_process_group_quiescent is not True:
