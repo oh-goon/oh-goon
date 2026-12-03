@@ -74,11 +74,19 @@ def admitted_active_plan(
     plan: ResolvedFleetPlan, admitted: PlanRepositoryAdmissionEvidence
 ) -> ResolvedFleetPlan:
     """Project the exact active Steps transported by repository admission evidence."""
+    skips = admitted_import_skip_reasons(plan, admitted)
+    active_steps = tuple(step for step in plan.steps if step.step_id not in skips)
+    return plan.model_copy(update={"steps": active_steps})
+
+
+def admitted_import_skip_reasons(
+    plan: ResolvedFleetPlan, admitted: PlanRepositoryAdmissionEvidence
+) -> dict[str, str]:
+    """Bind Step skip reasons to the original repository admission."""
 
     if admitted.plan_id != plan.plan_id:
         raise FleetPlanInvalid("Repository admission Plan identity does not match resolved Plan")
-    by_id = {step.step_id: step for step in plan.steps}
-    if len(by_id) != len(plan.steps):
+    if len({step.step_id for step in plan.steps}) != len(plan.steps):
         raise FleetPlanInvalid("Resolved Plan contains duplicate Step identities")
     expected_import_ids = tuple(item.import_id for item in plan.imports)
     actual_import_ids = tuple(item.import_id for item in admitted.import_applicability)
@@ -92,7 +100,7 @@ def admitted_active_plan(
         raise FleetPlanInvalid(
             "Repository admission active Steps do not match admitted import applicability"
         )
-    return plan.model_copy(update={"steps": tuple(by_id[step_id] for step_id in expected_active)})
+    return skips
 
 
 def _validate_typed_step_repository_policy(

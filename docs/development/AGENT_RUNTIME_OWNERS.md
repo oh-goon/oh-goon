@@ -69,6 +69,11 @@ same-session continuation remains a separate, mode-specific capability.
 Repository and Skill deliveries contain the admitted public source closure.
 The canonical source-tree privacy policy omits grader-only answer subtrees before
 content acquisition, and refuses a private subtree selected as a source root.
+Agent repository and Skill capture refuse live dotenv configuration before
+opening those files or entering those directories. This also applies to native
+workspace preparation. Authored `.env.example`, `.env.sample` and `.env.template`
+files remain eligible for capture. Keep live configuration outside the selected
+source and supply credentials through their explicit owner.
 Frozen verification also refuses unsafe retained members or explicit private
 references before any repository tool or provider request can consume them.
 Safe captures keep their original identity/codec semantics; an existing packet

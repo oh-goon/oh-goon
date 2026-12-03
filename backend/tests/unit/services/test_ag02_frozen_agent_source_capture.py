@@ -194,13 +194,16 @@ def test_original_capture_omits_grader_material_before_open_and_identity(
 
 
 @pytest.mark.parametrize(
-    "selection", ("repository", "skill-alias", "root-ancestor", "ancestor-alias")
+    "selection",
+    ("repository", "skill-alias", "root-ancestor", "ancestor-alias", "dotenv-ancestor-alias"),
 )
-def test_explicit_grader_source_selection_refuses_before_any_capture_open(
+def test_explicit_private_source_selection_refuses_before_any_capture_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selection: str
 ) -> None:
     resolver, plan, options, repository, skill = _case(tmp_path)
-    private = repository / "docs/certification/answers"
+    dotenv = selection == "dotenv-ancestor-alias"
+    private_path = "config/.env.local" if dotenv else "docs/certification/answers"
+    private = repository / private_path
     private.mkdir(parents=True)
     (private / "SKILL.md").write_text("SYNTHETIC_GRADER_ONLY_MATERIAL")
     if selection == "repository":
@@ -219,13 +222,17 @@ def test_explicit_grader_source_selection_refuses_before_any_capture_open(
         if selection == "ancestor-alias":
             alias = tmp_path / "source-alias"
             alias.symlink_to(repository, target_is_directory=True)
-            options["repository_root"] = alias / "docs/certification/answers"
+            options["repository_root"] = alias / private_path
+        elif dotenv:
+            alias = tmp_path / "source-alias"
+            alias.symlink_to(private, target_is_directory=True)
+            options["repository_root"] = alias
 
     def forbidden_open(*_args: Any, **_kwargs: Any) -> int:
         pytest.fail("private source selection reached capture FD acquisition")
 
     monkeypatch.setattr(os, "open", forbidden_open)
-    with pytest.raises(FleetPlanInvalid, match="grader-only"):
+    with pytest.raises(FleetPlanInvalid, match="live dotenv" if dotenv else "grader-only"):
         resolver.capture_agent_sources(plan, **options)
 
 

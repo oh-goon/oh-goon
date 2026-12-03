@@ -857,6 +857,7 @@
       "uvProject": "Selected uv project",
       "uvLockMode": "Selected uv lock mode",
       "uvGroup": "Selected dependency group",
+      "uvExtras": "Selected optional dependencies",
       "uvBaseOnly": "Base runtime dependencies",
       "values": "Value provenance",
       "secretRule": "Sources are visible; secret and literal values are never included in the Game Tape payload.",

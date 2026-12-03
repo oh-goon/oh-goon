@@ -8,9 +8,15 @@ import pytest
 
 from oh_goon.cli import main
 
+_OPENAI_CHAT_REPLY = {
+    "choices": [{"finish_reason": "stop", "message": {"content": "hello"}}],
+    "model": "reported-server-model",
+    "usage": {"prompt_tokens": 0, "completion_tokens": 5, "total_tokens": 5},
+}
+
 
 @pytest.mark.parametrize(
-    ("api", "suffix", "reply"),
+    ("api", "suffix", "reply", "echo_credential"),
     [
         (
             "ollama",
@@ -22,15 +28,15 @@ from oh_goon.cli import main
                 "prompt_eval_count": 0,
                 "eval_count": 5,
             },
+            False,
         ),
-        (
+        ("openai-chat-completions", "/chat/completions", _OPENAI_CHAT_REPLY, False),
+        pytest.param(
             "openai-chat-completions",
             "/chat/completions",
-            {
-                "choices": [{"finish_reason": "stop", "message": {"content": "hello"}}],
-                "model": "reported-server-model",
-                "usage": {"prompt_tokens": 0, "completion_tokens": 5, "total_tokens": 5},
-            },
+            _OPENAI_CHAT_REPLY,
+            True,
+            id="credential-in-response-model",
         ),
         (
             "openai-responses",
@@ -43,6 +49,7 @@ from oh_goon.cli import main
                     {"type": "message", "content": [{"type": "output_text", "text": "hello"}]}
                 ],
             },
+            False,
         ),
         (
             "anthropic-messages",
@@ -53,12 +60,13 @@ from oh_goon.cli import main
                 "model": "reported-server-model",
                 "usage": {"input_tokens": 0, "output_tokens": 5},
             },
+            False,
         ),
     ],
 )
 @pytest.mark.parametrize("key_source", ["environment", "file"])
 def test_cli_connects_to_explicit_http_endpoint_without_provider_installation(
-    tmp_path, monkeypatch, capsys, api, suffix, reply, key_source
+    tmp_path, monkeypatch, capsys, api, suffix, reply, echo_credential, key_source
 ):
     observed = []
 
@@ -66,7 +74,11 @@ def test_cli_connects_to_explicit_http_endpoint_without_provider_installation(
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             observed.append((self.path, dict(self.headers), json.loads(body)))
-            payload = json.dumps(reply).encode()
+            response = reply
+            if echo_credential:
+                token = self.headers["Authorization"].removeprefix("Bearer ")
+                response = {**reply, "model": f"reported/{token}"}
+            payload = json.dumps(response).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -119,16 +131,18 @@ model = "server/model:tag"
             == 0
         )
         output = capsys.readouterr().out
+        assert "private-test-key" not in output
         reply_record = json.loads(output)
         assert reply_record["text"] == "hello"
+        reported_model = None if echo_credential else "reported-server-model"
+        assert reply_record["response_model"] == reported_model
         usage = reply_record["usage"]["observations"][0]
         assert usage["source"] == api and usage["scope"] == "request"
         assert usage["requested_model"] == "server/model:tag"
-        assert usage["reported_model"] == "reported-server-model"
+        assert usage["reported_model"] == reported_model
         assert usage["input_tokens"] == 0 and usage["output_tokens"] == 5
         assert usage["cost"] is usage["cache_read_tokens"] is None
         assert usage["total_tokens"] == (5 if api.startswith("openai-") else None)
-        assert "private-test-key" not in output
         assert len(observed) == 1
         path, headers, body = observed[0]
         assert path == "/prefix" + suffix

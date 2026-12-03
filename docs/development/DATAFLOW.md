@@ -32,6 +32,17 @@ Cross-run retained content separates physical identity from authorization. Physi
 
 Explicit dataflow still governs step state: workspaces, caches, imports, outputs, artifacts, egress, retries, deadlines, tools, and managed runtimes cross boundaries only through resolved declarations. Conservative denial defaults may remain when they only reduce authority and are visible in resolved intent. Executor placement may choose among equivalent eligible operator-configured executors before admission, but the resulting `FleetExecutorPlacement` freezes the exact backend evidence and capacity reservation as one fact. Strict admission embeds that placement unchanged; execution may revalidate it but cannot reconstruct, widen, or substitute it after admission.
 
+Prior-Step workspace and cache sources, workspace and cache publication, and
+retained cache inputs require `execution.purpose: cicd` for new Plans and Run
+admissions. Journal readback preserves the original recorded Plan and outcome.
+Direct Steps use their admitted execution workspace and runtime-owned cache
+directories. Scalar Step outputs remain available in both modes. Native uv
+preparation owns managed uv caches.
+
+A known launch refusal publishes no scalar Step outputs. A direct command
+that runs and fails can still publish declared diagnostics under its failure
+policy.
+
 Capability-specific `requirements` remain explicit while repository validity stays owned by the execution target/admission boundary. The optional `trust_repository_code` switch, optional author resource caps with executor-capacity inheritance when omitted, and `network: true` retain their resolved typed meanings. Fleet Plan, executor inventory, database schema, external report and receipt versions come from their backend model/schema owners, not this dataflow description. Incompatible state is preserved for its matching original runtime to settle ownership before an explicit fresh-generation cutover; it is not automatically recreated. `enforcer.yml` is a deterministic projection of existing durable facts, not another persistent state model. There are no historical plan/inventory/database compatibility readers; oh-goon is pre-live, so old ambiguous authority shapes are deleted rather than emulated.
 
 ### Training-data source authority

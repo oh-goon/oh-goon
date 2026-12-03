@@ -32,6 +32,7 @@ from oh_goon.core.models.lace_trusted_local import TrustedLocalRunConsent
 from oh_goon.core.models.parallel_candidate_verification import ParallelCandidateVerifier
 from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.core.models.run import FleetRunDetail
+from oh_goon.core.models.run_admission import PlanRepositoryAdmissionEvidence
 from oh_goon.core.models.source_authority import RepositorySourceAuthority
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.models.termination import TerminationSignal
@@ -79,6 +80,7 @@ from oh_goon.integrations.fleet_plan_process_isolation import (
     native_profile_command_runner,
     select_bound_process_isolation_backend,
 )
+from oh_goon.integrations.fleet_plan_repository_scope import admitted_import_skip_reasons
 from oh_goon.integrations.fleet_plan_run import PreparedPlanRun
 from oh_goon.integrations.fleet_plan_step_execution import StepLifecycleObserver, StepRuntime
 from oh_goon.integrations.fleet_plan_step_publication import DirectArtifactRetention
@@ -238,6 +240,7 @@ class FleetPlanRunExecutor:
         plan: ResolvedFleetPlan,
         *,
         cancel_requested: Callable[[], bool] | None,
+        repository_admission: PlanRepositoryAdmissionEvidence | None = None,
         termination_requested: Callable[[], TerminationSignal | None] | None = None,
         output_observer: StepOutputObserver | None = None,
         fleet_run_id: str | None = None,
@@ -295,7 +298,18 @@ class FleetPlanRunExecutor:
             raise FleetPlanInvalid(
                 "Persistent Pi execution requires its original claimed writer and Step lifecycle"
             )
-        retention_store = self._require_direct_retention(plan, repository_id)
+        import_skips = (
+            admitted_import_skip_reasons(plan, repository_admission)
+            if repository_admission is not None
+            else {}
+        )
+        # Preserve the admitted roster for lifecycle events and results. Only
+        # applicable Steps need preparation, delivery or execution workspaces.
+        active_plan = plan
+        if import_skips:
+            active_steps = tuple(step for step in plan.steps if step.step_id not in import_skips)
+            active_plan = plan.model_copy(update={"steps": active_steps})
+        retention_store = self._require_direct_retention(active_plan, repository_id)
         runtime = self._step_runtime(
             cancel_requested,
             fleet_run_id,
@@ -329,16 +343,16 @@ class FleetPlanRunExecutor:
             candidate_verifier=candidate_verifier,
             candidate_baseline=baseline,
         )
-        if not any(getattr(step, "project_source", None) is not None for step in plan.steps):
+        if not any(getattr(step, "project_source", None) is not None for step in active_plan.steps):
             sequence = FleetPlanStepSequence(repository, runtime, output_observer)
             for step in plan.steps:
-                sequence.run_direct(step)
+                sequence.run_direct(step, imported_reason=import_skips.get(step.step_id))
             return self._outcome(sequence)
         from oh_goon.integrations.python_goon_projects import materialize_plan_projects
 
         if self._run_parent is not None:
             self._run_parent.mkdir(parents=True, exist_ok=True)
-        plan = self._with_project_delivery(plan, execution_target, repository_id)
+        active_plan = self._with_project_delivery(active_plan, execution_target, repository_id)
         temporary = TemporaryDirectory(
             prefix="oh-goon-python-run-", dir=self._run_parent, delete=False
         )
@@ -351,10 +365,10 @@ class FleetPlanRunExecutor:
         try:
             directory = temporary.name
             layout = RunPathLayout.from_root(Path(directory))
-            sources = materialize_plan_projects(plan, layout)
+            sources = materialize_plan_projects(active_plan, layout)
             workspaces: dict[str, Path] = {}
             retention: dict[str, DirectArtifactRetention] = {}
-            for step in plan.steps:
+            for step in active_plan.steps:
                 if isinstance(step, ResolvedCommandStep) and step.project_source is not None:
                     workspace = AttemptPathLayout.from_root(
                         layout.attempt_root(step.step_id, 1)
@@ -406,7 +420,7 @@ class FleetPlanRunExecutor:
                 repository, runtime, output_observer, direct_artifact_retention=retention
             )
             for step in plan.steps:
-                sequence.run_direct(step)
+                sequence.run_direct(step, imported_reason=import_skips.get(step.step_id))
             outcome = self._outcome(sequence)
             if any(
                 step.status != "SKIPPED" and step.settlement.cleanup != "VERIFIED"

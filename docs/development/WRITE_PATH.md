@@ -48,7 +48,7 @@ FleetRun itself owns orchestration only.
 
 `FleetRunLifecycle` is the one live owner of Fleet lease + Journal mutations. `FleetRunExecution` activates the admitted session before `RUN_STARTED`; begin failures are caught and terminalized through that same owner. Terminal settlement uses `ExecutionSession.finish`, and if the response is ambiguous after commit the lifecycle replays the canonical terminal Fleet state rather than leaving a process-live orphan lease.
 
-If `RunExecutionSupervisor.submit` rejects an already-admitted run, `FleetRunControlPlane` delegates the exact ticket to `FleetRunLifecycle.finish_admitted`, which uses the same `finish` rule to commit `RUN_FAILED + lease release`. Cancellation also stays inside this owner: a live owner gets cancel fact + lease flag atomically, while a proven dead owner is reclaimed and the orphaned run terminalized in the same transaction.
+If `RunExecutionSupervisor.submit` rejects an already-admitted run, `FleetRunControlPlane` delegates the exact ticket to `FleetRunLifecycle.finish_admitted`, which uses the same `finish` rule to commit `RUN_FAILED + lease release`. For a live owner, cancellation commits the intent and lease flag atomically. An effect-free orphan can still be terminalized in the cancellation transaction. After a worker has claimed the Run, cancellation of an interrupted Run records intent and retains the exact lease. Scoped recovery proves worker death and checks launch and effect evidence before deciding terminal settlement.
 
 ## Crash boundary
 

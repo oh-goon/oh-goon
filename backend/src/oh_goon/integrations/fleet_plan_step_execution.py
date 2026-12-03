@@ -62,7 +62,10 @@ from oh_goon.core.models.fleet_plan_evidence import (
 )
 from oh_goon.core.models.fleet_plan_execution_policy import FleetPlanRunLimits, PlanExecutionPolicy
 from oh_goon.core.models.fleet_plan_observation_steps import ResolvedDependencyInventoryStep
-from oh_goon.core.models.fleet_plan_requirements import UV_PROJECT_SELECTION_SWITCHES
+from oh_goon.core.models.fleet_plan_requirements import (
+    UV_PROJECT_SELECTION_SWITCHES,
+    uv_dependency_arguments,
+)
 from oh_goon.core.models.fleet_plan_step_primitives import PlanStreamOutput
 from oh_goon.core.models.lace_trusted_local import TrustedLocalRunConsent
 from oh_goon.core.models.parallel_candidate_verification import (
@@ -300,7 +303,7 @@ class _StepProcess:
     command_runner: CommandRunner
     git_command_runner: CommandRunner
     managed_runtime: ManagedRuntimeSpec | None
-    package_project: Path | None = None
+    uv_project: Path | None = None
     uv_preparation: PlanUvPreparationEvidence | None = None
     # Safe controller diagnostics only; native protocol/source bytes stay private.
     diagnostic_output: StepDiagnosticObserver | None = None
@@ -334,13 +337,25 @@ def execute_direct_step(
         if runtime.native_profile is not None
         else _direct_step_command_runner
     )
-    runner = physical_runner
+    uv_step = step if isinstance(step, ResolvedCommandStep) and step.uv is not None else None
+    managed_uv = uv_step is not None
+    deadline = None
     if runtime.execution_limits is not None:
         limits = runtime.execution_limits
         remaining = (limits.deadline_at - utc_now()).total_seconds()
         if remaining <= 0:
             raise OperationDeadlineExpired("Fleet deadline expired before Step preparation")
         deadline = time.monotonic() + min(remaining, limits.step_timeout_seconds)
+    elif (
+        uv_step is not None
+        and runtime.runtime_supervision is None
+        and uv_step.timeout_seconds is not None
+    ):
+        deadline = time.monotonic() + uv_step.timeout_seconds
+
+    runner = physical_runner
+    if deadline is not None:
+        attempt_deadline = deadline
 
         def bounded_runner(
             *args: str, timeout: float | None = 10.0, **kwargs: Unpack[_CommandRunOptions]
@@ -348,54 +363,50 @@ def execute_direct_step(
             cancelled = kwargs.get("cancel_requested")
             if cancelled is not None and cancelled():
                 raise OperationCancelledError("Fleet Step cancelled before native launch")
-            remaining = deadline - time.monotonic()
+            remaining = attempt_deadline - time.monotonic()
             if remaining <= 0:
-                raise OperationDeadlineExpired("Agent repair deadline expired before native launch")
+                raise OperationDeadlineExpired("Fleet Step deadline expired before native launch")
             if kwargs.get("runtime_supervision") is not None:
-                raise FleetPlanInvalid("repair deadline cannot replace an admitted native watchdog")
+                raise FleetPlanInvalid("Step deadline cannot replace an admitted native watchdog")
             selected_timeout = remaining if timeout is None else min(timeout, remaining)
             return physical_runner(*args, timeout=selected_timeout, **kwargs)
 
         runner = bounded_runner
     package = isinstance(step, ResolvedCommandStep) and step.project_source is not None
     temporary = tempfile.TemporaryDirectory(
-        prefix="oh-goon-step-", dir=repository.parent if package else None, delete=not package
+        prefix="oh-goon-step-", dir=repository.parent if package else None, delete=not managed_uv
     )
     with temporary as private_root:
-        paths = AttemptPathLayout.from_root(Path(private_root))
-        for path in (paths.home, paths.tmp, paths.cache, paths.config):
-            path.mkdir()
-        environment = direct_plan_environment(
-            step.environment,
-            home=paths.home,
-            tmp=paths.tmp,
-            cache=paths.cache,
-            config=paths.config,
-            host_environment=os.environ,
-        )
-        process = _StepProcess(
-            paths=paths,
-            environment=environment,
-            host_environment=os.environ,
-            command_runner=runner,
-            git_command_runner=runner,
-            managed_runtime=None,
-        )
-        retain_package_scratch = False
+        retain_uv_scratch = False
         try:
+            paths = AttemptPathLayout.from_root(Path(private_root))
+            for path in (paths.home, paths.tmp, paths.cache, paths.config):
+                path.mkdir()
+            environment = direct_plan_environment(
+                step.environment,
+                home=paths.home,
+                tmp=paths.tmp,
+                cache=paths.cache,
+                config=paths.config,
+                host_environment=os.environ,
+            )
+            process = _StepProcess(
+                paths=paths,
+                environment=environment,
+                host_environment=os.environ,
+                command_runner=runner,
+                git_command_runner=runner,
+                managed_runtime=None,
+            )
+            process = _with_lifecycle_observer(
+                process, step, step_order, attempt_number, runtime.lifecycle_observer
+            )
             outcome = None
-            if (
-                isinstance(step, ResolvedCommandStep)
-                and step.project_source is not None
-                and step.uv is not None
-            ):
+            if uv_step is not None:
                 process, outcome = _prepare_python_project_attempt(
-                    repository, step, process, runtime
+                    repository, uv_step, process, runtime
                 )
             if outcome is None:
-                process = _with_lifecycle_observer(
-                    process, step, step_order, attempt_number, runtime.lifecycle_observer
-                )
                 outcome = _execute_typed_step(
                     repository,
                     step,
@@ -417,26 +428,26 @@ def execute_direct_step(
             if process_boundary_settled(outcome) is not True:
                 if runtime.on_unsettled_run_process is not None:
                     runtime.on_unsettled_run_process()
-                if package:
-                    retain_package_scratch = True
+                if managed_uv:
+                    retain_uv_scratch = True
                     outcome = replace(
                         outcome,
                         stderr=outcome.stderr.rstrip()
-                        + f"\nPython Goon Step scratch retained while native process cleanup is incomplete: {private_root}",
+                        + f"\nuv Step scratch retained while native process cleanup is incomplete: {private_root}",
                     )
             return outcome
         except BaseException as error:
             if uv_preparation_requires_retained_scratch(error):
                 if runtime.on_unsettled_run_process is not None:
                     runtime.on_unsettled_run_process()
-                if package:
-                    retain_package_scratch = True
+                if managed_uv:
+                    retain_uv_scratch = True
                     error.add_note(
-                        f"Python Goon Step scratch retained while native process cleanup is incomplete: {private_root}"
+                        f"uv Step scratch retained while native process cleanup is incomplete: {private_root}"
                     )
             raise
         finally:
-            if package and not retain_package_scratch:
+            if managed_uv and not retain_uv_scratch:
                 temporary.cleanup()
 
 
@@ -1206,54 +1217,11 @@ def _execute_command_step(
         if is_baseline and observation.postcondition != "UNCHANGED":
             raise FleetPlanInvalid("Receiving source changed during its baseline verification")
         return replace(result, parallel_verifier=observation)
-    if step.uv is not None and argv[:3] != ("uv", "run", f"--{step.uv.lock_mode}"):
-        raise FleetPlanInvalid(f"Native uv argv mode differs from resolved step {step.step_id}")
-    managed = process.managed_runtime
-    environment = process.environment
-    if step.uv is not None and managed is None and process.package_project is None:
-        from oh_goon.core.path_layouts import ManagedPreparationPathLayout
-        from oh_goon.engine.native_uv_environment import capture_native_uv_authority
-
-        native = capture_native_uv_authority(
-            process.host_environment,
-            owned_uv_names=frozenset(
-                {
-                    "UV_PROJECT_ENVIRONMENT",
-                    "UV_CACHE_DIR",
-                }
-            )
-            | UV_PROJECT_SELECTION_SWITCHES,
-        )
-        environment = native.environment(
-            ManagedPreparationPathLayout.from_root(process.paths.root),
-            environment=process.paths.cache / "uv-project-environment",
-            cache=process.paths.cache / "uv",
-        )
-        environment.update(process.environment)
-    package_runtime = (
-        step.project_source is not None
-        and step.uv is not None
-        or isinstance(managed, UvProjectManagedRuntime)
-        and managed.package_source is not None
-    )
-    package = process.package_project if package_runtime else None
-    if package_runtime and package is None:
-        raise FleetPlanInvalid("Python Goon application requires its prepared project binding")
-    if isinstance(managed, UvProjectManagedRuntime) or package is not None:
-        if argv[:2] != ("uv", "run"):
-            raise FleetPlanInvalid(
-                f"Managed uv step {step.step_id} no longer executes through native uv run"
-            )
-        if package is not None:
-            project = package
-        else:
-            assert isinstance(managed, UvProjectManagedRuntime)
-            project = RepositoryPathSpace.from_root(repository).resolve(
-                managed.project,
-                label=f"Fleet uv project for step {step.step_id}",
-                kind="directory",
-                require_exists=True,
-            )
+    if step.uv is not None:
+        if argv[:3] != ("uv", "run", f"--{step.uv.lock_mode}"):
+            raise FleetPlanInvalid(f"Native uv argv mode differs from resolved step {step.step_id}")
+        if process.uv_project is None or process.uv_preparation is None:
+            raise FleetPlanInvalid(f"uv Step {step.step_id} requires its prepared project binding")
         try:
             project_index = argv.index("--project")
         except ValueError as exc:
@@ -1265,22 +1233,21 @@ def _execute_command_step(
                 f"Managed uv step {step.step_id} has an incomplete compiled --project binding"
             )
         rebound = list(argv)
-        rebound[project_index + 1] = str(project)
-        if package is not None:
-            assert step.uv is not None
-            command_index = project_index + 2 + (2 if step.uv.group is not None else 0)
+        rebound[project_index + 1] = str(process.uv_project)
+        if step.project_source is not None or (
+            isinstance(process.managed_runtime, UvProjectManagedRuntime)
+            and process.managed_runtime.package_source is not None
+        ):
+            command_index = (
+                project_index + 2 + len(uv_dependency_arguments(step.uv.group, step.uv.extras))
+            )
             command = rebound[command_index]
             if Path(command).name != command or command in {".", ".."}:
                 raise FleetPlanInvalid("Python Goon must invoke an installed application command")
             rebound[command_index] = str(
                 Path(process.environment["UV_PROJECT_ENVIRONMENT"]) / "bin" / command
             )
-        assert step.uv is not None
-        if rebound[2] != f"--{step.uv.lock_mode}":
-            raise FleetPlanInvalid(
-                f"Managed uv argv mode differs from resolved step {step.step_id}"
-            )
-        argv = ("uv", "run", "--no-sync", *rebound[3:])
+        argv = ("uv", "run", "--no-sync", "--no-env-file", *rebound[3:])
     capture_options: _CommandCaptureOptions = {}
     if preserve_stdout_whitespace or any(
         isinstance(output, PlanStreamOutput) and output.stream == "stdout" and output.retain
@@ -1293,16 +1260,13 @@ def _execute_command_step(
             cwd=step_working_directory(repository, step),
             timeout=_command_timeout(step, runtime),
             cancel_requested=runtime.cancel_requested,
-            env=environment,
+            env=process.environment,
             runtime_supervision=runtime.runtime_supervision,
             **capture_options,
         )
     )
     if step.uv is not None:
-        outcome = replace(
-            outcome,
-            uv_preparation=process.uv_preparation or _uv_preparation_evidence(step, outcome),
-        )
+        outcome = replace(outcome, uv_preparation=process.uv_preparation)
     return outcome
 
 
@@ -1312,6 +1276,7 @@ def _uv_preparation_evidence(
     assert step.uv is not None
     return PlanUvPreparationEvidence(
         lock_mode=step.uv.lock_mode,
+        extras=step.uv.extras,
         freshness=(
             "not_checked"
             if step.uv.lock_mode == "frozen"
@@ -1326,72 +1291,88 @@ def _prepare_python_project_attempt(
     repository: Path, step: ResolvedCommandStep, process: _StepProcess, runtime: StepRuntime
 ) -> tuple[_StepProcess, StepOutcome | None]:
     from oh_goon.core.path_layouts import ManagedPreparationPathLayout
-    from oh_goon.engine.native_uv_environment import capture_native_uv_authority
-
-    assert step.project_source is not None and step.uv is not None
-    source = runtime.project_sources.get(step.project_source.content_sha256)
-    if source is None:
-        raise FleetPlanInvalid("Python Goon execution requires its captured package source")
-    project = process.paths.uv_build_project
-    observed = copy_frozen_directory(
-        source,
-        project,
-        label=f"Python Goon {step.step_id} build project",
-        cancel_requested=runtime.cancel_requested,
+    from oh_goon.engine.native_uv_environment import (
+        capture_native_uv_authority,
+        prepared_uv_workload_environment,
     )
+
+    assert step.uv is not None
+    if step.argv[:3] != ("uv", "run", f"--{step.uv.lock_mode}"):
+        raise FleetPlanInvalid(f"Native uv argv mode differs from resolved step {step.step_id}")
     expected = step.project_source
-    if observed != SnapshotIdentity(
-        sha256=expected.content_sha256,
-        byte_count=expected.byte_count,
-        entry_count=expected.entry_count,
-    ):
-        raise FleetPlanInvalid("Python Goon source changed while creating its build project")
-    project = RepositoryPathSpace.from_root(project).resolve(
+    project_root = repository
+    if expected is not None:
+        source = runtime.project_sources.get(expected.content_sha256)
+        if source is None:
+            raise FleetPlanInvalid("Python Goon execution requires its captured package source")
+        project_root = process.paths.uv_build_project
+        observed = copy_frozen_directory(
+            source,
+            project_root,
+            label=f"Python Goon {step.step_id} build project",
+            cancel_requested=runtime.cancel_requested,
+        )
+        if observed != SnapshotIdentity(
+            sha256=expected.content_sha256,
+            byte_count=expected.byte_count,
+            entry_count=expected.entry_count,
+        ):
+            raise FleetPlanInvalid("Python Goon source changed while creating its build project")
+    project = RepositoryPathSpace.from_root(project_root).resolve(
         step.uv.project,
-        label=f"Captured uv project for step {step.step_id}",
+        label=f"Fleet uv project for step {step.step_id}",
         kind="directory",
         require_exists=True,
     )
-    native = capture_native_uv_authority(
-        process.host_environment,
-        owned_uv_names=frozenset(
-            {
-                "UV_PROJECT_ENVIRONMENT",
-                "UV_CACHE_DIR",
-                "UV_OFFLINE",
-            }
-        )
-        | UV_PROJECT_SELECTION_SWITCHES,
-    )
-    environment = native.environment(
+    cwd = step_working_directory(repository, step)
+    project_environment = process.paths.cache / "uv-project-environment"
+    owned_uv_names = UV_PROJECT_SELECTION_SWITCHES | {"UV_PROJECT_ENVIRONMENT", "UV_CACHE_DIR"}
+    if expected is not None:
+        owned_uv_names |= {"UV_OFFLINE"}
+    native = capture_native_uv_authority(process.host_environment, owned_uv_names=owned_uv_names)
+    preparation_environment = native.environment(
         ManagedPreparationPathLayout.from_root(process.paths.root),
-        environment=process.paths.cache / "uv-project-environment",
+        environment=project_environment,
         cache=process.paths.cache / "uv",
     )
-    environment.update(process.environment)
-    prepared = replace(process, environment=environment, package_project=project)
-    result = prepared.command_runner(
-        "uv",
-        "sync",
-        "--project",
-        str(project),
-        f"--{step.uv.lock_mode}",
-        "--no-default-groups",
-        "--no-editable",
-        *(["--group", step.uv.group] if step.uv.group is not None else []),
-        cwd=repository,
-        timeout=_command_timeout(step, runtime),
-        cancel_requested=runtime.cancel_requested,
-        env=environment,
-        runtime_supervision=runtime.runtime_supervision,
-    )
-    outcome = from_command(result)
+    preparation_environment.update(process.environment)
+    try:
+        result = process.command_runner(
+            "uv",
+            "sync",
+            "--project",
+            str(project),
+            f"--{step.uv.lock_mode}",
+            "--no-default-groups",
+            "--no-editable" if expected is not None else "--inexact",
+            *uv_dependency_arguments(step.uv.group, step.uv.extras),
+            cwd=repository if expected is not None else cwd,
+            timeout=_command_timeout(step, runtime),
+            cancel_requested=runtime.cancel_requested,
+            env=preparation_environment,
+            runtime_supervision=runtime.runtime_supervision,
+        )
+        outcome = from_command(result)
+    except CommandCancelledError as exc:
+        raise OperationCancelledError(str(exc)) from exc
+    except (CommandOutputLimitExceeded, subprocess.TimeoutExpired) as exc:
+        outcome = bounded_execution_failure_outcome(step, exc)
+    except OSError as exc:
+        failure = _command_launch_failure_outcome(repository, step, exc)
+        if failure is None:
+            raise
+        outcome = failure
     preparation = _uv_preparation_evidence(step, outcome)
-    prepared = replace(prepared, uv_preparation=preparation)
-    outcome = replace(outcome, uv_preparation=preparation)
-    return prepared, outcome if outcome.returncode != 0 or process_boundary_settled(
-        outcome
-    ) is not True else None
+    if outcome.returncode != 0 or process_boundary_settled(outcome) is not True:
+        if outcome.returncode in step.success_codes:
+            outcome = replace(outcome, returncode=PLAN_CONTRACT_RETURN_CODE)
+        return process, replace(outcome, uv_preparation=preparation)
+    return replace(
+        process,
+        environment=prepared_uv_workload_environment(process.environment, project_environment),
+        uv_project=project,
+        uv_preparation=preparation,
+    ), None
 
 
 def _prepare_strict_uv_attempt(
@@ -1400,6 +1381,8 @@ def _prepare_strict_uv_attempt(
     process: _StepProcess,
     runtime: StepRuntime,
 ) -> tuple[_StepProcess, StepOutcome | None]:
+    from oh_goon.engine.native_uv_environment import prepared_uv_workload_environment
+
     managed = process.managed_runtime
     if not isinstance(managed, UvProjectManagedRuntime):
         return process, None
@@ -1407,6 +1390,8 @@ def _prepare_strict_uv_attempt(
         raise FleetPlanInvalid(f"Managed uv runtime is bound to non-uv step {step.step_id}")
     if managed.lock_mode != step.uv.lock_mode:
         raise FleetPlanInvalid(f"Managed uv lock mode differs from resolved step {step.step_id}")
+    if managed.extras != step.uv.extras:
+        raise FleetPlanInvalid(f"Managed uv extras differ from resolved step {step.step_id}")
 
     if managed.package_source is not None:
         project = RepositoryPathSpace.from_root(process.paths.uv_build_project).resolve(
@@ -1426,12 +1411,7 @@ def _prepare_strict_uv_attempt(
     env = dict(process.environment)
     env["UV_PROJECT_ENVIRONMENT"] = str(environment)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    prepared = replace(
-        process,
-        environment=env,
-        package_project=project if managed.package_source is not None else None,
-    )
-    result = prepared.command_runner(
+    result = process.command_runner(
         "uv",
         "sync",
         "--project",
@@ -1441,7 +1421,7 @@ def _prepare_strict_uv_attempt(
         "--link-mode",
         "copy",
         "--no-default-groups",
-        *(["--group", managed.group] if managed.group is not None else []),
+        *uv_dependency_arguments(managed.group, managed.extras),
         *(["--no-editable"] if managed.package_source is not None else []),
         cwd=repository,
         timeout=(
@@ -1455,11 +1435,14 @@ def _prepare_strict_uv_attempt(
     )
     outcome = from_command(result)
     preparation = _uv_preparation_evidence(step, outcome)
-    prepared = replace(prepared, uv_preparation=preparation)
-    outcome = replace(outcome, uv_preparation=preparation)
     if outcome.returncode != 0 or process_boundary_settled(outcome) is not True:
-        return prepared, outcome
-    return prepared, None
+        return process, replace(outcome, uv_preparation=preparation)
+    return replace(
+        process,
+        environment=prepared_uv_workload_environment(process.environment, environment),
+        uv_project=project,
+        uv_preparation=preparation,
+    ), None
 
 
 def _command_timeout(

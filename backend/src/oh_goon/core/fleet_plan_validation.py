@@ -24,6 +24,25 @@ if TYPE_CHECKING:
 _NATIVE_AGENT_ADAPTER = TypeAdapter(ResolvedNativeAgent)
 
 
+def require_fleet_plan_filesystem_lineage(
+    purpose: ExecutionPurpose, steps: tuple[ResolvedPlanStep, ...]
+) -> None:
+    """Check execution support for newly resolved or admitted work."""
+    if purpose is ExecutionPurpose.CICD:
+        return
+    for step in steps:
+        if step.workspace.publish or isinstance(step.workspace.source, StepWorkspaceSource):
+            raise FleetPlanInvalid(
+                f"Resolved Fleet step {step.step_id} workspace lineage requires "
+                "execution.purpose=cicd; direct execution uses the admitted execution workspace"
+            )
+        if step.cache.publish or isinstance(step.cache.source, StepPlanCacheSource):
+            raise FleetPlanInvalid(
+                f"Resolved Fleet step {step.step_id} cache lineage requires "
+                "execution.purpose=cicd; direct execution uses runtime-owned cache directories"
+            )
+
+
 def validate_resolved_plan(plan: Any) -> None:
     """Validate cross-step invariants that require the fully resolved plan graph."""
     from oh_goon.core.agent_review_plan import agent_phase_role, agent_review_phases

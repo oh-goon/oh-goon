@@ -1679,9 +1679,11 @@ errors and transport failures omit credential values and upstream error bodies.
 `timeout_seconds` controls native HTTP timeouts and defaults to 60 seconds. `max_request_bytes` and `max_response_bytes` each default to 1 MiB and can be configured up to 16 MiB. These are transfer limits, not model context estimates. TLS verification stays enabled. `ca_file` selects a trusted CA bundle; relative paths are relative to the configuration file. `proxy_url` explicitly selects a proxy. Ambient proxy, netrc and certificate environment variables are not reread by the transport.
 
 Provider Agent Steps use the selected provider's `max_request_bytes` to bound
-the complete qualified Hashmarks presentation. The assembled UTF-8 request,
-including repository and Skill content, must fit the same limit before
-transport. Oversize requests fail before inference.
+the complete qualified Hashmarks presentation. The private worker request is
+checked against the same limit while encoding the repository and Skill content,
+including the JSON escaping of the prompt. Oversize requests stop encoding
+before credential resolution, scratch creation, or provider worker launch.
+The provider client checks the final HTTP body against its transfer limit.
 
 ## Native generation parameters
 
@@ -1698,6 +1700,9 @@ parameters = { options = { temperature = 0.2, num_ctx = 8192 } }
 `max_output_tokens` maps to Ollama's `options.num_predict`, Chat Completions' `max_tokens`, Responses' `max_output_tokens`, or Anthropic's `max_tokens`. For a Chat Completions model requiring `max_completion_tokens`, set `chat_token_parameter = "max_completion_tokens"` on its profile. Unknown native parameters remain the provider's responsibility; Oh-Goon does not retry with altered settings.
 
 The current client performs one non-streaming text request and requests identity content encoding so response bytes can be bounded before decoding. Tool-call responses, missing text, truncated or incomplete output, malformed JSON, redirects and HTTP errors fail explicitly. There are no automatic retries, model pulls or fallback providers. JSON output includes the selected profile, provider, requested model, returned model identity when present, text and finish reason. It is model output, not a verification result or Game Tape qualification.
+
+If the returned model identity contains a credential supplied in the request
+headers, `response_model` is `null`. The reply keeps its text and reported usage.
 
 ## Observed model usage
 

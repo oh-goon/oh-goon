@@ -241,10 +241,7 @@ def run_config_command(args: argparse.Namespace) -> int:
             f"Configuration: {report['configuration']['path']} ({report['configuration']['sha256']})"
         )
         print(f"Source: {report['source']['selection']}\n  {report['source']['path']}")
-        for selection in report["source"]["dependency_selections"]:
-            print(
-                f"  Dependency group: {selection['group']!r} | {selection['group_state']} | declared={selection['declared_group']!r}"
-            )
+        _print_uv_dependency_selections(report["source"], indent="  ")
         for source in report["source"]["git_sources"]:
             print(f"  Git: {source['git']} | ref={source['ref']} | commit={source['commit']}")
             print(f"    path: {source['path']}")
@@ -285,10 +282,7 @@ def run_config_command(args: argparse.Namespace) -> int:
             )
             if item["source"]["project"] is not None:
                 print(f"    Python project: {item['source']['project']}")
-            for selection in item["source"]["dependency_selections"]:
-                print(
-                    f"    Dependency group: {selection['group']!r} | {selection['group_state']} | declared={selection['declared_group']!r}"
-                )
+            _print_uv_dependency_selections(item["source"], indent="    ")
             for binding in item["bindings"]:
                 print(f"    {binding['name']}: {binding['origin']}")
                 if binding.get("skill") is not None:
@@ -315,6 +309,17 @@ def run_config_command(args: argparse.Namespace) -> int:
         if args.workflow_command == "preview":
             _print_current_target_preview(report)
     return 2 if args.workflow_command == "validate" and report["status"] != "inputs-valid" else 0
+
+
+def _print_uv_dependency_selections(source: dict[str, Any], *, indent: str) -> None:
+    for selection in source["dependency_selections"]:
+        print(
+            f"{indent}Dependency group: {selection['group']!r} | {selection['group_state']} | declared={selection['declared_group']!r}"
+        )
+        if "declared_extras" in selection:
+            print(
+                f"{indent}Optional extras: {selection['extras']!r} | {selection['extras_state']} | declared={selection['declared_extras']!r}"
+            )
 
 
 def _print_current_target_preview(report: dict[str, Any]) -> None:

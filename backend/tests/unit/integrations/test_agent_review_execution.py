@@ -92,15 +92,22 @@ def test_provider_receives_readable_skill_text_and_the_complete_resource_closure
     }
 
 
-def test_oversized_complete_source_fails_before_provider_process_or_scratch_payload(tmp_path):
-    resolver, path, _, options = agent_review_case(tmp_path)
+def test_oversized_complete_source_fails_before_later_members_credentials_or_launch(
+    tmp_path, monkeypatch
+):
+    from oh_goon.integrations import agent_review_execution as execution
+
+    resolver, path, repo, options = agent_review_case(tmp_path)
+    # Each backslash occupies four bytes after both JSON encodings.
+    (repo / "00-oversized.txt").write_text("\\" * 4000, encoding="utf-8")
+    (repo / "zz-later.txt").write_text("must not be serialized", encoding="utf-8")
     plan, deliveries, _ = resolver.resolve_frozen_agents(path, **options)
     step = plan.steps[0]
     connection = step.workload.connection.model_copy(
         update={
             "provider": step.workload.connection.provider.model_copy(
                 update={
-                    "max_request_bytes": 1024,
+                    "max_request_bytes": 12000,
                     "api_key_file": str(tmp_path / "unavailable-provider-key"),
                 }
             )
@@ -109,6 +116,14 @@ def test_oversized_complete_source_fails_before_provider_process_or_scratch_payl
     step = step.model_copy(
         update={"workload": step.workload.model_copy(update={"connection": connection})}
     )
+    original_member = execution._prompt_member
+
+    def reject_later_member(member, *, prefix, **kwargs):
+        if prefix == "repo/" and member.path == "zz-later.txt":
+            pytest.fail("over-budget request serialized a later repository member")
+        return original_member(member, prefix=prefix, **kwargs)
+
+    monkeypatch.setattr(execution, "_prompt_member", reject_later_member)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     process = SimpleNamespace(
@@ -125,6 +140,87 @@ def test_oversized_complete_source_fails_before_provider_process_or_scratch_payl
             timeout=1,
             repository_evidence="Producer-qualified repository orientation",
         )
+    assert not list(scratch.iterdir())
+
+
+def test_provider_worker_receives_exact_budget_bytes_with_nested_json_escaping(tmp_path):
+    resolver, path, repo, options = agent_review_case(tmp_path)
+    escaped = 'Unicode 🌿, quote ", backslash \\, newline\nand tab\t'
+    escaped_boundary = "x" * 4093 + '"\\🌿"\\🌿' + escaped
+    binary = b"valid prefix then invalid UTF-8\xff"
+    (repo / "escaped.txt").write_text(escaped_boundary, encoding="utf-8")
+    (repo / "late-invalid.bin").write_bytes(binary)
+    plan, deliveries, _ = resolver.resolve_frozen_agents(path, **options)
+    step = plan.steps[0]
+    handoff = deliveries[step.step_id]
+    context = {"prior": {"message": escaped}}
+    step = step.model_copy(update={"review_context": json.dumps(context)})
+    envelope = provider_agent_request(step, handoff, repository_evidence=escaped)
+    prompt = json.loads(envelope["messages"][1]["content"])
+    assert prompt["repository_evidence"] == escaped
+    assert prompt["context"] == context
+    members = {member["path"]: member for member in prompt["repository"]}
+    assert set(members) == {"repo/" + member.path for member in handoff.source.repository.members}
+    assert members["repo/escaped.txt"]["content"] == escaped_boundary
+    assert members["repo/late-invalid.bin"]["encoding"] == "base64"
+    assert base64.b64decode(members["repo/late-invalid.bin"]["content"]) == binary
+    envelope["messages"][1]["content"] = json.dumps(
+        prompt, ensure_ascii=True, separators=(",", ":")
+    )
+
+    def encode_envelope():
+        return json.dumps(envelope, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+
+    # Include the cap itself, which travels as a number inside the worker payload.
+    envelope["connection"]["provider"]["max_request_bytes"] = 1024
+    limit = len(encode_envelope())
+    envelope["connection"]["provider"]["max_request_bytes"] = limit
+    expected = encode_envelope()
+    assert len(expected) == limit
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    received = []
+
+    def runner(*args, **_kwargs):
+        received.append(Path(args[-1]).read_bytes())
+        return CommandResult(
+            argv=args,
+            returncode=0,
+            stdout=review_record(step, handoff).model_dump_json(),
+            stderr="",
+        )
+
+    process = SimpleNamespace(
+        host_environment={},
+        environment={},
+        paths=SimpleNamespace(tmp=scratch),
+        command_runner=runner,
+    )
+
+    def execute_with_budget(budget):
+        connection = step.workload.connection
+        connection = connection.model_copy(
+            update={
+                "provider": connection.provider.model_copy(update={"max_request_bytes": budget})
+            }
+        )
+        bounded = step.model_copy(
+            update={"workload": step.workload.model_copy(update={"connection": connection})}
+        )
+        return execute_provider_agent(
+            bounded,
+            handoff,
+            process,
+            SimpleNamespace(cancel_requested=None, runtime_supervision=None),
+            timeout=1,
+            repository_evidence=escaped,
+        )
+
+    assert execute_with_budget(limit).returncode == 0
+    assert received == [expected]
+    with pytest.raises(FleetPlanInvalid, match="complete Agent source"):
+        execute_with_budget(limit - 1)
+    assert received == [expected]
     assert not list(scratch.iterdir())
 
 

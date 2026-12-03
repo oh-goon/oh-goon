@@ -3,9 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from oh_goon.core.errors import FleetExtensionInvalid, FleetPlanInvalid
+from oh_goon.core.execution_lock_identity import build_execution_lock
+from oh_goon.core.models.fleet_plan import ResolvedCommandStep
+from oh_goon.core.models.fleet_plan_requirements import UvProjectRequirement
 from oh_goon.integrations import fleet_plan_compilation as c
+from oh_goon.integrations._fleet_plan_step_dataflow import bind_step_outputs
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
 
 
@@ -239,6 +244,80 @@ def test_uv_authoring_injects_locked_group_and_rejects_ambiguous_environment(tmp
         path.write_text("version: 1\n" + body + "\n")
         with pytest.raises(FleetPlanInvalid):
             FleetPlanResolver().resolve(path)
+
+
+def test_uv_extras_resolve_as_separate_locked_native_arguments(tmp_path: Path) -> None:
+    path = tmp_path / "goon.yml"
+    path.write_text(
+        "inputs:\n"
+        "  variant: {type: choice, choices: [report, stats], default: report}\n"
+        "uv:\n"
+        "  group: dev\n"
+        "  extras: [images, '${{ inputs.variant }}']\n"
+        "steps:\n"
+        "- run: uv run project-check --extra application-option\n"
+    )
+    resolver = FleetPlanResolver()
+    plan = resolver.resolve(path)
+    step = plan.steps[0]
+    requirement = plan.requirements[0]
+    assert isinstance(step, ResolvedCommandStep) and step.uv is not None
+    assert isinstance(requirement, UvProjectRequirement)
+    assert step.uv.extras == requirement.extras == ("images", "report")
+    assert step.uv.group == requirement.group == "dev"
+    assert step.argv == (
+        "uv",
+        "run",
+        "--frozen",
+        "--no-default-groups",
+        "--project",
+        ".",
+        "--group",
+        "dev",
+        "--extra",
+        "images",
+        "--extra",
+        "report",
+        "project-check",
+        "--extra",
+        "application-option",
+    )
+    other = resolver.resolve(path, inputs={"variant": "stats"})
+    assert build_execution_lock(other).digest != build_execution_lock(plan).digest
+    with pytest.raises(ValidationError, match="selected dependency group, extras and command"):
+        ResolvedCommandStep.model_validate(
+            {**step.model_dump(), "argv": (*step.argv[:11], "different-extra", *step.argv[12:])}
+        )
+
+
+def test_uv_extras_reject_a_bound_uv_flag_in_the_command_slot(tmp_path: Path) -> None:
+    path = tmp_path / "goon.yml"
+    path.write_text(
+        "uv: {extras: [report]}\n"
+        "steps:\n"
+        "- id: prepare\n"
+        "  run: uv run prepare\n"
+        "  outputs: {COMMAND: tool.txt}\n"
+        "- run: uv run '${{ steps.prepare.outputs.COMMAND }}' option-value\n"
+    )
+    step = FleetPlanResolver().resolve(path).steps[1]
+    assert isinstance(step, ResolvedCommandStep) and step.uv is not None
+    with pytest.raises(FleetPlanInvalid, match="selected dependency group, extras and command"):
+        bind_step_outputs(step, {"prepare": {"COMMAND": "--extra"}})
+    with pytest.raises(ValidationError, match="selected dependency group, extras and command"):
+        ResolvedCommandStep.model_validate(
+            {**step.model_dump(), "argv": (*step.argv[:8], "--extra", "option-value")}
+        )
+    bound = bind_step_outputs(step, {"prepare": {"COMMAND": "pytest"}})
+    assert isinstance(bound, ResolvedCommandStep) and bound.argv[-2:] == ("pytest", "option-value")
+
+
+@pytest.mark.parametrize("extras", ('"--offline"', "report", "[--offline]", "[false]"))
+def test_uv_extras_refuse_invalid_argument_shape(tmp_path: Path, extras: str) -> None:
+    path = tmp_path / "goon.yml"
+    path.write_text("uv: {extras: " + extras + "}\nsteps: [{run: 'uv run project-check'}]\n")
+    with pytest.raises(FleetPlanInvalid, match="extras"):
+        FleetPlanResolver().resolve(path)
 
 
 def test_step_normalization_handles_ids_run_uses_outputs_workspace_and_git() -> None:

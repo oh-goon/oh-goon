@@ -40,7 +40,7 @@ def _plan(*steps: ResolvedCommandStep) -> ResolvedFleetPlan:
     )
 
 
-def _step(step_id: str = "package") -> ResolvedCommandStep:
+def _step(step_id: str = "package", *, extras: tuple[str, ...] = ()) -> ResolvedCommandStep:
     return ResolvedCommandStep(
         step_id=step_id,
         argv=(
@@ -52,9 +52,12 @@ def _step(step_id: str = "package") -> ResolvedCommandStep:
             "backend",
             "--group",
             "build",
+            *(argument for extra in extras for argument in ("--extra", extra)),
             "oh-goon-package-source",
         ),
-        uv=UvExecutionEnvironment(lock_mode="frozen", project="backend", group="build"),
+        uv=UvExecutionEnvironment(
+            lock_mode="frozen", project="backend", group="build", extras=extras
+        ),
         timeout_seconds=60,
     )
 
@@ -338,6 +341,38 @@ def test_uv_preparation_keeps_same_project_modes_independent(tmp_path: Path) -> 
     assert calls[0][1] != calls[1][1]
     assert runtimes["frozen"].lock_mode == "frozen"
     assert runtimes["locked"].lock_mode == "locked"
+
+
+def test_uv_preparation_reuses_only_the_same_extra_selection(tmp_path: Path) -> None:
+    repository = _repository(tmp_path)
+    calls: list[tuple[tuple[str, ...], str]] = []
+
+    def runner(*argv: str, **options: object) -> CommandResult:
+        environment = cast(dict[str, str], options["env"])
+        calls.append((argv, environment["UV_PROJECT_ENVIRONMENT"]))
+        return _ok(*argv)
+
+    runtimes = prepare_uv_project_runtimes(
+        _plan(
+            _step("first", extras=("images",)),
+            _step("second", extras=("report",)),
+            _step("repeat", extras=("images",)),
+        ),
+        source_root=repository.path,
+        run_root=tmp_path / "run",
+        path_authority=_path_authority(tmp_path),
+        cancel_requested=None,
+        command_runner=runner,
+        python_resolver=lambda _uv: Path("/usr/bin/python3"),
+    )
+
+    assert [argv[-4:] for argv, _ in calls] == [
+        ("--group", "build", "--extra", "images"),
+        ("--group", "build", "--extra", "report"),
+    ]
+    assert calls[0][1] != calls[1][1]
+    assert runtimes["first"].extras == runtimes["repeat"].extras == ("images",)
+    assert runtimes["second"].extras == ("report",)
 
 
 def test_uv_preparation_preserves_native_tls_and_proxy_transport(
@@ -770,17 +805,114 @@ def test_direct_package_builds_keep_repeated_import_source_immutable(
             break
         prepared, failure = _prepare_python_project_attempt(repository, step, process, runtime)
         assert failure is None
-        assert prepared.package_project == paths.uv_build_project
+        assert prepared.uv_project == paths.uv_build_project
         assert _execute_command_step(repository, step, prepared, runtime).returncode == 0
         assert (source / "pyproject.toml").read_bytes() == b"authored native metadata"
     if not tamper:
         assert len(calls) == 4
 
 
+def test_direct_captured_uv_credentials_stop_at_preparation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from oh_goon.core.models.fleet_plan_resources import CapturedProjectSource
+    from oh_goon.core.models.fleet_plan_values import (
+        HostEnvironmentPart,
+        ResolvedEnvironmentBinding,
+    )
+    from oh_goon.engine.git import GitService
+    from oh_goon.integrations import fleet_plan_step_execution
+    from oh_goon.integrations.content_snapshot import snapshot_identity
+
+    repository = _repository(tmp_path).path
+    source = tmp_path / "captured"
+    source.mkdir()
+    application = source / "application.sh"
+    application.write_text(
+        "#!/bin/sh\n"
+        'if test -n "${UV_INDEX_PRIVATE_USERNAME+x}${UV_INDEX_PRIVATE_PASSWORD+x}"; then\n'
+        "    printf 'unexpected native uv credentials\\n' >&2\n"
+        "    exit 31\n"
+        "fi\n"
+        'test "$APP_SETTING" = synthetic-app-setting || exit 32\n'
+        'test "$0" = "$UV_PROJECT_ENVIRONMENT/bin/application" || exit 33\n'
+        "printf 'application-ran\\n'\n",
+        encoding="utf-8",
+    )
+    application.chmod(0o700)
+    identity = snapshot_identity(source)
+
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    uv = tools / "uv"
+    uv.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in\n'
+        "  sync)\n"
+        '    test "$UV_INDEX_PRIVATE_USERNAME" = synthetic-uv-user || exit 41\n'
+        '    test "$UV_INDEX_PRIVATE_PASSWORD" = synthetic-uv-password || exit 42\n'
+        '    test "$2" = --project || exit 43\n'
+        '    /bin/mkdir -p "$UV_PROJECT_ENVIRONMENT/bin" || exit 44\n'
+        '    /bin/cp "$3/application.sh" "$UV_PROJECT_ENVIRONMENT/bin/application"\n'
+        "    ;;\n"
+        "  run)\n"
+        '    test "$2" = --no-sync || exit 45\n'
+        '    while test "$#" -gt 1; do shift; done\n'
+        '    exec "$1"\n'
+        "    ;;\n"
+        "  *) exit 46 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    uv.chmod(0o700)
+    host_environment = {
+        "PATH": str(tools),
+        "UV_INDEX_PRIVATE_USERNAME": "synthetic-uv-user",
+        "UV_INDEX_PRIVATE_PASSWORD": "synthetic-uv-password",
+        "EXPLICIT_APP_INPUT": "synthetic-app-setting",
+    }
+    monkeypatch.setattr(fleet_plan_step_execution, "os", SimpleNamespace(environ=host_environment))
+    step = ResolvedCommandStep(
+        step_id="package",
+        argv=("uv", "run", "--frozen", "--no-default-groups", "--project", ".", "application"),
+        timeout_seconds=10,
+        uv=UvExecutionEnvironment(lock_mode="frozen", source="captured"),
+        project_source=CapturedProjectSource(
+            content_sha256=identity.sha256,
+            archive_sha256="a" * 64,
+            byte_count=identity.byte_count,
+            entry_count=identity.entry_count,
+        ),
+        environment=(
+            ResolvedEnvironmentBinding(
+                name="APP_SETTING", parts=(HostEnvironmentPart(name="EXPLICIT_APP_INPUT"),)
+            ),
+        ),
+    )
+    runtime = fleet_plan_step_execution.StepRuntime(
+        git=GitService(),
+        extensions=None,
+        tools=None,
+        cancel_requested=None,
+        project_sources={identity.sha256: source},
+    )
+
+    outcome = fleet_plan_step_execution.execute_direct_step(repository, step, runtime, step_order=0)
+
+    assert outcome.returncode == 0, outcome.stderr
+    assert outcome.stdout == "application-ran"
+    assert outcome.uv_preparation is not None
+    assert outcome.uv_preparation.lock_mode == "frozen"
+
+
 @pytest.mark.parametrize("quiescent", (True, False, None))
+@pytest.mark.parametrize("extras", ((), ("images",)))
 def test_strict_uv_attempt_materializes_offline_then_runs_no_sync(
     tmp_path: Path,
     quiescent: bool | None,
+    extras: tuple[str, ...],
 ) -> None:
     from oh_goon.core.path_layouts import AttemptPathLayout
     from oh_goon.engine.git import GitService
@@ -817,7 +949,7 @@ def test_strict_uv_attempt_materializes_offline_then_runs_no_sync(
             )
         return _ok(*argv)
 
-    step = _step().model_copy(update={"working_directory": "tools"})
+    step = _step(extras=extras).model_copy(update={"working_directory": "tools"})
     process = _StepProcess(
         paths=paths,
         environment={"UV_CACHE_DIR": "/cache/uv"},
@@ -828,6 +960,7 @@ def test_strict_uv_attempt_materializes_offline_then_runs_no_sync(
             lock_mode="frozen",
             project="backend",
             group="build",
+            extras=extras,
             cache=tmp_path / "prepared-cache",
             python=Path("/usr/bin/python3"),
         ),
@@ -850,6 +983,9 @@ def test_strict_uv_attempt_materializes_offline_then_runs_no_sync(
     assert failure is None
     outcome = _execute_command_step(repository, step, prepared, runtime)
     assert outcome.returncode == 0
+    assert outcome.uv_preparation is not None
+    assert outcome.uv_preparation.extras == extras
+    extra_argv = ("--extra", "images") if extras else ()
 
     assert calls[0][0] == (
         "uv",
@@ -863,6 +999,7 @@ def test_strict_uv_attempt_materializes_offline_then_runs_no_sync(
         "--no-default-groups",
         "--group",
         "build",
+        *extra_argv,
     )
     assert calls[0][1]["cwd"] == repository
     prep_environment = calls[0][1]["env"]
@@ -873,11 +1010,13 @@ def test_strict_uv_attempt_materializes_offline_then_runs_no_sync(
         "uv",
         "run",
         "--no-sync",
+        "--no-env-file",
         "--no-default-groups",
         "--project",
         str(repository / "backend"),
         "--group",
         "build",
+        *extra_argv,
         "oh-goon-package-source",
     )
     assert calls[1][1]["env"] == prep_environment
@@ -1032,7 +1171,11 @@ def test_untrusted_uv_attempt_uses_locked_isolated_build_before_installed_comman
 
     process = _StepProcess(
         paths=paths,
-        environment={"UV_OFFLINE": "1", "UV_INDEX_PRIVATE_PASSWORD": "declared-secret"},
+        environment={
+            "UV_OFFLINE": "1",
+            "UV_INDEX_PRIVATE_PASSWORD": "declared-secret",
+            "APP_SETTING": "declared-setting",
+        },
         host_environment={"UNRELATED_SECRET": "host-only", "UV_UNDECLARED_SETTING": "ambient"},
         command_runner=runner,
         git_command_runner=runner,
@@ -1083,6 +1226,10 @@ def test_untrusted_uv_attempt_uses_locked_isolated_build_before_installed_comman
     assert outcome.returncode == 0
     assert calls[1][0][:3] == ("uv", "run", "--no-sync")
     assert str(project) in calls[1][0]
+    workload_environment = calls[1][1]["env"]
+    assert isinstance(workload_environment, dict)
+    assert "UV_INDEX_PRIVATE_PASSWORD" not in workload_environment
+    assert workload_environment["APP_SETTING"] == "declared-setting"
     if package:
         assert calls[1][0][-1] == str(
             paths.cache / "uv-project-environment" / "bin" / "application"

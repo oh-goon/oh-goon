@@ -59,9 +59,6 @@ from oh_goon.core.vocabulary import FleetRunSource, FleetRunTerminalIntent
 from oh_goon.integrations.fleet_content_store import FleetContentStore
 from oh_goon.integrations.fleet_plan_repository_scope import admitted_active_plan
 from oh_goon.runtime.database import ExistingDatabaseAppendContext, LocalDatabase
-from oh_goon.runtime.enforcer_lace_restart_reclaim_fence import (
-    require_no_original_lace_intent_before_reclamation_in,
-)
 from oh_goon.runtime.execution import ExecutionCoordinator, ExecutionSession, ExecutionTicket
 from oh_goon.runtime.executor_pool import FleetExecutorPool
 from oh_goon.runtime.journal import Journal
@@ -1852,16 +1849,10 @@ class FleetRunLifecycle:
                     raise StateConflict(
                         "original recovery-only LACE custody cannot be cancelled by generic Fleet writer"
                     )
-                # A live owner can receive ordinary cancellation. For a dead
-                # owner, the generic cancel path would erase the original lease;
-                # preserve signed LACE resource custody before that mutation.
-                if self._execution.active_fleet_lease_in(connection, fleet_run_id) is None:
-                    require_no_original_lace_intent_before_reclamation_in(
-                        connection,
-                        fleet_run_id,
-                    )
-                live_owner = self._execution.request_fleet_cancel_in(connection, fleet_run_id)
-                if live_owner:
+                # Only scoped recovery can settle an interrupted claimed Run.
+                if self._execution.request_fleet_cancel_in(
+                    connection, fleet_run_id, defer_claimed_settlement=True
+                ):
                     return self._journal.request_cancel_in(connection, fleet_run_id)
                 state = self._journal.terminalize_run_in(
                     connection,

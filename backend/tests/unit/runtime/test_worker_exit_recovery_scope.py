@@ -5,10 +5,16 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from sqlite3 import Connection
+from unittest.mock import Mock
 
 import pytest
+from fastapi.responses import JSONResponse
 
+from oh_goon.api.routes.fleet_runs import cancel_fleet_run
 from oh_goon.core.errors import ExecutionBusy, OwnershipLost, RunNotFound, StateConflict
+from oh_goon.core.models.fleet_plan import ResolvedCommandStep, ResolvedFleetPlan
+from oh_goon.core.models.fleet_plan_execution_policy import MaintenanceExecutionPolicy
 from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.core.models.run import FleetRunFailure
 from oh_goon.core.models.run_admission import (
@@ -17,6 +23,7 @@ from oh_goon.core.models.run_admission import (
     fleet_repository_scope,
 )
 from oh_goon.core.models.run_events import ProcessExitedEvent
+from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.product_identity import repository_attempt_operation_id
 from oh_goon.core.vocabulary import (
     EffectAttemptStatus,
@@ -34,10 +41,13 @@ from oh_goon.runtime.executor_pool import FleetExecutorPool
 from oh_goon.runtime.journal import Journal
 from oh_goon.services import effect_recovery as recovery_owner
 from oh_goon.services.effect_recovery import RepositoryEffectRecovery
+from oh_goon.services.fleet_run_control_plane import FleetRunControlPlane
 from oh_goon.services.fleet_run_lifecycle import FleetRunLifecycle
 from oh_goon.services.reconciliation import RepositoryReconciler
 from oh_goon.services.repository_effect_settlement import RepositoryEffectSettlement
 from tests.factories.capabilities import capability_snapshot
+from tests.factories.fleet_plan_targets import structural_fleet_plan_target
+from tests.factories.run_admission import repository_admissions_for
 
 
 class _Environment:
@@ -66,14 +76,16 @@ def _admit(
     *,
     targets: list[RepositoryIdentity] | None = None,
     action: OperationAction = OperationAction.INIT,
+    target: FleetPlanTarget | None = None,
 ) -> ExecutionTicket:
     journal = Journal(database)
-    intent = FleetRunAdmissionIntent(
-        capability=capability_snapshot(action),
-        execution=DirectFleetExecutionAdmission(),
-        repository_admissions=(),
-    )
     captured = targets or []
+    intent = FleetRunAdmissionIntent(
+        target=target,
+        capability=capability_snapshot(action, target),
+        execution=DirectFleetExecutionAdmission(),
+        repository_admissions=repository_admissions_for(target, captured),
+    )
     ticket, _ = owner.reserve_fleet_with(
         run_id,
         expected_durable_revision=database.durable_revision(),
@@ -121,7 +133,7 @@ def _recovery(database: LocalDatabase, execution: ExecutionCoordinator) -> Repos
 def _custody(database: LocalDatabase) -> tuple[object, ...] | None:
     with database.transaction() as connection:
         row = connection.execute(
-            "SELECT kind,fleet_run_id,custody_phase,owner_session_id,owner_pid,owner_identity"
+            "SELECT kind,fleet_run_id,custody_phase,owner_session_id,owner_pid,owner_identity,lease_token"
             " FROM execution_lease WHERE singleton=1"
         ).fetchone()
     return tuple(row) if row is not None else None
@@ -240,8 +252,9 @@ def test_terminal_scope_does_not_affect_another_worker(
     )
 
 
+@pytest.mark.parametrize("dead_at_cancel", (False, True), ids=("live-at-cancel", "dead-at-cancel"))
 def test_scoped_worker_recovery_does_not_reconcile_an_unrelated_unknown_direct_effect(
-    tmp_path: Path,
+    tmp_path: Path, dead_at_cancel: bool
 ) -> None:
     database = LocalDatabase(tmp_path / "runtime.db")
     alive, births = {101, 202, 303}, {101: "birth-101", 202: "birth-202", 303: "birth-303"}
@@ -282,10 +295,12 @@ def test_scoped_worker_recovery_does_not_reconcile_an_unrelated_unknown_direct_e
         worker_database, lease_environment=_Environment(202, alive, births)
     )
     worker.claim_fleet_worker(ticket)
-    FleetRunLifecycle(database, journal, parent, FleetExecutorPool(database, None)).cancel(
-        "cancelled-worker"
-    )
-    alive.remove(202)
+    if dead_at_cancel:
+        alive.remove(202)
+    lifecycle = FleetRunLifecycle(database, journal, parent, FleetExecutorPool(database, None))
+    assert lifecycle.cancel("cancelled-worker").status is FleetRunStatus.CANCELLING
+    if not dead_at_cancel:
+        alive.remove(202)
     observer = ExecutionCoordinator(database, lease_environment=_Environment(303, alive, births))
     _recovery(database, observer).recover(fleet_run_id="cancelled-worker")
     assert (
@@ -349,6 +364,118 @@ def test_missing_native_process_start_identity_cannot_be_promoted_to_containment
         journal.read_view().required_run_detail("starting-worker").run.status
         is FleetRunStatus.RUNNING
     )
+
+
+def test_cancel_during_unobserved_step_launch_preserves_worker_custody(tmp_path: Path) -> None:
+    database = LocalDatabase(tmp_path / "runtime.db")
+    alive, births = {101, 202, 303}, {101: "birth-101", 202: "birth-202", 303: "birth-303"}
+    parent = ExecutionCoordinator(database, lease_environment=_Environment(101, alive, births))
+    repository = tmp_path / "subject"
+    repository.mkdir()
+    identity = RepositoryIdentity.model_validate({"path": repository})
+    step = ResolvedCommandStep(step_id="check", argv=("true",))
+    target = structural_fleet_plan_target(
+        ResolvedFleetPlan.create(
+            name="cancel-launch",
+            description="",
+            execution=MaintenanceExecutionPolicy(),
+            steps=(step,),
+        )
+    )
+    run_id = "starting-worker"
+    ticket = _admit(
+        database,
+        parent,
+        run_id,
+        targets=[identity],
+        action=OperationAction.EXECUTE_PLAN,
+        target=target,
+    )
+    worker_database = LocalDatabase.open_worker(database.capture_worker_context())
+    worker = ExecutionCoordinator(
+        worker_database, lease_environment=_Environment(202, alive, births)
+    )
+    session = worker.activate(worker.claim_fleet_worker(ticket))
+    worker_journal = Journal(worker_database)
+    attempts = RepositoryEffectAttemptStore(worker_database)
+    session.mutate(lambda connection: worker_journal.start_run_in(connection, run_id))
+    operation_id = repository_attempt_operation_id(run_id, identity.repository_id)
+    session.mutate(
+        partial(
+            attempts.begin_fleet_in,
+            repository=repository,
+            capability=capability_snapshot(OperationAction.EXECUTE_PLAN, target),
+            fleet_run_id=run_id,
+            operation_id=operation_id,
+            target=target,
+            baseline=GitService().fingerprint(repository),
+            effect_boundary=EffectBoundaryKind.EXTERNAL,
+        )
+    )
+
+    def start_effect(connection: Connection) -> None:
+        attempts.start_effect_in(connection, operation_id)
+        worker_journal.record_execution_lifecycle_in(
+            connection,
+            fleet_run_id=run_id,
+            repository_id=identity.repository_id,
+            operation_id=operation_id,
+            event_type=FleetRunEventType.REPOSITORY_STARTED,
+        )
+
+    session.mutate(start_effect)
+    observe = worker_journal.execution_lifecycle_observer(
+        run_id, identity.repository_id, operation_id
+    )
+    observe(step.step_id, 1, "STEP_REACHED")
+    observe(step.step_id, 1, "STEP_STARTED")
+    observe(step.step_id, 1, "STEP_ATTEMPT_CREATED", attempt_number=1)
+    observe(
+        step.step_id,
+        1,
+        "PROCESS_STARTING",
+        attempt_number=1,
+        physical_execution_id="original-command",
+    )
+    # The worker died between durably recording its launch intent and recording the PID.
+    alive.remove(202)
+    observer = ExecutionCoordinator(database, lease_environment=_Environment(303, alive, births))
+    journal = Journal(database)
+    lifecycle = FleetRunLifecycle(database, journal, observer, FleetExecutorPool(database, None))
+    control_plane = FleetRunControlPlane(
+        admission=Mock(),
+        journal=journal,
+        lifecycle=lifecycle,
+        run_execution=Mock(),
+        supervisor=Mock(),
+        live_output=Mock(),
+    )
+    custody = _custody(database)
+    attempt = attempts.get(operation_id)
+    before_events = journal.run_events(run_id).events
+    assert custody is not None
+    assert attempt.status is EffectAttemptStatus.EFFECT_STARTED
+
+    cancelling = cancel_fleet_run(run_id, control_plane=control_plane)
+
+    assert not isinstance(cancelling, JSONResponse)
+    assert cancelling.status is FleetRunStatus.CANCELLING
+    assert _custody(database) == custody
+    assert attempts.get(operation_id) == attempt
+    after_events = journal.run_events(run_id).events
+    assert after_events[:-1] == before_events
+    assert after_events[-1].event_type is FleetRunEventType.RUN_CANCEL_REQUESTED
+
+    revision = database.durable_revision()
+    assert cancel_fleet_run(run_id, control_plane=control_plane) == cancelling
+    assert database.durable_revision() == revision
+
+    with pytest.raises(StateConflict, match="Original Step process identity is unavailable"):
+        _recovery(database, observer).recover(fleet_run_id=run_id)
+    assert database.durable_revision() == revision
+    assert journal.read_view().required_run_detail(run_id).run.status is FleetRunStatus.CANCELLING
+    assert _custody(database) == custody
+    assert attempts.get(operation_id) == attempt
 
 
 def test_queued_empty_capture_is_interrupted_not_completed_after_worker_death(

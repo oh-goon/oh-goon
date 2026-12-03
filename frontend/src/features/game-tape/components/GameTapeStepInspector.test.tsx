@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { vi } from "vitest";
 
 import type { GameTapeFailureHistory, GameTapeStepExecution } from "@generated/models";
@@ -49,6 +49,33 @@ describe("GameTapeStepInspector failure actions", () => {
     expect(source).toHaveTextContent("b".repeat(64));
     expect(source).toHaveTextContent("frozen");
     expect(source).toHaveTextContent("dev");
+  });
+
+  it.each([null, "dev"])("shows selected dependency extras with dependency group %s", (group) => {
+    const step = failedStep();
+    step.uv = { lock_mode: "frozen", group, extras: ["yolo", "cpu"] };
+    render(<GameTapeStepInspector step={step} technicalOpen />);
+
+    const source = within(screen.getByRole("region", { name: "Project source and environment" }));
+    expect(source.getByText("Selected optional dependencies")).toBeVisible();
+    expect(source.getByText("yolo, cpu")).toBeVisible();
+    expect(source.queryByText("Base runtime dependencies")).not.toBeInTheDocument();
+    if (group) {
+      expect(source.getByText("Selected dependency group")).toBeVisible();
+      expect(source.getByText(group)).toBeVisible();
+    } else {
+      expect(source.queryByText("Selected dependency group")).not.toBeInTheDocument();
+    }
+  });
+
+  it("shows base dependencies for a recorded uv environment without a group or extras", () => {
+    const step = failedStep();
+    step.uv = { lock_mode: "frozen" };
+    render(<GameTapeStepInspector step={step} technicalOpen />);
+
+    const source = within(screen.getByRole("region", { name: "Project source and environment" }));
+    expect(source.getByText("Base runtime dependencies")).toBeVisible();
+    expect(source.queryByText("Selected optional dependencies")).not.toBeInTheDocument();
   });
 
   it("shows a captured plain application without inventing a Python environment", () => {

@@ -295,7 +295,9 @@ Strict CI/CD validates the entire frozen target set and execution requirements b
 
 Every Fleet Plan repository admission carries one first-class `RepositorySourceAuthority`. It
 contains the exact repository-subject instance identity and filtered source snapshot admitted
-before effects. The semantic Plan preview identity contains only repository-resolvable Plan
+before effects. When the caller supplies reviewed repository instance tokens, Fleet admission
+matches each token to the corresponding captured source authority before publishing the Run.
+The semantic Plan preview identity contains only repository-resolvable Plan
 semantics; source identity must never be hidden inside that preview hash. The durable
 repository/Plan admission derives one admission identity from the semantic preview plus the
 source authority. Direct verification and strict CI/CD must consume the same source-authority

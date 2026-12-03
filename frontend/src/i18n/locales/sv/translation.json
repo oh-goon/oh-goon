@@ -857,6 +857,7 @@
       "uvProject": "Valt uv-projekt",
       "uvLockMode": "Valt uv-låsläge",
       "uvGroup": "Vald beroendegrupp",
+      "uvExtras": "Valda extraberoenden",
       "uvBaseOnly": "Grundläggande körningsberoenden",
       "values": "Värdeproveniens",
       "secretRule": "Källor visas; hemliga och litterala värden ingår aldrig i Game Tape-payloaden.",

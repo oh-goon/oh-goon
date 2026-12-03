@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,66 @@ from oh_goon.integrations.fleet_plan_step_execution import StepRuntime, execute_
 from oh_goon.integrations.python_goon_projects import materialize_plan_projects
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
 from tests.factories.python_goon_projects import write_isolated_build_project
+
+
+@pytest.mark.parametrize("extra", ("tooling", "missing"))
+def test_native_captured_project_installs_only_its_selected_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: str
+) -> None:
+    project = tmp_path / "project"
+    write_isolated_build_project(project)
+    metadata = project / "pyproject.toml"
+    metadata.write_text(
+        metadata.read_text().replace(
+            "[dependency-groups]",
+            '[project.optional-dependencies]\ntooling = ["goon-dev-only"]\n[dependency-groups]',
+        )
+    )
+    subprocess.run(
+        ["uv", "lock", "--project", str(project), "--offline", "--python", sys.executable],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=60,
+    )
+    lock = (project / "uv.lock").read_bytes()
+    (project / "goon.yml").write_text(
+        f"runtime: python\nuv: {{lock_mode: locked, extras: [{extra}]}}\n"
+        "execution: {purpose: verification}\nsteps: [{run: isolated-build}]\n"
+    )
+    plan = FleetPlanResolver().resolve(project / "goon.yml")
+    step = plan.steps[0]
+    assert isinstance(step, ResolvedCommandStep) and step.uv is not None
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    captured = materialize_plan_projects(plan, RunPathLayout.from_root(tmp_path / "run"))
+    runtime = StepRuntime(
+        git=GitService(),
+        extensions=None,
+        tools=None,
+        cancel_requested=None,
+        project_sources=captured,
+    )
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_PYTHON", sys.executable)
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+
+    outcome = execute_direct_step(workspace, step, runtime, step_order=0)
+
+    assert (project / "uv.lock").read_bytes() == lock
+    assert outcome.uv_preparation is not None
+    assert outcome.uv_preparation.extras == (extra,)
+    assert not (project / "isolated-result.json").exists()
+    output = workspace / "isolated-result.json"
+    if extra == "tooling":
+        assert outcome.returncode == 0, outcome.stderr
+        assert outcome.uv_preparation.freshness == "checked"
+        assert json.loads(output.read_text())["dev_dependency_absent"] is False
+    else:
+        assert outcome.returncode != 0
+        assert outcome.uv_preparation.freshness == "not_established"
+        assert "missing" in outcome.stderr and "extra" in outcome.stderr.casefold()
+        assert not output.exists()
 
 
 @pytest.mark.parametrize("package", (False, True))
@@ -47,7 +108,12 @@ def test_native_modes_preserve_lock_and_do_not_fall_back(
             '[project]\nname="native-mode"\nversion="1.0.0"\n'
             'requires-python=">=3.12"\ndependencies=[]\n[tool.uv]\npackage=false\n'
         )
-        (project / "check.py").write_text('print("installed-command-ran")\n')
+        (project / "check.py").write_text(
+            "import os\n"
+            'assert "UV_INDEX_PRIVATE_USERNAME" not in os.environ\n'
+            'assert "UV_INDEX_PRIVATE_PASSWORD" not in os.environ\n'
+            'print("installed-command-ran")\n'
+        )
         locked = subprocess.run(
             ["uv", "lock", "--project", str(project), "--offline", "--python", sys.executable],
             capture_output=True,
@@ -103,6 +169,8 @@ def test_native_modes_preserve_lock_and_do_not_fall_back(
     monkeypatch.setenv("UV_OFFLINE", "1")
     monkeypatch.setenv("UV_PYTHON", sys.executable)
     monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+    monkeypatch.setenv("UV_INDEX_PRIVATE_USERNAME", "synthetic-index-user")
+    monkeypatch.setenv("UV_INDEX_PRIVATE_PASSWORD", "synthetic-index-password")
     observed: list[tuple[str, ...]] = []
     native = fleet_plan_step_execution.run_command
 
@@ -113,6 +181,12 @@ def test_native_modes_preserve_lock_and_do_not_fall_back(
         assert not {"UV_LOCKED", "UV_FROZEN", "UV_NO_SYNC", "UV_NO_PROJECT"}.intersection(
             environment
         )
+        if argv[:2] == ("uv", "sync"):
+            assert environment["UV_INDEX_PRIVATE_USERNAME"] == "synthetic-index-user"
+            assert environment["UV_INDEX_PRIVATE_PASSWORD"] == "synthetic-index-password"
+        else:
+            assert "UV_INDEX_PRIVATE_USERNAME" not in environment
+            assert "UV_INDEX_PRIVATE_PASSWORD" not in environment
         return native(*argv, **options)
 
     monkeypatch.setattr(fleet_plan_step_execution, "run_command", observe)
@@ -124,7 +198,9 @@ def test_native_modes_preserve_lock_and_do_not_fall_back(
     else:
         assert outcome.returncode == 0, outcome.stderr
         assert "installed-command-ran" in outcome.stdout
-        assert len(observed) == (2 if package else 1)
+        assert len(observed) == 2
+    assert observed[0][:2] == ("uv", "sync")
+    assert f"--{mode}" in observed[0]
     assert (project / "uv.lock").read_bytes() == lock
     assert developer.read_text() == "untouched"
     assert outcome.uv_preparation is not None
@@ -146,8 +222,8 @@ def test_native_modes_preserve_lock_and_do_not_fall_back(
         .uv_preparation
         == outcome.uv_preparation
     )
-    if package and outcome.returncode == 0:
-        assert observed[-1][:3] == ("uv", "run", "--no-sync")
+    if outcome.returncode == 0:
+        assert observed[-1][:4] == ("uv", "run", "--no-sync", "--no-env-file")
         assert "--locked" not in observed[-1] and "--frozen" not in observed[-1]
 
 

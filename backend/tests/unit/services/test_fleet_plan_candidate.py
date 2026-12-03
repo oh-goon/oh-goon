@@ -192,19 +192,28 @@ def test_named_candidate_requires_exact_branch_even_at_the_same_commit(case):
         )
 
 
-def test_candidate_source_rejects_grader_material_before_byte_copy(case, monkeypatch):
+@pytest.mark.parametrize(
+    ("relative", "reason"),
+    (
+        ("docs/certification/answers/private.txt", "grader-only"),
+        ("config/.env.local", "live dotenv"),
+    ),
+)
+def test_candidate_source_rejects_private_material_before_byte_copy(
+    case, monkeypatch, relative, reason
+):
     repo = case[2].path
-    private = repo / "docs/certification/answers/private.txt"
+    private = repo / relative
     private.parent.mkdir(parents=True)
-    private.write_text("GRADER_ONLY_CANARY")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-qm", "grader")
+    private.write_text("SYNTHETIC_PRIVATE_INPUT")
+    _git(repo, "add", "-f", "--", relative)
+    _git(repo, "commit", "-qm", "private input")
 
     def bytes_must_not_open(*_args, **_kwargs):
-        raise AssertionError("grader bytes reached content identity")
+        raise AssertionError("private bytes reached content identity")
 
     monkeypatch.setattr(source_snapshot, "_identify_source", bytes_must_not_open)
-    with pytest.raises(FleetPlanInvalid, match="grader-only"):
+    with pytest.raises(FleetPlanInvalid, match=reason):
         _prepare(case)
 
 

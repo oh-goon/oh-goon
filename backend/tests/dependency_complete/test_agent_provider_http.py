@@ -281,9 +281,7 @@ def test_optional_usage_identity_cannot_turn_a_completed_text_response_into_fail
 
 @pytest.mark.parametrize("api", ["openai-chat-completions", "anthropic-messages"])
 @pytest.mark.parametrize("outcome", ["completed", "truncated", "failed"])
-def test_usage_model_identity_omits_resolved_credentials_without_changing_original_result(
-    api, outcome
-):
+def test_model_identities_omit_resolved_credentials_without_changing_original_result(api, outcome):
     selected = selection(api, model={"model": "requested/PRIVATE_KEY:model"})
     payload = usage_response_for(api)
     payload["model"] = "reported/PRIVATE_KEY:model"
@@ -299,7 +297,7 @@ def test_usage_model_identity_omits_resolved_credentials_without_changing_origin
     )
     if outcome == "completed":
         reply = client.complete(selected, [AgentMessage("user", "Task")])
-        assert reply.text == "hello" and reply.response_model == payload["model"]
+        assert reply.text == "hello" and reply.response_model is None
         usage = reply.usage
     else:
         expected = AgentResponseTruncated if outcome == "truncated" else AgentProviderError
@@ -312,6 +310,17 @@ def test_usage_model_identity_omits_resolved_credentials_without_changing_origin
     assert observation.input_tokens == 13 and observation.output_tokens == 5
     assert "PRIVATE_KEY" not in usage.model_dump_json()
     assert "PRIVATE_FAILED_BODY" not in usage.model_dump_json()
+
+
+def test_reply_filters_echoed_credentials_without_usage() -> None:
+    payload = usage_response_for("openai-responses")
+    del payload["usage"]
+    payload["model"] = "reported/Bearer PRIVATE_KEY"
+    reply = AgentProviderClient(
+        transport=httpx2.MockTransport(lambda _: httpx2.Response(200, json=payload))
+    ).complete(selection("openai-responses"), [AgentMessage("user", "Task")])
+    assert reply.text == "hello" and reply.response_model is None
+    assert reply.usage is None
 
 
 def test_non_success_http_or_invalid_json_has_unknown_usage_and_retains_transport_refusal():

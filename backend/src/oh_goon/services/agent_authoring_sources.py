@@ -27,6 +27,7 @@ from oh_goon.core.models.fleet_plan_composition import (
 from oh_goon.core.product_identity import stable_id
 from oh_goon.core.source_tree_policy import (
     is_grader_private_source_path,
+    is_live_dotenv_state,
     is_transient_source_path,
 )
 from oh_goon.engine.errors import OperationCancelledError
@@ -284,6 +285,12 @@ def _require_native_project_source_privacy(relative: PurePosixPath) -> None:
         raise FleetPlanInvalid("Agent source includes native authentication/configuration state")
 
 
+def _require_no_live_dotenv_source_path(path: Path) -> None:
+    relative = path.relative_to(path.anchor) if path.is_absolute() else path
+    if is_live_dotenv_state(relative):
+        raise FleetPlanInvalid("Agent source includes live dotenv state")
+
+
 def require_native_agent_source_path_privacy(root: Path, relative: Path, directory: bool) -> None:
     """Apply existing Agent privacy before an inspection snapshot opens member bytes.
 
@@ -293,6 +300,9 @@ def require_native_agent_source_path_privacy(root: Path, relative: Path, directo
     """
     if is_grader_private_source_path(root / relative):
         raise FleetPlanInvalid("Native Agent workspace contains grader-only material")
+    _require_no_live_dotenv_source_path(
+        Path(os.path.abspath(root)) if not relative.parts else relative
+    )
     selected = PurePosixPath(relative.as_posix())
     if root.name.casefold() in _NATIVE_PROJECT_DIRECTORY_NAMES:
         selected = PurePosixPath(root.name) / selected
@@ -304,11 +314,11 @@ def require_native_agent_source_path_privacy(root: Path, relative: Path, directo
 
 def _require_public_agent_source_selection(root: Path, reference: str) -> None:
     selected = root / reference.removeprefix("local:")
-    if any(
-        is_grader_private_source_path(path)
-        for path in (root, reference, selected, selected.resolve())
-    ):
+    resolved = selected.resolve()
+    if any(is_grader_private_source_path(path) for path in (root, reference, selected, resolved)):
         raise FleetPlanInvalid("Agent source selects grader-only material")
+    _require_no_live_dotenv_source_path(Path(os.path.abspath(selected)))
+    _require_no_live_dotenv_source_path(resolved)
 
 
 def _snapshot_authorized_tree(
@@ -423,6 +433,7 @@ def _snapshot_authorized_tree(
             if cancel_requested is not None and cancel_requested():
                 raise OperationCancelledError("Agent source capture cancelled")
             rel = subpath / entry.name
+            _require_no_live_dotenv_source_path(rel)
             if is_grader_private_source_path(rel):
                 if label == "repository" and expected_directory is not None:
                     raise FleetPlanInvalid(

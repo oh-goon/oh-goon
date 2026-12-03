@@ -37,18 +37,22 @@ def test_known_launch_refusal_releases_no_effect_fence_for_fresh_valid_admission
     repository = tmp_path / "repos/app"
     repository.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(repository)], check=True)
+    report = repository / "report.txt"
+    report.write_text("prior report\n")
+    (repository / "check.sh").write_text('printf \'report %s\\n\' "$1" > report.txt\nexit "$1"\n')
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "state/db.sqlite"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     runtime = ApplicationRuntime.build(standard_local=True)
     try:
         runtime.locations.add(repository.parent)
-        for ordinal, command in enumerate(("./missing-selected-command", "true"), 1):
+        cases = (("./missing-selected-command", 127), ("sh check.sh 7", 7), ("sh check.sh 0", 0))
+        for ordinal, (command, returncode) in enumerate(cases, 1):
             source = repository / "goon.yml"
             source.write_text(
                 "execution: {purpose: verification}\nsteps:\n- id: work\n  run: "
                 + json.dumps(command)
-                + "\n"
+                + "\n  artifacts:\n  - path: report.txt\n"
             )
             plan = FleetPlanResolver().resolve(source)
             write_execution_lock(repository / "goon.lock", build_execution_lock(plan))
@@ -62,15 +66,24 @@ def test_known_launch_refusal_releases_no_effect_fence_for_fresh_valid_admission
             operation = detail.operations[0]
             step = operation.evidence.plan.steps[0]
             assert operation.resource_settlement == "SETTLED"
+            assert step.returncode == returncode
             if ordinal == 1:
                 assert detail.outcome.value == "ATTENTION_REQUIRED"
-                assert step.status == "FAILED" and step.returncode == 127
+                assert step.status == "FAILED"
                 assert step.settlement.reason == "FAILED_TO_START"
                 assert step.settlement.cleanup == "VERIFIED"
                 assert step.attempts[0].supervisor is None
                 assert step.settlement.observed_returncode is None
+                assert step.artifacts == ()
+                assert report.read_text() == "prior report\n"
             else:
-                assert detail.outcome.value == "SUCCESS" and step.status == "COMPLETED"
+                assert detail.outcome.value == (
+                    "SUCCESS" if returncode == 0 else "ATTENTION_REQUIRED"
+                )
+                assert step.settlement.observed_returncode == returncode
+                (artifact,) = step.artifacts
+                assert artifact.status == "PRESENT"
+                assert report.read_text() == f"report {returncode}\n"
         original = runtime.runs.get("known-launch-refusal-1")
         assert original.outcome.value == "ATTENTION_REQUIRED"
         assert original.operations[0].evidence.plan.steps[0].returncode == 127

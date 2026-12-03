@@ -16,7 +16,9 @@ from oh_goon.core.models.fleet_plan import (
     CompiledExecutionTemplate,
     CompiledGoonImportStep,
     ExtensionCatalog,
+    UvExecutionEnvironment,
 )
+from oh_goon.core.models.fleet_plan_requirements import uv_dependency_arguments
 from oh_goon.core.models.git_sources import GitSourceSelection, LocalApplicationSource
 from oh_goon.core.path_authority import ContainedPathSpace, navigation_path
 from oh_goon.core.template_identity import canonical_template_key, import_step_id
@@ -874,30 +876,34 @@ def _apply_uv_environment(normalized: dict[str, Any]) -> None:
         return
     if raw_uv is None:
         raw_uv = {}
-    if not isinstance(raw_uv, dict) or not set(raw_uv) <= {"group", "project", "lock_mode"}:
-        raise FleetPlanInvalid("Goon uv may contain group, project and lock_mode")
-    lock_mode = raw_uv.get("lock_mode", "frozen")
-    if lock_mode not in ("frozen", "locked"):
-        raise FleetPlanInvalid("Goon uv.lock_mode must be frozen or locked")
+    if not isinstance(raw_uv, dict) or not set(raw_uv) <= {
+        "group",
+        "extras",
+        "project",
+        "lock_mode",
+    }:
+        raise FleetPlanInvalid("Goon uv may contain group, extras, project and lock_mode")
     if runtime is not None and normalized.get("application") is None and "project" in raw_uv:
         raise FleetPlanInvalid("Python runtime owns the Goon package project; remove uv.project")
-    group = raw_uv.get("group")
     project = raw_uv.get("project", ".")
-    if group is not None and (
-        not isinstance(group, str)
-        or re.fullmatch(
-            r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}|\$\{\{\s*inputs\.[A-Za-z_][A-Za-z0-9_-]*\s*\}\})",
-            group,
-        )
-        is None
-    ):
-        raise FleetPlanInvalid("Goon uv.group has an invalid dependency-group name")
     if not isinstance(project, str) or not project.strip():
         raise FleetPlanInvalid("Goon uv.project must be a non-empty repository-relative path")
-    project_path = PurePosixPath(project.replace("\\", "/"))
-    if project_path.is_absolute() or ".." in project_path.parts:
-        raise FleetPlanInvalid("Goon uv.project must be repository-relative")
-    project = project_path.as_posix()
+    try:
+        selection = UvExecutionEnvironment.model_validate(
+            {
+                "lock_mode": "frozen",
+                **raw_uv,
+                "source": (
+                    "captured"
+                    if runtime == "python" or normalized.get("application") is not None
+                    else "repository"
+                ),
+            }
+        )
+    except ValidationError as exc:
+        raise FleetPlanInvalid(
+            "Invalid Goon uv project, lock mode, dependency group or extras"
+        ) from exc
     steps = normalized.get("steps")
     if not isinstance(steps, list) or not steps:
         raise FleetPlanInvalid("Goon uv requires Atomic Goon command steps")
@@ -939,22 +945,15 @@ def _apply_uv_environment(normalized: dict[str, Any]) -> None:
         step["argv"] = [
             "uv",
             "run",
-            f"--{lock_mode}",
+            f"--{selection.lock_mode}",
             "--no-default-groups",
             "--project",
-            project,
-            *(["--group", group] if group is not None else []),
+            selection.project,
+            *uv_dependency_arguments(selection.group, selection.extras),
             *argv[2:],
         ]
-        step["uv"] = {
-            "lock_mode": lock_mode,
-            "project": project,
-            "group": group,
-            "source": "captured"
-            if runtime == "python" or normalized.get("application") is not None
-            else "repository",
-        }
-        step.setdefault("working_directory", project)
+        step["uv"] = selection.model_dump()
+        step.setdefault("working_directory", selection.project)
 
 
 def _normalize_step_mapping(value: Any) -> Any:

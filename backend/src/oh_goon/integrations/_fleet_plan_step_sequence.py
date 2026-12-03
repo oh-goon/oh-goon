@@ -104,13 +104,13 @@ class FleetPlanStepSequence:
     def stderr(self) -> str:
         return "\n".join(self._stderr)
 
-    def run_direct(self, step: ResolvedPlanStep) -> None:
+    def run_direct(self, step: ResolvedPlanStep, *, imported_reason: str | None = None) -> None:
         source = self._runtime.project_workspaces.get(step.step_id, self._repository)
         try:
             record = self._run(
                 step,
                 source=source,
-                imported_reason=None,
+                imported_reason=imported_reason,
                 execute_retries=lambda bound, before, step_order: execute_direct_with_retries(
                     source,
                     bound,
@@ -333,6 +333,7 @@ class FleetPlanStepSequence:
         if (
             record.evidence_repository is None
             or record.outcome.skipped
+            or record.outcome.completion == "not_started"
             or process_boundary_settled(record.outcome) is not True
         ):
             return ()

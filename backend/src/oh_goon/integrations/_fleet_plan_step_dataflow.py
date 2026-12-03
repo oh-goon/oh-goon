@@ -263,7 +263,13 @@ def bind_step_outputs(
             )
         updates["feedback_value"] = value
     if isinstance(step, (ResolvedCommandStep, ResolvedGitStep)):
-        updates["argv"] = tuple(bind(item) for item in step.argv)
+        argv = tuple(bind(item) for item in step.argv)
+        if isinstance(step, ResolvedCommandStep) and step.uv is not None:
+            try:
+                step.uv.require_extras_in_run_argv(argv)
+            except ValueError as exc:
+                raise FleetPlanInvalid(str(exc)) from exc
+        updates["argv"] = argv
     elif isinstance(step, ResolvedExtensionStep):
         updates["args"] = tuple(bind(item) for item in step.args)
     elif isinstance(step, ResolvedOciTagAssertStep):

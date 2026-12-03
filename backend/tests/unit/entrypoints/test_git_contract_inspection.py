@@ -82,7 +82,7 @@ def test_git_contract_can_be_acquired_before_inputs_and_reports_captured_identit
         "level": {"type": "integer", "min": 1, "max": 3},
         "count": {"type": "integer", "default": 2},
     }
-    declaration["uv"] = {"group": "dev"}
+    declaration["uv"] = {"group": "dev", "extras": ["report"]}
     declaration["steps"] = [{"run": "orders-pipeline --help"}]
     (package / "goon.yml").write_text(yaml.safe_dump(declaration))
     (upstream / "plan.yml").write_text("goons:\n- import: general/orders\n  from: goons\n")
@@ -153,6 +153,8 @@ def test_git_contract_can_be_acquired_before_inputs_and_reports_captured_identit
     group = source["dependency_selections"][0]
     assert group["declared_group"] == "dev"
     assert group["group"] is None and group["group_state"] == "unresolved"
+    assert group["declared_extras"] == ["report"]
+    assert group["extras"] is None and group["extras_state"] == "unresolved"
     assert source["installation"] == "not-established"
     assert source["execution"] == "not-started"
     assert not (workflow / "goon.lock").exists()
@@ -172,11 +174,13 @@ def test_git_contract_can_be_acquired_before_inputs_and_reports_captured_identit
     assert locked["source"]["git"]["commit"] == commit
     group = locked["occurrences"][0]["source"]["dependency_selections"][0]
     assert group["group"] == "dev" and group["group_state"] == "resolved"
+    assert group["extras"] == ["report"] and group["extras_state"] == "resolved"
     assert "oh-goon-git-" not in json.dumps(locked)
     assert locked["configuration_evidence"] is not None
     assert main(["workflow", "inspect", str(selection)]) == 0
     human = capsys.readouterr().out
     assert commit in human and "Dependency group: 'dev' | resolved" in human
+    assert "Optional extras: ('report',) | resolved" in human
 
 
 @pytest.mark.parametrize("private", [False, True])

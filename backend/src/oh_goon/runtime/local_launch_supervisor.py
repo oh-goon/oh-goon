@@ -20,7 +20,7 @@ from oh_goon.runtime.database import database_path_for_environment
 from oh_goon.runtime.local_launch_access import LocalLaunchAccessStore
 from oh_goon.runtime.local_launch_binding import LocalLaunchBindingStore
 from oh_goon.runtime.local_launch_context import LocalLaunchRuntimeContext
-from oh_goon.runtime.local_launch_owner import BACKEND_GENERATION, LocalLaunchOwner
+from oh_goon.runtime.local_launch_owner import BACKEND_GENERATION, BACKEND_SERVICE, LocalLaunchOwner
 from oh_goon.runtime.local_launch_plan import LocalLaunchPlan, LocalServicePlan
 from oh_goon.runtime.local_launch_reuse import LocalLaunchReuseAction, assess_local_launch_reuse
 from oh_goon.runtime.local_launch_state import LocalLaunchEventStore
@@ -469,14 +469,15 @@ def start_contributor_launch(
     pgid: int | None = None
     logs: collections.deque[str] = collections.deque(maxlen=80)
     try:
-        child_env = dict(env)
-        child_env[local_access_protocol.LOCAL_ACCESS_ENV] = token
+        token_name = local_access_protocol.LOCAL_ACCESS_ENV
+        token_key = token_name.casefold()
+        launch_env = {name: value for name, value in env.items() if name.casefold() != token_key}
         launch_context = owner.install_runtime_context(
             backend_generation=BACKEND_GENERATION,
-            environ=child_env,
+            environ=launch_env,
         )
         try:
-            transported_context = LocalLaunchRuntimeContext.from_environment(child_env)
+            transported_context = LocalLaunchRuntimeContext.from_environment(launch_env)
         except ValueError as exc:
             raise LocalLaunchStartupError(
                 "local launch runtime context transport is incomplete"
@@ -485,6 +486,11 @@ def start_contributor_launch(
             raise LocalLaunchStartupError("local launch runtime context transport diverged")
         startup_deadline = now() + plan.startup_timeout_seconds
         for service in plan.services:
+            child_env = (
+                {**launch_env, token_name: token}
+                if service.service == BACKEND_SERVICE
+                else launch_env
+            )
             process = _spawn_registered_service(
                 root=root,
                 owner=owner,

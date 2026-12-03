@@ -121,6 +121,14 @@ Host-only Python diagnostics are separate evidence. They do not replace
 authoritative checks in the selected project environment or establish that its
 dependencies are missing.
 
+Managed `uv:` Steps prepare the selected dependency environment with native
+`uv sync`. Native index configuration and credentials belong to preparation.
+The application starts with its declared Step environment and the same prepared
+environment binding through `uv run --no-sync --no-env-file`. The application
+launch neither inherits native index credentials nor loads an implicit dotenv
+file. Ordinary repository projects retain uv's editable installation and
+inexact sync behavior. Captured applications retain their non-editable install.
+
 For a strict repository-backed `uv:` Step, the admitted source is a new isolated
 execution subject. The live checkout's `backend/.venv` is never authority and is never
 transported. Admission proves Oh-Goon-owned source, project, group, execution and isolation

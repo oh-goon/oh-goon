@@ -26,7 +26,7 @@ from oh_goon.core.models.fleet_plan_release_evidence import (
     KubernetesRolloutVerificationOutcome,
     PlanReleaseEffectEvidence,
 )
-from oh_goon.core.models.fleet_plan_requirements import RequirementCount, UvLockMode
+from oh_goon.core.models.fleet_plan_requirements import RequirementCount, UvExtraName, UvLockMode
 from oh_goon.core.models.fleet_plan_retry import PlanRetryDecisionEvidence
 from oh_goon.core.models.fleet_plan_tool_authority import PlanHostToolAuthorityEvidence
 from oh_goon.core.models.model_usage import ModelUsageReport
@@ -418,6 +418,9 @@ class PlanUvPreparationEvidence(ImmutableModel):
 
     lock_mode: UvLockMode
     freshness: Literal["not_checked", "checked", "not_established"]
+    extras: tuple[UvExtraName, ...] = Field(
+        default=(), max_length=32, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def validate_freshness(self) -> PlanUvPreparationEvidence:
