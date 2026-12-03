@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { gameTapeFlow, gameTapeRegion } from "./helpers/locators";
+
 if (process.env.OH_GOON_PLAYWRIGHT_RUNTIME === "1") {
   registerRuntimeChecks();
 } else {
@@ -115,6 +117,9 @@ function registerRuntimeChecks() {
     await openRuntime(page);
     await page.goto(`/#runs?run=${runId}`);
     await expect(page.getByRole("heading", { level: 1, name: "Runs" })).toBeVisible();
-    await expect(page.getByText("acceptance-step", { exact: true }).first()).toBeVisible();
+    await gameTapeRegion(page).getByRole("button", { name: "Steps", exact: true }).click();
+    await expect(gameTapeFlow(page).getByRole("button", {
+      name: /^Step \d+: acceptance-step — Passed$/,
+    })).toBeVisible();
   });
 }
