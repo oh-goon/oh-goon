@@ -2,9 +2,12 @@ import { defineConfig, devices } from "@playwright/test";
 
 const runtimeUrl = process.env.OH_GOON_RUNTIME_URL ?? "http://127.0.0.1:8787";
 
+// Configuration and workers use the same test registrations during listing and execution.
+process.env.OH_GOON_PLAYWRIGHT_RUNTIME = "1";
+
 export default defineConfig({
-  testDir: "./e2e-runtime",
-  testMatch: /.*\.spec\.ts/,
+  testDir: "./e2e",
+  testMatch: /local-access\.spec\.ts$/,
   fullyParallel: false,
   workers: 1,
   forbidOnly: true,

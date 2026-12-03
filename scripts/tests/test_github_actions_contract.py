@@ -25,6 +25,18 @@ from oh_goon.repository_tooling.pytest_batch_cli import parse_batch_args
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_codeowners_assigns_workflows_and_its_own_policy_to_maintainers() -> None:
+    policy = (ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8")
+    rules = [
+        line.split()
+        for line in policy.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    ((pattern, *owners),) = rules
+    assert pattern == "/.github/"
+    assert set(owners) == {"@oh-goon", "@Hugloss"}
+
+
 def _workflow() -> dict[str, Any]:
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
