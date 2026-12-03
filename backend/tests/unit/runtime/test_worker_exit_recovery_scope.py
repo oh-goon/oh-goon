@@ -504,9 +504,12 @@ def test_cancel_during_unobserved_step_launch_preserves_worker_custody(
         assert database.durable_revision() == revision
         assert _custody(database) == custody
         assert attempts.get(operation_id) == attempt
+        ready_launch = original_launch.model_copy(
+            update={"observed_host": "127.0.0.1", "observed_port": 8787}
+        )
         monkeypatch.setattr(
             "oh_goon.services.fleet_run_lifecycle.current_application_launch_receipt",
-            lambda: original_launch,
+            lambda: ready_launch,
         )
 
     cancelling = cancel_fleet_run(run_id, control_plane=control_plane)

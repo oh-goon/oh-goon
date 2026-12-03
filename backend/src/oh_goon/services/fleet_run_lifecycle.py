@@ -1803,17 +1803,29 @@ class FleetRunLifecycle:
             or expected_state.durable_revision > current_state.durable_revision
         ):
             raise RunControlOwnerUnavailable("The selected original Run state is unavailable")
-        self._require_cancellation_launch(detail, expected_launch)
+        if detail.application_launch != expected_launch:
+            raise RunControlOwnerUnavailable("The original Run controller is unavailable")
+        self._require_cancellation_launch(expected_launch)
 
     @staticmethod
     def _require_cancellation_launch(
-        detail: FleetRunDetail, expected_launch: ManagedApplicationLaunchReceipt
+        expected_launch: ManagedApplicationLaunchReceipt, *, allow_later_endpoint: bool = False
     ) -> None:
         try:
             current_launch = current_application_launch_receipt()
         except (OSError, ValueError, RunControlOwnerUnavailable):
             raise RunControlOwnerUnavailable("The original Run controller is unavailable") from None
-        if detail.application_launch != expected_launch or current_launch != expected_launch:
+        if (
+            allow_later_endpoint
+            and expected_launch.observed_host is None
+            and isinstance(current_launch, ManagedApplicationLaunchReceipt)
+        ):
+            # The original backend can admit work before the supervisor observes
+            # its listening endpoint. Check its recorded birth across that cut.
+            current_launch = current_launch.model_copy(
+                update={"observed_host": None, "observed_port": None}
+            )
+        if current_launch != expected_launch:
             raise RunControlOwnerUnavailable("The original Run controller is unavailable")
 
     def cancel(
@@ -1841,7 +1853,9 @@ class FleetRunLifecycle:
                 elif require_managed_owner and isinstance(
                     detail.application_launch, ManagedApplicationLaunchReceipt
                 ):
-                    self._require_cancellation_launch(detail, detail.application_launch)
+                    self._require_cancellation_launch(
+                        detail.application_launch, allow_later_endpoint=True
+                    )
                 owner_validated = True
                 if state.status.cancel_request_satisfied:
                     return state
