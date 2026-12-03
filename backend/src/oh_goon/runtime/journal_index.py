@@ -328,6 +328,7 @@ class JournalIndex:
     latest_run_ids: tuple[str, ...]
     ordered_run_ids: tuple[str, ...]
     active_run_ids: tuple[str, ...]
+    pending_reconciliation_run_ids: frozenset[str]
     admitted_revisions: tuple[tuple[int, str], ...]
     admitting_sessions_by_operation: Mapping[str, str]
     readmission_child_by_parent: Mapping[str, str]
@@ -345,6 +346,7 @@ class JournalIndex:
         reconciliations_by_operation: dict[str, list[EffectReconciliationCommitted]] = {}
         acknowledgements_by_operation: dict[str, EffectAcknowledgementCommitted] = {}
         run_events: dict[str, list[FleetRunEvent]] = {}
+        pending_reconciliations: set[str] = set()
         pi_session_writer_heads: dict[str, PiSessionWriterReservedEvent] = {}
         admitted: list[tuple[int, str]] = []
         admission_sessions: dict[str, str] = {}
@@ -402,6 +404,13 @@ class JournalIndex:
                         )
                         require_pi_continuation_observation(entry.event, predecessor)
             run_history.append(entry.event)
+            if entry.event.event_type is FleetRunEventType.RECONCILIATION_STARTED:
+                pending_reconciliations.add(entry.event.fleet_run_id)
+            elif entry.event.event_type in {
+                FleetRunEventType.RECONCILIATION_COMPLETED,
+                FleetRunEventType.RECONCILIATION_FAILED,
+            }:
+                pending_reconciliations.discard(entry.event.fleet_run_id)
             if isinstance(entry, FleetOperationCommitted) and isinstance(
                 entry.report.target, FleetPlanTarget
             ):
@@ -489,6 +498,7 @@ class JournalIndex:
             active_run_ids=tuple(
                 state.fleet_run_id for state in ordered_states if not state.status.terminal
             ),
+            pending_reconciliation_run_ids=frozenset(pending_reconciliations),
             admitted_revisions=tuple(admitted),
             admitting_sessions_by_operation=MappingProxyType(admitting_sessions_by_operation),
             readmission_child_by_parent=readmission_child_by_parent,

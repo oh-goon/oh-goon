@@ -344,6 +344,101 @@ def test_shared_run_rejects_replaced_repository_captured_after_instance_check(
         assert not (path / "result.txt").exists()
 
 
+def test_shared_replay_and_rerun_bind_original_repository_observation(
+    native_shared_workflow: _NativeSharedWorkflow,
+) -> None:
+    case = native_shared_workflow
+    runtime, document = case.runtime, case.document
+    repository = case.repositories[0]
+    output = repository / "result.txt"
+    output.touch()
+    selected = repository_id(repository)
+    app = create_app(local_access_token="shared-history-instance-test")
+    app.dependency_overrides[dependencies.shared_plan_service] = lambda: runtime.shared_plan
+    app.dependency_overrides[dependencies.fleet_run_control_plane] = lambda: runtime.runs
+    with closing(authenticated_api_client(app)) as client:
+
+        def reviewed_request(run_id: str) -> dict[str, Any]:
+            response = client.post(
+                "/api/league/shared-plan-previews",
+                json={
+                    "plan_key": document.plan_key,
+                    "expected_revision": document.sha256,
+                    "repository_ids": [selected],
+                },
+            )
+            assert response.status_code == 200, response.text
+            preview = response.json()
+            return {
+                "fleet_run_id": run_id,
+                "plan_key": document.plan_key,
+                "repository_ids": [selected],
+                "expected_plan_revision": document.sha256,
+                "expected_plan_id": preview["plan_id"],
+                "expected_execution_digest": preview["execution_digest"],
+                "repository_instance_ids": {
+                    selected: preview["teams"][0]["repository_instance_id"]
+                },
+            }
+
+        parent_id, child_id = new_fleet_run_id(), new_fleet_run_id()
+        original = reviewed_request(parent_id)
+        admitted = client.post("/api/league/shared-plan-runs", json=original)
+        assert admitted.status_code == 202, admitted.text
+        runtime.runs.wait_for_terminal(parent_id, timeout=20)
+
+        # An in-place source edit changes content but preserves the root observation.
+        (repository / "identity.txt").write_text("repaired content\n")
+        rerun = client.post(
+            f"/api/fleet/runs/{parent_id}/rerun", json={"new_fleet_run_id": child_id}
+        )
+        assert rerun.status_code == 202, rerun.text
+        runtime.runs.wait_for_terminal(child_id, timeout=20)
+        assert output.read_text().splitlines() == [repository.name, "repaired content"]
+
+        replacement = case.root / "replacement"
+        shutil.copytree(repository, replacement)
+        repository.rename(case.root / "original-subject")
+        replacement.rename(repository)
+        current = reviewed_request(parent_id)
+        assert current["repository_instance_ids"] != original["repository_instance_ids"]
+
+        replay = client.post("/api/league/shared-plan-runs", json=original)
+        assert replay.status_code == 202, replay.text
+        assert replay.json()["fleet_run_id"] == parent_id
+        conflict = client.post("/api/league/shared-plan-runs", json=current)
+        assert conflict.status_code == 409, conflict.text
+        assert conflict.json()["code"] == "TARGET_SELECTION_ERROR"
+        (admission,) = runtime.runs.get(parent_id).repository_admissions
+        assert (
+            admission.source_authority.subject_instance_id
+            == original["repository_instance_ids"][selected]
+        )
+
+        declined_id = new_fleet_run_id()
+        stale = client.post(
+            f"/api/fleet/runs/{child_id}/rerun", json={"new_fleet_run_id": declined_id}
+        )
+        assert stale.status_code == 409, stale.text
+        assert stale.json()["code"] == "TARGET_SELECTION_ERROR"
+        assert "fresh Run" in stale.json()["message"]
+        missing = client.get(f"/api/fleet/runs/{declined_id}")
+        assert missing.status_code == 404, missing.text
+        assert output.read_text().splitlines() == [repository.name, "repaired content"]
+
+        fresh_id = new_fleet_run_id()
+        fresh = client.post(
+            "/api/league/shared-plan-runs", json={**current, "fleet_run_id": fresh_id}
+        )
+        assert fresh.status_code == 202, fresh.text
+        runtime.runs.wait_for_terminal(fresh_id, timeout=20)
+        assert output.read_text().splitlines() == [
+            repository.name,
+            "repaired content",
+            "repaired content",
+        ]
+
+
 def test_saved_shared_schedule_ticks_frozen_source_once_per_selected_target_after_restart(
     native_shared_workflow: _NativeSharedWorkflow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

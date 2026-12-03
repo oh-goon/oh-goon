@@ -310,7 +310,7 @@ def cancel_fleet_run(
     control_plane: FleetRunControlPlane = Depends(fleet_run_control_plane),
 ) -> FleetRunState | JSONResponse:
     if request is None:
-        run = control_plane.cancel(fleet_run_id)
+        run = control_plane.cancel(fleet_run_id, require_managed_owner=True)
     else:
         run = control_plane.cancel(
             fleet_run_id,

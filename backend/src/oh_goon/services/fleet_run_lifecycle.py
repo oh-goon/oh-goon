@@ -1803,9 +1803,15 @@ class FleetRunLifecycle:
             or expected_state.durable_revision > current_state.durable_revision
         ):
             raise RunControlOwnerUnavailable("The selected original Run state is unavailable")
+        self._require_cancellation_launch(detail, expected_launch)
+
+    @staticmethod
+    def _require_cancellation_launch(
+        detail: FleetRunDetail, expected_launch: ManagedApplicationLaunchReceipt
+    ) -> None:
         try:
             current_launch = current_application_launch_receipt()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RunControlOwnerUnavailable):
             raise RunControlOwnerUnavailable("The original Run controller is unavailable") from None
         if detail.application_launch != expected_launch or current_launch != expected_launch:
             raise RunControlOwnerUnavailable("The original Run controller is unavailable")
@@ -1816,11 +1822,12 @@ class FleetRunLifecycle:
         *,
         expected_launch: ManagedApplicationLaunchReceipt | None = None,
         expected_state: ExistingDatabaseAppendContext | None = None,
+        require_managed_owner: bool = False,
     ) -> FleetRunState:
         """Cancel atomically and replay canonical cancellation after an ambiguous commit response."""
         if (expected_launch is None) != (expected_state is None):
             raise RunControlOwnerUnavailable("Run cancellation requires both owner and state")
-        owner_validated = expected_launch is None
+        owner_validated = expected_launch is None and not require_managed_owner
         try:
             with self._database.transaction(write=True) as connection:
                 detail = self._journal.read_view_from_connection(connection).required_run_detail(
@@ -1831,7 +1838,11 @@ class FleetRunLifecycle:
                     self._require_cancellation_owner_in(
                         connection, detail, expected_launch, expected_state
                     )
-                    owner_validated = True
+                elif require_managed_owner and isinstance(
+                    detail.application_launch, ManagedApplicationLaunchReceipt
+                ):
+                    self._require_cancellation_launch(detail, detail.application_launch)
+                owner_validated = True
                 if state.status.cancel_request_satisfied:
                     return state
                 if state.status.terminal:

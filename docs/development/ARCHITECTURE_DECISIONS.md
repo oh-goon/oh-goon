@@ -220,6 +220,12 @@ existing lifecycle/recovery owners; a persisted token does not preserve process 
 custody. A workspace ID identifies its durable allocation: stale references, lifecycle versions,
 checkpoints, assignments, leases, or physical bindings can be rejected without replacing that ID.
 
+Ordinary Plan rerun from history admits current source for the selected original
+repository instances. When a historical observation has changed, review the
+current targets and start a fresh Run. A retried Shared Run request using an
+already admitted Run ID matches the original instance selection in the Journal,
+even if live repository metadata has changed since admission.
+
 Branch advancement binds the dedicated bare Git owner's local storage under
 `RepositoryWorkspaceAuthority`. Git may change the bare root directory timestamp
 while publishing a ref. The bare owner binding tracks the Git storage and its

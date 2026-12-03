@@ -4,28 +4,44 @@ import json
 import os
 import subprocess
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from sqlite3 import Connection
+from typing import Never
 
 import pytest
 
 from oh_goon.application import ApplicationRuntime
+from oh_goon.core.errors import ExecutionBusy
 from oh_goon.core.execution_lock_identity import build_execution_lock
 from oh_goon.core.game_tape_projection import project_game_tape
+from oh_goon.core.models.run import FleetRunState
 from oh_goon.core.models.run_events import (
     ReconciliationCompletedEvent,
     ReconciliationRequiredEvent,
     ReconciliationStartedEvent,
 )
-from oh_goon.core.product_identity import repository_id
-from oh_goon.core.vocabulary import FleetRunStatus, GameTapeEventType, GameTapeStatus, Verdict
+from oh_goon.core.product_identity import repository_attempt_operation_id, repository_id
+from oh_goon.core.vocabulary import (
+    EffectBoundaryKind,
+    FleetRunEventType,
+    FleetRunStatus,
+    GameTapeEventType,
+    GameTapeStatus,
+    Verdict,
+)
 from oh_goon.engine.git import GitService
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
 from oh_goon.runtime.execution import ExecutionCoordinator
 from oh_goon.runtime.journal import Journal
+from oh_goon.services.effect_recovery import RepositoryEffectRecovery
 from oh_goon.services.execution_lock_persistence import write_execution_lock
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
-from tests.factories.local_lifecycle_execution import prepare_local_lifecycle_execution
+from tests.factories.local_lifecycle_execution import (
+    LocalLifecycleExecution,
+    prepare_local_lifecycle_execution,
+)
 from tests.factories.repository_effect_runtime import effect_recovery
 
 
@@ -119,13 +135,24 @@ class _RestartLeaseEnvironment:
         return f"failure-recovery-{pid}" if self.process_alive(pid) else None
 
 
-def _recover(execution, environment: _RestartLeaseEnvironment):
+def _recover(
+    execution: LocalLifecycleExecution,
+    environment: _RestartLeaseEnvironment,
+    *,
+    scoped: bool = False,
+) -> tuple[
+    LocalDatabase,
+    Journal,
+    RepositoryEffectAttemptStore,
+    ExecutionCoordinator,
+    RepositoryEffectRecovery,
+]:
     database = LocalDatabase(execution.database_path)
     journal = Journal(database)
     attempts = RepositoryEffectAttemptStore(database)
     coordinator = ExecutionCoordinator(database, lease_environment=environment)
     recovery = effect_recovery(database, attempts, journal, coordinator, GitService())
-    recovery.recover()
+    recovery.recover(fleet_run_id=execution.fleet_run_id if scoped else None)
     return database, journal, attempts, coordinator, recovery
 
 
@@ -228,6 +255,98 @@ def test_restart_after_completed_real_operation_before_terminal_publication_reco
     recovery.recover()
     assert journal.read_view().revision == revision
     assert (execution.repository.path / "execution-count.txt").read_text() == "1"
+
+
+@pytest.mark.parametrize("scoped", (False, True), ids=("startup", "worker-exit"))
+@pytest.mark.parametrize("effects_settled", (False, True), ids=("before-effect", "after-effect"))
+def test_restart_resumes_original_reconciliation_after_run_terminalization(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scoped: bool,
+    effects_settled: bool,
+) -> None:
+    environment = _RestartLeaseEnvironment()
+    execution = prepare_local_lifecycle_execution(
+        tmp_path,
+        plan_text=_script_plan(),
+        script_body="raise AssertionError('must not execute')",
+        lease_environment=environment,
+    )
+    run_id = execution.fleet_run_id
+    session = execution.lifecycle.activate(execution.claim_worker())
+    run = execution.lifecycle.begin(session)
+    operation_id = repository_attempt_operation_id(run_id, execution.repository.repository_id)
+    session.mutate(
+        partial(
+            execution.attempts.begin_fleet_in,
+            repository=execution.repository.path,
+            capability=run.capability,
+            target=execution.target,
+            fleet_run_id=run_id,
+            operation_id=operation_id,
+            baseline=GitService().fingerprint(execution.repository.path),
+            effect_boundary=EffectBoundaryKind.EXTERNAL,
+        )
+    )
+    environment.alive = False
+
+    def interrupt(*_args: object, **_kwargs: object) -> Never:
+        raise ExecutionBusy("simulated interruption before reconciliation completed")
+
+    record = Journal.record_reconciliation_lifecycle_in
+
+    def interrupt_completion(
+        self: Journal,
+        connection: Connection,
+        fleet_run_id: str,
+        event_type: FleetRunEventType,
+        *,
+        operation_ids: tuple[str, ...] = (),
+        reason: str | None = None,
+    ) -> FleetRunState:
+        if event_type is FleetRunEventType.RECONCILIATION_COMPLETED:
+            interrupt()
+        return record(
+            self, connection, fleet_run_id, event_type, operation_ids=operation_ids, reason=reason
+        )
+
+    with monkeypatch.context() as first_restart:
+        if effects_settled:
+            first_restart.setattr(
+                Journal, "record_reconciliation_lifecycle_in", interrupt_completion
+            )
+        else:
+            first_restart.setattr(RepositoryEffectAttemptStore, "retire_unstarted_in", interrupt)
+        _database, journal, attempts, _coordinator, _recovery = _recover(execution, environment)
+
+    interrupted = journal.read_view().required_run_detail(run_id)
+    assert interrupted.run.status is FleetRunStatus.FAILED
+    assert [attempt.operation_id for attempt in attempts.all()] == (
+        [] if effects_settled else [operation_id]
+    )
+    assert isinstance(interrupted.lifecycle_events[-2], ReconciliationStartedEvent)
+    assert interrupted.lifecycle_events[-1].event_type is FleetRunEventType.RUN_FAILED
+    required = next(
+        event
+        for event in interrupted.lifecycle_events
+        if isinstance(event, ReconciliationRequiredEvent)
+    )
+    assert required.operation_ids == (operation_id,)
+
+    _database, journal, attempts, _coordinator, recovery = _recover(
+        execution, environment, scoped=scoped
+    )
+    recovered = journal.read_view().required_run_detail(run_id)
+    assert recovered.run == interrupted.run
+    assert recovered.operations == ()
+    assert attempts.all() == []
+    assert recovered.lifecycle_events[:-1] == interrupted.lifecycle_events
+    assert isinstance(recovered.lifecycle_events[-1], ReconciliationCompletedEvent)
+
+    revision = journal.read_view().revision
+    recovery.recover(fleet_run_id=run_id)
+    recovery.recover()
+    assert journal.read_view().revision == revision
 
 
 def test_interrupted_parent_can_only_continue_as_fresh_rerun_with_explicit_lineage(

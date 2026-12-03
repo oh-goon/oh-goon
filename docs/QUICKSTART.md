@@ -98,6 +98,10 @@ Use **Runs → New run** when the same selected Plan should run across several l
 
 If a run fails, start in Game Tape. It remains read-only and shows the canonical safe next action. Ordinary failures stay in Runs, where you can rerun the exact recorded target after you fix the repository; `EXECUTOR_PLACEMENT_LOST` uses **Retry placement**, which creates a backend readmission linked to the failed run; uncertain or partially committed repository effects send you to **Recovery** and never expose blind replay.
 
+If a Plan rerun cannot verify the original repository instance, review the
+current target selection and start a fresh Run. Replacing a checkout at the same
+path or adding a root directory entry can change its recorded observation.
+
 The Shared Plan `plan.yml` lives in oh-goon's local configuration and is not copied into repositories. For this run each repository's own `goon.yml` is completely omitted: it is not read, validated, merged, inherited, or executed. Exact Shared Plan source/revision history and preview details remain available without changing the normal run path.
 
 The same operations are available through the CLI; see **CLI workflows** below.

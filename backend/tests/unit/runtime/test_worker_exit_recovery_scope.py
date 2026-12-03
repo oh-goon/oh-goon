@@ -12,7 +12,13 @@ import pytest
 from fastapi.responses import JSONResponse
 
 from oh_goon.api.routes.fleet_runs import cancel_fleet_run
-from oh_goon.core.errors import ExecutionBusy, OwnershipLost, RunNotFound, StateConflict
+from oh_goon.core.errors import (
+    ExecutionBusy,
+    OwnershipLost,
+    RunControlOwnerUnavailable,
+    RunNotFound,
+    StateConflict,
+)
 from oh_goon.core.models.fleet_plan import ResolvedCommandStep, ResolvedFleetPlan
 from oh_goon.core.models.fleet_plan_execution_policy import MaintenanceExecutionPolicy
 from oh_goon.core.models.repository import RepositoryIdentity
@@ -23,6 +29,11 @@ from oh_goon.core.models.run_admission import (
     fleet_repository_scope,
 )
 from oh_goon.core.models.run_events import ProcessExitedEvent
+from oh_goon.core.models.run_launch import (
+    ApplicationLaunchReceipt,
+    ManagedApplicationLaunchReceipt,
+    UnmanagedApplicationLaunchReceipt,
+)
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.product_identity import repository_attempt_operation_id
 from oh_goon.core.vocabulary import (
@@ -77,6 +88,7 @@ def _admit(
     targets: list[RepositoryIdentity] | None = None,
     action: OperationAction = OperationAction.INIT,
     target: FleetPlanTarget | None = None,
+    application_launch: ApplicationLaunchReceipt | None = None,
 ) -> ExecutionTicket:
     journal = Journal(database)
     captured = targets or []
@@ -85,6 +97,7 @@ def _admit(
         capability=capability_snapshot(action, target),
         execution=DirectFleetExecutionAdmission(),
         repository_admissions=repository_admissions_for(target, captured),
+        application_launch=application_launch or UnmanagedApplicationLaunchReceipt(),
     )
     ticket, _ = owner.reserve_fleet_with(
         run_id,
@@ -366,7 +379,10 @@ def test_missing_native_process_start_identity_cannot_be_promoted_to_containment
     )
 
 
-def test_cancel_during_unobserved_step_launch_preserves_worker_custody(tmp_path: Path) -> None:
+@pytest.mark.parametrize("managed", (False, True), ids=("unmanaged", "managed"))
+def test_cancel_during_unobserved_step_launch_preserves_worker_custody(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed: bool
+) -> None:
     database = LocalDatabase(tmp_path / "runtime.db")
     alive, births = {101, 202, 303}, {101: "birth-101", 202: "birth-202", 303: "birth-303"}
     parent = ExecutionCoordinator(database, lease_environment=_Environment(101, alive, births))
@@ -383,6 +399,22 @@ def test_cancel_during_unobserved_step_launch_preserves_worker_custody(tmp_path:
         )
     )
     run_id = "starting-worker"
+    original_launch = (
+        ManagedApplicationLaunchReceipt(
+            launch_id="original-launch",
+            owner_generation=1,
+            backend_generation=1,
+            profile="contributor-dev",
+            resolved_intent_identity="sha256:" + "0" * 64,
+            backend_service_generation=1,
+            backend_pid=101,
+            backend_birth_provider="test",
+            backend_boot_id="boot",
+            backend_start_ticks=1,
+        )
+        if managed
+        else UnmanagedApplicationLaunchReceipt()
+    )
     ticket = _admit(
         database,
         parent,
@@ -390,6 +422,7 @@ def test_cancel_during_unobserved_step_launch_preserves_worker_custody(tmp_path:
         targets=[identity],
         action=OperationAction.EXECUTE_PLAN,
         target=target,
+        application_launch=original_launch,
     )
     worker_database = LocalDatabase.open_worker(database.capture_worker_context())
     worker = ExecutionCoordinator(
@@ -455,6 +488,26 @@ def test_cancel_during_unobserved_step_launch_preserves_worker_custody(tmp_path:
     before_events = journal.run_events(run_id).events
     assert custody is not None
     assert attempt.status is EffectAttemptStatus.EFFECT_STARTED
+
+    if managed:
+        replacement = original_launch.model_copy(
+            update={"backend_pid": 303, "backend_start_ticks": 2}
+        )
+        monkeypatch.setattr(
+            "oh_goon.services.fleet_run_lifecycle.current_application_launch_receipt",
+            lambda: replacement,
+        )
+        revision = database.durable_revision()
+        with pytest.raises(RunControlOwnerUnavailable, match="original Run controller"):
+            cancel_fleet_run(run_id, control_plane=control_plane)
+        assert journal.run_events(run_id).events == before_events
+        assert database.durable_revision() == revision
+        assert _custody(database) == custody
+        assert attempts.get(operation_id) == attempt
+        monkeypatch.setattr(
+            "oh_goon.services.fleet_run_lifecycle.current_application_launch_receipt",
+            lambda: original_launch,
+        )
 
     cancelling = cancel_fleet_run(run_id, control_plane=control_plane)
 

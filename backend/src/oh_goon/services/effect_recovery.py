@@ -108,33 +108,39 @@ class RepositoryEffectRecovery:
             or (fleet_run_id is None and quiescence_timeout_seconds != 0)
         ):
             raise ValueError("Native quiescence wait requires a finite bounded worker-exit scope")
+        scoped_startup_runs: frozenset[str] = frozenset()
         if fleet_run_id is None:
             with self._database.transaction() as connection:
                 retained = self._execution.retained_leases_in(connection)
                 concurrent = any(lease.concurrency_identity is not None for lease in retained)
-                run_ids = tuple(
-                    run.fleet_run_id
-                    for run in self._journal.read_view_from_connection(connection).active_runs()
-                )
-            if concurrent or len(run_ids) > 1:
-                # Startup enumerates the original Runs. A live sibling does not
-                # authorize or prevent another Run's independent reconciliation.
-                for selected in run_ids:
-                    try:
-                        self.recover(fleet_run_id=selected)
-                    except ExecutionBusy:
-                        continue
+                view = self._journal.read_view_from_connection(connection)
+                active = tuple(run.fleet_run_id for run in view.active_runs())
+                scoped_startup_runs = view.pending_reconciliation_run_ids()
+            scoped_only = concurrent or len(active) > 1
+            # A terminal Run can still own the recovery work begun before its
+            # terminalization. Recover that exact scope even beside a live Run.
+            if scoped_only:
+                scoped_startup_runs = scoped_startup_runs.union(active)
+            for selected in sorted(scoped_startup_runs):
+                try:
+                    self.recover(fleet_run_id=selected)
+                except ExecutionBusy:
+                    continue
+            if scoped_only:
                 return
         if fleet_run_id is not None:
             if type(fleet_run_id) is not str or not fleet_run_id:
                 raise StateConflict("Worker-exit recovery requires an exact Fleet Run identity")
             with self._database.transaction() as connection:
-                detail = self._journal.read_view_from_connection(connection).required_run_detail(
-                    fleet_run_id
-                )
+                view = self._journal.read_view_from_connection(connection)
+                detail = view.required_run_detail(fleet_run_id)
                 pending = self._attempts.by_fleet_run_in(connection, fleet_run_id)
-                terminal_scope = detail.run.status.terminal and not any(
-                    attempt.status in AUTOMATIC_RECOVERY_EFFECT_STATUSES for attempt in pending
+                terminal_scope = (
+                    detail.run.status.terminal
+                    and fleet_run_id not in view.pending_reconciliation_run_ids()
+                    and not any(
+                        attempt.status in AUTOMATIC_RECOVERY_EFFECT_STATUSES for attempt in pending
+                    )
                 )
             if quiescence_timeout_seconds:
                 # Wait outside SQLite. This observation grants no recovery
@@ -169,17 +175,13 @@ class RepositoryEffectRecovery:
         try:
             recovering_run_id = self._terminalize_interrupted_fleet(fleet_run_id=fleet_run_id)
             for attempt in self._attempts.recovery_candidates():
+                if attempt.fleet_run_id in scoped_startup_runs:
+                    continue
                 if fleet_run_id is not None and attempt.fleet_run_id != fleet_run_id:
                     continue
                 self._recover_attempt(attempt)
             if recovering_run_id is not None:
-                with self._database.transaction(write=True) as connection:
-                    self._require_recovery_idle_in(connection, recovering_run_id)
-                    self._journal.record_reconciliation_lifecycle_in(
-                        connection,
-                        recovering_run_id,
-                        FleetRunEventType.RECONCILIATION_COMPLETED,
-                    )
+                self._complete_reconciliation(recovering_run_id)
         except ExecutionBusy:
             # Another process acquired execution ownership after the initial check.
             # Stop recovery immediately; the unresolved RECONCILIATION_STARTED fact is
@@ -190,6 +192,19 @@ class RepositoryEffectRecovery:
         except BaseException as exc:
             self._record_recovery_failure(recovering_run_id, exc)
             raise
+
+    def _complete_reconciliation(self, run_id: str) -> None:
+        with self._database.transaction(write=True) as connection:
+            view = self._journal.read_view_from_connection(connection)
+            if run_id not in view.pending_reconciliation_run_ids():
+                return
+            self._require_recovery_idle_in(connection, run_id)
+            pending = self._attempts.by_fleet_run_in(connection, run_id)
+            if any(attempt.status in AUTOMATIC_RECOVERY_EFFECT_STATUSES for attempt in pending):
+                raise ExecutionBusy("Original Run still has automatic reconciliation work")
+            self._journal.record_reconciliation_lifecycle_in(
+                connection, run_id, FleetRunEventType.RECONCILIATION_COMPLETED
+            )
 
     def _record_recovery_failure(self, run_id: str | None, exc: BaseException) -> None:
         if run_id is None:
@@ -373,7 +388,11 @@ class RepositoryEffectRecovery:
             if fleet_run_id is not None:
                 if detail.run.status.terminal:
                     _require_original_process_quiescence(detail, attempts=unresolved)
-                    return None
+                    return (
+                        fleet_run_id
+                        if fleet_run_id in view.pending_reconciliation_run_ids()
+                        else None
+                    )
                 self._execution.assert_dead_fleet_worker_in(connection, fleet_run_id)
             else:
                 retained = self._execution.retained_fleet_lease_in(connection, run.fleet_run_id)
