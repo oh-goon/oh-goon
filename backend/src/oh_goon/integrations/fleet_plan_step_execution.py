@@ -36,7 +36,7 @@ from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetPlanInvalid, OperationDeadlineExpired
 from oh_goon.core.models.agent_providers import ResolvedNativeAgent
 from oh_goon.core.models.agent_repair import AgentRepairContext
-from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
+from oh_goon.core.models.agent_source import FrozenAgentStepHandoff, FrozenSourceMember
 from oh_goon.core.models.execution_identity import ExecutionIdentity
 from oh_goon.core.models.execution_materialization import ExecutionMaterialization
 from oh_goon.core.models.fleet_observation import AgentHarnessObservation
@@ -838,7 +838,6 @@ def _execute_model_agent(
             "ollama",
             "run",
             step.workload.model,
-            prompt,
             "--format",
             "json",
             "--hidethinking",
@@ -848,6 +847,7 @@ def _execute_model_agent(
             cancel_requested=runtime.cancel_requested,
             env=model_environment,
             runtime_supervision=runtime.runtime_supervision,
+            input_data=prompt.encode("utf-8"),
         )
         answered = from_command(answer)
         if process_boundary_settled(answered) is not True:
@@ -1081,7 +1081,6 @@ def _run_local_model_review(
             "ollama",
             "run",
             step.workload.model,
-            prompt,
             "--format",
             "json",
             "--hidethinking",
@@ -1091,6 +1090,7 @@ def _run_local_model_review(
             cancel_requested=runtime.cancel_requested,
             env=model_environment,
             runtime_supervision=runtime.runtime_supervision,
+            input_data=prompt.encode("utf-8"),
         )
         responded = from_command(response)
         if process_boundary_settled(responded) is not True:
@@ -1911,7 +1911,7 @@ def prepare_frozen_readonly_skill_search(
             raise FleetPlanInvalid("AGENT-01A search query must be bounded printable text")
     elif query is not None:
         raise FleetPlanInvalid("non-search tool cannot request a search expression")
-    read_command = None
+    raw_file: tuple[str, FrozenSourceMember] | None = None
     if tool_kind == "read_file":
         from oh_goon.core.agent_model_selection import parse_local_model_tool_action
 
@@ -1935,13 +1935,7 @@ def prepare_frozen_readonly_skill_search(
             raise FleetPlanInvalid("read_file target is not a captured repository member")
         query = file_action.source_locator
         if query is None:
-            read_command = (
-                "head",
-                "-c",
-                str(_frozen_file_read_limit(member.data)),
-                "--",
-                file_action.path,
-            )
+            raw_file = (file_action.path, member)
     elif selected_path is not None or selected_symbol is not None:
         raise FleetPlanInvalid("only read_file may select a frozen member path or symbol")
 
@@ -1950,12 +1944,16 @@ def prepare_frozen_readonly_skill_search(
         if prepared.handoff is not handoff:
             raise FleetPlanInvalid("Agent evidence workspace belongs to a different capture")
         root = prepared.root
-        argv = (
-            read_command
-            if read_command is not None
-            else ("rg", "--files", "--hidden", "--no-ignore", "--", "skill")
-            if tool_kind == "list_skill_paths"
-            else (
+        argv: tuple[str, ...]
+        if raw_file is not None:
+            path, member = raw_file
+            if path.startswith("repo/"):
+                prepared.require_repository_source(member.path)
+            argv = ("head", "-c", str(_frozen_file_read_limit(member.data)), "--", path)
+        elif tool_kind == "list_skill_paths":
+            argv = ("rg", "--files", "--hidden", "--no-ignore", "--", "skill")
+        else:
+            argv = (
                 sys.executable,
                 "-I",
                 "-m",
@@ -1966,7 +1964,6 @@ def prepare_frozen_readonly_skill_search(
                 handoff.source.repository.content_identity,
                 *(("--query=" + query,) if query is not None else ()),
             )
-        )
         step = ResolvedCommandStep(
             step_id=handoff.step_id,
             argv=argv,

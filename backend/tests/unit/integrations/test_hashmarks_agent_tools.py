@@ -374,6 +374,30 @@ def test_path_listing_keeps_native_coverage_and_accounts_for_omitted_paths(tmp_p
     assert packet["paths"] == original
 
 
+def test_path_listing_discloses_only_native_visible_members(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for path in ("visible.py", "outline.py", "indexed-denied.py"):
+        (repo / path).write_text("VALUE = 1\n")
+    (repo / ".hashmarks-context.toml").write_text(
+        '[[rule]]\npattern="indexed-denied.py"\nindex=true\nvisibility="deny"\n'
+        '[[rule]]\npattern="outline.py"\nindex=true\nvisibility="outline"\n'
+    )
+
+    packet = repository_observation(tmp_path, tool="list_paths", query=None, capture_identity="c")
+    raw = json.dumps(packet)
+    disclosed = prompt_observation(raw, expected_capture_identity="c")
+
+    assert {"repo/visible.py", "repo/outline.py"} <= set(packet["paths"])
+    assert "indexed-denied.py" not in raw
+    assert "indexed-denied.py" not in disclosed
+    projection = json.loads(disclosed)
+    assert projection["paths"] == packet["paths"]
+    assert projection["repository_absence"] == "not-claimed"
+    assert projection["omitted_paths"] == 0
+    assert projection["discovery_coverage"]["admitted_member_count"] == len(projection["paths"])
+
+
 def test_path_listing_fits_exact_encoded_prefix_with_linear_serialization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

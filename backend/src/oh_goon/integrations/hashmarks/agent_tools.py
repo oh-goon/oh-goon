@@ -35,6 +35,25 @@ class PreparedAgentEvidence:
             stream.write(self.handoff.task.encode("utf-8"))
         return path
 
+    def require_repository_source(self, relative_path: str) -> None:
+        """Authorize exact byte delivery using the materialized capture's producer policy."""
+        from hashmarks.codemap import EvidenceVisibility
+
+        from oh_goon.core.errors import FleetPlanInvalid
+
+        state = self.root / "evidence-state"
+        try:
+            require_loaded_hashmarks_runtime()
+            with repository_evidence_scope(
+                self.root / "repo", state_dir=state, artifact_db=state / "artifacts.sqlite3"
+            ) as scope:
+                member = scope.native.files.visible_file(relative_path)
+                admitted = member is not None and member.visibility is EvidenceVisibility.SOURCE
+        except (OSError, RuntimeError, ValueError) as error:
+            raise FleetPlanInvalid("Hashmarks repository file visibility is unavailable") from error
+        if not admitted:
+            raise FleetPlanInvalid("Hashmarks source visibility required for repository file read")
+
 
 @contextmanager
 def prepare_agent_evidence(
@@ -64,6 +83,7 @@ def repository_observation(
     capture_identity: str,
     state_directory: Path | None = None,
 ) -> dict[str, Any]:
+    from hashmarks.codemap import EvidenceVisibility
     from hashmarks.evidence_presentation import present_repository_evidence
 
     correlation_request = None
@@ -115,7 +135,11 @@ def repository_observation(
                     "presentation": present_repository_evidence(evidence, format="text"),
                 }
             if tool == "list_paths":
-                paths = [item.rel for item in native.files.iter_files()]
+                paths = [
+                    item.rel
+                    for item in native.files.iter_files()
+                    if item.visibility is not EvidenceVisibility.DENY
+                ]
                 return {
                     **envelope,
                     "discovery_coverage": native.files.discovery_coverage(len(paths)),

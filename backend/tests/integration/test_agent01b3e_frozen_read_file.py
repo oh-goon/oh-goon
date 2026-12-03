@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shlex
+import shutil
 import subprocess
 
 import pytest
@@ -48,6 +50,55 @@ def test_exact_frozen_file_read_then_evaluation_persists(tmp_path, monkeypatch):
     assert "needle from real original Fleet" in prompt
     assert "needle from real original Fleet" not in (tmp_path / "prompt-1.txt").read_text()
     assert detail.operations[0].evidence.plan.steps[0].returncode == 0
+
+
+@pytest.mark.parametrize("visibility", ("source", "outline", "deny"))
+def test_repository_path_only_read_requires_native_source_visibility(
+    tmp_path, monkeypatch, visibility
+):
+    plan, repo, opts = _files_case(
+        tmp_path,
+        monkeypatch,
+        model_replies=[
+            '{"tool":"read_file","path":"repo/code.txt"}',
+            '{"decision":"finish","summary":"Reviewed bounded bytes"}',
+        ],
+    )
+    source = b"  synthetic report data\t\n\n"
+    (repo / "code.txt").write_bytes(source)
+    (repo / ".hashmarks-context.toml").write_text(
+        f'[[rule]]\npattern="code.txt"\nindex=true\nvisibility="{visibility}"\n'
+    )
+    subprocess.run(
+        ["git", "add", "--", "code.txt", ".hashmarks-context.toml"], cwd=repo, check=True
+    )
+    native_head = shutil.which("head")
+    assert native_head is not None
+    read_receipt = tmp_path / "head-invoked"
+    head = tmp_path / "bin/head"
+    head.write_text(
+        f'#!/bin/sh\n: > {shlex.quote(str(read_receipt))}\nexec {shlex.quote(native_head)} "$@"\n'
+    )
+    head.chmod(0o755)
+    _, handoff = _lock(plan, opts)
+    assert any(
+        member.path == "code.txt" and member.data == source
+        for member in handoff.source.repository.members
+    )
+
+    detail = _run(plan, repo, opts, fleet_run_id="agent-file-visibility")
+
+    if visibility == "source":
+        assert detail.game_tape.status.value == "PASSED"
+        assert read_receipt.is_file()
+        prompt = (tmp_path / "prompt-2.txt").read_text()
+        observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
+        assert observation["stdout"].encode() == source
+    else:
+        assert detail.game_tape.status.value != "PASSED"
+        assert (tmp_path / "calls").read_text().strip() == "1"
+        assert not (tmp_path / "prompt-2.txt").exists()
+        assert not read_receipt.exists()
 
 
 def test_list_then_read_captured_path_with_spaces(tmp_path, monkeypatch):
