@@ -79,7 +79,9 @@ def native_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespa
         )
     )
     detail = SimpleNamespace(
-        run=SimpleNamespace(fleet_run_id="native-run", status=FleetRunStatus.COMPLETED),
+        run=SimpleNamespace(
+            fleet_run_id="native-run", status=FleetRunStatus.COMPLETED, target=None
+        ),
         outcome=FleetRunOutcome.SUCCESS,
         game_tape=SimpleNamespace(
             pi_session=None,

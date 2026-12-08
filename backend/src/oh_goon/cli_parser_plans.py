@@ -319,6 +319,11 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
     )
     _add_run_selector(status)
     status.add_argument("--json", action="store_true", dest="as_json")
+    status.add_argument(
+        "--agent-reviews",
+        action="store_true",
+        help="Include publishable Agent review claims in JSON",
+    )
     explain = plan_subparsers.add_parser(
         "explain", help="Explain original Run/Step outcomes, uncertainty and safe next actions"
     )

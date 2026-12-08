@@ -6,6 +6,7 @@ open. Synthetic state and credentials establish lifecycle conformance only.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -20,6 +21,7 @@ from typing import Any, Literal
 import pytest
 
 from oh_goon.application import ApplicationRuntime
+from oh_goon.cli import main
 from oh_goon.cli_ai import resolve_native_cli_selection
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
@@ -75,6 +77,7 @@ from tests.fakes.native_protocol import observe_native_protocol
 def test_native_terminal_sequence_is_accepted_once_by_original_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     agent: Literal["pi", "codex", "opencode"],
     scenario: str,
     accepted: bool,
@@ -92,7 +95,7 @@ def test_native_terminal_sequence_is_accepted_once_by_original_run(
     executable = tmp_path / "native-protocol-fixture"
     executable.write_text(
         "#!/usr/bin/python3\n"
-        "import json,sys\n"
+        "import hashlib,json,pathlib,sys\n"
         f"agent={agent!r}\nscenario={scenario!r}\n"
         "prompt=json.load(sys.stdin)\n"
         "assert 'Hashmarks' in prompt['repository_evidence']\n"
@@ -102,7 +105,14 @@ def test_native_terminal_sequence_is_accepted_once_by_original_run(
         "    for offset in range(0,len(encoded),size):\n"
         "        sys.stdout.buffer.write(encoded[offset:offset+size]);sys.stdout.buffer.flush()\n"
         "def role_record(summary):\n"
-        "    return {'schema':'oh-goon.agent-review/v1',**prompt['identity'],'verdict':'CLEAN','summary':summary,'reviewed_paths':{'complete_scope':prompt['identity']['scope_identity']},'findings':[]}\n"
+        "    record={'schema':'oh-goon.agent-review/v1',**prompt['identity'],'verdict':'CLEAN','summary':summary,'reviewed_paths':{'complete_scope':prompt['identity']['scope_identity']},'findings':[]}\n"
+        "    if scenario=='nested-verifier-failed' and summary=='current role result':\n"
+        "        digest=hashlib.sha256(pathlib.Path('source.py').read_bytes()).hexdigest()\n"
+        "        evidence={'path':'repo/source.py','line':1,'sha256':digest}\n"
+        "        finding={'finding_id':'unexpected-value','evidence':[evidence],\n"
+        "            'explanation':'The captured value is 41, but the verifier expects 42. Bearer REVIEW_EXPORT_CANARY'}\n"
+        "        record.update(verdict='FINDING',findings=[finding])\n"
+        "    return record\n"
         "def message(summary):\n"
         "    text=json.dumps(role_record(summary))\n"
         "    if agent=='pi': return {'type':'message_end','message':{'role':'assistant','content':text,'stopReason':'stop'}}\n"
@@ -321,12 +331,66 @@ def test_native_terminal_sequence_is_accepted_once_by_original_run(
     finally:
         runtime.shutdown(wait_for_runs=True)
 
+    if scenario == "nested-verifier-failed":
+        review = reviews[0]
+        assert isinstance(review, AgentReviewRecord)
+        assert review.findings[0].explanation.endswith("Bearer REVIEW_EXPORT_CANARY")
+        capsys.readouterr()
+        show = ["runs", "show", admitted.fleet_run_id, "--json"]
+        assert main(show) == 0
+        ordinary = json.loads(capsys.readouterr().out)
+        assert "agent_reviews" not in ordinary
+
+        assert main([*show, "--agent-reviews"]) == 0
+        exported = capsys.readouterr()
+        assert "REVIEW_EXPORT_CANARY" not in exported.out + exported.err
+        readback = json.loads(exported.out)
+        assert readback["fleet_run_id"] == admitted.fleet_run_id
+        assert readback["status"] == detail.run.status.value == ordinary["status"]
+        assert readback["outcome"] == detail.outcome.value == ordinary["outcome"]
+        assert readback["progress"] == ordinary["progress"]
+        assert readback["agent_reviews"] == [
+            {
+                "authority": "UNTRUSTED_AGENT_CLAIM",
+                "repository_id": detail.operations[0].repository.repository_id,
+                "step_id": step.step_id,
+                "reviewer": review.reviewer,
+                "candidate_identity": review.candidate_identity,
+                "scope_identity": review.scope_identity,
+                "skill_identity": review.skill_identity,
+                "verdict": "FINDING",
+                "summary": "current role result",
+                "reviewed_path_count": len(review.reviewed_paths),
+                "findings": [
+                    {
+                        "finding_id": "unexpected-value",
+                        "explanation": (
+                            "The captured value is 41, but the verifier expects 42. Bearer [REDACTED]"
+                        ),
+                        "evidence": [
+                            {
+                                "path": "repo/source.py",
+                                "line": 1,
+                                "sha256": hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+        assert source.read_text(encoding="utf-8") == source_text
+        assert (repository / "verify.py").read_text() == (
+            "from source import VALUE\nassert VALUE == 42\n"
+        )
+
     reopened = ApplicationRuntime.build(standard_local=True)
     try:
         retained = reopened.runs.get(admitted.fleet_run_id)
         assert retained.operations == detail.operations
         assert retained.game_tape.repositories[0].steps == detail.game_tape.repositories[0].steps
         assert reopened.runs.events(admitted.fleet_run_id).events == events
+        if scenario == "nested-verifier-failed":
+            assert readback["journal_revision"] == retained.journal_revision
     finally:
         reopened.shutdown(wait_for_runs=True)
 
