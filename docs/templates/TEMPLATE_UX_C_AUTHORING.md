@@ -46,8 +46,10 @@ rescue invalid dependencies.
 
 `report.before` and `report.after` list compiled import identities and order.
 `resolved_comparison` uses the original resolver and reports Step identities,
-order and capability hashes only when required values are available. Missing
-required values mean `UNRESOLVED_REQUIRED_INPUTS`, not approval. Presentation
+order and capability hashes only when required values are available. A pure
+reorder changes the order flag. The capability flag reports added or removed
+Step IDs and changed hashes for existing Step IDs. Missing required values
+mean `UNRESOLVED_REQUIRED_INPUTS`, not approval. Presentation
 labels are not Run outcomes or Enforcer facts. Source SHA values identify Plan
 text; `closure_digest: null` prevents claiming a certified closure.
 
