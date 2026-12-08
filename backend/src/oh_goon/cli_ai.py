@@ -416,6 +416,11 @@ def run_ai_command(args: argparse.Namespace) -> int:
         else:
             print(f"Status: {detail.run.status.value}")
             print(f"Outcome: {detail.outcome.value}")
+            if review:
+                from oh_goon.cli_plan_run_readback import print_agent_review_results
+
+                if not print_agent_review_results(detail):
+                    print("Agent review unavailable")
             if candidate:
                 _print_candidate_result(detail)
         return result

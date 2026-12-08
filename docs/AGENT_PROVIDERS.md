@@ -131,6 +131,22 @@ native authentication or start a model server. New native `init` selections also
 with the `isolated-managed` profile; existing `run.yml` selections stay explicit.
 Missing configuration fails before work.
 
+For a read-only review, use an explicitly configured managed review profile and
+select the Skill you want to apply. For example, with the managed Pi profile
+above and a caller-pinned Agents Cookbook checkout:
+
+```sh
+oh-goon ai --agent pi --config managed-providers.json --profile company-pi \
+  --review --skill /path/to/agentsCookbook/skills/codebase-finding-derivation \
+  --prompt-file review-task.txt --headless
+```
+
+The terminal shows the recorded verdict, findings and their captured source
+locations under the original Run outcome. Use `oh-goon runs show RUN_ID` to
+read them back later. A `FINDING` can come from a successfully executed review
+Step. The findings remain Agent claims and confer no verification or write
+authority. Use `--json` on the initial review for the full structured Run detail.
+
 Select an explicit ephemeral Pi session with `oh-goon ai --agent pi --session
 ephemeral --prompt-file task.txt`. The selector uses headless Pi with its native
 `--no-session` mode. A headless Pi Run without a selector also uses

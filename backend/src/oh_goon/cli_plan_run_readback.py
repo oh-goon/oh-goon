@@ -17,11 +17,16 @@ from typing import Any
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
+from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetDomainError, InvalidRequest, RunNotFound
 from oh_goon.core.game_tape_pi_session import fleet_run_event_readback
+from oh_goon.core.models.agent_review import AgentReviewRecord
+from oh_goon.core.models.fleet_observation import AgentReviewObservation
+from oh_goon.core.models.fleet_plan_evidence import CompletedPlanStepExecution
 from oh_goon.core.models.game_tape import GameTape, GameTapeStepExecution
 from oh_goon.core.models.game_tape_live_output import GameTapeLiveOutputBatch
 from oh_goon.core.models.game_tape_pi_session import GameTapePiSessionEvidence
+from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_admission import (
     FleetExecutionAdmission,
@@ -48,6 +53,38 @@ def _print_run_lineage(execution: FleetExecutionAdmission) -> None:
         print(f"Rerun of Run: {parent}")
     if (parent := fleet_readmission_parent(execution)) is not None:
         print(f"Placement readmission of Run: {parent}")
+
+
+def _terminal_review_text(text: str) -> str:
+    # Keep one display line per fact even when an agent supplies terminal controls.
+    return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
+
+
+def print_agent_review_results(detail: FleetRunDetail) -> bool:
+    """Display accepted review claims in their original repository and Step scope."""
+    displayed = False
+    for operation in detail.operations:
+        if not isinstance(operation.evidence, FleetPlanOperationEvidence):
+            continue
+        for step in operation.evidence.plan.steps:
+            if not isinstance(step, CompletedPlanStepExecution):
+                continue
+            for observation in step.observations:
+                if not isinstance(observation, AgentReviewObservation) or not isinstance(
+                    observation.record, AgentReviewRecord
+                ):
+                    continue
+                record = observation.record
+                scope = _terminal_review_text(f"{operation.repository.name} / {step.step_id}")
+                print(f"Agent review {record.verdict} ({scope}, untrusted claim)")
+                print(f"  {_terminal_review_text(redact_diagnostic_text(record.summary))}")
+                for finding in record.findings:
+                    explanation = _terminal_review_text(redact_diagnostic_text(finding.explanation))
+                    print(f"  {finding.finding_id}: {explanation}")
+                    for evidence in finding.evidence:
+                        print(f"    {_terminal_review_text(evidence.path)}:{evidence.line}")
+                displayed = True
+    return displayed
 
 
 def run_completion_facts(detail: FleetRunDetail) -> dict[str, object]:
@@ -286,6 +323,7 @@ def _status(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print(f"Outcome: {result['outcome']}")
         _print_run_lineage(detail.execution)
         print(f"Progress: {detail.run.progress.completed}/{detail.run.progress.total}")
+        print_agent_review_results(detail)
     return 0
 
 
