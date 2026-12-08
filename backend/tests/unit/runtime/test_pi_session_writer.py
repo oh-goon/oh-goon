@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import sys
@@ -362,7 +363,11 @@ def _observe_pi_file(
     return observation
 
 
-def test_private_pi_readback_keeps_save_and_settlement_without_review_text(tmp_path: Path) -> None:
+def test_private_pi_readback_keeps_save_and_settlement_without_review_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from oh_goon.cli import main
+
     database = LocalDatabase(tmp_path / "state.db")
     original = _claim_attempt(database, "original", role="review")
     reservation = original.reserve()
@@ -416,6 +421,19 @@ def test_private_pi_readback_keeps_save_and_settlement_without_review_text(tmp_p
     public_events = fleet_run_event_readback(batch)
     assert public_events["pi_session"] == pi
     assert "history_receiver_proof" not in repr(public_events)
+
+    monkeypatch.setenv("OH_GOON_DB", str(database.path))
+    assert main(["runs", "show", "original"]) == 0
+    text = capsys.readouterr()
+    assert "Status: COMPLETED" in text.out and "Outcome: SUCCESS" in text.out
+    assert "Agent review" not in text.out and echo not in text.out + text.err
+
+    assert main(["runs", "show", "original", "--json", "--agent-reviews"]) == 0
+    structured = capsys.readouterr()
+    result = json.loads(structured.out)
+    assert result["status"] == "COMPLETED" and result["outcome"] == "SUCCESS"
+    assert result["agent_reviews"] == []
+    assert echo not in structured.out + structured.err
 
 
 def test_legacy_pi_history_stays_readable_without_authorizing_reopen(tmp_path: Path) -> None:

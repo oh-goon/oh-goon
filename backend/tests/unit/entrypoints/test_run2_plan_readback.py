@@ -52,6 +52,7 @@ class _OriginalRuns:
             ),
             outcome=FleetRunOutcome.SUCCESS,
             execution=DirectFleetExecutionAdmission(),
+            operations=(),
         )
 
     def agent_campaign(self, run_id: str) -> dict[str, Any]:
@@ -143,7 +144,9 @@ def test_status_text_keeps_same_projection_without_an_extra_read(
 ) -> None:
     runs = _OriginalRuns()
     assert _invoke(runs, "show", "run-x") == 0
-    assert "Progress: 2/2" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Progress: 2/2" in output
+    assert "Agent review" not in output
     assert runs.calls == [("get", "run-x")]
 
 

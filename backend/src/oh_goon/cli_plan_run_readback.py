@@ -10,6 +10,7 @@ import json
 import shlex
 import sys
 import time
+from collections.abc import Iterator
 from itertools import islice
 from pathlib import PurePosixPath
 from typing import Any
@@ -17,11 +18,17 @@ from typing import Any
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
+from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetDomainError, InvalidRequest, RunNotFound
-from oh_goon.core.game_tape_pi_session import fleet_run_event_readback
+from oh_goon.core.game_tape_pi_session import fleet_run_event_readback, private_pi_step_ids
+from oh_goon.core.models.agent_review import AgentReviewRecord
+from oh_goon.core.models.fleet_observation import AgentReviewObservation
+from oh_goon.core.models.fleet_plan_evidence import CompletedPlanStepExecution
 from oh_goon.core.models.game_tape import GameTape, GameTapeStepExecution
 from oh_goon.core.models.game_tape_live_output import GameTapeLiveOutputBatch
 from oh_goon.core.models.game_tape_pi_session import GameTapePiSessionEvidence
+from oh_goon.core.models.operation import FleetPlanOperationEvidence
+from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_admission import (
     FleetExecutionAdmission,
@@ -48,6 +55,65 @@ def _print_run_lineage(execution: FleetExecutionAdmission) -> None:
         print(f"Rerun of Run: {parent}")
     if (parent := fleet_readmission_parent(execution)) is not None:
         print(f"Placement readmission of Run: {parent}")
+
+
+def _terminal_review_text(text: str) -> str:
+    # Keep one display line per fact even when an agent supplies terminal controls.
+    return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
+
+
+def _public_agent_reviews(
+    detail: FleetRunDetail,
+) -> Iterator[tuple[RepositoryIdentity, str, AgentReviewRecord]]:
+    private_steps = private_pi_step_ids(detail.run.target)
+    for operation in detail.operations:
+        if not isinstance(operation.evidence, FleetPlanOperationEvidence):
+            continue
+        for step in operation.evidence.plan.steps:
+            if not isinstance(step, CompletedPlanStepExecution) or step.step_id in private_steps:
+                continue
+            for observation in step.observations:
+                if isinstance(observation, AgentReviewObservation) and isinstance(
+                    observation.record, AgentReviewRecord
+                ):
+                    yield operation.repository, step.step_id, observation.record
+
+
+def print_agent_review_results(detail: FleetRunDetail) -> bool:
+    """Display accepted review claims in their original repository and Step scope."""
+    displayed = False
+    for repository, step_id, record in _public_agent_reviews(detail):
+        scope = _terminal_review_text(f"{repository.name} / {step_id}")
+        print(f"Agent review {record.verdict} ({scope}, untrusted claim)")
+        print(f"  {_terminal_review_text(redact_diagnostic_text(record.summary))}")
+        for finding in record.findings:
+            explanation = _terminal_review_text(redact_diagnostic_text(finding.explanation))
+            print(f"  {finding.finding_id}: {explanation}")
+            for evidence in finding.evidence:
+                print(f"    {_terminal_review_text(evidence.path)}:{evidence.line}")
+        displayed = True
+    return displayed
+
+
+def _print_status_with_agent_reviews(result: dict[str, Any], detail: FleetRunDetail) -> None:
+    # Send one review at a time through the CLI's existing bounded JSON reply.
+    header = {**result, "journal_revision": detail.journal_revision}
+    print(json.dumps(header, ensure_ascii=False)[:-1] + ', "agent_reviews": [', end="")
+    separator = ""
+    for repository, step_id, record in _public_agent_reviews(detail):
+        review = record.model_dump(mode="json", exclude={"schema_id", "reviewed_paths"})
+        review["summary"] = redact_diagnostic_text(record.summary)
+        for finding in review["findings"]:
+            finding["explanation"] = redact_diagnostic_text(finding["explanation"])
+        review.update(
+            authority="UNTRUSTED_AGENT_CLAIM",
+            repository_id=repository.repository_id,
+            step_id=step_id,
+            reviewed_path_count=len(record.reviewed_paths),
+        )
+        print(separator + json.dumps(review, ensure_ascii=False), end="")
+        separator = ", "
+    print("]}")
 
 
 def run_completion_facts(detail: FleetRunDetail) -> dict[str, object]:
@@ -278,7 +344,10 @@ def _status(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         "progress": detail.run.progress.model_dump(mode="json"),
     }
     if args.as_json:
-        _print_json(result)
+        if getattr(args, "agent_reviews", False):
+            _print_status_with_agent_reviews(result, detail)
+        else:
+            _print_json(result)
     else:
         print(f"Fleet Run ID: {result['fleet_run_id']}")
         print(f"Plan ID: {result['plan_id'] or 'unknown'}")
@@ -286,6 +355,7 @@ def _status(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print(f"Outcome: {result['outcome']}")
         _print_run_lineage(detail.execution)
         print(f"Progress: {detail.run.progress.completed}/{detail.run.progress.total}")
+        print_agent_review_results(detail)
     return 0
 
 

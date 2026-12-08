@@ -62,7 +62,7 @@ def fleet_run_event_readback(batch: FleetRunEventBatch) -> dict[str, Any]:
 
 def fleet_run_state_readback(run: FleetRunState) -> dict[str, Any] | None:
     """Serialize a private Pi Run acknowledgement without exposing its task fields."""
-    private_steps = _private_pi_step_ids(run.target)
+    private_steps = private_pi_step_ids(run.target)
     if not private_steps:
         return None
     result = run.model_dump(mode="json", by_alias=True)
@@ -72,7 +72,7 @@ def fleet_run_state_readback(run: FleetRunState) -> dict[str, Any] | None:
 
 def fleet_run_detail_readback(detail: FleetRunDetail) -> dict[str, Any] | None:
     """Reuse Game Tape's safe Step metadata in the original detail response."""
-    private_steps = _private_pi_step_ids(detail.run.target)
+    private_steps = private_pi_step_ids(detail.run.target)
     if not private_steps:
         return None
     result = detail.model_dump(mode="json", by_alias=True)
@@ -85,7 +85,7 @@ def fleet_snapshot_readback(snapshot: FleetSnapshot) -> dict[str, Any] | None:
     step_ids = {
         detail.run.fleet_run_id: ids
         for detail in (*snapshot.active_fleet_runs, *snapshot.latest_fleet_runs)
-        if (ids := _private_pi_step_ids(detail.run.target))
+        if (ids := private_pi_step_ids(detail.run.target))
     }
     if not step_ids:
         return None
@@ -140,7 +140,7 @@ def fleet_run_history_readback(page: FleetRunHistoryPage) -> dict[str, Any] | No
     step_ids = {
         item.run.fleet_run_id: ids
         for item in page.items
-        if (ids := _private_pi_step_ids(item.run.target))
+        if (ids := private_pi_step_ids(item.run.target))
     }
     if not step_ids:
         return None
@@ -152,7 +152,8 @@ def fleet_run_history_readback(page: FleetRunHistoryPage) -> dict[str, Any] | No
     return result
 
 
-def _private_pi_step_ids(target: OperationTarget | None) -> set[str]:
+def private_pi_step_ids(target: OperationTarget | None) -> set[str]:
+    """Select nondisclosable Step identities from the admitted Run target."""
     if not isinstance(target, FleetPlanTarget):
         return set()
     return {step.step_id for step in target.plan.steps if is_private_pi_step(step)}

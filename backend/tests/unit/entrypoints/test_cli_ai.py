@@ -79,7 +79,9 @@ def native_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespa
         )
     )
     detail = SimpleNamespace(
-        run=SimpleNamespace(fleet_run_id="native-run", status=FleetRunStatus.COMPLETED),
+        run=SimpleNamespace(
+            fleet_run_id="native-run", status=FleetRunStatus.COMPLETED, target=None
+        ),
         outcome=FleetRunOutcome.SUCCESS,
         game_tape=SimpleNamespace(
             pi_session=None,
@@ -163,7 +165,9 @@ def native_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespa
     )
 
 
-def test_ai_review_admits_one_headless_ephemeral_pi_review(native_cli: SimpleNamespace) -> None:
+def test_ai_review_admits_one_headless_ephemeral_pi_review(
+    native_cli: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert main([*native_cli.argv, "--profile", "isolated", "--review", "--json"]) == 0
     call = native_cli.runtime.plans.run_native_agent.call_args.kwargs
     selected = call["selected"]
@@ -173,6 +177,102 @@ def test_ai_review_admits_one_headless_ephemeral_pi_review(native_cli: SimpleNam
     assert call["verification"] == ()
     assert "candidate" not in call
     native_cli.runtime.runs.wait_for_terminal.assert_called_once_with("native-run")
+    assert json.loads(capsys.readouterr().out) == {
+        "fleet_run_id": "native-run",
+        "_cli": {"schema": "oh-goon.cli/v1", "exit_code": 0, "exit_kind": "SUCCESS"},
+    }
+
+
+def test_ai_review_shows_the_accepted_finding_at_completion_and_readback(
+    native_cli: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from oh_goon.core.models.agent_review import AgentReviewRecord, ReviewEvidence, ReviewFinding
+    from oh_goon.core.models.fleet_observation import AgentReviewObservation
+    from oh_goon.core.models.fleet_plan_evidence import (
+        CompletedPlanStepExecution,
+        FleetPlanResult,
+        PlanOutputEvidence,
+        PlanStepSettlementEvidence,
+    )
+    from oh_goon.core.models.operation import FleetPlanOperationEvidence
+    from oh_goon.core.models.run import FleetRunProgress
+    from oh_goon.core.models.run_admission import DirectFleetExecutionAdmission
+
+    record = AgentReviewRecord(
+        reviewer="native-agent",
+        candidate_identity="captured-source",
+        scope_identity="captured-scope",
+        skill_identity="captured-skill",
+        verdict="FINDING",
+        summary="The named parameter is ignored",
+        reviewed_paths=("repo/source.py",),
+        findings=(
+            ReviewFinding(
+                finding_id="ignored-input",
+                explanation="The function ignores its input.\x1b[2J Bearer REVIEW_CANARY",
+                evidence=(ReviewEvidence(path="repo/source.py", sha256="a" * 64, line=1),),
+            ),
+        ),
+    )
+    empty_stream = PlanOutputEvidence(sha256="0" * 64, byte_count=0, line_count=0)
+    step = CompletedPlanStepExecution(
+        step_id=record.reviewer,
+        kind="agent",
+        stdout_evidence=empty_stream,
+        stderr_evidence=empty_stream,
+        repository_state_before="captured-source",
+        repository_state_after="captured-source",
+        observations=(AgentReviewObservation(record=record),),
+        settlement=PlanStepSettlementEvidence(
+            outcome="SUCCESS", cleanup="VERIFIED", reason="ACCEPTED_EXIT", observed_returncode=0
+        ),
+    )
+    native_cli.detail.operations = (
+        SimpleNamespace(
+            repository=SimpleNamespace(name="fixture-project"),
+            evidence=FleetPlanOperationEvidence(
+                kind="FLEET_PLAN", plan=FleetPlanResult(plan_id="review-plan", steps=(step,))
+            ),
+        ),
+    )
+    native_cli.detail.execution = DirectFleetExecutionAdmission()
+    native_cli.detail.run.target = SimpleNamespace(plan=SimpleNamespace(plan_id="review-plan"))
+    native_cli.detail.run.progress = FleetRunProgress(total=1, succeeded=1, failed=0)
+    native_cli.runtime.runs.get = Mock(return_value=native_cli.detail)
+
+    assert main([*native_cli.argv, "--profile", "isolated", "--review"]) == 0
+    completion = capsys.readouterr()
+    assert "Durable Run handoff argv:" in completion.err
+    native_cli.runtime.runs.wait_for_terminal.assert_called_once_with("native-run")
+    native_cli.runtime.runs.get.assert_not_called()
+
+    assert main(["runs", "show", "native-run"]) == 0
+    readback = capsys.readouterr().out
+    native_cli.runtime.runs.get.assert_called_once_with("native-run")
+    for output in (completion.out, readback):
+        assert "Status: COMPLETED" in output
+        assert "Outcome: SUCCESS" in output
+        assert "Agent review FINDING (fixture-project / native-agent" in output
+        assert "untrusted claim" in output
+        assert "The named parameter is ignored" in output
+        assert "ignored-input" in output and "repo/source.py:1" in output
+        assert "The function ignores its input." in output
+        assert "\x1b" not in output
+        assert "REVIEW_CANARY" not in output
+
+
+def test_ai_review_reports_unavailable_result_without_changing_failure(
+    native_cli: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    native_cli.detail.operations = ()
+    native_cli.detail.outcome = FleetRunOutcome.FAILED
+    native_cli.detail.run.status = FleetRunStatus.FAILED
+
+    assert main([*native_cli.argv, "--profile", "isolated", "--review"]) == 1
+    output = capsys.readouterr()
+    assert "Outcome: FAILED" in output.out
+    assert "Agent review unavailable" in output.out
+    assert "Durable Run handoff argv:" in output.err
 
 
 @pytest.mark.parametrize("options", [["--verify", "git status"], ["--session", "new"]])
