@@ -160,8 +160,49 @@ def test_resolved_compilation_projects_exact_steps_without_effects(origin):
     assert resolved["step_count_before"] == resolved["step_count_after"] == 5
     assert resolved["before"][0]["id"] == "python-release-metadata.compute"
     assert resolved["after"][0]["id"].startswith("python-quality")
-    assert all("capabilities_sha256" in s for s in resolved["after"])
+    assert {s["id"]: s["capabilities_sha256"] for s in resolved["before"]} == {
+        s["id"]: s["capabilities_sha256"] for s in resolved["after"]
+    }
+    assert resolved["capabilities_changed"] is False
+    assert "capabilities_changed" not in result.report["change_classes"]
     assert "abcdef1234567890abcdef1234567890abcdef12" not in json.dumps(result.report)
+
+
+def test_draft_reports_changed_capabilities_for_the_same_step(tmp_path: Path) -> None:
+    key = "oci/registry-change"
+    package = tmp_path / key
+    package.mkdir(parents=True)
+    (package / "README.md").write_text(f"# {key}\n\nCompare a base registry change.\n")
+    (package / "plan.yml").write_text(
+        "execution: {purpose: cicd}\n"
+        "goons:\n"
+        "- import: oci/image\n"
+        "  with: {base_registry_hostname: old-registry.example.test}\n"
+    )
+    plans = PlanTemplateStore(tmp_path)
+    result = propose_plan(
+        key=key,
+        expected_sha256=plans.source(key).sha256,
+        plans=plans,
+        edits=[
+            {
+                "op": "replace",
+                "at": 0,
+                "import": {
+                    "import": "oci/image",
+                    "with": {"base_registry_hostname": "new-registry.example.test"},
+                },
+            }
+        ],
+    )
+    comparison = result.report["resolved_comparison"]
+    (before,) = comparison["before"]
+    (after,) = comparison["after"]
+    assert before["id"] == after["id"] == "oci-image.build"
+    assert before["capabilities_sha256"] != after["capabilities_sha256"]
+    assert comparison["step_order_changed"] is False
+    assert comparison["capabilities_changed"] is True
+    assert "capabilities_changed" in result.report["change_classes"]
 
 
 def test_values_from_removed_projection_are_rejected(origin):
