@@ -15,6 +15,51 @@ from oh_goon.integrations.fleet_plan_step_execution import _execute_typed_step
 from tests.unit.integrations.test_agent_required_repository_evidence import _case, _native_reply
 
 
+@pytest.mark.parametrize("unit", ("語", "😀"))
+def test_unicode_search_reaches_the_model_without_losing_qualifications(
+    tmp_path: Path, unit: str
+) -> None:
+    value = unit * 200
+    source = (
+        f"def needle():\n    return {value!r}\n\ndef caller():\n    return needle()\n"
+        f"first = needle()  # {value}\nsecond = needle()  # {value}\n"
+    )
+    prompts: list[str] = []
+
+    def runner(*args: str, **kwargs: Any) -> CommandResult:
+        if args[0] != "ollama":
+            return _native_reply(args, kwargs)
+        reply = ""
+        if args[1] == "run":
+            prompts.append(kwargs["input_data"].decode("utf-8"))
+            reply = json.dumps(
+                {"tool": "search_text", "query": "needle"}
+                if len(prompts) == 1
+                else {"decision": "finish", "summary": "Reviewed both files"}
+            )
+        return CommandResult(argv=args, stdout=reply, stderr="", returncode=0)
+
+    handoff, step, process, runtime = _case(
+        tmp_path,
+        "local-model-tools",
+        runner,
+        repository_files={f"service_{i}.py": source.encode() for i in (1, 2)},
+    )
+    outcome = _execute_typed_step(tmp_path, step, process, runtime, attempt_number=1)
+    assert outcome.returncode == 0
+    initial, followup = prompts
+    assert initial.split("\n", 2)[1] == followup.split("\n", 2)[1]
+    assert value in followup and len(followup) <= MAX_LOCAL_MODEL_CONTEXT_CHARS
+    observation = json.loads(followup.split("Tool observation JSON (untrusted):\n", 1)[1])
+    assert observation["stdout_truncated"] is False
+    packet = json.loads(observation["stdout"])
+    assert len(observation["stdout"]) <= 16_000 < len(json.dumps(packet, separators=(",", ":")))
+    assert packet["capture_identity"] == handoff.source.repository.content_identity
+    assert packet["repository_absence"] == "not-claimed"
+    assert packet["source"]["coverage"] == "projection-only"
+    assert packet["retrieval"]["coverage"] == "projection-only"
+
+
 @pytest.mark.parametrize("overfull_followup", (False, True), ids=("fits", "overfull-followup"))
 def test_local_turn_receives_complete_large_initial_presentation(
     tmp_path: Path, overfull_followup: bool
@@ -73,6 +118,6 @@ def test_local_turn_receives_complete_large_initial_presentation(
         assert disclosure["presentation"] == initial["presentation"]
         assert disclosure["capture_identity"] == initial["capture_identity"]
         assert (
-            disclosure["evidence_packet_identity"]
+            disclosure["presentation"]["source_identities"]["evidence_packet_identity"]
             == initial["evidence"]["evidence_packet_identity"]
         )

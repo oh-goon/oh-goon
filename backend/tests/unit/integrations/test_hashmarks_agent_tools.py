@@ -161,8 +161,9 @@ def test_initial_task_evidence_uses_native_packet_and_readable_qualified_project
     assert (
         projection["producer_implementation_identity"] == packet["producer_implementation_identity"]
     )
-    assert projection["evidence_packet_identity"] == native["evidence_packet_identity"]
-    assert projection["source_evidence_identity"] == native["source_evidence_identity"]
+    for key in ("evidence_packet_identity", "source_evidence_identity"):
+        assert projection["presentation"]["source_identities"][key] == native[key]
+        assert key not in projection
     assert projection["presentation"] == packet["presentation"]
     text = projection["presentation"]["text"]
     assert "handle_widget" in text
@@ -398,6 +399,21 @@ def test_path_listing_discloses_only_native_visible_members(tmp_path: Path) -> N
     assert projection["discovery_coverage"]["admitted_member_count"] == len(projection["paths"])
 
 
+def test_unicode_path_preserves_record_boundaries_and_budget(tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    path = "repo/語😀\u0085next\u2028line\u2029paragraph.txt"
+    (tmp_path / path).write_text("data\n", encoding="utf-8")
+    packet = repository_observation(tmp_path, tool="list_paths", query=None, capture_identity="c")
+    raw = json.dumps(packet)
+    encoded = prompt_observation(raw, expected_capture_identity="c")
+    assert len(encoded.splitlines()) == 1 and "語😀" in encoded
+    assert json.loads(encoded.encode("utf-8"))["paths"] == [path]
+    smaller = json.loads(
+        prompt_observation(raw, expected_capture_identity="c", max_chars=len(encoded) - 1)
+    )
+    assert smaller["paths"] == [] and smaller["omitted_paths"] == 1
+
+
 def test_path_listing_fits_exact_encoded_prefix_with_linear_serialization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -414,7 +430,7 @@ def test_path_listing_fits_exact_encoded_prefix_with_linear_serialization(
     def prefix(count: int) -> str:
         return json.dumps(
             {**full, "paths": paths[:count], "omitted_paths": len(paths) - count},
-            ensure_ascii=True,
+            ensure_ascii=False,
             separators=(",", ":"),
         )
 

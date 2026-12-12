@@ -18,6 +18,7 @@ from typing import Any, Literal, Protocol, TypedDict, Unpack
 from oh_goon.core.agent_model_selection import (
     MAX_LOCAL_MODEL_CONTEXT_CHARS,
     MAX_LOCAL_MODEL_FILE_BYTES,
+    MAX_LOCAL_MODEL_PROPOSAL_PATH_CHARS,
     LocalModelReviewDecision,
     LocalModelToolAction,
     LocalModelToolDecision,
@@ -1000,6 +1001,7 @@ def _run_local_model_review(
             and handoff.harness == "local-model-proposal"
             and action.path is not None
             and action.path.startswith("repo/")
+            and len(action.path) <= MAX_LOCAL_MODEL_PROPOSAL_PATH_CHARS
             and result.stdout_evidence is not None
         ):
             member = next(
@@ -1921,7 +1923,9 @@ def prepare_frozen_readonly_skill_search(
                     "tool": "read_file",
                     "path": selected_path,
                     **({"symbol": selected_symbol} if selected_symbol is not None else {}),
-                }
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
             ),
             allow_file=True,
             allow_skill_file=handoff.harness

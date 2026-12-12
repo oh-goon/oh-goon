@@ -224,11 +224,21 @@ retains hashes, byte counts and line counts; typed review/adjudication claims
 persist separately. Historical Game Tape does not retain raw producer packets
 or reconstruct model/tool transcripts. See the
 [Agent runtime evidence inventory](AGENT_RUNTIME_OWNERS.md#results-limits-and-observations).
+Each stateless turn receives the full initial presentation. Its
+`presentation.source_identities` carries both the packet and source evidence
+identities. Oh-Goon verifies them against the native packet and omits the
+redundant outer copies. The capture identity remains in the transport envelope.
+
 Follow-up tool evidence uses the same
 producer boundary and native presentation, retaining retrieval locators, source
 observations and their producer qualifications. Local model context has an
-explicit combined bound; oversized native disclosure fails before a model call
-instead of cutting JSON or discarding qualifications. Exact captured file reads
+explicit combined bound. The inner repository JSON and outer observation use
+UTF-8 so non-ASCII source stays readable within the existing 16,000-character
+observation and 28,000-character total limits. JSON records retain escapes for
+line separators and unpaired surrogates. Provider requests count the encoded
+UTF-8 bytes including nested JSON escapes. Oversized native disclosure
+fails before a model call instead of cutting JSON or discarding qualifications.
+Exact captured file reads
 retain their separate 2,048-byte delivery bound.
 Evidence failure stops the Step before model disclosure;
 there is no option to skip evidence or replace it with a local selector.

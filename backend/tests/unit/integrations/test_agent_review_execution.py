@@ -145,7 +145,7 @@ def test_oversized_complete_source_fails_before_later_members_credentials_or_lau
 
 def test_provider_worker_receives_exact_budget_bytes_with_nested_json_escaping(tmp_path):
     resolver, path, repo, options = agent_review_case(tmp_path)
-    escaped = 'Unicode 🌿, quote ", backslash \\, newline\nand tab\t'
+    escaped = 'Unicode 🌿, quote ", backslash \\, newline\nand tab\t, separators\u0085\u2028\u2029'
     escaped_boundary = "x" * 4093 + '"\\🌿"\\🌿' + escaped
     binary = b"valid prefix then invalid UTF-8\xff"
     (repo / "escaped.txt").write_text(escaped_boundary, encoding="utf-8")
@@ -164,12 +164,11 @@ def test_provider_worker_receives_exact_budget_bytes_with_nested_json_escaping(t
     assert members["repo/escaped.txt"]["content"] == escaped_boundary
     assert members["repo/late-invalid.bin"]["encoding"] == "base64"
     assert base64.b64decode(members["repo/late-invalid.bin"]["content"]) == binary
-    envelope["messages"][1]["content"] = json.dumps(
-        prompt, ensure_ascii=True, separators=(",", ":")
-    )
+    assert "🌿" in envelope["messages"][1]["content"]
+    assert len(envelope["messages"][1]["content"].splitlines()) == 1
 
     def encode_envelope():
-        return json.dumps(envelope, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+        return json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
     # Include the cap itself, which travels as a number inside the worker payload.
     envelope["connection"]["provider"]["max_request_bytes"] = 1024

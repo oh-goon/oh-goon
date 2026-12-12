@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import SecretStr
 
+from oh_goon.core.agent_model_selection import ModelPromptJSON
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_providers import AgentConnection, AgentMessage, ResolvedAgentModel
 from oh_goon.core.models.fleet_plan import ResolvedProviderAgentWorkload
@@ -26,7 +27,7 @@ from oh_goon.core.models.model_usage import MAX_MODEL_USAGE_RECEIPT_BYTES, Model
 
 _HEADERS_ENV = "OH_GOON_AGENT_STEP_HEADERS"
 _USAGE_INVOCATION_ENV = "OH_GOON_AGENT_STEP_USAGE_ID"
-_REQUEST_JSON = json.JSONEncoder(ensure_ascii=True, separators=(",", ":"))
+_REQUEST_JSON = ModelPromptJSON()
 _REQUEST_BUDGET_ERROR = "complete Agent source exceeds the selected provider request budget"
 _PROMPT_TEXT_CHUNK_CHARS = 4096
 
@@ -130,7 +131,7 @@ if TYPE_CHECKING:
 
 
 def _prompt_member(member: FrozenSourceMember, *, prefix: str, remaining: int) -> dict[str, str]:
-    # Neither ASCII JSON escaping of UTF-8 nor base64 can shrink the source bytes.
+    # Neither UTF-8 JSON string encoding nor base64 can shrink the source bytes.
     if len(member.data) > remaining:
         raise FleetPlanInvalid(_REQUEST_BUDGET_ERROR)
     try:
@@ -150,16 +151,16 @@ def _prompt_member(member: FrozenSourceMember, *, prefix: str, remaining: int) -
 
 
 class _ProviderPrompt:
-    """Accumulate compact ASCII prompt JSON within its enclosing request budget."""
+    """Accumulate compact UTF-8 prompt JSON within its enclosing byte budget."""
 
     def __init__(self, remaining: int) -> None:
         self.remaining = remaining
         self.parts: list[str] = []
 
     def append(self, fragment: str) -> None:
-        # The outer request stores this ASCII JSON as a string. Every quote and
+        # The outer request stores this UTF-8 JSON as a string. Every quote and
         # backslash needs one extra byte in the outer encoding.
-        size = len(fragment) + fragment.count('"') + fragment.count("\\")
+        size = len(fragment.encode("utf-8")) + fragment.count('"') + fragment.count("\\")
         if size > self.remaining:
             raise FleetPlanInvalid(_REQUEST_BUDGET_ERROR)
         self.remaining -= size
@@ -227,7 +228,7 @@ def provider_agent_request(
     # in the byte budget before formatting any captured member.
     remaining = step.workload.connection.provider.max_request_bytes
     for fragment in _REQUEST_JSON.iterencode(request):
-        remaining -= len(fragment)
+        remaining -= len(fragment.encode("utf-8"))
         if remaining < 0:
             raise FleetPlanInvalid(_REQUEST_BUDGET_ERROR)
     prompt = _ProviderPrompt(remaining)
@@ -317,7 +318,7 @@ def execute_provider_agent(
     from oh_goon.integrations.agent_provider_client import resolve_agent_connection
 
     payload = provider_agent_request(step, handoff, repository_evidence=repository_evidence)
-    encoded = _REQUEST_JSON.encode(payload).encode("ascii")
+    encoded = _REQUEST_JSON.encode(payload).encode("utf-8")
     connection = step.workload.connection
     selected = resolve_agent_connection(connection, process.host_environment)
     invocation_id = secrets.token_hex(16)
