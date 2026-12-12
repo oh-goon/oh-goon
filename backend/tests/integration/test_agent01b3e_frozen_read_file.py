@@ -52,9 +52,13 @@ def test_exact_frozen_file_read_then_evaluation_persists(tmp_path, monkeypatch):
     assert detail.operations[0].evidence.plan.steps[0].returncode == 0
 
 
-@pytest.mark.parametrize("visibility", ("source", "outline", "deny"))
+@pytest.mark.parametrize(
+    "visibility,wrong_prefix",
+    [("source", False), ("outline", False), ("deny", False), ("source", True)],
+    ids=["source", "outline", "deny", "wrong-prefix"],
+)
 def test_repository_path_only_read_requires_native_source_visibility(
-    tmp_path, monkeypatch, visibility
+    tmp_path, monkeypatch, visibility, wrong_prefix
 ):
     plan, repo, opts = _files_case(
         tmp_path,
@@ -76,9 +80,8 @@ def test_repository_path_only_read_requires_native_source_visibility(
     assert native_head is not None
     read_receipt = tmp_path / "head-invoked"
     head = tmp_path / "bin/head"
-    head.write_text(
-        f'#!/bin/sh\n: > {shlex.quote(str(read_receipt))}\nexec {shlex.quote(native_head)} "$@"\n'
-    )
+    command = "printf 'other contents'" if wrong_prefix else f'exec {shlex.quote(native_head)} "$@"'
+    head.write_text(f"#!/bin/sh\n: > {shlex.quote(str(read_receipt))}\n{command}\n")
     head.chmod(0o755)
     _, handoff = _lock(plan, opts)
     assert any(
@@ -88,7 +91,7 @@ def test_repository_path_only_read_requires_native_source_visibility(
 
     detail = _run(plan, repo, opts, fleet_run_id="agent-file-visibility")
 
-    if visibility == "source":
+    if visibility == "source" and not wrong_prefix:
         assert detail.game_tape.status.value == "PASSED"
         assert read_receipt.is_file()
         prompt = (tmp_path / "prompt-2.txt").read_text()
@@ -98,7 +101,7 @@ def test_repository_path_only_read_requires_native_source_visibility(
         assert detail.game_tape.status.value != "PASSED"
         assert (tmp_path / "calls").read_text().strip() == "1"
         assert not (tmp_path / "prompt-2.txt").exists()
-        assert not read_receipt.exists()
+        assert read_receipt.exists() == wrong_prefix
 
 
 def test_list_then_read_captured_path_with_spaces(tmp_path, monkeypatch):
@@ -300,25 +303,6 @@ def test_read_file_prefix_ends_on_a_complete_utf8_codepoint(tmp_path, monkeypatc
     assert observed["source_bytes_omitted"] == len(source) - shown
     assert observed["stdout_truncated"] is False
     assert "source_sha256" not in observed
-
-
-def test_unrelated_successful_read_cannot_supply_a_frozen_prefix(tmp_path, monkeypatch):
-    plan, repo, opts = _files_case(
-        tmp_path,
-        monkeypatch,
-        model_replies=[
-            '{"tool":"read_file","path":"repo/code.txt"}',
-            '{"decision":"finish","summary":"Unexpected follow-up"}',
-        ],
-    )
-    head = tmp_path / "bin/head"
-    head.write_text("#!/bin/sh\nprintf 'other contents'\n")
-    head.chmod(0o755)
-    _lock(plan, opts)
-    detail = _run(plan, repo, opts, fleet_run_id="wrong-file-prefix")
-    assert detail.game_tape.status.value != "PASSED"
-    assert (tmp_path / "calls").read_text().strip() == "1"
-    assert not (tmp_path / "prompt-2.txt").exists()
 
 
 def test_file_read_output_is_physically_bounded_before_model_disclosure(tmp_path, monkeypatch):
