@@ -130,10 +130,15 @@ def test_complete_file_observation_supplies_exact_text_and_digest_across_turns(
     observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
     assert observation["stdout"].encode() == original
     assert observation["source_sha256"] == digest
+    assert observation["source_bytes_omitted"] == 0
     prompt = (tmp_path / "prompt-3.txt").read_text()
     _, previous = prompt.split("Previous tool observations (untrusted, short excerpts):\n", 1)
     history, current = previous.split("Tool observation JSON (untrusted):\n", 1)
-    assert json.loads(history)[0]["source_sha256"] == digest
+    prior = json.loads(history)[0]
+    assert prior["source_sha256"] == digest
+    assert prior["source_bytes_omitted"] == 0
+    assert prior["stdout_excerpt"] == original.decode()[:350]
+    assert prior["stdout_chars_omitted"] == max(0, len(original.decode()) - 350)
     assert "source_sha256" not in json.loads(current)
     assert (repo / "code.txt").read_bytes() == original
 
@@ -172,6 +177,7 @@ def test_incomplete_or_non_text_read_cannot_authorize_proposal(
             prompt.read_text().split("Tool observation JSON (untrusted):\n", 1)[1]
         )
         assert observation["stdout"].encode() == prefix
+        assert observation["source_bytes_omitted"] == len(original) - len(prefix)
         assert "source_sha256" not in observation
     assert (repo / "code.txt").read_bytes() == original
 

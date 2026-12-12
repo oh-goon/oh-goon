@@ -27,6 +27,7 @@ from oh_goon.core.agent_model_selection import (
     frozen_local_model_prompt,
     frozen_local_model_tool_observation_prompt,
     frozen_local_model_tool_prompt,
+    local_model_tool_history_entry,
     parse_local_model_review_decision,
     parse_local_model_tool_action,
     parse_local_model_tool_review_decision,
@@ -969,21 +970,13 @@ def _run_local_model_review(
         if action in previous:
             raise FleetPlanInvalid("model repeated the same search instead of progressing")
         previous.add(action)
-        raw_file_read = action.tool == "read_file" and action.symbol is None
-        with prepare_frozen_readonly_skill_search(
-            handoff,
-            selected_query=action.query,
-            tool_kind=action.tool,
-            selected_path=action.path,
-            selected_symbol=action.symbol,
-            workspace=workspace,
-        ) as (root, tool_step):
+        with _prepare_frozen_tool(handoff, action, workspace) as (root, tool_step, member):
             if tool_step.timeout_seconds != step.timeout_seconds:
                 raise FleetPlanInvalid("Agent Step timeout differs from frozen delivery")
             result = _execute_command_step(
-                root, tool_step, process, runtime, preserve_stdout_whitespace=raw_file_read
+                root, tool_step, process, runtime, preserve_stdout_whitespace=member is not None
             )
-        if raw_file_read and process_boundary_settled(result) is not True:
+        if member is not None and process_boundary_settled(result) is not True:
             return result
         if action.tool == "read_file" and result.returncode != 0:
             # A failed captured read cannot become a successful model observation.
@@ -996,22 +989,21 @@ def _run_local_model_review(
         if result.returncode not in tool_step.success_codes:
             return result  # physical failure cannot be reclassified by a model
         source_sha256 = None
-        if (
-            raw_file_read
-            and handoff.harness == "local-model-proposal"
-            and action.path is not None
-            and action.path.startswith("repo/")
-            and len(action.path) <= MAX_LOCAL_MODEL_PROPOSAL_PATH_CHARS
-            and result.stdout_evidence is not None
-        ):
-            member = next(
-                m for m in handoff.source.repository.members if "repo/" + m.path == action.path
-            )
+        source_bytes_omitted = None
+        if member is not None:
+            disclosed = result.stdout.encode("utf-8")
+            if len(disclosed) > MAX_LOCAL_MODEL_FILE_BYTES or not member.data.startswith(disclosed):
+                raise FleetPlanInvalid("read_file output differs from the frozen source prefix")
+            source_bytes_omitted = len(member.data) - len(disclosed)
             if (
-                len(member.data) <= MAX_LOCAL_MODEL_FILE_BYTES
+                source_bytes_omitted == 0
+                and handoff.harness == "local-model-proposal"
+                and action.path is not None
+                and action.path.startswith("repo/")
+                and len(action.path) <= MAX_LOCAL_MODEL_PROPOSAL_PATH_CHARS
+                and result.stdout_evidence is not None
                 and result.stdout_evidence.byte_count == len(member.data)
                 and result.stdout_evidence.sha256 == member.sha256
-                and result.stdout.encode("utf-8") == member.data
             ):
                 inspected_paths.add(action.path)
                 source_sha256 = member.sha256
@@ -1021,7 +1013,7 @@ def _run_local_model_review(
                 expected_capture_identity=handoff.source.repository.content_identity,
                 expected_source_locator=action.source_locator,
             )
-            if action.tool in ("search_text", "list_paths") or action.symbol is not None
+            if action.repository_observation
             else result.stdout
         )
         transcript.append(
@@ -1061,6 +1053,7 @@ def _run_local_model_review(
                 ),
                 allow_proposal=step.workload.harness == "local-model-proposal",
                 source_sha256=source_sha256,
+                source_bytes_omitted=source_bytes_omitted,
             )
         else:
             assert action.query is not None
@@ -1069,15 +1062,13 @@ def _run_local_model_review(
         prompt = append_untrusted_agent_feedback(prompt, step.feedback_value)
         if step.workload.harness in ("local-model-proposal",):
             history.append(
-                {
-                    "tool": action.tool,
-                    "query": action.query,
-                    "path": action.path,
-                    **({"symbol": action.symbol} if action.symbol is not None else {}),
-                    **({"source_sha256": source_sha256} if source_sha256 is not None else {}),
-                    "returncode": result.returncode,
-                    "stdout_excerpt": disclosed_stdout[:350],
-                }
+                local_model_tool_history_entry(
+                    action,
+                    stdout=disclosed_stdout,
+                    returncode=result.returncode,
+                    source_sha256=source_sha256,
+                    source_bytes_omitted=source_bytes_omitted,
+                )
             )
         response = process.command_runner(
             "ollama",
@@ -1837,8 +1828,24 @@ def prepare_frozen_readonly_skill_search(
     paths from authoring are re-opened and SKILL.md is never executed as code.
     AGENT-01A supports one deterministic local search, not a model/agent loop.
     """
+    action = LocalModelToolAction(
+        tool=tool_kind, query=selected_query, path=selected_path, symbol=selected_symbol
+    )
+    with _prepare_frozen_tool(handoff, action, workspace) as (root, step, _):
+        yield root, step
+
+
+@contextmanager
+def _prepare_frozen_tool(
+    handoff: FrozenAgentStepHandoff,
+    action: LocalModelToolAction,
+    workspace: PreparedAgentEvidence | None,
+) -> Generator[tuple[Path, ResolvedCommandStep, FrozenSourceMember | None], None, None]:
+    """Keep the original member with a raw read for exact byte disclosure accounting."""
     from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
 
+    tool_kind = action.tool
+    selected_query, selected_path, selected_symbol = action.query, action.path, action.symbol
     if type(handoff) is not FrozenAgentStepHandoff:
         raise FleetPlanInvalid("AGENT-01A requires original frozen Agent handoff")
     handoff.verify()
@@ -1974,7 +1981,7 @@ def prepare_frozen_readonly_skill_search(
             timeout_seconds=handoff.timeout_seconds,
             success_codes=(0,),  # source scope and absence qualification are in native evidence
         )
-        yield root, step
+        yield root, step, raw_file[1] if raw_file is not None else None
 
 
 @contextmanager

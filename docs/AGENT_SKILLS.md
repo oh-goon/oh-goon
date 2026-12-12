@@ -271,14 +271,25 @@ File-capable local models can request an exact Python symbol with
 Hashmarks reads the qualified symbol from the captured repository under its source
 visibility policy and a 128-token source budget. The model receives the native
 line range and body or the producer's over-budget observation. A path-only request
-still reads up to 2,048 bytes and stops before a UTF-8 character that
-straddles that limit. Exact captured paths can use the space available in the
+reads up to 2,048 bytes and stops before a UTF-8 character that
+straddles that limit. For repository and Skill files, `source_bytes_omitted`
+counts captured bytes outside the delivered prefix. Zero means the whole
+member was delivered. The separate `stdout_truncated` flag describes clipping of
+the tool's output when building the prompt. Exact captured paths can use the space available in the
 4,096-character JSON reply. Visibility and frozen membership checks still apply.
 The single-file proposal harness has a separate limit of 200 characters for
 the entire path including `repo/`. Only a complete repository file read within
 that limit supplies a verified `source_sha256` alongside the original UTF-8 text,
 including line endings and trailing whitespace. The model copies that digest
 into its whole-file proposal.
+
+On later proposal turns each previous tool action keeps its exact selector,
+return code, original file omission count and any verified digest. The
+350-character history allowance holds complete Hashmarks observations when
+they fit. For a larger observation, `stdout_chars_omitted` counts the entire
+previous output and the excerpt is absent. Plain file and Skill excerpts can
+retain a prefix with the remaining character count. These history bounds
+leave the current observation and source eligibility unchanged.
 
 ## Current execution surface
 
