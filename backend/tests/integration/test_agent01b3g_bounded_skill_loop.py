@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 import pytest
 
@@ -55,6 +56,23 @@ def test_four_different_tools_then_final_evaluation_is_persisted(tmp_path, monke
     assert "needle from real original Fleet" in (tmp_path / "prompt-5.txt").read_text()
     assert "Previous tool observations" in (tmp_path / "prompt-5.txt").read_text()
     assert "list_skill_paths" in (tmp_path / "prompt-5.txt").read_text()
+    latest = (tmp_path / "prompt-5.txt").read_text()
+    prior = latest.split("Previous tool observations (untrusted, short excerpts):\n", 1)[1]
+    listing, resource_read, paths = json.loads(
+        prior.split("Tool observation JSON (untrusted):\n")[0]
+    )
+    assert "skill/references/checklist.md" in listing["stdout_excerpt"]
+    assert listing["stdout_chars_omitted"] == 0
+    assert resource_read["source_bytes_omitted"] == 0
+    assert resource_read["stdout_excerpt"] == resource.read_text()
+    live = (
+        (tmp_path / "prompt-4.txt").read_text().split("Tool observation JSON (untrusted):\n", 1)[1]
+    )
+    path_output = json.loads(live)["stdout"]
+    assert "repo/code.txt" in json.loads(path_output)["paths"]
+    assert paths["tool"] == "list_paths"
+    assert "stdout_excerpt" not in paths
+    assert paths["stdout_chars_omitted"] == len(path_output)
     stdout = observe_stdout(detail)
     assert "Agent proposal only" in stdout
     assert (

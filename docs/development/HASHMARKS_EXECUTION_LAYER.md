@@ -238,8 +238,12 @@ observation and 28,000-character total limits. JSON records retain escapes for
 line separators and unpaired surrogates. Provider requests count the encoded
 UTF-8 bytes including nested JSON escapes. Oversized native disclosure
 fails before a model call instead of cutting JSON or discarding qualifications.
-Exact captured file reads
-retain their separate 2,048-byte delivery bound.
+Exact captured file reads retain their separate 2,048-byte delivery bound.
+For raw reads the supervisor compares delivered UTF-8 bytes with the original
+frozen member and reports `source_bytes_omitted`. Later proposal turns
+retain selectors and disclose history omissions independently. An earlier
+structured observation that exceeds the excerpt limit is omitted as a whole,
+so no partial JSON record becomes repository evidence.
 Evidence failure stops the Step before model disclosure;
 there is no option to skip evidence or replace it with a local selector.
 A bounded result cannot prove

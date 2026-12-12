@@ -13,6 +13,7 @@ from oh_goon.core.agent_model_selection import (
     frozen_local_model_prompt,
     frozen_local_model_tool_observation_prompt,
     frozen_local_model_tool_prompt,
+    local_model_tool_history_entry,
     prepend_repository_evidence,
 )
 from oh_goon.core.errors import FleetPlanInvalid
@@ -51,6 +52,48 @@ def _observation(prompt: str) -> dict[str, object]:
     value = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
     assert isinstance(value, dict)
     return value
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        LocalModelToolAction(tool="list_paths"),
+        LocalModelToolAction(tool="search_text", query="normalize_value"),
+        LocalModelToolAction(tool="read_file", path="repo/service.py", symbol="Handler.run"),
+    ],
+)
+def test_prior_repository_observation_is_complete_or_explicitly_omitted(
+    action: LocalModelToolAction,
+) -> None:
+    for size in (350, 351):
+        stdout = json.dumps(
+            {"result": "Ω" * (size - len('{"result":""}'))},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        row = local_model_tool_history_entry(action, stdout=stdout, returncode=0)
+        assert row["tool"] == action.tool
+        assert row["query"] == action.query
+        assert row["path"] == action.path
+        assert row.get("symbol") == action.symbol
+        assert "source_sha256" not in row
+        if size == 350:
+            assert row["stdout_excerpt"] == stdout
+            assert row["stdout_chars_omitted"] == 0
+        else:
+            assert "stdout_excerpt" not in row
+            assert row["stdout_chars_omitted"] == size
+
+
+def test_prior_file_excerpt_separates_file_bytes_from_omitted_characters() -> None:
+    action = LocalModelToolAction(tool="read_file", path="repo/source.py")
+    row = local_model_tool_history_entry(
+        action, stdout="語" * 650, returncode=0, source_bytes_omitted=27
+    )
+    assert row["stdout_excerpt"] == "語" * 350
+    assert row["stdout_chars_omitted"] == 300
+    assert row["source_bytes_omitted"] == 27
+    assert "source_sha256" not in row
 
 
 @pytest.mark.parametrize("kind", ("legacy-search", "search_text", "list_paths"))

@@ -24,6 +24,7 @@ MAX_LOCAL_MODEL_CONTEXT_CHARS = 28_000
 MAX_LOCAL_MODEL_FILE_BYTES = 2_048
 MAX_LOCAL_MODEL_PROPOSAL_PATH_CHARS = 200
 _MAX_REPOSITORY_OBSERVATION_CHARS = 16_000
+_MAX_HISTORY_EXCERPT_CHARS = 350
 _MAX_REPLY_CHARS = 4_096
 _JSON_RECORD_ESCAPES = re.compile(r"[\x85\u2028\u2029\ud800-\udfff]")
 
@@ -256,6 +257,46 @@ class LocalModelToolAction:
             return f"{self.path.removeprefix('repo/')}::{self.symbol}"
         return None
 
+    @property
+    def repository_observation(self) -> bool:
+        return self.tool in ("search_text", "list_paths") or self.symbol is not None
+
+    def observation_fields(
+        self, returncode: int, source_sha256: str | None, source_bytes_omitted: int | None
+    ) -> dict[str, object]:
+        return {
+            "tool": self.tool,
+            "query": self.query,
+            "path": self.path,
+            **({"symbol": self.symbol} if self.symbol is not None else {}),
+            **({"source_sha256": source_sha256} if source_sha256 is not None else {}),
+            **(
+                {"source_bytes_omitted": source_bytes_omitted}
+                if source_bytes_omitted is not None
+                else {}
+            ),
+            "returncode": returncode,
+        }
+
+
+def local_model_tool_history_entry(
+    action: LocalModelToolAction,
+    *,
+    stdout: str,
+    returncode: int,
+    source_sha256: str | None = None,
+    source_bytes_omitted: int | None = None,
+) -> dict[str, object]:
+    """Keep earlier selectors and disclosure bounds without replaying broken JSON."""
+    row = action.observation_fields(returncode, source_sha256, source_bytes_omitted)
+    if action.repository_observation and len(stdout) > _MAX_HISTORY_EXCERPT_CHARS:
+        row["stdout_chars_omitted"] = len(stdout)
+    else:
+        excerpt = stdout[:_MAX_HISTORY_EXCERPT_CHARS]
+        row["stdout_excerpt"] = excerpt
+        row["stdout_chars_omitted"] = len(stdout) - len(excerpt)
+    return row
+
 
 @dataclass(frozen=True, slots=True)
 class LocalModelToolDecision:
@@ -398,24 +439,18 @@ def frozen_local_model_tool_observation_prompt(
     history: tuple[dict[str, object], ...] = (),
     allow_proposal: bool = False,
     source_sha256: str | None = None,
+    source_bytes_omitted: int | None = None,
 ) -> str:
     """One bounded observation of the same original supervised process."""
     if returncode not in (0, 1):
         raise FleetPlanInvalid("failed tool cannot become a model success observation")
-    repository_observation = (
-        action.tool in ("search_text", "list_paths") or action.symbol is not None
-    )
+    repository_observation = action.repository_observation
     if repository_observation and len(stdout) > _MAX_REPOSITORY_OBSERVATION_CHARS:
         raise FleetPlanInvalid("repository observation exceeds the model disclosure budget")
     context = _frozen_model_context(task=task, skill_bytes=skill_bytes, recipient=recipient)
     observation = _OBSERVATION_JSON.encode(
         {
-            "tool": action.tool,
-            "query": action.query,
-            "path": action.path,
-            **({"symbol": action.symbol} if action.symbol is not None else {}),
-            **({"source_sha256": source_sha256} if source_sha256 is not None else {}),
-            "returncode": returncode,
+            **action.observation_fields(returncode, source_sha256, source_bytes_omitted),
             "stdout": stdout if repository_observation else stdout[:2048],
             "stderr": stderr[:512],
             "stdout_truncated": not repository_observation and len(stdout) > 2048,

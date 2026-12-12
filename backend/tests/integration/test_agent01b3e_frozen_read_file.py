@@ -52,9 +52,13 @@ def test_exact_frozen_file_read_then_evaluation_persists(tmp_path, monkeypatch):
     assert detail.operations[0].evidence.plan.steps[0].returncode == 0
 
 
-@pytest.mark.parametrize("visibility", ("source", "outline", "deny"))
+@pytest.mark.parametrize(
+    "visibility,wrong_prefix",
+    [("source", False), ("outline", False), ("deny", False), ("source", True)],
+    ids=["source", "outline", "deny", "wrong-prefix"],
+)
 def test_repository_path_only_read_requires_native_source_visibility(
-    tmp_path, monkeypatch, visibility
+    tmp_path, monkeypatch, visibility, wrong_prefix
 ):
     plan, repo, opts = _files_case(
         tmp_path,
@@ -76,9 +80,8 @@ def test_repository_path_only_read_requires_native_source_visibility(
     assert native_head is not None
     read_receipt = tmp_path / "head-invoked"
     head = tmp_path / "bin/head"
-    head.write_text(
-        f'#!/bin/sh\n: > {shlex.quote(str(read_receipt))}\nexec {shlex.quote(native_head)} "$@"\n'
-    )
+    command = "printf 'other contents'" if wrong_prefix else f'exec {shlex.quote(native_head)} "$@"'
+    head.write_text(f"#!/bin/sh\n: > {shlex.quote(str(read_receipt))}\n{command}\n")
     head.chmod(0o755)
     _, handoff = _lock(plan, opts)
     assert any(
@@ -88,7 +91,7 @@ def test_repository_path_only_read_requires_native_source_visibility(
 
     detail = _run(plan, repo, opts, fleet_run_id="agent-file-visibility")
 
-    if visibility == "source":
+    if visibility == "source" and not wrong_prefix:
         assert detail.game_tape.status.value == "PASSED"
         assert read_receipt.is_file()
         prompt = (tmp_path / "prompt-2.txt").read_text()
@@ -98,7 +101,7 @@ def test_repository_path_only_read_requires_native_source_visibility(
         assert detail.game_tape.status.value != "PASSED"
         assert (tmp_path / "calls").read_text().strip() == "1"
         assert not (tmp_path / "prompt-2.txt").exists()
-        assert not read_receipt.exists()
+        assert read_receipt.exists() == wrong_prefix
 
 
 def test_list_then_read_captured_path_with_spaces(tmp_path, monkeypatch):
@@ -167,6 +170,7 @@ def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, mon
     observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n")[1])
     assert observation["symbol"] == "Handler.run"
     assert observation["path"] == "repo/" + relative
+    assert "source_bytes_omitted" not in observation
     source = json.loads(observation["stdout"])["source_read"]
     assert source["symbol_id"] == relative + "::Handler.run"
     assert source["lines"] == [162, 163]
@@ -269,8 +273,17 @@ def test_third_file_action_rejected(tmp_path, monkeypatch):
     assert (tmp_path / "calls").read_text().strip() == "3"
 
 
-@pytest.mark.parametrize("ascii_bytes", [2046, 2047])
-def test_read_file_prefix_ends_on_a_complete_utf8_codepoint(tmp_path, monkeypatch, ascii_bytes):
+@pytest.mark.parametrize(
+    "source,shown",
+    [
+        (b"A" * 2047, 2047),
+        (b"A" * 2046 + "Ω".encode(), 2048),
+        (b"A" * 2046 + "Ω\n".encode(), 2048),
+        (b"A" * 2047 + "Ω\n".encode(), 2047),
+    ],
+    ids=["complete-2047", "complete-2048", "omitted-after-2048", "split-at-2047"],
+)
+def test_read_file_prefix_ends_on_a_complete_utf8_codepoint(tmp_path, monkeypatch, source, shown):
     plan, repo, opts = _files_case(
         tmp_path,
         monkeypatch,
@@ -279,7 +292,6 @@ def test_read_file_prefix_ends_on_a_complete_utf8_codepoint(tmp_path, monkeypatc
             '{"decision":"finish","summary":"Read bounded text"}',
         ],
     )
-    source = b"A" * ascii_bytes + "Ω".encode() + b"\n"
     (repo / "code.txt").write_bytes(source)
     subprocess.run(["git", "add", "--", "code.txt"], cwd=repo, check=True)
     _lock(plan, opts)
@@ -287,7 +299,9 @@ def test_read_file_prefix_ends_on_a_complete_utf8_codepoint(tmp_path, monkeypatc
     assert detail.game_tape.status.value == "PASSED"
     prompt = (tmp_path / "prompt-2.txt").read_text()
     observed = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
-    assert observed["stdout"].encode() == (source[:2048] if ascii_bytes == 2046 else source[:2047])
+    assert observed["stdout"].encode() == source[:shown]
+    assert observed["source_bytes_omitted"] == len(source) - shown
+    assert observed["stdout_truncated"] is False
     assert "source_sha256" not in observed
 
 
@@ -315,3 +329,5 @@ def test_file_read_output_is_physically_bounded_before_model_disclosure(tmp_path
     assert "A" * 2049 not in prompt
     assert "TAIL_SENTINEL_NOT_DISCLOSED" not in prompt
     assert '"stdout_truncated": false' in prompt
+    observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
+    assert observation["source_bytes_omitted"] == code.stat().st_size - 2048
