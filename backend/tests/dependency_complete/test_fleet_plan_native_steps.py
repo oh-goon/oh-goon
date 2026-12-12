@@ -902,12 +902,8 @@ def test_native_initial_evidence_keeps_long_qualified_presentation_intact(
     assert len(disclosure) > 6000
     projected = json.loads(disclosure)
     assert projected["presentation"] == packets[0]["presentation"]
-    assert (
-        projected["evidence_packet_identity"] == packets[0]["evidence"]["evidence_packet_identity"]
-    )
-    assert (
-        projected["source_evidence_identity"] == packets[0]["evidence"]["source_evidence_identity"]
-    )
+    for key in ("evidence_packet_identity", "source_evidence_identity"):
+        assert projected["presentation"]["source_identities"][key] == packets[0]["evidence"][key]
     assert "omissions do not establish absence" in projected["presentation"]["text"]
     assert "tests were not executed" in projected["presentation"]["text"]
 

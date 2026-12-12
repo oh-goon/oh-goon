@@ -123,9 +123,16 @@ def test_list_then_read_captured_path_with_spaces(tmp_path, monkeypatch):
     assert "source_sha256" not in observation
 
 
-@pytest.mark.parametrize("suffix", [".py", ".PY", ".PyI"])
-def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, monkeypatch, suffix):
-    relative = "worker tools/handlers" + suffix
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "worker tools/handlers.py",
+        "worker tools/handlers.PY",
+        "worker tools/handlers.PyI",
+        "component_" + "m" * 179 + "/handlers.py",
+    ],
+)
+def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, monkeypatch, relative):
     plan, repo, opts = _files_case(
         tmp_path,
         monkeypatch,
@@ -152,6 +159,10 @@ def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, mon
     assert detail.game_tape.status.value == "PASSED"
     for turn in (1, 2):
         assert '"symbol":"Class.method"' in (tmp_path / f"prompt-{turn}.txt").read_text()
+    listing = (
+        (tmp_path / "prompt-2.txt").read_text().split("Tool observation JSON (untrusted):\n")[1]
+    )
+    assert "repo/" + relative in json.loads(json.loads(listing)["stdout"])["paths"]
     prompt = (tmp_path / "prompt-3.txt").read_text()
     observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n")[1])
     assert observation["symbol"] == "Handler.run"

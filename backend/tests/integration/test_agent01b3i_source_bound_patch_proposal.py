@@ -38,28 +38,35 @@ def _case(tmp_path, monkeypatch, *, model_replies):
     return plan, repo, opts
 
 
-def test_symbol_read_does_not_admit_a_whole_file_proposal(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "name, extra",
+    [("handlers.py", {"symbol": "run"}), ("a" * 193 + ".py", {})],
+    ids=["symbol-only", "path-over-200"],
+)
+def test_read_outside_whole_file_proposal_scope_does_not_supply_a_digest(
+    tmp_path, monkeypatch, name, extra
+):
+    path = "repo/" + name
     original = "def run():\n    return 17\n\nOTHER = 93\n"
     plan, repo, opts = _case(
         tmp_path,
         monkeypatch,
         model_replies=[
-            '{"tool":"read_file","path":"repo/handlers.py","symbol":"run"}',
-            _payload(
-                path="repo/handlers.py", source_sha256=hashlib.sha256(original.encode()).hexdigest()
-            ),
+            json.dumps({"tool": "read_file", "path": path, **extra}),
+            _payload(path=path, source_sha256=hashlib.sha256(original.encode()).hexdigest()),
         ],
     )
-    (repo / "handlers.py").write_text(original)
-    subprocess.run(["git", "add", "handlers.py"], cwd=repo, check=True)
+    (repo / name).write_text(original)
+    subprocess.run(["git", "add", "--", name], cwd=repo, check=True)
     _lock(plan, opts)
     detail = _run(plan, repo, opts, fleet_run_id="symbol-read-proposal")
     assert detail.game_tape.status.value != "PASSED"
     prompt = (tmp_path / "prompt-2.txt").read_text()
     observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
+    assert observation["path"] == path
     assert "return 17" in observation["stdout"]
     assert "source_sha256" not in observation
-    assert (repo / "handlers.py").read_text() == original
+    assert (repo / name).read_text() == original
 
 
 def test_proposal_is_durable_evidence_but_repository_stays_unchanged(tmp_path, monkeypatch):

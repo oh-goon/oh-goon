@@ -76,6 +76,18 @@ def test_repository_observation_over_2048_characters_reaches_the_model_intact(ki
 
 
 @pytest.mark.parametrize("kind", ("legacy-search", "search_text", "list_paths"))
+def test_observation_stays_one_utf8_record_with_unicode_separators_and_surrogates(
+    kind: str,
+) -> None:
+    source = "語😀\u0085next\u2028line\u2029paragraph\udfff"
+    prompt = _repository_prompt(kind, source)
+    record = prompt.split("Tool observation JSON (untrusted):\n", 1)[1]
+    assert len(record.splitlines()) == 1
+    assert "語😀" in record
+    assert json.loads(record.encode("utf-8"))["stdout"] == source
+
+
+@pytest.mark.parametrize("kind", ("legacy-search", "search_text", "list_paths"))
 def test_repository_observation_over_16000_characters_fails_without_clipping(kind: str) -> None:
     with pytest.raises(FleetPlanInvalid, match="repository observation exceeds"):
         _repository_prompt(kind, "x" * 16_001)

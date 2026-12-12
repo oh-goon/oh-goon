@@ -272,10 +272,13 @@ Hashmarks reads the qualified symbol from the captured repository under its sour
 visibility policy and a 128-token source budget. The model receives the native
 line range and body or the producer's over-budget observation. A path-only request
 still reads up to 2,048 bytes and stops before a UTF-8 character that
-straddles that limit. For a complete repository file read in the
-proposal harness, the model receives the original UTF-8 text, including line
-endings and trailing whitespace, and its verified `source_sha256`. The model
-copies that digest into its whole-file proposal.
+straddles that limit. Exact captured paths can use the space available in the
+4,096-character JSON reply. Visibility and frozen membership checks still apply.
+The single-file proposal harness has a separate limit of 200 characters for
+the entire path including `repo/`. Only a complete repository file read within
+that limit supplies a verified `source_sha256` alongside the original UTF-8 text,
+including line endings and trailing whitespace. The model copies that digest
+into its whole-file proposal.
 
 ## Current execution surface
 

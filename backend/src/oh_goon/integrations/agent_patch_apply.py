@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from oh_goon.core.agent_model_selection import MAX_LOCAL_MODEL_PROPOSAL_PATH_CHARS
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.path_authority import RepositoryPathSpace, repository_relative_parts
 from oh_goon.core.source_tree_policy import is_transient_source_path
@@ -85,7 +86,7 @@ def parse_proposal_receipt(text: str, *, handoff_identity: str | None = None) ->
     if (
         type(path) is not str
         or not path.startswith("repo/")
-        or len(path) > 200
+        or len(path) > MAX_LOCAL_MODEL_PROPOSAL_PATH_CHARS
         or type(digest) is not str
         or re.fullmatch(r"[0-9a-f]{64}", digest) is None
     ):

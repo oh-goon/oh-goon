@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from oh_goon.core.agent_model_selection import MAX_LOCAL_MODEL_CONTEXT_CHARS
+from oh_goon.core.agent_model_selection import MAX_LOCAL_MODEL_CONTEXT_CHARS, ModelPromptJSON
 from oh_goon.integrations.hashmarks.repository_scope import repository_evidence_scope
 from oh_goon.integrations.hashmarks.runtime_contract import (
     loaded_hashmarks_version,
@@ -20,6 +20,8 @@ from oh_goon.integrations.hashmarks.runtime_contract import (
 
 if TYPE_CHECKING:
     from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
+
+_EVIDENCE_JSON = ModelPromptJSON()
 
 
 @dataclass(frozen=True)
@@ -217,10 +219,17 @@ def task_evidence_prompt(
                 "repository_absence",
             )
         }
-        projected["evidence_packet_identity"] = evidence["evidence_packet_identity"]
-        projected["source_evidence_identity"] = evidence["source_evidence_identity"]
+        # The producer already names both identities in its complete presentation.
+        # Avoid repeating those fields in the transport envelope on each turn.
+        identities = presentation["source_identities"]
+        if not isinstance(identities, dict):
+            raise ValueError("native presentation identities are missing")
+        for key in ("evidence_packet_identity", "source_evidence_identity"):
+            identity = evidence[key]
+            if not isinstance(identity, str) or not identity or identities.get(key) != identity:
+                raise ValueError(f"native presentation does not bind {key}")
         projected["presentation"] = presentation
-        encoded = json.dumps(projected, ensure_ascii=True, separators=(",", ":"))
+        encoded = _EVIDENCE_JSON.encode(projected)
     except (KeyError, TypeError, ValueError) as exc:
         raise FleetPlanInvalid(f"Invalid Hashmarks task evidence: {exc}") from exc
     if len(encoded) > max_chars:
@@ -303,7 +312,7 @@ def prompt_observation(
                 projected["omitted_paths"] = 0
     except (KeyError, RuntimeError, TypeError, ValueError) as exc:
         raise FleetPlanInvalid(f"Invalid Hashmarks repository evidence: {exc}") from exc
-    encoder = json.JSONEncoder(ensure_ascii=True, separators=(",", ":"))
+    encoder = _EVIDENCE_JSON
     encoded = encoder.encode(projected)
     if len(encoded) <= max_chars:
         return encoded
@@ -357,5 +366,5 @@ def agent_evidence_main() -> int:
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"Hashmarks repository evidence unavailable: {exc}")
         return 65
-    print(json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
+    print(_EVIDENCE_JSON.encode(result))
     return 0
