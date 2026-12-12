@@ -56,16 +56,14 @@ def compare_resolved_drafts(
     after = _steps(proposed, resolver, {k: v for k, v in values.items() if k in proposed_names})
     order_before = [(s["id"], s["kind"]) for s in before]
     order_after = [(s["id"], s["kind"]) for s in after]
+    capabilities_before = {step["id"]: step["capabilities_sha256"] for step in before}
+    capabilities_after = {step["id"]: step["capabilities_sha256"] for step in after}
     return {
         "status": "RESOLVED_NOT_EXECUTED",
         "before": before,
         "after": after,
         "step_order_changed": order_before != order_after,
-        "capabilities_changed": before != after
-        and (
-            [(s["id"], s["capabilities_sha256"]) for s in before]
-            != [(s["id"], s["capabilities_sha256"]) for s in after]
-        ),
+        "capabilities_changed": capabilities_before != capabilities_after,
         "step_count_before": len(before),
         "step_count_after": len(after),
     }
