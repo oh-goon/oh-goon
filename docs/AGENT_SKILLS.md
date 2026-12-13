@@ -270,9 +270,15 @@ File-capable local models can request an exact Python symbol with
 `{"tool":"read_file","path":"repo/handlers.py","symbol":"Handler.run"}`.
 Hashmarks reads the qualified symbol from the captured repository under its source
 visibility policy and a 128-token source budget. The model receives the native
-line range and body or the producer's over-budget observation. A path-only request
-reads up to 2,048 bytes and stops before a UTF-8 character that
-straddles that limit. For repository and Skill files, `source_bytes_omitted`
+line range and body or the producer's over-budget observation. For repeated
+Python classes, the requested parent spelling may differ from the returned
+occurrence ID. Oh-Goon checks the parent, member and span against the captured
+Hashmarks declarations. When several methods match, the model receives the
+producer's choices and truncation flag without a body. A subsequent read can
+use the exact returned occurrence, such as `Handler.run@L42`.
+
+A path-only request reads up to 2,048 bytes and stops before a UTF-8 character
+that straddles that limit. For repository and Skill files, `source_bytes_omitted`
 counts captured bytes outside the delivered prefix. Zero means the whole
 member was delivered. The separate `stdout_truncated` flag describes clipping of
 the tool's output when building the prompt. Exact captured paths can use the space available in the
