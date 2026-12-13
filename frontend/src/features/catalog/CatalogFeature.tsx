@@ -9,7 +9,7 @@ import { canonicalIdentity } from "@/domain/identity/canonicalValue";
 import type { WriteCommandResult } from "@/domain/mutations/WriteCommandResult";
 import { GameTapeStepArtifacts, RunArtifactExportForm } from "@/features/game-tape/GameTapeFeature";
 import { CurrentRunPanel } from "@/features/maintenance/MaintenanceFeature";
-import type { CatalogCandidate, CatalogExploration, CatalogPreview, CatalogRunRequest, FleetRepository, FleetRunDetail, FleetRunState, IncludedFleetRepository } from "@generated/models";
+import type { CatalogCandidate, CatalogExploration, CatalogExploreRequest, CatalogPreview, CatalogRunRequest, FleetRepository, FleetRunDetail, FleetRunState, IncludedFleetRepository } from "@generated/models";
 
 interface Props {
   repositories: readonly FleetRepository[];
@@ -58,6 +58,7 @@ interface Draft {
 }
 
 const EMPTY_DRAFT: Draft = { name: "", description: "", owner: "", type: "", lifecycle: "", languages: "" };
+const discardOnError = () => false;
 
 function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenerate, onCancel }: Pick<Props, "fleetFresh" | "onOpenRun" | "runStatus" | "onGenerate" | "onCancel"> & { repository: IncludedFleetRepository }) {
   const { t } = useTranslation();
@@ -65,6 +66,7 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   const busy = useMutationBusy();
   const [query, setQuery] = useState("");
   const [path, setPath] = useState("");
+  const [submittedSearch, setSubmittedSearch] = useState<CatalogExploreRequest | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [approval, setApproval] = useState<CatalogPreview | null>(null);
   const [submittedRun, setSubmittedRun] = useState<FleetRunState | null>(null);
@@ -74,23 +76,27 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const repositoryId = repository.repository.repository_id;
-  const explorationIdentity = canonicalIdentity({ repositoryId, instance: repository.repository_instance_id, query, path });
-  const requestExplore = useCallback((signal: AbortSignal) => client.catalogExplore(repositoryId, {
-    expected_repository_instance_id: repository.repository_instance_id,
-    query,
-    ...(path.trim() ? { path: path.trim() } : {}),
-  }, { signal }), [client, path, query, repository.repository_instance_id, repositoryId]);
+  const requestExplore = useCallback((signal: AbortSignal) => {
+    if (!submittedSearch) return Promise.reject(new Error("Select a search before exploring"));
+    return client.catalogExplore(repositoryId, submittedSearch, { signal });
+  }, [client, repositoryId, submittedSearch]);
   const explorationRead = useReadResource<CatalogExploration>({
     scope: "catalog-exploration",
     source: "catalog exploration",
-    identity: explorationIdentity,
-    auto: false,
-    enabled: query.trim().length > 0,
+    identity: submittedSearch && canonicalIdentity({ repositoryId, submittedSearch }),
+    enabled: submittedSearch !== null,
     errorMessage: t("catalog.exploreFailed"),
     request: requestExplore,
-    retainDataOnError: () => false,
+    retainDataOnError: discardOnError,
     validate: (value) => {
       if (value.repository.repository_id !== repositoryId || value.repository_instance_id !== repository.repository_instance_id) throw new Error("Catalog evidence belongs to another repository selection");
+      if (submittedSearch?.qualname) {
+        const target = value.relationship_qualification;
+        if (value.source_authority.authority_id !== submittedSearch.expected_source_authority_id
+          || (value.relationship_status === "observed"
+            ? target?.target_path !== submittedSearch.path || target?.target_qualname !== submittedSearch.qualname
+            : target != null || value.relations.length !== 0)) throw new Error("Catalog evidence does not match the selected source symbol");
+      }
     },
   });
   const exploration = explorationRead.resource.status === "read-fresh" ? explorationRead.resource.data : null;
@@ -142,10 +148,21 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
     setSubmissionFailed(false);
     setArtifactKey("");
   };
-  const explore = () => {
+  const clearSearch = () => {
+    revoke();
+    setSubmittedSearch(null);
+    explorationRead.clear();
+  };
+  const explore = (selectedPath: string, qualname?: string) => {
     revoke();
     explorationRead.clear();
-    void explorationRead.refresh();
+    setPath(selectedPath);
+    setSubmittedSearch({
+      expected_repository_instance_id: repository.repository_instance_id,
+      query,
+      ...(selectedPath ? { path: selectedPath } : {}),
+      ...(qualname && exploration ? { qualname, expected_source_authority_id: exploration.source_authority.authority_id } : {}),
+    });
   };
   const updateDraft = (field: keyof Draft, value: string) => { revoke(); setDraft((current) => ({ ...current, [field]: value })); };
   const generate = async () => {
@@ -164,7 +181,7 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
       });
       if (!mounted.current) return;
       if (result.outcome === "saved") setSubmittedRun(result.value);
-      else { setSubmissionFailed(true); previewRead.clear(); explorationRead.clear(); }
+      else { clearSearch(); setSubmissionFailed(true); }
     } finally { if (mounted.current) setSubmitting(false); }
   };
 
@@ -172,12 +189,12 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
     <section className="panel catalog-explore" aria-busy={exploring}>
       <div className="section-heading"><div><span className="eyebrow">{t("catalog.stages.explore")}</span><h2>{t("catalog.exploreTitle")}</h2><p>{t("catalog.selectedTarget", { name: repository.repository.name })}</p></div></div>
       <div className="form-grid">
-        <label><span>{t("catalog.search")}</span><input value={query} disabled={working} onChange={(event) => { revoke(); explorationRead.clear(); setQuery(event.target.value); }} placeholder={t("catalog.searchPlaceholder")} /></label>
-        <label><span>{t("catalog.path")}</span><input value={path} disabled={working} onChange={(event) => { revoke(); explorationRead.clear(); setPath(event.target.value); }} placeholder={t("catalog.pathPlaceholder")} /></label>
+        <label><span>{t("catalog.search")}</span><input value={query} disabled={working} onChange={(event) => { clearSearch(); setQuery(event.target.value); }} placeholder={t("catalog.searchPlaceholder")} /></label>
+        <label><span>{t("catalog.path")}</span><input value={path} disabled={working} onChange={(event) => { clearSearch(); setPath(event.target.value); }} placeholder={t("catalog.pathPlaceholder")} /></label>
       </div>
-      <button className="button button--primary" type="button" disabled={working || exploring || !fleetFresh || !query.trim()} onClick={explore}>{exploring ? t("catalog.exploring") : t("catalog.exploreButton")}</button>
+      <button className="button button--primary" type="button" disabled={working || exploring || !fleetFresh || !query.trim()} onClick={() => explore(path.trim())}>{exploring ? t("catalog.exploring") : t("catalog.exploreButton")}</button>
       {explorationRead.resource.status === "read-error" ? <ErrorBanner message={explorationRead.resource.failure?.message ?? t("catalog.exploreFailed")} /> : null}
-      {exploration ? <ExplorationEvidence exploration={exploration} /> : <p className="muted">{t("catalog.exploreHelp")}</p>}
+      {exploration ? <ExplorationEvidence exploration={exploration} disabled={working || !fleetFresh} onSelect={explore} /> : <p className="muted">{t("catalog.exploreHelp")}</p>}
     </section>
     {exploration ? <section className="panel catalog-review" aria-busy={previewing}>
       <div className="section-heading"><div><span className="eyebrow">{t("catalog.stages.review")}</span><h2>{t("catalog.reviewTitle")}</h2><p>{t("catalog.reviewHelp")}</p></div></div>
@@ -208,7 +225,11 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   </>;
 }
 
-function ExplorationEvidence({ exploration }: { exploration: CatalogExploration }) {
+function ExplorationEvidence({ exploration, disabled, onSelect }: {
+  exploration: CatalogExploration;
+  disabled: boolean;
+  onSelect: (path: string, qualname: string) => void;
+}) {
   const { t } = useTranslation();
   const qualification = exploration.qualification;
   const relationships = exploration.relationship_qualification;
@@ -226,9 +247,22 @@ function ExplorationEvidence({ exploration }: { exploration: CatalogExploration 
     </dl>
     {qualification.admissibility_reasons.length > 0 ? <ul className="compact-list">{qualification.admissibility_reasons.map((reason) => <li key={reason}><code>{reason}</code></li>)}</ul> : null}
     <h4>{t("catalog.languages")}</h4><ul className="catalog-language-list">{exploration.languages.map((language) => <li key={language.name}><strong>{language.name}</strong> · {language.count}</li>)}</ul>
-    <h4>{t("catalog.hits")}</h4>{exploration.hits.length === 0 ? <p role="status">{t("catalog.noHits")}</p> : <ol className="catalog-hit-list">{exploration.hits.map((hit) => <li key={`${hit.path}:${hit.first_line}:${hit.qualname}`}><strong>{hit.qualname || hit.name || hit.path}</strong><code>{typeof hit.first_line === "number" && typeof hit.last_line === "number" ? `${hit.path}:${hit.first_line}–${hit.last_line}` : `${hit.path} · ${t("catalog.lineUnavailable")}`}</code>{hit.signature ? <code>{hit.signature}</code> : null}</li>)}</ol>}
+    <h4>{t("catalog.hits")}</h4>
+    {exploration.hits.length === 0 ? <p role="status">{t("catalog.noHits")}</p> : <ol className="catalog-hit-list">{exploration.hits.map((hit) => {
+      const { path, qualname, first_line: first, last_line: last } = hit;
+      const localized = typeof first === "number" && typeof last === "number";
+      return <li key={`${path}:${first}:${qualname}`}>
+        <strong>{qualname || hit.name || path}</strong>
+        <code>{localized ? `${path}:${first}–${last}` : `${path} · ${t("catalog.lineUnavailable")}`}</code>
+        {hit.signature ? <code>{hit.signature}</code> : null}
+        {localized && qualname ? <button className="text-button" type="button" disabled={disabled}
+          aria-label={t("catalog.showCallsFor", { symbol: qualname, path })}
+          onClick={() => onSelect(path, qualname)}>{t("catalog.showCalls")}</button> : null}
+      </li>;
+    })}</ol>}
     <h4>{t("catalog.relations")}</h4><p>{exploration.relationship_message} <small>{exploration.relationship_status}</small></p>
     {relationships ? <div className="catalog-relation-qualifiers">
+      <code>{relationships.target_path}::{relationships.target_qualname}</code>
       <dl className="catalog-facts">
         <div><dt>{t("catalog.relationshipDepth")}</dt><dd>{relationships.max_depth ?? t("catalog.unknown")}</dd></div>
         <div><dt>{t("catalog.relationshipCallLimit")}</dt><dd>{relationships.call_limit_per_symbol ?? t("catalog.unknown")}</dd></div>

@@ -3003,6 +3003,8 @@
     "negativeEvidence": "Negative evidence",
     "languages": "Observed languages",
     "hits": "Source locations",
+    "showCalls": "Show calls",
+    "showCallsFor": "Show calls for {{symbol}} in {{path}}",
     "noHits": "No matching source was returned. This does not prove absence.",
     "relations": "Observed relationships",
     "noRelations": "No supported relationships were returned. Completeness is not claimed.",

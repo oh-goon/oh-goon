@@ -15,9 +15,12 @@ Run one explicitly selected Shared Plan over one or more explicitly selected rep
 ### Explore code
 
 Choose an included repository, enter a code query and press **Explore repository**.
-Select a returned source location and explore it to see the available native Git
-author and bounded static relationships. Hashmarks observations retain their
-actual freshness and coverage; unknown freshness or no hits never proves absence.
+Choose **Show calls** on a symbol to inspect that exact occurrence and the
+file's available Git history. When several symbols match in a file or the
+search is truncated, the file path alone cannot select one. If the source
+changes, search again before selecting a symbol. Hashmarks reports search
+limits separately from one-hop call and reference limits. Unknown freshness
+or an empty result cannot establish absence.
 The last Git commit author is separate from the catalog owner you choose.
 
 Review all six catalog values, request **Preview catalog**, then explicitly approve

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from oh_goon_catalog_renderer import CatalogCandidate
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from oh_goon.core.models.source_authority import RepositorySourceAuthority
 
@@ -15,6 +15,16 @@ class CatalogExploreRequest(BaseModel):
     expected_repository_instance_id: str = Field(min_length=1)
     query: str = Field(min_length=1, max_length=512)
     path: str | None = Field(default=None, min_length=1, max_length=500)
+    qualname: str | None = Field(default=None, min_length=1)
+    expected_source_authority_id: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def require_bound_selection(self) -> CatalogExploreRequest:
+        if (self.qualname is None) != (self.expected_source_authority_id is None) or (
+            self.qualname is not None and self.path is None
+        ):
+            raise ValueError("A symbol selection requires its file and observed source identity")
+        return self
 
 
 class CatalogPreviewRequest(BaseModel):

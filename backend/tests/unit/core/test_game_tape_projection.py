@@ -776,14 +776,40 @@ def test_game_tape_preserves_timeout_without_inventing_the_effective_budget(
     assert _step_terminal_message(GameTapeStatus.FAILED, execution) == "Step timed out."
 
 
+@pytest.mark.parametrize(
+    ("status", "event_type", "message"),
+    [
+        (GameTapeStatus.PASSED, GameTapeEventType.RUN_PASSED, "Run completed successfully."),
+        (
+            GameTapeStatus.ATTENTION_REQUIRED,
+            GameTapeEventType.RUN_ATTENTION_REQUIRED,
+            "Run completed with attention required.",
+        ),
+        (GameTapeStatus.FAILED, GameTapeEventType.RUN_FAILED, "Run failed."),
+        (GameTapeStatus.CANCELLED, GameTapeEventType.RUN_CANCELLED, "Run was cancelled."),
+        (
+            GameTapeStatus.INTERRUPTED,
+            GameTapeEventType.RUN_INTERRUPTED,
+            "Run was interrupted without a normal terminal execution outcome.",
+        ),
+    ],
+)
+def test_lifecycle_projects_terminal_run_status(
+    status: GameTapeStatus, event_type: GameTapeEventType, message: str
+) -> None:
+    from oh_goon.core.execution_lifecycle_ledger import _run_terminal_message, _run_terminal_type
+
+    assert _run_terminal_type(status) is event_type
+    assert _run_terminal_message(status) == message
+
+
 def test_execution_ledger_rejects_non_terminal_status_at_terminal_boundary() -> None:
     from oh_goon.core.execution_ledger import (
         _repository_terminal_message,
         _repository_terminal_type,
-        _run_terminal_message,
-        _run_terminal_type,
         _step_terminal_type,
     )
+    from oh_goon.core.execution_lifecycle_ledger import _run_terminal_message, _run_terminal_type
 
     with pytest.raises(AssertionError, match="Non-terminal Run status"):
         _run_terminal_type(GameTapeStatus.RUNNING)

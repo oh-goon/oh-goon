@@ -3003,6 +3003,8 @@
     "negativeEvidence": "Negativa belägg",
     "languages": "Observerade språk",
     "hits": "Källplatser",
+    "showCalls": "Visa anrop",
+    "showCallsFor": "Visa anrop för {{symbol}} i {{path}}",
     "noHits": "Ingen matchande källa returnerades. Det bevisar inte frånvaro.",
     "relations": "Observerade relationer",
     "noRelations": "Inga stödda relationer returnerades. Fullständighet hävdas inte.",

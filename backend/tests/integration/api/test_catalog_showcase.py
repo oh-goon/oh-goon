@@ -254,6 +254,112 @@ def test_native_relationship_limits_remain_distinct_from_search_limits(
     assert qualifier["lifecycle_truncated"] == native["resource_lifecycle"]["coverage"]["truncated"]
 
 
+def test_guided_relationships_follow_the_selected_native_hit(catalog_case: CatalogCase) -> None:
+    case = catalog_case
+    source = case.repository / "src/service.py"
+    source.write_text(
+        "def first(): return 1\ndef second(): return 2\n"
+        "def submit(): return first()\ndef submit(): return second()\n"
+    )
+    initial = case.explore(query="submit")
+    assert initial["relationship_status"] == "select-symbol"
+    assert initial["relationship_qualification"] is None
+    assert not initial["relations"]
+    hits = [hit for hit in initial["hits"] if hit["path"] == "src/service.py" and hit["qualname"]]
+    assert len(hits) == 2 and hits[0]["qualname"] != hits[1]["qualname"]
+    request = {
+        "expected_repository_instance_id": initial["repository_instance_id"],
+        "expected_source_authority_id": initial["source_authority"]["authority_id"],
+        "query": "submit",
+        "path": "src/service.py",
+    }
+    for hit, called in zip(
+        sorted(hits, key=lambda hit: hit["first_line"]), ("first", "second"), strict=True
+    ):
+        response = case.client.post(
+            case.route + "/explore", json={**request, "qualname": hit["qualname"]}
+        )
+        assert response.status_code == 200, response.text
+        selected = response.json()
+        assert selected["relationship_status"] == "observed"
+        assert selected["relationship_qualification"]["target_path"] == hit["path"]
+        assert selected["relationship_qualification"]["target_qualname"] == hit["qualname"]
+        assert [row["target"] for row in selected["relations"]] == [called]
+        assert selected["source_authority"] == initial["source_authority"]
+        assert selected["qualification"] == initial["qualification"]
+
+    # An indexed declaration outside this search is not a selectable hit.
+    invalid = case.client.post(case.route + "/explore", json={**request, "qualname": "first"})
+    assert invalid.status_code == 400
+    missing = case.client.post(
+        case.route + "/explore",
+        json={**request, "qualname": hits[1]["qualname"], "expected_source_authority_id": None},
+    )
+    assert missing.status_code == 422
+    source.write_text(source.read_text().replace("return second()", "return first()"))
+    stale = case.client.post(
+        case.route + "/explore", json={**request, "qualname": hits[1]["qualname"]}
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "REVIEWED_SOURCE_STALE"
+
+
+def test_visible_hit_without_a_locality_locator_stays_unsupported(
+    catalog_case: CatalogCase,
+) -> None:
+    path = "src/jobs::queue.py"
+    (catalog_case.repository / path).write_text("def calculate_sum(): return 42\n")
+    result = catalog_case.explore(query="calculate_sum", path=path)
+    assert any(hit["qualname"] == "calculate_sum" for hit in result["hits"])
+    assert result["relationship_status"] == "unsupported"
+    assert result["relationship_qualification"] is None
+    assert result["technical_evidence"]["relationships"] is None
+
+
+def test_guided_selection_cannot_expand_a_bounded_or_denied_search(
+    catalog_case: CatalogCase,
+) -> None:
+    case = catalog_case
+    source = case.repository / "src/service.py"
+    source.write_text("".join(f"def submit_{i}(): return {i}\n" for i in range(12)))
+    initial = case.explore(query="submit")
+    assert initial["qualification"]["truncated"] is True
+    assert initial["relationship_status"] == "select-symbol"
+    request = {
+        "expected_repository_instance_id": initial["repository_instance_id"],
+        "expected_source_authority_id": initial["source_authority"]["authority_id"],
+        "query": "submit",
+        "path": "src/service.py",
+    }
+    names = {hit["qualname"] for hit in initial["hits"] if hit["qualname"]}
+    omitted = next(f"submit_{i}" for i in range(12) if f"submit_{i}" not in names)
+    refused = case.client.post(case.route + "/explore", json={**request, "qualname": omitted})
+    assert refused.status_code == 400
+    selected = case.client.post(
+        case.route + "/explore", json={**request, "qualname": sorted(names)[-1]}
+    )
+    assert selected.status_code == 200
+    assert selected.json()["qualification"]["truncated"] is True
+    assert selected.json()["relationship_qualification"]["max_depth"] == 1
+
+    (case.repository / ".hashmarks-context.toml").write_text(
+        '[[rule]]\npattern="src/service.py"\nindex=true\nvisibility="deny"\n'
+    )
+    restricted = case.explore(query="submit", path=None)
+    assert not any(hit["path"] == "src/service.py" for hit in restricted["hits"])
+    denied = case.client.post(
+        case.route + "/explore",
+        json={
+            **request,
+            "expected_repository_instance_id": restricted["repository_instance_id"],
+            "expected_source_authority_id": restricted["source_authority"]["authority_id"],
+            "qualname": sorted(names)[-1],
+        },
+    )
+    assert denied.status_code == 400
+    assert "src/service.py" not in denied.text
+
+
 def test_guided_empty_denied_and_private_validation_states(catalog_case: CatalogCase) -> None:
     case = catalog_case
     empty = case.explore(query="catalog_definitely_absent_needle", path=None)
