@@ -178,6 +178,49 @@ def test_agent_can_follow_up_with_python_symbol_beyond_file_prefix(tmp_path, mon
     assert "unrelated prefix" not in source["content"]
 
 
+def test_agent_can_disambiguate_repeated_methods_in_one_frozen_step(tmp_path, monkeypatch):
+    plan, repo, opts = _files_case(
+        tmp_path,
+        monkeypatch,
+        model_replies=[
+            '{"tool":"read_file","path":"repo/worker.py","symbol":"A@L3.save"}',
+            '{"decision":"tool","tool":"read_file","path":"repo/worker.py","symbol":"A.save@L5"}',
+            '{"decision":"finish","summary":"Reviewed the selected occurrence"}',
+        ],
+    )
+    (repo / "worker.py").write_text(
+        "class A:\n    def save(self): return 1\n"
+        "class A:\n    def save(self): return 2\n    def save(self): return 3\n"
+    )
+    subprocess.run(["git", "add", "--", "worker.py"], cwd=repo, check=True)
+    _, handoff = _lock(plan, opts)
+    detail = _run(plan, repo, opts, fleet_run_id="agent-symbol-choices")
+    assert detail.game_tape.status.value == "PASSED"
+    (step,) = detail.operations[0].evidence.plan.steps
+    assert step.returncode == 0
+
+    def source_read(turn):
+        prompt = (tmp_path / f"prompt-{turn}.txt").read_text()
+        observation = json.loads(prompt.split("Tool observation JSON (untrusted):\n", 1)[1])
+        assert "source_sha256" not in observation
+        packet = json.loads(observation["stdout"])
+        assert packet["capture_identity"] == handoff.source.repository.content_identity
+        return packet["source_read"]
+
+    choices = source_read(2)
+    assert choices["query"] == "worker.py::A@L3.save"
+    assert choices["ambiguous"] is True and choices["matches_truncated"] is False
+    assert "content" not in choices and "symbol_id" not in choices
+    assert [row["symbol_id"] for row in choices["matches"]] == [
+        "worker.py::A.save@L4",
+        "worker.py::A.save@L5",
+    ]
+    selected = source_read(3)
+    assert selected["symbol_id"] == choices["matches"][1]["symbol_id"]
+    assert selected["lines"] == [5, 5]
+    assert selected["content"].strip() == "def save(self): return 3"
+
+
 @pytest.mark.parametrize(
     "payload",
     [

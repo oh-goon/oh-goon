@@ -19,9 +19,12 @@ from oh_goon.integrations.hashmarks.runtime_contract import (
 )
 
 if TYPE_CHECKING:
+    from hashmarks import CodeMap
+
     from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
 
 _EVIDENCE_JSON = ModelPromptJSON()
+_SOURCE_TOKEN_BUDGET = 128
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,167 @@ def prepare_agent_evidence(
                     stream.write(member.data)
                 path.chmod(0o400)
         yield PreparedAgentEvidence(root, handoff)
+
+
+def _matching_declarations(native: CodeMap, path: str, source: dict[str, Any]) -> dict[str, Any]:
+    """Bind the returned choices and their disclosure bound to indexed parents."""
+    rows = _source_choices(source) if "ambiguous" in source else [source]
+    names = {row["qualname"] for row in rows}
+    outline = native.source.outline(path)
+    symbols = cast(list[dict[str, object]], outline["symbols"])
+    fields = ("path", "parent", "name", "qualname", "start_line", "end_line")
+    return {
+        "matches_truncated": source.get("matches_truncated"),
+        "records": [
+            {key: declaration[key] for key in fields}
+            for declaration in symbols
+            if declaration["qualname"] in names
+        ],
+    }
+
+
+def _choice_signature(row: dict[str, Any]) -> bool:
+    if isinstance(row.get("signature"), str):
+        return "signature_preview" not in row and "signature_truncated" not in row
+    return (
+        "signature" in row
+        and row["signature"] is None
+        and row.get("signature_truncated") is True
+        and isinstance(row.get("signature_preview"), str)
+    )
+
+
+def _require_source_budget(source: dict[str, Any]) -> None:
+    tokens = source.get("estimated_tokens")
+    budget = source.get("budget")
+    if (
+        type(tokens) is not int
+        or tokens < 0
+        or type(budget) is not int
+        or budget != _SOURCE_TOKEN_BUDGET
+    ):
+        raise ValueError("invalid source budget")
+    refused = tokens > _SOURCE_TOKEN_BUDGET
+    if source.get("too_large") is not refused:
+        raise ValueError("inconsistent source budget refusal")
+    if refused and "content" in source:
+        raise ValueError("source body supplied despite budget refusal")
+    if not refused and not isinstance(source.get("content"), str):
+        raise ValueError("missing admitted source body")
+
+
+def _source_choices(source: dict[str, Any]) -> list[dict[str, Any]]:
+    """An ambiguous read carries only native, bodyless choices."""
+    matches = source.get("matches")
+    if (
+        set(source) != {"schema", "query", "ambiguous", "matches", "matches_truncated"}
+        or source["ambiguous"] is not True
+        or type(source["matches_truncated"]) is not bool
+        or not isinstance(matches, list)
+        or len(matches) < 2
+    ):
+        raise ValueError("invalid ambiguous source read")
+    allowed = {
+        "path",
+        "qualname",
+        "symbol_id",
+        "lines",
+        "signature",
+        "signature_preview",
+        "signature_truncated",
+        "start_byte_column",
+        "end_byte_column",
+    }
+    for row in matches:
+        if not isinstance(row, dict) or not row.keys() <= allowed or not _choice_signature(row):
+            raise ValueError("invalid source choice")
+        for key in ("start_byte_column", "end_byte_column"):
+            if key in row and type(row[key]) is not int:
+                raise ValueError("invalid choice column")
+    return matches
+
+
+def _require_parent_match(
+    row: dict[str, Any], declaration: dict[str, Any], path: str, requested: str
+) -> None:
+    name = row.get("qualname")
+    parent, _, member = requested.rpartition(".")
+    if (
+        not isinstance(name, str)
+        or not name
+        or name == requested
+        or (row.get("path"), row.get("symbol_id")) != (path, f"{path}::{name}")
+    ):
+        raise ValueError("source read differs from the requested symbol")
+    expected = (path, name, parent, member)
+    actual = tuple(declaration.get(key) for key in ("path", "qualname", "parent", "name"))
+    if not parent or not member or actual != expected:
+        raise ValueError("declaration differs from the requested symbol")
+    lines = row.get("lines")
+    span = [declaration["start_line"], declaration["end_line"]]
+    if (
+        not isinstance(lines, list)
+        or lines != span
+        or not all(type(line) is int for line in (*lines, *span))
+        or not 1 <= lines[0] <= lines[1]
+    ):
+        raise ValueError("source span differs from the requested symbol")
+
+
+def _requested_source_read(packet: dict[str, Any], expected: str | None) -> dict[str, Any]:
+    """Bind the query and each canonical occurrence without selecting a match."""
+    from hashmarks.operation_contract import validate_operation_response
+
+    source = validate_operation_response("source", packet.get("source_read"))
+    if not expected or source.get("query") != expected:
+        raise ValueError("source read differs from the requested symbol")
+    path, requested = expected.split("::", 1)
+    if "ambiguous" not in source:
+        _require_source_budget(source)
+    if "ambiguous" not in source and source.get("symbol_id") == expected:
+        if "source_declarations" in packet or (source.get("path"), source.get("qualname")) != (
+            path,
+            requested,
+        ):
+            raise ValueError("source read differs from the requested symbol")
+        return source
+
+    if "matches" in source or "ambiguous" in source:
+        rows = _source_choices(source)
+    else:
+        rows = [source]
+    declarations = packet.get("source_declarations")
+    if not isinstance(declarations, dict) or declarations.get(
+        "matches_truncated"
+    ) is not source.get("matches_truncated"):
+        raise ValueError("missing or inconsistent choices for the requested symbol")
+    witnesses = declarations.get("records")
+    if not isinstance(witnesses, list) or len(witnesses) != len(rows):
+        raise ValueError("missing declarations for the requested symbol")
+    by_name = {item["qualname"]: item for item in witnesses if isinstance(item, dict)}
+    if len(by_name) != len(rows):
+        raise ValueError("invalid declarations for the requested symbol")
+    for row in rows:
+        _require_parent_match(row, by_name.pop(row.get("qualname"), {}), path, requested)
+    return source
+
+
+def _read_symbol(native: CodeMap, query: str | None) -> dict[str, Any]:
+    if not query or "::" not in query:
+        raise ValueError("Source read requires an exact repository symbol locator")
+    try:
+        source = native.source.read(query, token_budget=_SOURCE_TOKEN_BUDGET)
+    except KeyError as exc:
+        raise ValueError("Requested repository symbol is unavailable") from exc
+    result: dict[str, Any] = {"source_read": source}
+    if source.get("symbol_id") != query:
+        # A qualified parent can yield a different occurrence ID or several
+        # choices. Keep only the matching indexed records in supervised evidence.
+        result["source_declarations"] = _matching_declarations(
+            native, query.split("::", 1)[0], source
+        )
+    _requested_source_read(result, query)
+    return result
 
 
 def repository_observation(
@@ -148,15 +312,7 @@ def repository_observation(
                     "paths": ["repo/" + path for path in paths],
                 }
             if tool == "read_symbol":
-                if not query or "::" not in query:
-                    raise ValueError("Source read requires an exact repository symbol locator")
-                try:
-                    source = native.source.read(query, token_budget=128)
-                except KeyError as exc:
-                    raise ValueError("Requested repository symbol is unavailable") from exc
-                if source.get("symbol_id") != query:
-                    raise ValueError("Source read did not return the requested repository symbol")
-                return {**envelope, "source_read": source}
+                return {**envelope, **_read_symbol(native, query)}
             if tool != "search_text" or not query:
                 raise ValueError("Repository evidence requires a supported tool and query")
             retrieval = cast(dict[str, Any], native.search.packet(query, limit=2))
@@ -252,7 +408,6 @@ def prompt_observation(
     repository-evidence presentations either fit intact or fail disclosure.
     """
     from hashmarks.evidence_presentation import present_repository_evidence
-    from hashmarks.operation_contract import validate_operation_response
 
     from oh_goon.core.errors import FleetPlanInvalid
 
@@ -282,16 +437,7 @@ def prompt_observation(
             )
         }
         if expected_source_locator is not None or "source_read" in packet:
-            source = validate_operation_response("source", packet.get("source_read"))
-            if (
-                expected_source_locator is None
-                or source.get("query") != expected_source_locator
-                or source.get("symbol_id") != expected_source_locator
-                or (source.get("path"), source.get("qualname"))
-                != tuple(expected_source_locator.split("::", 1))
-            ):
-                raise ValueError("source read differs from the requested symbol")
-            projected["source_read"] = source
+            projected["source_read"] = _requested_source_read(packet, expected_source_locator)
         else:
             for kind in ("retrieval", "source", "correlation"):
                 if kind == "correlation" and kind not in packet:

@@ -18,7 +18,9 @@ from oh_goon.integrations.hashmarks import (
 )
 
 
-def test_source_followup_preserves_budget_refusal_and_checks_requested_identity(tmp_path: Path):
+def test_source_followup_preserves_budget_refusal_and_checks_requested_identity(
+    tmp_path: Path,
+) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     locator = "widget.py::large"
@@ -50,7 +52,170 @@ def test_source_followup_preserves_budget_refusal_and_checks_requested_identity(
         disclose(locator)
 
 
-def test_source_followup_honors_captured_visibility_policy(tmp_path: Path):
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"budget": 128.0},
+        {"estimated_tokens": True},
+        {"too_large": 0},
+        {"too_large": True},
+        {"content": None},
+    ],
+)
+def test_exact_read_rejects_malformed_budget_fields(
+    tmp_path: Path, change: dict[str, object]
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    locator = "worker.py::save"
+    (repo / "worker.py").write_text("def save(): return 1\n")
+    packet = repository_observation(
+        tmp_path, tool="read_symbol", query=locator, capture_identity="frozen"
+    )
+    packet["source_read"].update(change)
+    with pytest.raises(FleetPlanInvalid):
+        prompt_observation(
+            json.dumps(packet), expected_capture_identity="frozen", expected_source_locator=locator
+        )
+
+
+def _parent_observation(root: Path, *, methods: int) -> dict[str, Any]:
+    repo = root / "repo"
+    repo.mkdir()
+    (repo / "worker.py").write_text(
+        "class A:\n    def save(self): return 1\nclass A:\n"
+        + "".join(f"    def save(self): return {n + 2}\n" for n in range(methods))
+    )
+    return repository_observation(
+        root, tool="read_symbol", query="worker.py::A@L3.save", capture_identity="frozen"
+    )
+
+
+def _parent_prompt(packet: dict[str, Any], *, max_chars: int = 16000) -> str:
+    return prompt_observation(
+        json.dumps(packet),
+        expected_capture_identity="frozen",
+        expected_source_locator="worker.py::A@L3.save",
+        max_chars=max_chars,
+    )
+
+
+def test_unique_parent_read_preserves_the_native_occurrence_and_rejects_substitution(
+    tmp_path: Path,
+) -> None:
+    packet = _parent_observation(tmp_path, methods=1)
+    source = packet["source_read"]
+    assert source["symbol_id"] == "worker.py::A.save@L4"
+    assert source["content"].strip() == "def save(self): return 2"
+    assert json.loads(_parent_prompt(packet))["source_read"] == source
+    source.update(qualname="A.save", symbol_id="worker.py::A.save", lines=[2, 2])
+    with pytest.raises(FleetPlanInvalid, match="requested symbol"):
+        _parent_prompt(packet)
+
+
+def test_parent_read_requires_the_captured_declaration_and_keeps_body_budget(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "worker.py").write_text(
+        "class A: pass\n\nclass A:\n    def save(self): return '" + "x" * 2048 + "'\n"
+    )
+    packet = repository_observation(
+        tmp_path, tool="read_symbol", query="worker.py::A@L3.save", capture_identity="frozen"
+    )
+    shown = json.loads(_parent_prompt(packet))
+    assert "source_declarations" not in shown
+    source = shown["source_read"]
+    assert source["symbol_id"] == "worker.py::A.save"
+    assert source["too_large"] is True and "content" not in source
+    packet["source_read"]["content"] = "not admitted"
+    with pytest.raises(FleetPlanInvalid):
+        _parent_prompt(packet)
+    del packet["source_read"]["content"]
+    packet["source_declarations"]["records"][0]["parent"] = "A"
+    with pytest.raises(FleetPlanInvalid, match="requested symbol"):
+        _parent_prompt(packet)
+    del packet["source_declarations"]
+    with pytest.raises(FleetPlanInvalid, match="requested symbol"):
+        _parent_prompt(packet)
+
+
+@pytest.mark.parametrize("methods", [2, 23])
+def test_parent_read_preserves_bodyless_choices_and_native_truncation(
+    tmp_path: Path, methods: int
+) -> None:
+    packet = _parent_observation(tmp_path, methods=methods)
+    with CodeMap(tmp_path / "repo") as cm:
+        expected = cm.source.read("worker.py::A@L3.save", token_budget=128)
+    text = _parent_prompt(packet)
+    shown = json.loads(text)["source_read"]
+    assert shown == expected
+    assert shown["ambiguous"] is True
+    assert shown["matches_truncated"] is (methods == 23)
+    assert "content" not in shown and "symbol_id" not in shown
+    with pytest.raises(FleetPlanInvalid, match="prompt budget"):
+        _parent_prompt(packet, max_chars=len(text) - 1)
+    packet["source_read"]["matches_truncated"] = not shown["matches_truncated"]
+    with pytest.raises(FleetPlanInvalid):
+        _parent_prompt(packet)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"query": "worker.py::A.save"},
+        {"content": "unqualified body"},
+        {"symbol_id": "worker.py::A.save@L4"},
+        {"ambiguous": 1},
+        {"matches_truncated": 1},
+        {"matches": []},
+    ],
+)
+def test_parent_read_rejects_mixed_or_malformed_choice_packets(
+    tmp_path: Path, change: dict[str, object]
+) -> None:
+    packet = _parent_observation(tmp_path, methods=2)
+    packet["source_read"].update(change)
+    with pytest.raises(FleetPlanInvalid):
+        _parent_prompt(packet)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"path": "other.py", "symbol_id": "other.py::A.save@L4"},
+        {"symbol_id": "worker.py::A.save"},
+        {"qualname": "A.save", "symbol_id": "worker.py::A.save", "lines": [2, 2]},
+        {"qualname": "A.save@L5", "symbol_id": "worker.py::A.save@L5", "lines": [5, 5]},
+        {"lines": [False, 4]},
+        {"signature": {"content": "not admitted"}},
+        {"signature": None, "signature_preview": "truncated"},
+        {"content": "unqualified body"},
+    ],
+)
+def test_parent_read_rejects_forged_occurrences(tmp_path: Path, change: dict[str, object]) -> None:
+    packet = _parent_observation(tmp_path, methods=2)
+    packet["source_read"]["matches"][0].update(change)
+    with pytest.raises(FleetPlanInvalid):
+        _parent_prompt(packet)
+
+
+def test_parent_choices_accept_the_producers_bounded_signature_preview(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    prefix = "class A:\n    def save(self): pass\nclass A:\n"
+    body = "    def save(self, value='" + "界" * 300 + "'): return 2\n"
+    (repo / "worker.py").write_text(prefix + body + body, encoding="utf-8")
+    packet = repository_observation(
+        tmp_path, tool="read_symbol", query="worker.py::A@L3.save", capture_identity="frozen"
+    )
+    choices = json.loads(_parent_prompt(packet))["source_read"]["matches"]
+    assert all(row["signature"] is None and row["signature_truncated"] is True for row in choices)
+    assert all(row["signature_preview"].startswith("def save") for row in choices)
+
+
+def test_source_followup_honors_captured_visibility_policy(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "hidden.py").write_text("def private(): return 42\n")
