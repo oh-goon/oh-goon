@@ -4522,6 +4522,7 @@
             "enum": [
               "observed",
               "select-file",
+              "select-symbol",
               "unsupported"
             ],
             "title": "Relationship Status",
@@ -4571,6 +4572,18 @@
             "title": "Expected Repository Instance Id",
             "type": "string"
           },
+          "expected_source_authority_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Source Authority Id"
+          },
           "path": {
             "anyOf": [
               {
@@ -4583,6 +4596,18 @@
               }
             ],
             "title": "Path"
+          },
+          "qualname": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qualname"
           },
           "query": {
             "maxLength": 512,
@@ -4876,6 +4901,14 @@
             ],
             "title": "Ref Limit Per Symbol"
           },
+          "target_path": {
+            "title": "Target Path",
+            "type": "string"
+          },
+          "target_qualname": {
+            "title": "Target Qualname",
+            "type": "string"
+          },
           "unresolved_reasons": {
             "items": {
               "type": "string"
@@ -4885,6 +4918,8 @@
           }
         },
         "required": [
+          "target_path",
+          "target_qualname",
           "unresolved_reasons",
           "external_or_unindexed_reasons"
         ],

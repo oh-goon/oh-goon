@@ -4,14 +4,66 @@ from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from oh_goon.integrations.hashmarks.repository_scope import repository_evidence_scope
 from oh_goon.integrations.hashmarks.runtime_contract import require_loaded_hashmarks_runtime
 
+if TYPE_CHECKING:
+    from hashmarks import CodeMap
+
+
+def _relationships(
+    native: CodeMap,
+    hits: list[dict[str, Any]],
+    *,
+    truncated: bool,
+    path: str | None,
+    qualname: str | None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Localize only an exact choice in this producer's visible search window."""
+    if path is None:
+        if qualname is not None:
+            raise ValueError("A symbol selection requires its file")
+        return None, "select-file"
+    matches = [
+        hit
+        for hit in hits
+        if hit["path"] == path
+        and hit.get("qualname")
+        and hit.get("lines") is not None
+        and (qualname is None or hit["qualname"] == qualname)
+    ]
+    if qualname is not None and len(matches) != 1:
+        raise ValueError("Selected symbol is unavailable in the observed search")
+    if not matches:
+        return None, "unsupported"
+    if qualname is None and (len(matches) > 1 or truncated):
+        return None, "select-symbol"
+    anchor = matches[0]
+    try:
+        packet = native.structure.locality(
+            path + "::" + anchor["qualname"],
+            max_depth=1,
+            call_limit_per_symbol=8,
+            ref_limit_per_symbol=8,
+            refresh=False,
+        )
+    except (KeyError, ValueError):
+        # A visible search hit need not be addressable by the locality API.
+        return None, "unsupported"
+    nodes = cast(list[dict[str, Any]], packet["nodes"])
+    target = next(
+        (node for node in nodes if node["symbol_id"] == packet["target_symbol_id"]),
+        None,
+    )
+    if target is None or any(target[key] != anchor[key] for key in ("path", "qualname", "lines")):
+        raise ValueError("Producer relationship target differs from the selected search hit")
+    return packet, "observed"
+
 
 def observe_repository_exploration(
-    root: Path, *, query: str, path: str | None = None
+    root: Path, *, query: str, path: str | None = None, qualname: str | None = None
 ) -> dict[str, Any]:
     """Return intact native packets, retaining their actual freshness and omissions.
 
@@ -44,33 +96,13 @@ def observe_repository_exploration(
                     )
                 orientation = cast(dict[str, Any], native.context.orient(max_areas=8))
                 search = native.search.packet(query, limit=8)
-                relationships = None
-                relationship_status = "select-file" if path is None else "unsupported"
-                if path is not None:
-                    anchor = next(
-                        (
-                            hit
-                            for hit in cast(list[dict[str, Any]], search["results"])
-                            if hit["path"] == path
-                            and hit.get("qualname")
-                            and hit.get("lines") is not None
-                        ),
-                        None,
-                    )
-                    if anchor is not None:
-                        try:
-                            relationships = native.structure.locality(
-                                path + "::" + anchor["qualname"],
-                                max_depth=1,
-                                call_limit_per_symbol=8,
-                                ref_limit_per_symbol=8,
-                                refresh=False,
-                            )
-                            relationship_status = "observed"
-                        except ValueError:
-                            # Missing exact structural capability is not permission
-                            # to substitute an unbounded deps walk or infer a graph.
-                            relationship_status = "unsupported"
+                relationships, relationship_status = _relationships(
+                    native,
+                    cast(list[dict[str, Any]], search["results"]),
+                    truncated=search["truncated"] is not False,
+                    path=path,
+                    qualname=qualname,
+                )
                 coverage = native.files.discovery_coverage(int(orientation["stats"]["files"]))
             scope.verify_policy()
     if require_loaded_hashmarks_runtime() != producer:

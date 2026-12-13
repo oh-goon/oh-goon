@@ -83,6 +83,7 @@ export function catalogFixtureExploration(repository: RepositoryIdentity, path: 
     relationship_status: selectedFile ? "observed" : path === null ? "select-file" : "unsupported",
     relationship_message: selectedFile ? "Producer-bounded, one-hop symbol call observations; unresolved calls remain unproven." : "Select a localized symbol hit in this file for bounded producer relationships; unavailable evidence does not prove absence.",
     relationship_qualification: selectedFile ? {
+      target_path: "src/service.py", target_qualname: "submit_order",
       max_depth: 1, call_limit_per_symbol: 8, ref_limit_per_symbol: 8,
       unresolved_reasons: [], external_or_unindexed_reasons: [],
       lifecycle_completeness: "complete-within-supported-scope", lifecycle_truncated: false,
@@ -159,6 +160,7 @@ export class CatalogFixtureApi {
     this.record("explore", repositoryId, request);
     const repository = this.dependencies.repositoryForId(repositoryId);
     if (request.expected_repository_instance_id !== fixtureRepositoryInstanceId(repositoryId)) throw new Error("Catalog fixture repository instance is stale");
+    if (request.qualname && (request.qualname !== "submit_order" || request.path !== "src/service.py" || request.expected_source_authority_id !== catalogFixtureSource(repository).authority_id)) throw new Error("Catalog fixture hit is stale");
     if (this.dependencies.holdFirstExploration && !this.explorationHeld) {
       this.explorationHeld = true;
       await waitForFixtureEvent(CATALOG_EXPLORE_RELEASE_EVENT);

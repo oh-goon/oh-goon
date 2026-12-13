@@ -331,6 +331,25 @@ def repository_observation(
             }
 
 
+def _prompt_provenance(packet: dict[str, Any], expected_capture_identity: str) -> dict[str, Any]:
+    """Bind both prompt paths to the loaded producer and admitted capture."""
+    if packet.get("producer_implementation_identity") != require_loaded_hashmarks_runtime():
+        raise ValueError("evidence producer differs from the loaded runtime")
+    if not expected_capture_identity or packet.get("capture_identity") != expected_capture_identity:
+        raise ValueError("evidence capture differs from the admitted source")
+    return {
+        key: packet[key]
+        for key in (
+            "producer",
+            "producer_version",
+            "producer_implementation_identity",
+            "capture_identity",
+            "path_prefix",
+            "repository_absence",
+        )
+    }
+
+
 def task_evidence_prompt(
     stdout: str, *, expected_capture_identity: str, max_chars: int = MAX_LOCAL_MODEL_CONTEXT_CHARS
 ) -> str:
@@ -349,13 +368,7 @@ def task_evidence_prompt(
         packet = json.loads(stdout)
         if not isinstance(packet, dict) or packet.get("producer") != "Hashmarks":
             raise ValueError("unexpected producer envelope")
-        if packet.get("producer_implementation_identity") != require_loaded_hashmarks_runtime():
-            raise ValueError("evidence producer differs from the loaded runtime")
-        if (
-            not expected_capture_identity
-            or packet.get("capture_identity") != expected_capture_identity
-        ):
-            raise ValueError("evidence capture differs from the admitted source")
+        projected = _prompt_provenance(packet, expected_capture_identity)
         evidence = packet["evidence"]
         if not isinstance(evidence, dict):
             raise ValueError("native initial evidence is missing")
@@ -364,17 +377,6 @@ def task_evidence_prompt(
             raise ValueError("native initial task evidence is required")
         if packet.get("presentation") != presentation:
             raise ValueError("presentation differs from the native evidence")
-        projected = {
-            key: packet[key]
-            for key in (
-                "producer",
-                "producer_version",
-                "producer_implementation_identity",
-                "capture_identity",
-                "path_prefix",
-                "repository_absence",
-            )
-        }
         # The producer already names both identities in its complete presentation.
         # Avoid repeating those fields in the transport envelope on each turn.
         identities = presentation["source_identities"]
@@ -418,24 +420,7 @@ def prompt_observation(
     if not isinstance(packet, dict) or packet.get("producer") != "Hashmarks":
         raise FleetPlanInvalid("Agent repository tool returned an unexpected evidence envelope")
     try:
-        if packet.get("producer_implementation_identity") != require_loaded_hashmarks_runtime():
-            raise ValueError("evidence producer differs from the loaded runtime")
-        if (
-            not expected_capture_identity
-            or packet.get("capture_identity") != expected_capture_identity
-        ):
-            raise ValueError("evidence capture differs from the admitted source")
-        projected = {
-            key: packet[key]
-            for key in (
-                "producer",
-                "producer_version",
-                "producer_implementation_identity",
-                "capture_identity",
-                "path_prefix",
-                "repository_absence",
-            )
-        }
+        projected = _prompt_provenance(packet, expected_capture_identity)
         if expected_source_locator is not None or "source_read" in packet:
             projected["source_read"] = _requested_source_read(packet, expected_source_locator)
         else:

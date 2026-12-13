@@ -286,21 +286,6 @@ def _plan_result(report: OperationReport | None) -> FleetPlanResult | None:
     return report.evidence.plan
 
 
-def _run_terminal_type(status: GameTapeStatus) -> GameTapeEventType:
-    event_type = {
-        GameTapeStatus.PASSED: GameTapeEventType.RUN_PASSED,
-        GameTapeStatus.ATTENTION_REQUIRED: GameTapeEventType.RUN_ATTENTION_REQUIRED,
-        GameTapeStatus.FAILED: GameTapeEventType.RUN_FAILED,
-        GameTapeStatus.CANCELLED: GameTapeEventType.RUN_CANCELLED,
-        GameTapeStatus.INTERRUPTED: GameTapeEventType.RUN_INTERRUPTED,
-    }.get(status)
-    if event_type is None:
-        raise AssertionError(
-            f"Non-terminal Run status reached terminal ledger projection: {status.value}"
-        )
-    return event_type
-
-
 def _repository_terminal_type(status: GameTapeStatus) -> GameTapeEventType:
     event_type = {
         GameTapeStatus.PASSED: GameTapeEventType.REPOSITORY_PASSED,
@@ -325,21 +310,6 @@ def _step_terminal_type(status: GameTapeStatus) -> GameTapeEventType:
             f"Non-terminal Step status reached terminal ledger projection: {status.value}"
         )
     return event_type
-
-
-def _run_terminal_message(status: GameTapeStatus) -> str:
-    message = {
-        GameTapeStatus.PASSED: "Run completed successfully.",
-        GameTapeStatus.ATTENTION_REQUIRED: "Run completed with attention required.",
-        GameTapeStatus.FAILED: "Run failed.",
-        GameTapeStatus.CANCELLED: "Run was cancelled.",
-        GameTapeStatus.INTERRUPTED: "Run was interrupted without a normal terminal execution outcome.",
-    }.get(status)
-    if message is None:
-        raise AssertionError(
-            f"Non-terminal Run status reached terminal ledger projection: {status.value}"
-        )
-    return message
 
 
 def _repository_terminal_message(status: GameTapeStatus) -> str:

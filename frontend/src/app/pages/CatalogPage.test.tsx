@@ -152,11 +152,61 @@ describe("guided catalog review", () => {
     await exploreRepository();
     expect(screen.getByText("README.md · File-level evidence; line unavailable")).toBeTruthy();
     expect(screen.queryByText(/README.md:0/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show calls/ })).toBeNull();
+  });
+
+  it("requests the chosen same-file occurrence, revokes approval and forgets the choice on edit", async () => {
+    const { explore, start } = await fixture();
+    const observation = catalogFixtureExploration(primary);
+    const [first] = observation.hits;
+    if (!first || !observation.relationship_qualification) throw new Error("Missing fixture symbol");
+    const second = { ...first, qualname: "submit_order@L10", first_line: 10, last_line: 12 };
+    const hits = [first, second];
+    explore.mockResolvedValueOnce({ ...observation, hits });
+    await approveCandidate();
+    explore.mockResolvedValueOnce({
+      ...observation, hits,
+      relationship_qualification: { ...observation.relationship_qualification, target_qualname: second.qualname },
+      relations: [{ source_path: second.path, target: "cancel_order", kind: "call", confidence: "static-name" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Show calls for submit_order@L10 in src/service.py" }));
+    await screen.findByText("src/service.py::submit_order@L10");
+    expect(explore).toHaveBeenLastCalledWith(primary.repository_id, {
+      query: "submit_order", path: second.path, qualname: second.qualname,
+      expected_repository_instance_id: observation.repository_instance_id,
+      expected_source_authority_id: observation.source_authority.authority_id,
+    }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(screen.getByText("cancel_order")).toBeTruthy();
+    expect(screen.queryByText("accepted_status")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(start).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search code" }), { target: { value: "different" } });
+    expect(screen.queryByText("cancel_order")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Explore repository" }));
+    await screen.findByText("accepted_status");
+    expect(explore).toHaveBeenCalledTimes(3);
+    expect(explore.mock.calls[2]?.[1]).toEqual({
+      query: "different", path: second.path, expected_repository_instance_id: observation.repository_instance_id,
+    });
+  });
+
+  it.each(["source", "symbol"] as const)("rejects returned relationships for a different %s", async (mismatch) => {
+    const { explore } = await fixture();
+    const observation = catalogFixtureExploration(primary);
+    if (!observation.relationship_qualification) throw new Error("Missing fixture symbol");
+    await exploreRepository();
+    explore.mockResolvedValueOnce(mismatch === "source"
+      ? { ...observation, source_authority: catalogFixtureExploration(secondary).source_authority }
+      : { ...observation, relationship_qualification: { ...observation.relationship_qualification, target_qualname: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show calls for submit_order in src/service.py" }));
+    await screen.findByRole("alert");
+    expect(screen.queryByText("accepted_status")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Review every exported value" })).toBeNull();
   });
 
   it("keeps search limits distinct from native relationship and lifecycle cuts", async () => {
     const { explore } = await fixture();
-    explore.mockResolvedValue({ ...catalogFixtureExploration(primary), relationship_qualification: { max_depth: 1, call_limit_per_symbol: 8, ref_limit_per_symbol: 8, unresolved_reasons: ["call-limit-reached"], external_or_unindexed_reasons: ["external-target-unindexed"], lifecycle_completeness: "incomplete", lifecycle_truncated: true } });
+    explore.mockResolvedValue({ ...catalogFixtureExploration(primary), relationship_qualification: { target_path: "src/service.py", target_qualname: "submit_order", max_depth: 1, call_limit_per_symbol: 8, ref_limit_per_symbol: 8, unresolved_reasons: ["call-limit-reached"], external_or_unindexed_reasons: ["external-target-unindexed"], lifecycle_completeness: "incomplete", lifecycle_truncated: true } });
     await exploreRepository();
     expect(screen.getByText("Search result limits").nextElementSibling).toHaveTextContent(/^Not truncated$/);
     expect(screen.getByText("Calls per symbol limit").nextElementSibling).toHaveTextContent(/^8$/);

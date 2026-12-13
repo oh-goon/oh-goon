@@ -79,8 +79,8 @@ test("reviewed catalog keeps its authorities, original Run and explicit retained
   await page.getByRole("button", { name: "Explore repository", exact: true }).click();
   await expect(page.getByText("Select a source hit to inspect Git history.", { exact: true })).toBeVisible();
   await expect(page.getByText("Demo Catalog Contributor", { exact: true })).toHaveCount(0);
-  await page.getByRole("textbox", { name: /^Git author file/ }).fill("src/service.py");
-  await page.getByRole("button", { name: "Explore repository", exact: true }).click();
+  await page.getByRole("button", { name: "Show calls for submit_order in src/service.py", exact: true }).click();
+  await expect(page.getByText("src/service.py::submit_order", { exact: true })).toBeVisible();
   await expect(page.getByText("Demo Catalog Contributor", { exact: true })).toBeVisible();
   await expect(page.getByText("Hashmarks evidence", { exact: true })).toBeVisible();
   await expect(page.getByText("Native Git author", { exact: true })).toBeVisible();
@@ -143,7 +143,10 @@ test("reviewed catalog keeps its authorities, original Run and explicit retained
   expect(requests.find((request) => request.kind === "explore")?.request).toMatchObject({
     expected_repository_instance_id: fixtureRepositoryInstanceId("repo-catalog"), query: "submit_order",
   });
-  expect(requests.filter((request) => request.kind === "explore")[1]?.request).toMatchObject({ path: "src/service.py" });
+  expect(requests.filter((request) => request.kind === "explore")[1]?.request).toMatchObject({
+    path: "src/service.py", qualname: "submit_order",
+    expected_source_authority_id: catalogFixtureSource(FIXTURE_REPOSITORIES.catalog).authority_id,
+  });
   await expectNoCatalogBrowserPersistence(page);
 
   await page.getByRole("button", { name: "Open original Game Tape", exact: true }).click();

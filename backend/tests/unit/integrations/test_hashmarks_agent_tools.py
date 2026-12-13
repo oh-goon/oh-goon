@@ -828,3 +828,28 @@ def test_diagnostic_query_file_uses_existing_native_tool_transport(tmp_path: Pat
         packet["correlation"], format="compact"
     )
     assert member.read_text() == "def worker():\n    return 1\n"
+
+
+@pytest.mark.parametrize("tool", ["task_evidence", "list_paths"])
+def test_prompt_paths_require_the_same_complete_transport_provenance(
+    tmp_path: Path, tool: str
+) -> None:
+    (tmp_path / "repo").mkdir()
+    packet = repository_observation(
+        tmp_path, tool=tool, query="find price", capture_identity="frozen"
+    )
+    project = task_evidence_prompt if tool == "task_evidence" else prompt_observation
+    original = json.loads(project(json.dumps(packet), expected_capture_identity="frozen"))
+    for name in (
+        "producer",
+        "producer_version",
+        "producer_implementation_identity",
+        "capture_identity",
+        "path_prefix",
+        "repository_absence",
+    ):
+        assert original[name] == packet[name]
+        incomplete = dict(packet)
+        incomplete.pop(name)
+        with pytest.raises(FleetPlanInvalid):
+            project(json.dumps(incomplete), expected_capture_identity="frozen")

@@ -97,6 +97,8 @@ class CatalogShowcaseService:
         expected_repository_instance_id: str,
         query: str,
         path: str | None,
+        qualname: str | None = None,
+        expected_source_authority_id: str | None = None,
     ) -> CatalogExploration:
         repository = self._repository(repository_id, expected_repository_instance_id)
         try:
@@ -117,7 +119,13 @@ class CatalogShowcaseService:
                         entry_count=identity.entry_count,
                     ),
                 )
-                evidence = observe_repository_exploration(captured, query=query, path=path)
+                if qualname is not None and authority.authority_id != expected_source_authority_id:
+                    raise ReviewedRepositorySourceStale(
+                        "Repository source changed since the symbol was displayed"
+                    )
+                evidence = observe_repository_exploration(
+                    captured, query=query, path=path, qualname=qualname
+                )
         except (FleetPlanInvalid, OSError, ValueError) as exc:
             raise FleetPlanInvalid(
                 "Repository evidence is unavailable under the selected source bounds or visibility policy"
@@ -128,7 +136,7 @@ class CatalogShowcaseService:
         orientation, search = evidence["orientation"], evidence["search"]
         relations = evidence["relationships"]
         nodes = (
-            {node["symbol_id"]: node["path"] for node in relations["nodes"]}
+            {node["symbol_id"]: node for node in relations["nodes"]}
             if relations is not None
             else {}
         )
@@ -136,15 +144,21 @@ class CatalogShowcaseService:
         self._repository(repository_id, expected_repository_instance_id)
         relation_qualification = None
         if relations is not None:
+            target = nodes[relations["target_symbol_id"]]
             bounds = relations["bounds"]
             coverage = relations.get("resource_lifecycle", {}).get("coverage", {})
             relation_qualification = CatalogRelationshipQualification(
+                target_path=target["path"],
+                target_qualname=target["qualname"],
                 max_depth=bounds.get("max_depth"),
                 call_limit_per_symbol=bounds.get("call_limit_per_symbol"),
                 ref_limit_per_symbol=bounds.get("ref_limit_per_symbol"),
-                unresolved_reasons=tuple(item["reason"] for item in relations["unresolved_calls"]),
+                unresolved_reasons=tuple(
+                    item.get("reason", "unknown") for item in relations["unresolved_calls"]
+                ),
                 external_or_unindexed_reasons=tuple(
-                    item["reason"] for item in relations["external_or_unindexed_calls"]
+                    item.get("reason", "unknown")
+                    for item in relations["external_or_unindexed_calls"]
                 ),
                 lifecycle_completeness=coverage.get("completeness"),
                 lifecycle_truncated=coverage.get("truncated"),
@@ -181,7 +195,7 @@ class CatalogShowcaseService:
                     kind="call",
                     line=edge.get("line"),
                     confidence=edge["confidence"],
-                    resolved_paths=(nodes[edge["resolved_symbol_id"]],)
+                    resolved_paths=(nodes[edge["resolved_symbol_id"]]["path"],)
                     if edge.get("resolved_symbol_id") in nodes
                     else (),
                 )
@@ -189,9 +203,9 @@ class CatalogShowcaseService:
             ),
             relationship_status=evidence["relationship_status"],
             relationship_message=(
-                "Producer-bounded, one-hop symbol call observations; unresolved calls remain unproven."
+                "Hashmarks observed one hop of calls. Unresolved calls remain unproven."
                 if relations is not None
-                else "Select a localized symbol hit in this file for bounded producer relationships; unavailable evidence does not prove absence."
+                else "Select a symbol from the results to inspect its calls. Unavailable evidence does not prove absence."
             ),
             relationship_qualification=relation_qualification,
             qualification=CatalogEvidenceQualification(

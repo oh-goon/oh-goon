@@ -63,6 +63,8 @@ class CatalogCandidateOptions(ImmutableModel):
 
 
 class CatalogRelationshipQualification(ImmutableModel):
+    target_path: str
+    target_qualname: str
     max_depth: int | None = None
     call_limit_per_symbol: int | None = None
     ref_limit_per_symbol: int | None = None
@@ -81,7 +83,7 @@ class CatalogExploration(ImmutableModel):
     languages: tuple[CatalogLanguageObservation, ...]
     hits: tuple[CatalogSearchHit, ...]
     relations: tuple[CatalogRelation, ...]
-    relationship_status: Literal["observed", "select-file", "unsupported"]
+    relationship_status: Literal["observed", "select-file", "select-symbol", "unsupported"]
     relationship_message: str
     relationship_qualification: CatalogRelationshipQualification | None = None
     qualification: CatalogEvidenceQualification
