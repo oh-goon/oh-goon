@@ -103,6 +103,12 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
     },
   });
   const exploration = explorationRead.resource.status === "read-fresh" ? explorationRead.resource.data : null;
+  // Retained search data keeps the binding during refresh; a changed or lost capture discards the exact selection.
+  const selectedNavigationSource = navigationSelection?.request.expected_source_authority_id;
+  const navigationSourceMatches = selectedNavigationSource == null || selectedNavigationSource === explorationRead.resource.data?.source_authority.authority_id;
+  useEffect(() => {
+    if (!navigationSourceMatches) setNavigationSelection(null);
+  }, [navigationSourceMatches]);
   const candidate = useMemo<CatalogCandidate | null>(() => {
     const type = exploration?.candidate_options.component_types.find((value) => value === draft.type);
     const lifecycle = exploration?.candidate_options.lifecycles.find((value) => value === draft.lifecycle);
@@ -214,7 +220,7 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
       {explorationRead.resource.status === "read-error" ? <ErrorBanner message={explorationRead.resource.failure?.message ?? t("catalog.exploreFailed")} /> : null}
       {exploration ? <ExplorationEvidence exploration={exploration} disabled={working || !fleetFresh} onSelect={explore} onInspectSymbol={inspectSymbol} /> : <p className="muted">{t("catalog.exploreHelp")}</p>}
     </section>
-    <CatalogNavigationProfilePanel repository={repository} selection={navigationSelection} disabled={working || !fleetFresh} onInspect={inspectArea} onClear={() => { revoke(); setNavigationSelection(null); }} />
+    <CatalogNavigationProfilePanel repository={repository} selection={navigationSourceMatches ? navigationSelection : null} disabled={working || !fleetFresh} onInspect={inspectArea} onClear={() => { revoke(); setNavigationSelection(null); }} />
     {exploration ? <section className="panel catalog-review" aria-busy={previewing}>
       <div className="section-heading"><div><span className="eyebrow">{t("catalog.stages.review")}</span><h2>{t("catalog.reviewTitle")}</h2><p>{t("catalog.reviewHelp")}</p></div></div>
       <div className="form-grid">{(Object.keys(EMPTY_DRAFT) as (keyof Draft)[]).map((field) => <label key={field}><span>{t(`catalog.fields.${field}`)}</span>{field === "description" ? <textarea rows={3} value={draft[field]} disabled={working} onChange={(event) => updateDraft(field, event.target.value)} /> : field === "type" || field === "lifecycle" ? <select value={draft[field]} disabled={working} onChange={(event) => updateDraft(field, event.target.value)}><option value="">{t("catalog.chooseValue")}</option>{(field === "type" ? exploration.candidate_options.component_types : exploration.candidate_options.lifecycles).map((value) => <option key={value} value={value}>{value}</option>)}</select> : <input value={draft[field]} placeholder={field === "owner" ? t("catalog.ownerPlaceholder") : undefined} disabled={working} onChange={(event) => updateDraft(field, event.target.value)} />}</label>)}</div>

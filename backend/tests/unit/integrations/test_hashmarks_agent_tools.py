@@ -853,3 +853,37 @@ def test_prompt_paths_require_the_same_complete_transport_provenance(
         incomplete.pop(name)
         with pytest.raises(FleetPlanInvalid):
             project(json.dumps(incomplete), expected_capture_identity="frozen")
+
+
+@pytest.mark.parametrize("tool", ["task_evidence", "list_paths", "navigation_profile"])
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [
+        ("producer_version", "unexpected-version"),
+        ("path_prefix", "../different-repository/"),
+        ("repository_absence", "absence-established"),
+    ],
+)
+def test_prompt_paths_reject_contradictory_transport_provenance(
+    tmp_path: Path, tool: str, field: str, replacement: str
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "worker.py").write_text("def answer():\n    return 42\n")
+    packet = repository_observation(
+        tmp_path,
+        tool=tool,
+        query="{}" if tool == "navigation_profile" else "find answer",
+        capture_identity="frozen",
+    )
+    project = task_evidence_prompt if tool == "task_evidence" else prompt_observation
+    expected: dict[str, Any] = {"expected_capture_identity": "frozen"}
+    if tool == "navigation_profile":
+        expected["expected_navigation_request"] = {}
+    assert json.loads(project(json.dumps(packet), **expected))[field] == packet[field]
+
+    # Correct capture and implementation identities do not authorize a different
+    # loaded version, source namespace, or a stronger repository-absence claim.
+    packet[field] = replacement
+    with pytest.raises(FleetPlanInvalid):
+        project(json.dumps(packet), **expected)

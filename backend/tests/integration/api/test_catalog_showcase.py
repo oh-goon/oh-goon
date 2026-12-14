@@ -607,6 +607,124 @@ def test_navigation_profile_rechecks_repository_after_observation(
     assert "targets" not in response.json()
 
 
+@pytest.mark.parametrize("endpoint", ["explore", "navigation-profile"])
+@pytest.mark.parametrize("change_capture", [True, False], ids=["capture", "live-tree"])
+def test_catalog_observation_binds_unchanged_materialized_source(
+    catalog_case: CatalogCase,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    change_capture: bool,
+) -> None:
+    from oh_goon.services import catalog_showcase
+
+    case = catalog_case
+    initial = case.explore()
+    hit = next(hit for hit in initial["hits"] if hit["qualname"] == "submit_order")
+    selection = (
+        {"query": "submit_order", "path": hit["path"], "qualname": hit["qualname"]}
+        if endpoint == "explore"
+        else {"targets": [f"{hit['path']}::{hit['qualname']}"]}
+    )
+    request = {
+        "expected_repository_instance_id": initial["repository_instance_id"],
+        "expected_source_authority_id": initial["source_authority"]["authority_id"],
+        **selection,
+    }
+    baseline = case.client.post(case.route + "/" + endpoint, json=request)
+    assert baseline.status_code == 200, baseline.text
+    assert baseline.json()["source_authority"] == initial["source_authority"]
+    observer_name = (
+        "observe_repository_exploration"
+        if endpoint == "explore"
+        else "observe_repository_navigation"
+    )
+    observe = getattr(catalog_showcase, observer_name)
+    captured_roots: list[Path] = []
+    observations: list[dict[str, Any]] = []
+    original = (case.repository / hit["path"]).read_text()
+
+    def change_source_then_observe(root: Path, **options: Any) -> dict[str, Any]:
+        captured_roots.append(root)
+        selected = root if change_capture else case.repository
+        (selected / hit["path"]).write_text(
+            original.replace("accepted_status()", "private_capture_sentinel()")
+        )
+        observed = observe(root, **options)
+        observations.append(observed)
+        return observed
+
+    monkeypatch.setattr(catalog_showcase, observer_name, change_source_then_observe)
+    response = case.client.post(case.route + "/" + endpoint, json=request)
+    assert len(captured_roots) == len(observations) == 1
+    assert not captured_roots[0].parent.exists()
+    if change_capture:
+        if endpoint == "explore":
+            assert any(
+                edge["target_text"] == "private_capture_sentinel"
+                for edge in observations[0]["relationships"]["edges"]
+            )
+        else:
+            assert (
+                observations[0]["profile"]["targets"][0]["source_identity"]
+                != baseline.json()["targets"][0]["source_identity"]
+            )
+        assert (case.repository / hit["path"]).read_text() == original
+        assert response.status_code == 400, response.text
+        assert response.json()["code"] == "FLEET_PLAN_INVALID"
+        assert "source_authority" not in response.json()
+    else:
+        assert "private_capture_sentinel" in (case.repository / hit["path"]).read_text()
+        assert response.status_code == 200, response.text
+        assert response.json()["source_authority"] == initial["source_authority"]
+        if endpoint == "navigation-profile":
+            assert (
+                response.json()["targets"][0]["source_identity"]
+                == baseline.json()["targets"][0]["source_identity"]
+            )
+    assert "private_capture_sentinel" not in response.text
+    assert not case.runtime.runs.history().items
+
+
+@pytest.mark.parametrize("endpoint", ["explore", "navigation-profile"])
+def test_catalog_observation_refuses_a_disappeared_subject_privately(
+    catalog_case: CatalogCase, monkeypatch: pytest.MonkeyPatch, endpoint: str
+) -> None:
+    from oh_goon.services import catalog_showcase
+
+    case = catalog_case
+    instance_id = repository_subject_instance_id(case.repository)
+    request = {
+        "expected_repository_instance_id": instance_id,
+        **({"query": "submit_order"} if endpoint == "explore" else {"path": "src"}),
+    }
+    baseline = case.client.post(case.route + "/" + endpoint, json=request)
+    assert baseline.status_code == 200, baseline.text
+    observe_instance = catalog_showcase.repository_subject_instance_id
+    observed = 0
+
+    def disappear_before_instance_read(path: Path | str) -> str:
+        nonlocal observed
+        observed += 1
+        if observed == 2:
+            case.repository.rename(case.repository.with_name("moved-private-subject"))
+        return observe_instance(path)
+
+    monkeypatch.setattr(
+        catalog_showcase, "repository_subject_instance_id", disappear_before_instance_read
+    )
+    with closing(
+        TestClient(case.client.app, headers=case.client.headers, raise_server_exceptions=False)
+    ) as client:
+        response = client.post(case.route + "/" + endpoint, json=request)
+    assert observed == 2
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "REVIEWED_SOURCE_STALE"
+    assert str(case.repository) not in response.text
+    assert "moved-private-subject" not in response.text
+    assert "source_authority" not in response.json()
+    assert not case.runtime.runs.history().items
+
+
 @pytest.mark.parametrize("git_parent", [False, True])
 def test_filesystem_subject_never_inherits_parent_git_author(
     catalog_case: CatalogCase, tmp_path: Path, git_parent: bool

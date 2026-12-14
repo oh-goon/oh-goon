@@ -368,6 +368,12 @@ distinct native `path::qualname` locators without a path filter or automatic
 limit. Exact catalog choices require the source authority that displayed them;
 a changed capture or repository instance refuses the request. The response keeps
 the original native profile and presentation alongside typed display fields.
+The existing snapshot owner revalidates the temporary source after observation;
+its facts cannot retain the original authority if those captured bytes changed.
+Edits only to the live repository leave an unchanged historical capture valid.
+An exact-symbol profile stays bound to the displayed search capture. A refreshed
+search with a different or unavailable capture clears that selection and cancels
+its pending read; a standalone area profile keeps its independent capture.
 Selection counts describe eligible indexed callables within the requested
 scope, not complete repository coverage. Callees may cross the selection path.
 
@@ -381,8 +387,10 @@ Native Agent prompts expose `navigation_profile` through the same captured-sourc
 command and bounded private JSON query file. The request accepts `path` and
 `limit`, or exact `targets`. It uses repository-relative paths without the
 `repo/` transport prefix. The raw packet retains capture and loaded-producer
-identities; prompt disclosure requires the caller's expected request and preserves
-the native compact presentation intact or refuses an exceeded budget. Presentation
+identities; all prompt paths also bind the reported producer version, `repo/`
+namespace and non-absence qualification to the loaded captured-source observer.
+Prompt disclosure requires the caller's expected request and preserves the
+native compact presentation intact or refuses an exceeded budget. Presentation
 omissions remain distinct from profile selection omissions. Schema, producer,
 request and presentation checks establish transport conformance, not independent
 semantic authentication of arbitrary externally supplied packets.

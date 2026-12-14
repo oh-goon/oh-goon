@@ -176,3 +176,74 @@ def test_navigation_transport_rejects_changed_authority_selection_and_presentati
     shown["source_evidence_identity"] = "different-observation"
     with pytest.raises(ValueError, match="differs from native"):
         _validate_navigation_profile(original["profile"], shown, targets=targets)
+
+
+def test_native_selection_limits_preserve_visibility_and_exact_target_facts(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path / "repo")
+    (root / ".hashmarks-context.toml").write_text(
+        '[[rule]]\npattern = "beta.py"\nvisibility = "outline"\n'
+    )
+    (root / "view.ts").write_text("export function render() { return 'hello'; }\n")
+    (root / "unsupported.unknown").write_text("def invisible(): return 42\n")
+    (root / "broken.py").write_text("def broken(:\n")
+    private = root / "docs/certification/answers"
+    private.mkdir(parents=True)
+    (private / "hidden.py").write_text("def hidden(): return 42\n")
+
+    for limit in (1, 2, 16):
+        automatic = observe_repository_navigation(root, limit=limit)["profile"]
+        selected = min(limit, 3)
+        assert automatic["selection"] == {
+            "basis": "longest-indexed-callables",
+            "path": ".",
+            "limit": limit,
+            "eligible_count": 3,
+            "selected_count": selected,
+            "omitted_count": 3 - selected,
+        }
+        targets = [row["target"] for row in automatic["targets"]]
+        exact = observe_repository_navigation(root, targets=targets)["profile"]
+        assert exact["targets"] == automatic["targets"]
+        assert exact["summary"] == automatic["summary"]
+        assert exact["negative_evidence_admissible"] is False
+
+    for path in ("beta.py", "broken.py", "unsupported.unknown", "docs/certification/answers"):
+        empty = observe_repository_navigation(root, path=path)["profile"]
+        assert empty["selection"]["eligible_count"] == 0
+        assert empty["selection"]["selected_count"] == 0
+        assert empty["selection"]["omitted_count"] == 0
+        assert empty["targets"] == []
+        assert empty["negative_evidence_admissible"] is False
+
+
+@pytest.mark.parametrize(
+    "alteration",
+    ["duplicate-target", "underfilled-selection", "unrequested-overlap", "producer-version"],
+)
+def test_navigation_transport_rejects_disagreement_in_automatic_sample(
+    tmp_path: Path, alteration: str
+) -> None:
+    root = _repository(tmp_path / "repo")
+    original = observe_repository_navigation(root, path="alpha.py", limit=2)
+    assert (
+        _validate_navigation_profile(
+            original["profile"], original["presentation"], path="alpha.py", limit=2
+        )
+        == original["profile"]
+    )
+    profile = deepcopy(original["profile"])
+    if alteration == "duplicate-target":
+        profile["targets"][1] = deepcopy(profile["targets"][0])
+    elif alteration == "underfilled-selection":
+        profile["targets"].pop()
+        profile["selection"]["selected_count"] = 1
+        profile["selection"]["omitted_count"] = 1
+    elif alteration == "unrequested-overlap":
+        profile["overlap"] = {"groups": []}
+    else:
+        profile["provider_version"] = "different-version"
+    presentation = present_repository_evidence(profile, format="compact")
+    with pytest.raises(ValueError):
+        _validate_navigation_profile(profile, presentation, path="alpha.py", limit=2)

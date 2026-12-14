@@ -8,7 +8,10 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, cast
 
 from oh_goon.integrations.hashmarks.repository_scope import repository_evidence_scope
-from oh_goon.integrations.hashmarks.runtime_contract import require_loaded_hashmarks_runtime
+from oh_goon.integrations.hashmarks.runtime_contract import (
+    loaded_hashmarks_version,
+    require_loaded_hashmarks_runtime,
+)
 
 if TYPE_CHECKING:
     from hashmarks import CodeMap
@@ -191,7 +194,10 @@ def _navigation_selection(profile: dict[str, Any], request: dict[str, Any]) -> N
             and not target_path.startswith(prefix + "/")
         ):
             raise ValueError("Navigation target differs from the requested scope")
-    if expected_targets is not None and [row["target"] for row in rows] != expected_targets:
+    delivered_targets = [row["target"] for row in rows]
+    if len(set(delivered_targets)) != len(delivered_targets):
+        raise ValueError("Navigation targets must be distinct")
+    if expected_targets is not None and delivered_targets != expected_targets:
         raise ValueError("Navigation targets differ from the requested symbols")
     eligible = selection.get("eligible_count")
     selected = selection.get("selected_count")
@@ -203,6 +209,7 @@ def _navigation_selection(profile: dict[str, Any], request: dict[str, Any]) -> N
         or eligible < len(rows)
         or selected != len(rows)
         or omitted != eligible - selected
+        or (expected_targets is None and selected != min(expected_limit, eligible))
         or (expected_targets is not None and eligible != len(expected_targets))
     ):
         raise ValueError("Navigation selection accounting differs from the delivered targets")
@@ -224,13 +231,14 @@ def _validate_navigation_profile(
     packet = cast(dict[str, Any], validate_operation_response("navigation_profile", profile))
     if (
         packet.get("provider") != "hashmarks"
+        or packet.get("provider_version") != loaded_hashmarks_version()
         or packet.get("provider_implementation_identity") != require_loaded_hashmarks_runtime()
         or packet.get("negative_evidence_admissible") is not False
         or packet.get("execution_effect") != "none"
     ):
         raise ValueError("Navigation evidence differs from the loaded observer authority")
     bounds = packet.get("bounds")
-    if not isinstance(bounds, dict) or bounds.get("overlap") is not False:
+    if not isinstance(bounds, dict) or bounds.get("overlap") is not False or "overlap" in packet:
         raise ValueError("Navigation evidence differs from the requested bounds")
     freshness = packet.get("freshness")
     if (

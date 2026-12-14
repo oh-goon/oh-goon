@@ -362,8 +362,12 @@ def _prompt_provenance(packet: dict[str, Any], expected_capture_identity: str) -
     """Bind both prompt paths to the loaded producer and admitted capture."""
     if packet.get("producer_implementation_identity") != require_loaded_hashmarks_runtime():
         raise ValueError("evidence producer differs from the loaded runtime")
+    if packet.get("producer_version") != loaded_hashmarks_version():
+        raise ValueError("evidence producer version differs from the loaded runtime")
     if not expected_capture_identity or packet.get("capture_identity") != expected_capture_identity:
         raise ValueError("evidence capture differs from the admitted source")
+    if packet.get("path_prefix") != "repo/" or packet.get("repository_absence") != "not-claimed":
+        raise ValueError("evidence repository scope or absence qualification differs from capture")
     return {
         key: packet[key]
         for key in (

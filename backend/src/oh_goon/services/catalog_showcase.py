@@ -54,7 +54,11 @@ from oh_goon.integrations.hashmarks import (
     observe_repository_exploration,
     observe_repository_navigation,
 )
-from oh_goon.integrations.source_snapshot import snapshot_source_directory
+from oh_goon.integrations.source_snapshot import (
+    SourceSnapshotBinding,
+    snapshot_source_directory,
+    verify_clean_source_snapshot,
+)
 from oh_goon.runtime.plan_templates import PlanTemplateStore
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
 from oh_goon.services.fleet_plans import FleetPlanService
@@ -109,6 +113,13 @@ def _captured_source(
                     "Repository source changed since it was displayed"
                 )
             yield captured, authority
+            # The authority names these materialized bytes, independently of
+            # later edits to the live repository. Reuse the snapshot owner to
+            # refuse evidence observed from a changed or contaminated capture.
+            verify_clean_source_snapshot(
+                SourceSnapshotBinding(snapshot_path=captured, identity=identity),
+                label="catalog discovery source",
+            )
     except (FleetPlanInvalid, OSError, ValueError) as exc:
         raise FleetPlanInvalid(
             "Repository evidence is unavailable under the selected source bounds or visibility policy"
@@ -132,7 +143,13 @@ class CatalogShowcaseService:
 
     def _repository(self, repository_id: str, instance_id: str) -> RepositoryIdentity:
         selected = self._repositories.require_included(repository_id)
-        if repository_subject_instance_id(selected.path) != instance_id:
+        try:
+            observed_instance_id = repository_subject_instance_id(selected.path)
+        except (OSError, ValueError) as exc:
+            raise ReviewedRepositorySourceStale(
+                "Selected repository is no longer available"
+            ) from exc
+        if observed_instance_id != instance_id:
             raise ReviewedRepositorySourceStale(
                 "Selected repository changed since it was displayed"
             )
