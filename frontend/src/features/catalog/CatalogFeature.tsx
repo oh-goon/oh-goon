@@ -23,6 +23,7 @@ interface Props {
     activeRunDetail: FleetRunDetail | null;
     completedLocalRun: FleetRunState | null;
     completedLocalRunDetail: FleetRunDetail | null;
+    completedLocalRunError: string | null;
   };
   onGenerate: (repositoryId: string, request: Omit<CatalogRunRequest, "fleet_run_id">) => Promise<WriteCommandResult<FleetRunState>>;
   onCancel: (runId: string) => void;
@@ -141,6 +142,7 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   const observedDetail = ownedActive ? runStatus.activeRunDetail : ownedCompleted ? runStatus.completedLocalRunDetail : null;
   const detail = observedDetail?.run.fleet_run_id === run?.fleet_run_id ? observedDetail : null;
   const recordedResult = detail?.game_tape.status ?? null;
+  const recordedEvidenceError = ownedCompleted ? runStatus.completedLocalRunError : null;
   const passed = run?.status === "COMPLETED" && recordedResult === "PASSED";
   const unsuccessful = run?.status === "FAILED" || run?.status === "CANCELLED" || (run?.status === "COMPLETED" && recordedResult !== null && recordedResult !== "PASSED");
   const recordedRepository = detail?.game_tape.repositories.find((entry) => entry.repository.repository_id === repositoryId);
@@ -242,7 +244,8 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
     </section> : null}
     {submissionFailed ? <ErrorBanner message={t("catalog.runRefused")} /> : null}
     {run ? <section className="catalog-original-run" aria-label={t("catalog.originalRun")}>
-      <div className="notice notice--scope"><strong>{t("catalog.originalRun")}</strong><p><code>{run.fleet_run_id}</code></p><dl className="catalog-facts"><div><dt>{t("catalog.runLifecycle")}</dt><dd>{run.status}</dd></div><div><dt>{t("catalog.recordedResult")}</dt><dd>{recordedResult ?? t("catalog.waitingForEvidence")}</dd></div></dl><button className="button button--secondary" type="button" onClick={() => onOpenRun(run.fleet_run_id, repositoryId)}>{t("catalog.openTape")}</button></div>
+      <div className="notice notice--scope"><strong>{t("catalog.originalRun")}</strong><p><code>{run.fleet_run_id}</code></p><dl className="catalog-facts"><div><dt>{t("catalog.runLifecycle")}</dt><dd>{run.status}</dd></div><div><dt>{t("catalog.recordedResult")}</dt><dd>{recordedResult ?? (recordedEvidenceError ? t("catalog.unknown") : t("catalog.waitingForEvidence"))}</dd></div></dl><button className="button button--secondary" type="button" onClick={() => onOpenRun(run.fleet_run_id, repositoryId)}>{t("catalog.openTape")}</button></div>
+      {recordedEvidenceError ? <ErrorBanner message={recordedEvidenceError} /> : null}
       {ownedActive ? <CurrentRunPanel run={ownedActive} detail={detail} mode="active" onCancel={onCancel} onInspect={() => onOpenRun(ownedActive.fleet_run_id, repositoryId)} /> : null}
       {unsuccessful ? <p className="notice notice--warning" role="status">{t("catalog.runNotSuccessful")}</p> : null}
       {passed ? <section className="panel catalog-export">

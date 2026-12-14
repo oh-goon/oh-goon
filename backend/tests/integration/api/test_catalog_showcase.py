@@ -544,6 +544,76 @@ def test_navigation_profile_refuses_unbound_selections_and_invalid_budgets(
     assert not case.runtime.runs.history().items
 
 
+@pytest.mark.parametrize("source_state", ["available", "unavailable", "oversized"])
+def test_navigation_rejects_bad_selectors_before_captured_source_work(
+    catalog_case: CatalogCase, monkeypatch: pytest.MonkeyPatch, source_state: str
+) -> None:
+    from oh_goon.services import catalog_showcase
+
+    case = catalog_case
+    initial = _navigation_profile(case, path="src")
+    if source_state == "unavailable":
+        (case.repository / "src/private-source-link").symlink_to(
+            case.repository.parent / "outside-private-source"
+        )
+    elif source_state == "oversized":
+        monkeypatch.setattr(
+            catalog_showcase,
+            "_MAX_SOURCE_BYTES",
+            initial["source_authority"]["source_snapshot"]["byte_count"] - 1,
+        )
+    request = {
+        "expected_repository_instance_id": repository_subject_instance_id(case.repository),
+        "expected_source_authority_id": initial["source_authority"]["authority_id"],
+    }
+    events: list[str] = []
+    destinations: list[Path] = []
+    snapshot = catalog_showcase.snapshot_source_directory
+    observe = catalog_showcase.observe_repository_navigation
+
+    def capture_source(source: Path, destination: Path, **options: Any) -> Any:
+        events.append("capture")
+        destinations.append(destination)
+        return snapshot(source, destination, **options)
+
+    def observe_source(root: Path, **options: Any) -> dict[str, Any]:
+        events.append("observe")
+        return observe(root, **options)
+
+    monkeypatch.setattr(catalog_showcase, "snapshot_source_directory", capture_source)
+    monkeypatch.setattr(catalog_showcase, "observe_repository_navigation", observe_source)
+    control = case.client.post(case.route + "/navigation-profile", json={**request, "path": "src"})
+    assert control.status_code == (200 if source_state == "available" else 400), control.text
+    assert events == (["capture", "observe"] if source_state == "available" else ["capture"])
+    events.clear()
+    invalid = {
+        "path": {"path": "../navigation-private-path-sentinel"},
+        "locator": {"targets": ["src/service.py"]},
+        "duplicates": {"targets": ["src/service.py::submit_order"] * 2},
+    }
+    rejected_events = {}
+    messages = set()
+    for kind, selection in invalid.items():
+        response = case.client.post(
+            case.route + "/navigation-profile", json={**request, **selection}
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["code"] == "FLEET_PLAN_INVALID"
+        assert not response.json()["details"]
+        assert "source_authority" not in response.json()
+        assert "navigation-private-path-sentinel" not in response.text
+        assert "src/service.py" not in response.text
+        rejected_events[kind] = events[:]
+        messages.add(response.json()["message"])
+        events.clear()
+    assert all(not destination.parent.exists() for destination in destinations)
+    assert rejected_events == dict.fromkeys(invalid, []), rejected_events
+    if source_state != "available":
+        assert control.json()["message"] not in messages
+    assert not (case.repository / ".hashmarks").exists()
+    assert not case.runtime.runs.history().items
+
+
 def test_navigation_profile_preserves_denied_source_and_repository_scope(
     catalog_case: CatalogCase,
 ) -> None:

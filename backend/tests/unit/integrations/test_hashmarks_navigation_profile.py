@@ -9,7 +9,10 @@ from hashmarks.codemap.indexing_lifecycle import RepositoryIndex
 from hashmarks.codemap.structural_locality import RepositoryStructure
 from hashmarks.evidence_presentation import present_repository_evidence
 
-from oh_goon.integrations.hashmarks import observe_repository_navigation
+from oh_goon.integrations.hashmarks import (
+    observe_repository_navigation,
+    validate_repository_navigation_request,
+)
 from oh_goon.integrations.hashmarks.repository_exploration import _validate_navigation_profile
 
 
@@ -69,6 +72,7 @@ def test_typescript_preserves_unreported_capabilities_and_unknown_negative_evide
     root = tmp_path / "repo"
     root.mkdir()
     (root / "view.ts").write_text("export function render() { return 'hello'; }\n")
+    validate_repository_navigation_request()
     observed = observe_repository_navigation(root, path="view.ts")
     profile = observed["profile"]
     assert profile["selection"]["limit"] == 8
@@ -91,6 +95,8 @@ def test_native_literal_directory_scope_preserves_whitespace_in_names(
         directory.mkdir(parents=True)
         (directory / "worker.py").write_text(f"def answer():\n    return {value}\n")
     target = area + "/worker.py::answer"
+    validate_repository_navigation_request(path=area)
+    validate_repository_navigation_request(targets=[target])
     exact = observe_repository_navigation(root, targets=[target])["profile"]
     neighbor = observe_repository_navigation(root, path=area.rstrip())["profile"]
     assert [row["target"] for row in exact["targets"]] == [target]
@@ -169,6 +175,8 @@ def test_policy_change_during_navigation_rejects_the_observation(
 def test_invalid_navigation_selection_fails_before_source_work(
     tmp_path: Path, selection: dict[str, Any]
 ) -> None:
+    with pytest.raises(ValueError):
+        validate_repository_navigation_request(**selection)
     with pytest.raises(ValueError):
         observe_repository_navigation(tmp_path / "missing-repository", **selection)
 

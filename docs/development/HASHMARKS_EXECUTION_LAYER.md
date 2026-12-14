@@ -356,8 +356,10 @@ harness conformance remains specific to the selected implementation and mode.
 ## Captured-source navigation profiles
 
 The catalog's **Inspect area** action calls the existing catalog service's
-`navigation-profile` endpoint. It captures the selected repository under the
-same source bounds and visibility policy as exploration, and invokes the public
+`navigation-profile` endpoint. After repository-instance admission, the service
+uses the public `validate_repository_navigation_request` helper to reject invalid
+selector syntax before capturing source. It then captures the selected repository
+under the same source bounds and visibility policy as exploration, and invokes the public
 `oh_goon.integrations.hashmarks.observe_repository_navigation` adapter. Hashmarks
 owns the measurements and synchronizes its profile observation. The consumer
 does not create another call graph, ranking or persistent index.
@@ -389,6 +391,10 @@ continuation are outside this consumer action. Existing catalog metadata review
 and execution still require their own source-bound preview and approval.
 Profile controls revoke that pending approval while preserving an already
 submitted Run, its Game Tape link and its retained-artifact export controls.
+Errors loading or refreshing that completed Run's details remain visible for
+the matching original Run. An absent recorded result stays **unknown**; a failed
+refresh can retain previously recorded facts alongside the read error. Successful
+recovery uses the existing read owner and preserves Run and export identity.
 
 Native Agent prompts expose `navigation_profile` through the same captured-source
 command and bounded private JSON query file. The request accepts `path` and

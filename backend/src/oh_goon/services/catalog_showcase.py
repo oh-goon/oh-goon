@@ -53,6 +53,7 @@ from oh_goon.integrations.fleet_plan_preview import repository_plan_admission_ev
 from oh_goon.integrations.hashmarks import (
     observe_repository_exploration,
     observe_repository_navigation,
+    validate_repository_navigation_request,
 )
 from oh_goon.integrations.source_snapshot import (
     SourceSnapshotBinding,
@@ -291,6 +292,10 @@ class CatalogShowcaseService:
         repository = self._repository(repository_id, expected_repository_instance_id)
         if targets is not None and expected_source_authority_id is None:
             raise FleetPlanInvalid("Exact symbol profiles require their observed source identity")
+        try:
+            validate_repository_navigation_request(path=path, targets=targets, limit=limit)
+        except ValueError as exc:
+            raise FleetPlanInvalid("Repository navigation selection is invalid") from exc
         with _captured_source(
             repository, expected_repository_instance_id, expected_source_authority_id
         ) as (captured, authority):

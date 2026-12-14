@@ -6,6 +6,7 @@ import { AppBootstrapProvider } from "@/app/bootstrap/AppBootstrapProvider";
 import { FleetRunProvider } from "@/app/FleetRunProvider";
 import { CatalogPage } from "@/app/pages/CatalogPage";
 import { ReadController } from "@/domain/concurrency/ReadController";
+import { CatalogFeature } from "@/features/catalog/CatalogFeature";
 import { i18n } from "@/i18n/setup";
 import { InMemoryApiClient } from "@test/InMemoryApiClient";
 import { FleetRunStatus, GameTapeStatus } from "@generated/enums";
@@ -525,6 +526,70 @@ describe("guided catalog review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open original Game Tape" }));
     expect(setup.openRun).toHaveBeenCalledWith(submitted.fleet_run_id, primary.repository_id);
     expect(start).toHaveBeenCalledOnce();
+  });
+
+  it.each(["initial", "refresh"] as const)("reports a failed %s read of original Run evidence and recovers the same artifact", async (read) => {
+    const setup = await fixture();
+    const start = completeRun(setup.client);
+    const detail = vi.mocked(setup.client.fleetRunDetail);
+    if (read === "initial") detail.mockRejectedValueOnce(new Error("Recorded evidence temporarily unavailable"));
+    await approveCandidate();
+    fireEvent.click(screen.getByRole("button", { name: "Generate catalog" }));
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
+    const submitted = start.mock.calls[0]?.[1];
+    if (!submitted) throw new Error("Missing original submission");
+    const destination = "/tmp/catalog-demo/recovered-original.yaml";
+    if (read === "refresh") {
+      await screen.findByRole("heading", { name: "Export the original retained artifact" });
+      fireEvent.click(screen.getByRole("button", { name: "Inspect area" }));
+      await screen.findByRole("heading", { name: "Navigation profile evidence" });
+      fireEvent.change(screen.getByRole("textbox", { name: "Export destination" }), { target: { value: destination } });
+      detail.mockRejectedValueOnce(new Error("Recorded evidence refresh failed"));
+      act(() => setup.reads.invalidate("fleet-run-detail"));
+    }
+    expect(await screen.findByRole("alert")).toHaveTextContent("oh-goon could not load the selected run details.");
+    expect(screen.getByText("Run lifecycle").nextElementSibling).toHaveTextContent(/^COMPLETED$/);
+    expect(screen.getByText("Recorded result").nextElementSibling).toHaveTextContent(read === "initial" ? /^Unknown$/ : /^PASSED$/);
+    if (read === "initial") expect(screen.queryByRole("button", { name: "Export retained artifact" })).toBeNull();
+    else expect(screen.getByRole("textbox", { name: "Export destination" })).toHaveValue(destination);
+    fireEvent.click(screen.getByRole("button", { name: "Open original Game Tape" }));
+    expect(setup.openRun).toHaveBeenCalledWith(submitted.fleet_run_id, primary.repository_id);
+
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await screen.findByRole("heading", { name: "Export the original retained artifact" });
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(detail).toHaveBeenCalledTimes(read === "initial" ? 2 : 3);
+    if (read === "initial") fireEvent.change(screen.getByRole("textbox", { name: "Export destination" }), { target: { value: destination } });
+    expect(screen.getByRole("textbox", { name: "Export destination" })).toHaveValue(destination);
+    expect(detail.mock.calls.every(([runId]) => runId === submitted.fleet_run_id)).toBe(true);
+    setup.exportArtifact.mockResolvedValueOnce({ outcome: "saved", causalityRevision: 2, value: { status: "exported", fleet_run_id: submitted.fleet_run_id, repository_id: primary.repository_id, step_id: "catalog-generate.catalog", artifact_path: "catalog-info.yaml", destination, sha256: CATALOG_FIXTURE_ARTIFACT_SHA, byte_count: 296, reference_id: CATALOG_FIXTURE_REFERENCE, cleanup_status: "verified", cleanup_failure: null } });
+    fireEvent.click(screen.getByRole("button", { name: "Export retained artifact" }));
+    await screen.findByText("Retained artifact exported");
+    expect(setup.exportArtifact).toHaveBeenCalledWith(submitted.fleet_run_id, { repository_id: primary.repository_id, step_id: "catalog-generate.catalog", path: "catalog-info.yaml", destination });
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("does not attribute another completed Run's evidence error to the original catalog Run", async () => {
+    const fleet = createIncludedFleet([primary, secondary], "2026-11-06T12:00:00Z");
+    const client = new InMemoryApiClient({ fleet });
+    vi.spyOn(client, "catalogExplore").mockResolvedValue(catalogFixtureExploration(primary));
+    vi.spyOn(client, "catalogPreview").mockResolvedValue(catalogFixturePreview(primary));
+    const original = runState("original-catalog-run", FleetRunStatus.COMPLETED, [primary], 1, 1, CATALOG_FIXTURE_TARGET);
+    const openRun = vi.fn();
+    const originalStatus = { activeRun: null, activeRunDetail: null, completedLocalRun: original, completedLocalRunDetail: catalogFixtureRunDetail(runDetail(original, GameTapeStatus.PASSED, false)), completedLocalRunError: null };
+    const content = (runStatus: Parameters<typeof CatalogFeature>[0]["runStatus"]) => <ApiClientProvider client={client}><CatalogFeature repositories={fleet.repositories ?? []} fleetFresh onOpenRun={openRun} onOpenRepositories={vi.fn()} runStatus={runStatus} onGenerate={async () => ({ outcome: "saved", causalityRevision: 1, value: original })} onCancel={vi.fn()} /></ApiClientProvider>;
+    const view = render(content(originalStatus));
+    await approveCandidate();
+    fireEvent.click(screen.getByRole("button", { name: "Generate catalog" }));
+    await screen.findByRole("heading", { name: "Export the original retained artifact" });
+    const other = runState("another-completed-run", FleetRunStatus.COMPLETED, [secondary], 1, 1, CATALOG_FIXTURE_TARGET);
+    view.rerender(content({ ...originalStatus, completedLocalRun: other, completedLocalRunDetail: null, completedLocalRunError: "Another Run's evidence could not be read" }));
+    const originalRegion = within(screen.getByRole("region", { name: "Original Oh-Goon Run" }));
+    expect(originalRegion.getByText(original.fleet_run_id)).toBeTruthy();
+    expect(originalRegion.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("Another Run's evidence could not be read")).toBeNull();
+    fireEvent.click(originalRegion.getByRole("button", { name: "Open original Game Tape" }));
+    expect(openRun).toHaveBeenCalledWith(original.fleet_run_id, primary.repository_id);
   });
 
   it.each([FleetRunStatus.FAILED, FleetRunStatus.CANCELLED])("keeps %s Run evidence available without exposing successful export", async (status) => {

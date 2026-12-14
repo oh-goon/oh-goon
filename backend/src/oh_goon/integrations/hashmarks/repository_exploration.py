@@ -168,6 +168,16 @@ def _navigation_request(
     return {"path": _navigation_path("." if path is None else path), "limit": count}
 
 
+def validate_repository_navigation_request(
+    *,
+    path: str | None = None,
+    targets: Sequence[str] | None = None,
+    limit: int | None = None,
+) -> None:
+    """Reject malformed selections before the caller captures repository source."""
+    _navigation_request(path=path, targets=targets, limit=limit)
+
+
 def _navigation_selection(profile: dict[str, Any], request: dict[str, Any]) -> None:
     selection = profile.get("selection")
     rows = profile.get("targets")
