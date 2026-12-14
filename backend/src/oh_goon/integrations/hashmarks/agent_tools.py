@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 from oh_goon.core.agent_model_selection import MAX_LOCAL_MODEL_CONTEXT_CHARS, ModelPromptJSON
 from oh_goon.integrations.hashmarks.repository_exploration import (
     _navigation_profile,
+    _navigation_request,
     _validate_navigation_profile,
 )
 from oh_goon.integrations.hashmarks.repository_scope import repository_evidence_scope
@@ -274,6 +275,11 @@ def repository_observation(
             "limit",
         }:
             raise ValueError("Navigation profile requires supported selection fields")
+        _navigation_request(
+            path=navigation_request.get("path"),
+            targets=navigation_request.get("targets"),
+            limit=navigation_request.get("limit"),
+        )
     state = state_directory if state_directory is not None else root / "evidence-state"
     with repository_evidence_scope(
         root / "repo", state_dir=state, artifact_db=state / "artifacts.sqlite3"

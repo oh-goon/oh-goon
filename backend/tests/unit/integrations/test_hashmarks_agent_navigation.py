@@ -174,6 +174,33 @@ def test_navigation_rejects_unsupported_request_before_observation(
     assert not (tmp_path / "evidence-state").exists()
 
 
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"path": "../outside"},
+        {"targets": []},
+        {"targets": ["worker.py::answer"], "limit": 1},
+        {"limit": 17},
+    ],
+)
+def test_navigation_rejects_invalid_selection_before_creating_native_state(
+    tmp_path: Path, selection: dict[str, Any]
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "worker.py").write_text("def answer():\n    return 42\n", encoding="utf-8")
+    state = tmp_path / "rejected-state"
+    with pytest.raises(ValueError):
+        repository_observation(
+            tmp_path,
+            tool="navigation_profile",
+            query=json.dumps(selection),
+            capture_identity="native-capture",
+            state_directory=state,
+        )
+    assert not state.exists()
+
+
 @pytest.mark.process
 def test_navigation_uses_the_installed_captured_source_command(
     navigation_capture: Path, tmp_path: Path

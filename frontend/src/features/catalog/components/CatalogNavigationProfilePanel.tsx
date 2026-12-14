@@ -60,7 +60,7 @@ export function CatalogNavigationProfilePanel({ repository, selection, disabled,
       <label><span>{t("catalog.navigation.path")}</span><input value={path} disabled={disabled} onChange={(event) => { onClear(); setPath(event.target.value); }} placeholder={t("catalog.navigation.pathPlaceholder")} /></label>
       <label><span>{t("catalog.navigation.limit")}</span><select value={limit} disabled={disabled} onChange={(event) => { onClear(); setLimit(Number(event.target.value)); }}>{[1, 4, 8, 16].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
     </div>
-    <button className="button button--secondary" type="button" disabled={disabled || loading} onClick={() => { profileRead.clear(); onInspect(path.trim(), limit); }}>{loading ? t("catalog.navigation.loading") : t("catalog.navigation.inspect")}</button>
+    <button className="button button--secondary" type="button" disabled={disabled || loading} onClick={() => { profileRead.clear(); onInspect(path, limit); }}>{loading ? t("catalog.navigation.loading") : t("catalog.navigation.inspect")}</button>
     {loading ? <p role="status">{t("catalog.navigation.loading")}</p> : null}
     {profileRead.resource.status === "read-error" ? <ErrorBanner message={profileRead.resource.failure?.message ?? t("catalog.navigation.failed")} /> : null}
     {profile ? <NavigationEvidence profile={profile} /> : selection === null ? <p className="muted">{t("catalog.navigation.empty")}</p> : null}

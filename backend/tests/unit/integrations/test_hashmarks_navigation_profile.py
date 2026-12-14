@@ -81,6 +81,27 @@ def test_typescript_preserves_unreported_capabilities_and_unknown_negative_evide
     assert observed["presentation"] == present_repository_evidence(profile, format="compact")
 
 
+@pytest.mark.parametrize("area", ["area ", "nested/area\u00a0"])
+def test_native_literal_directory_scope_preserves_whitespace_in_names(
+    tmp_path: Path, area: str
+) -> None:
+    root = tmp_path / "repo"
+    for path, value in ((area, 42), (area.rstrip(), 7)):
+        directory = root / path
+        directory.mkdir(parents=True)
+        (directory / "worker.py").write_text(f"def answer():\n    return {value}\n")
+    target = area + "/worker.py::answer"
+    exact = observe_repository_navigation(root, targets=[target])["profile"]
+    neighbor = observe_repository_navigation(root, path=area.rstrip())["profile"]
+    assert [row["target"] for row in exact["targets"]] == [target]
+    assert [row["target"] for row in neighbor["targets"]] == [area.rstrip() + "/worker.py::answer"]
+
+    automatic = observe_repository_navigation(root, path=area)["profile"]
+    assert automatic["selection"]["path"] == area
+    assert automatic["selection"]["eligible_count"] == 1
+    assert automatic["targets"] == exact["targets"]
+
+
 def test_native_visibility_and_private_source_exclusions_remain_in_force(tmp_path: Path) -> None:
     root = _repository(tmp_path / "repo")
     policy = root / ".hashmarks-context.toml"
@@ -140,6 +161,7 @@ def test_policy_change_during_navigation_rejects_the_observation(
         {"targets": ["alpha.py::first"], "limit": 1},
         {"targets": ["alpha.py::first"], "path": "."},
         {"targets": ["./alpha.py::first"]},
+        {"targets": ["alpha.py ::first"]},
         {"targets": ["alpha.py:: first"]},
         {"targets": ["alpha.py::first", "alpha.py::first"]},
     ],

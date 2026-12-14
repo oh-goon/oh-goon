@@ -363,11 +363,16 @@ owns the measurements and synchronizes its profile observation. The consumer
 does not create another call graph, ranking or persistent index.
 
 Automatic requests select a literal repository-relative file or directory and
-at most 16 targets, with a default of eight. Exact requests select one to 16
+at most 16 targets, with a default of eight. Catalog transports the area input
+verbatim, including significant directory-name whitespace; only an empty input
+selects the repository root. Exact requests select one to 16
 distinct native `path::qualname` locators without a path filter or automatic
 limit. Exact catalog choices require the source authority that displayed them;
 a changed capture or repository instance refuses the request. The response keeps
 the original native profile and presentation alongside typed display fields.
+Snapshot path admission binds the selected and resolved source roots to the
+displayed repository instance before reading them. A temporarily redirected
+ancestor cannot supply another repository's bytes under the original authority.
 The existing snapshot owner revalidates the temporary source after observation;
 its facts cannot retain the original authority if those captured bytes changed.
 Edits only to the live repository leave an unchanged historical capture valid.
@@ -382,11 +387,15 @@ reason fields remain **not reported**. The UI does not infer them from filenames
 or reinterpret zero observed verifier paths as absent tests. Overlap scanning and
 continuation are outside this consumer action. Existing catalog metadata review
 and execution still require their own source-bound preview and approval.
+Profile controls revoke that pending approval while preserving an already
+submitted Run, its Game Tape link and its retained-artifact export controls.
 
 Native Agent prompts expose `navigation_profile` through the same captured-source
 command and bounded private JSON query file. The request accepts `path` and
 `limit`, or exact `targets`. It uses repository-relative paths without the
-`repo/` transport prefix. The raw packet retains capture and loaded-producer
+`repo/` transport prefix. Selection paths, bounds and combinations are validated
+before opening the repository evidence scope or creating native state.
+The raw packet retains capture and loaded-producer
 identities; all prompt paths also bind the reported producer version, `repo/`
 namespace and non-absence qualification to the loaded captured-source observer.
 Prompt disclosure requires the caller's expected request and preserves the

@@ -183,6 +183,36 @@ describe("guided catalog review", () => {
     expect(screen.queryByRole("heading", { name: "Review every exported value" })).toBeNull();
   });
 
+  it.each([
+    { label: "a trailing space", path: "area " },
+    { label: "a nested trailing nonbreaking space", path: "nested/area\u00a0" },
+  ])("preserves a literal profile area with $label", async ({ path }) => {
+    const { navigation } = await fixture();
+    fireEvent.change(screen.getByRole("combobox", { name: "Repository" }), { target: { value: primary.repository_id } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Profile area" }), { target: { value: path } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Inspect area" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Inspect area" }));
+    await screen.findByRole("heading", { name: "Navigation profile evidence" });
+    expect(navigation).toHaveBeenCalledWith(primary.repository_id, { expected_repository_instance_id: catalogFixtureExploration(primary).repository_instance_id, path, limit: 8 }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(screen.getByText("Selected area").nextElementSibling?.textContent).toBe(path);
+  });
+
+  it("submits a blank-only profile path for rejection without inspecting the root", async () => {
+    const { navigation } = await fixture();
+    const path = " \t\u00a0";
+    navigation.mockImplementation(async (_repositoryId, request) => {
+      if (request.path === path) throw new Error("Native navigation rejected a blank-only path");
+      return catalogFixtureNavigationProfile(primary, request);
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Repository" }), { target: { value: primary.repository_id } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Profile area" }), { target: { value: path } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Inspect area" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Inspect area" }));
+    await screen.findByRole("alert");
+    expect(navigation).toHaveBeenCalledWith(primary.repository_id, { expected_repository_instance_id: catalogFixtureExploration(primary).repository_instance_id, path, limit: 8 }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(screen.queryByRole("heading", { name: "Navigation profile evidence" })).toBeNull();
+  });
+
   it("binds a chosen repeated symbol profile to its displayed capture and span and revokes approval", async () => {
     const { navigation, explore, start } = await fixture();
     const observation = catalogFixtureExploration(primary);
@@ -317,7 +347,7 @@ describe("guided catalog review", () => {
     act(() => reads.invalidate("catalog-exploration"));
     await screen.findByText("src/service.py:20–22");
     if (state === "pending") {
-      expect(signal?.aborted).toBe(true);
+      await waitFor(() => expect(signal?.aborted).toBe(true));
       await act(async () => { release?.(catalogFixtureNavigationProfile(primary, { targets: ["src/service.py::submit_order"] })); });
     }
     expect(screen.queryByRole("heading", { name: "Navigation profile evidence" })).toBeNull();
@@ -465,6 +495,36 @@ describe("guided catalog review", () => {
     expect(setup.exportArtifact).toHaveBeenLastCalledWith(submitted.fleet_run_id, { repository_id: primary.repository_id, step_id: "catalog-generate.catalog", path: "catalog-info.yaml", destination: "/tmp/catalog-demo/catalog-info.yaml" });
     fireEvent.click(screen.getByRole("button", { name: "Open original Game Tape" }));
     expect(setup.openRun).toHaveBeenCalledWith(submitted.fleet_run_id, primary.repository_id);
+  });
+
+  it.each(["path", "limit", "symbol"] as const)("keeps the completed Run and its retained export through profile %s inspection", async (selection) => {
+    const setup = await fixture();
+    const start = completeRun(setup.client);
+    await approveCandidate();
+    fireEvent.click(screen.getByRole("button", { name: "Generate catalog" }));
+    await screen.findByRole("heading", { name: "Export the original retained artifact" });
+    const submitted = start.mock.calls[0]?.[1];
+    if (!submitted) throw new Error("Missing original submission");
+    const destination = "/tmp/catalog-demo/original-profile-inspection.yaml";
+    fireEvent.change(screen.getByRole("textbox", { name: "Export destination" }), { target: { value: destination } });
+
+    if (selection === "symbol") fireEvent.click(screen.getByRole("button", { name: "Inspect profile for submit_order in src/service.py" }));
+    else {
+      if (selection === "path") fireEvent.change(screen.getByRole("textbox", { name: "Profile area" }), { target: { value: "src" } });
+      else fireEvent.change(screen.getByRole("combobox", { name: "Target limit" }), { target: { value: "1" } });
+      expect(screen.getByRole("textbox", { name: "Export destination" })).toHaveValue(destination);
+      fireEvent.click(screen.getByRole("button", { name: "Inspect area" }));
+    }
+    await screen.findByRole("heading", { name: "Navigation profile evidence" });
+    expect(screen.getByRole("textbox", { name: "Export destination" })).toHaveValue(destination);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    setup.exportArtifact.mockResolvedValueOnce({ outcome: "saved", causalityRevision: 2, value: { status: "exported", fleet_run_id: submitted.fleet_run_id, repository_id: primary.repository_id, step_id: "catalog-generate.catalog", artifact_path: "catalog-info.yaml", destination, sha256: CATALOG_FIXTURE_ARTIFACT_SHA, byte_count: 296, reference_id: CATALOG_FIXTURE_REFERENCE, cleanup_status: "verified", cleanup_failure: null } });
+    fireEvent.click(screen.getByRole("button", { name: "Export retained artifact" }));
+    await screen.findByText("Retained artifact exported");
+    expect(setup.exportArtifact).toHaveBeenCalledWith(submitted.fleet_run_id, { repository_id: primary.repository_id, step_id: "catalog-generate.catalog", path: "catalog-info.yaml", destination });
+    fireEvent.click(screen.getByRole("button", { name: "Open original Game Tape" }));
+    expect(setup.openRun).toHaveBeenCalledWith(submitted.fleet_run_id, primary.repository_id);
+    expect(start).toHaveBeenCalledOnce();
   });
 
   it.each([FleetRunStatus.FAILED, FleetRunStatus.CANCELLED])("keeps %s Run evidence available without exposing successful export", async (status) => {

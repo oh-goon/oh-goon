@@ -608,6 +608,84 @@ def test_navigation_profile_rechecks_repository_after_observation(
 
 
 @pytest.mark.parametrize("endpoint", ["explore", "navigation-profile"])
+@pytest.mark.parametrize("symlink_loop", [False, True], ids=["foreign-root", "symlink-loop"])
+def test_catalog_capture_rejects_retargeted_repository_ancestor(
+    catalog_case: CatalogCase,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    symlink_loop: bool,
+) -> None:
+    from oh_goon.services import catalog_showcase
+
+    case = catalog_case
+    parent = case.repository.parent / "admitted-parent"
+    parent.mkdir()
+    selected = parent / case.repository.name
+    case.repository.rename(selected)
+    case.repository = selected
+    case.runtime.locations.add(selected)
+    foreign_parent = parent.with_name("unregistered-parent")
+    foreign = foreign_parent / selected.name
+    (foreign / "src").mkdir(parents=True)
+    (foreign / "src/service.py").write_text(
+        "def private_foreign_call(): return 42\n"
+        "def submit_order(order_id): return private_foreign_call()\n"
+    )
+    expected_instance = repository_subject_instance_id(selected)
+    request = {
+        "expected_repository_instance_id": expected_instance,
+        **(
+            {"query": "submit_order", "path": "src/service.py"}
+            if endpoint == "explore"
+            else {"path": "src"}
+        ),
+    }
+    baseline = case.client.post(case.route + "/" + endpoint, json=request)
+    assert baseline.status_code == 200, baseline.text
+    assert "private_foreign_call" not in baseline.text
+    snapshot = catalog_showcase.snapshot_source_directory
+    destinations: list[Path] = []
+    completed: list[Path] = []
+    saved_parent = parent.with_name("original-parent")
+
+    def capture_through_retargeted_ancestor(source: Path, destination: Path, **options: Any) -> Any:
+        destinations.append(destination)
+        parent.rename(saved_parent)
+        parent.symlink_to(parent if symlink_loop else foreign_parent, target_is_directory=True)
+        try:
+            result = snapshot(source, destination, **options)
+            completed.append(destination)
+            return result
+        finally:
+            parent.unlink()
+            saved_parent.rename(parent)
+
+    monkeypatch.setattr(
+        catalog_showcase, "snapshot_source_directory", capture_through_retargeted_ancestor
+    )
+    with closing(
+        TestClient(case.client.app, headers=case.client.headers, raise_server_exceptions=False)
+    ) as client:
+        response = client.post(case.route + "/" + endpoint, json=request)
+    # Restoring the ancestor restores the same admitted root and instance token.
+    # A final lookup alone cannot prove which root supplied the captured bytes.
+    assert repository_subject_instance_id(selected) == expected_instance
+    assert len(destinations) == 1 and not destinations[0].parent.exists()
+    assert response.status_code == 409, (
+        response.status_code,
+        response.json().get("targets", response.json().get("relations")),
+    )
+    assert response.json()["code"] == "REVIEWED_SOURCE_STALE"
+    assert not completed
+    assert "private_foreign_call" not in response.text
+    assert str(foreign) not in response.text
+    assert "source_authority" not in response.json()
+    assert not (selected / ".hashmarks").exists()
+    assert not (foreign / ".hashmarks").exists()
+    assert not case.runtime.runs.history().items
+
+
+@pytest.mark.parametrize("endpoint", ["explore", "navigation-profile"])
 @pytest.mark.parametrize("change_capture", [True, False], ids=["capture", "live-tree"])
 def test_catalog_observation_binds_unchanged_materialized_source(
     catalog_case: CatalogCase,
@@ -700,15 +778,29 @@ def test_catalog_observation_refuses_a_disappeared_subject_privately(
     baseline = case.client.post(case.route + "/" + endpoint, json=request)
     assert baseline.status_code == 200, baseline.text
     observe_instance = catalog_showcase.repository_subject_instance_id
-    observed = 0
+    observer_name = (
+        "observe_repository_exploration"
+        if endpoint == "explore"
+        else "observe_repository_navigation"
+    )
+    observe = getattr(catalog_showcase, observer_name)
+    observation_completed = False
+    disappeared = False
+
+    def observe_before_disappearance(root: Path, **options: Any) -> dict[str, Any]:
+        nonlocal observation_completed
+        evidence = observe(root, **options)
+        observation_completed = True
+        return evidence
 
     def disappear_before_instance_read(path: Path | str) -> str:
-        nonlocal observed
-        observed += 1
-        if observed == 2:
+        nonlocal disappeared
+        if observation_completed and not disappeared:
             case.repository.rename(case.repository.with_name("moved-private-subject"))
+            disappeared = True
         return observe_instance(path)
 
+    monkeypatch.setattr(catalog_showcase, observer_name, observe_before_disappearance)
     monkeypatch.setattr(
         catalog_showcase, "repository_subject_instance_id", disappear_before_instance_read
     )
@@ -716,7 +808,7 @@ def test_catalog_observation_refuses_a_disappeared_subject_privately(
         TestClient(case.client.app, headers=case.client.headers, raise_server_exceptions=False)
     ) as client:
         response = client.post(case.route + "/" + endpoint, json=request)
-    assert observed == 2
+    assert observation_completed and disappeared
     assert response.status_code == 409, response.text
     assert response.json()["code"] == "REVIEWED_SOURCE_STALE"
     assert str(case.repository) not in response.text
@@ -770,3 +862,40 @@ def test_filesystem_subject_never_inherits_parent_git_author(
         assert completed.game_tape.status.value == "PASSED"
         assert completed.repository_admissions[0].repository_id == repository_id(selected)
         assert not (selected / "catalog-info.yaml").exists()
+
+
+@pytest.mark.parametrize("literal_area", ["area ", "nested/area\u00a0"], ids=["space", "nbsp"])
+def test_navigation_profile_preserves_literal_directory_scope(
+    catalog_case: CatalogCase, literal_area: str
+) -> None:
+    case = catalog_case
+    trimmed_area = literal_area.rstrip()
+    for area, value in ((trimmed_area, 7), (literal_area, 42)):
+        directory = case.repository / area
+        directory.mkdir(parents=True)
+        (directory / "worker.py").write_text(f"def answer():\n    return {value}\n")
+    neighbor = _navigation_profile(case, path=trimmed_area, limit=1)
+    selected = _navigation_profile(
+        case,
+        path=literal_area,
+        limit=1,
+        expected_source_authority_id=neighbor["source_authority"]["authority_id"],
+    )
+    for profile, area in ((neighbor, trimmed_area), (selected, literal_area)):
+        assert profile["selection"]["path"] == area
+        assert [target["target"] for target in profile["targets"]] == [area + "/worker.py::answer"]
+        assert (
+            profile["targets"][0]["source_identity"]
+            == (profile["technical_evidence"]["profile"]["targets"][0]["source_identity"])
+        )
+    selected_target = selected["targets"][0]
+    assert selected_target["source_identity"] != neighbor["targets"][0]["source_identity"]
+    exact = _navigation_profile(
+        case,
+        targets=[selected_target["target"]],
+        expected_source_authority_id=selected["source_authority"]["authority_id"],
+    )
+    assert exact["source_authority"] == selected["source_authority"] == neighbor["source_authority"]
+    for key in ("target", "source_identity", "first_line", "last_line"):
+        assert exact["targets"][0][key] == selected_target[key]
+    assert not case.runtime.runs.history().items

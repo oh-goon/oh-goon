@@ -81,6 +81,15 @@ def _candidate_inputs(candidate: CatalogCandidate) -> dict[str, PlanInputValue]:
     return {"candidate_json": json.dumps(asdict(candidate), sort_keys=True, separators=(",", ":"))}
 
 
+def _require_repository_instance(path: Path, expected: str) -> None:
+    try:
+        observed = repository_subject_instance_id(path)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ReviewedRepositorySourceStale("Selected repository is no longer available") from exc
+    if observed != expected:
+        raise ReviewedRepositorySourceStale("Selected repository changed since it was displayed")
+
+
 @contextmanager
 def _captured_source(
     repository: RepositoryIdentity,
@@ -89,13 +98,21 @@ def _captured_source(
 ) -> Iterator[tuple[Path, RepositorySourceAuthority]]:
     try:
         with TemporaryDirectory(prefix="oh-goon-catalog-source-") as directory:
-            captured = Path(directory) / "source"
+            captured = (Path(directory) / "source").resolve()
+
+            def require_selected_root(root: Path, _relative: Path, _directory: bool) -> None:
+                # The snapshot owner validates source paths before reading them
+                # and verifies its copy separately under the owned destination.
+                if root != captured:
+                    _require_repository_instance(root, instance_id)
+
             identity = snapshot_source_directory(
                 repository.path,
                 captured,
                 label="catalog discovery source",
                 max_bytes=_MAX_SOURCE_BYTES,
                 max_entries=_MAX_SOURCE_ENTRIES,
+                source_path_validator=require_selected_root,
             )
             authority = RepositorySourceAuthority.create(
                 subject_instance_id=instance_id,
@@ -143,16 +160,7 @@ class CatalogShowcaseService:
 
     def _repository(self, repository_id: str, instance_id: str) -> RepositoryIdentity:
         selected = self._repositories.require_included(repository_id)
-        try:
-            observed_instance_id = repository_subject_instance_id(selected.path)
-        except (OSError, ValueError) as exc:
-            raise ReviewedRepositorySourceStale(
-                "Selected repository is no longer available"
-            ) from exc
-        if observed_instance_id != instance_id:
-            raise ReviewedRepositorySourceStale(
-                "Selected repository changed since it was displayed"
-            )
+        _require_repository_instance(selected.path, instance_id)
         return selected
 
     def explore(

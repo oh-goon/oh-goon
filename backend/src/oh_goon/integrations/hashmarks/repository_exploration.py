@@ -124,7 +124,7 @@ def observe_repository_exploration(
 def _navigation_path(value: str, *, allow_root: bool = True) -> str:
     from hashmarks.paths import normalize_relative_path
 
-    if not isinstance(value, str) or not value or value != value.strip() or "\\" in value:
+    if not isinstance(value, str) or not value.strip() or "\\" in value:
         raise ValueError("Navigation requires a contained canonical repository path")
     canonical = normalize_relative_path(value, allow_root=allow_root) or "."
     if value != canonical or "\x00" in value:
@@ -136,7 +136,13 @@ def _navigation_target_path(target: object) -> str:
     if not isinstance(target, str):
         raise ValueError("Navigation targets require exact path::qualname locators")
     path, separator, qualname = target.partition("::")
-    if not separator or not qualname or qualname != qualname.strip() or "\x00" in qualname:
+    if (
+        not separator
+        or path != path.strip()
+        or not qualname
+        or qualname != qualname.strip()
+        or "\x00" in qualname
+    ):
         raise ValueError("Navigation targets require exact path::qualname locators")
     return _navigation_path(path, allow_root=False)
 

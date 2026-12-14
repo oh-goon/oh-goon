@@ -150,11 +150,14 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   const exploring = explorationRead.resource.status === "read-loading" || explorationRead.resource.status === "read-refreshing";
   const previewing = previewRead.resource.status === "read-loading" || previewRead.resource.status === "read-refreshing";
 
-  const revoke = () => {
+  const revokeApproval = () => {
     setApproval(null);
     previewRead.clear();
-    setSubmittedRun(null);
     setSubmissionFailed(false);
+  };
+  const revoke = () => {
+    revokeApproval();
+    setSubmittedRun(null);
     setArtifactKey("");
   };
   const clearSearch = () => {
@@ -176,12 +179,14 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
     });
   };
   const inspectArea = (selectedPath: string, limit: number) => {
-    clearSearch();
+    revokeApproval();
+    setSubmittedSearch(null);
+    explorationRead.clear();
     setNavigationSelection({ request: { expected_repository_instance_id: repository.repository_instance_id, ...(selectedPath ? { path: selectedPath } : {}), limit } });
   };
   const inspectSymbol = (hit: CatalogSearchHit) => {
     if (!exploration || !hit.qualname || hit.first_line == null || hit.last_line == null) return;
-    revoke();
+    revokeApproval();
     setNavigationSelection({ request: {
       expected_repository_instance_id: repository.repository_instance_id,
       expected_source_authority_id: exploration.source_authority.authority_id,
@@ -220,7 +225,7 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
       {explorationRead.resource.status === "read-error" ? <ErrorBanner message={explorationRead.resource.failure?.message ?? t("catalog.exploreFailed")} /> : null}
       {exploration ? <ExplorationEvidence exploration={exploration} disabled={working || !fleetFresh} onSelect={explore} onInspectSymbol={inspectSymbol} /> : <p className="muted">{t("catalog.exploreHelp")}</p>}
     </section>
-    <CatalogNavigationProfilePanel repository={repository} selection={navigationSourceMatches ? navigationSelection : null} disabled={working || !fleetFresh} onInspect={inspectArea} onClear={() => { revoke(); setNavigationSelection(null); }} />
+    <CatalogNavigationProfilePanel repository={repository} selection={navigationSourceMatches ? navigationSelection : null} disabled={working || !fleetFresh} onInspect={inspectArea} onClear={() => { revokeApproval(); setNavigationSelection(null); }} />
     {exploration ? <section className="panel catalog-review" aria-busy={previewing}>
       <div className="section-heading"><div><span className="eyebrow">{t("catalog.stages.review")}</span><h2>{t("catalog.reviewTitle")}</h2><p>{t("catalog.reviewHelp")}</p></div></div>
       <div className="form-grid">{(Object.keys(EMPTY_DRAFT) as (keyof Draft)[]).map((field) => <label key={field}><span>{t(`catalog.fields.${field}`)}</span>{field === "description" ? <textarea rows={3} value={draft[field]} disabled={working} onChange={(event) => updateDraft(field, event.target.value)} /> : field === "type" || field === "lifecycle" ? <select value={draft[field]} disabled={working} onChange={(event) => updateDraft(field, event.target.value)}><option value="">{t("catalog.chooseValue")}</option>{(field === "type" ? exploration.candidate_options.component_types : exploration.candidate_options.lifecycles).map((value) => <option key={value} value={value}>{value}</option>)}</select> : <input value={draft[field]} placeholder={field === "owner" ? t("catalog.ownerPlaceholder") : undefined} disabled={working} onChange={(event) => updateDraft(field, event.target.value)} />}</label>)}</div>
