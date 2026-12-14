@@ -17,7 +17,7 @@ import { expectIceThemeIntegrity } from "./helpers/theme";
 import { expectHeadingClearOfFixedChrome, expectNoDocumentHorizontalOverflow, expectNoSilentTextClipping, expectPrimaryActionsClearOfFixedChrome, setReflowZoomEquivalent } from "./helpers/visibility";
 
 interface CatalogRequestRecord {
-  kind: "explore" | "preview" | "run" | "export";
+  kind: "explore" | "navigation" | "preview" | "run" | "export";
   repositoryId: string;
   request: Record<string, unknown>;
 }
@@ -68,6 +68,52 @@ async function expectNoCatalogBrowserPersistence(page: Page): Promise<void> {
     expect(serialized).not.toContain(value);
   }
 }
+
+test("bounded navigation profiles preserve source selection and visible omissions", async ({ page }) => {
+  const requests = await recordRequests(page);
+  await openFixture(page, "catalog");
+  await page.getByRole("combobox", { name: "Repository", exact: true }).selectOption("repo-catalog");
+  const profile = page.getByRole("region", { name: "Inspect a navigation profile", exact: true });
+  await expect(profile.getByRole("heading", { name: "Navigation profile evidence", exact: true })).not.toBeVisible();
+  await profile.getByRole("textbox", { name: "Profile area", exact: true }).fill("src");
+  await profile.getByRole("combobox", { name: "Target limit", exact: true }).selectOption("1");
+  await profile.getByRole("button", { name: "Inspect area", exact: true }).click();
+  await expect(profile.getByText("Showing 1 of 2 eligible callables; 1 omitted.", { exact: true })).toBeVisible();
+  await expect(profile.getByText("Target language", { exact: true }).locator("..")).toContainText("Not reported");
+  await expect(profile.getByText("Call analysis capability", { exact: true }).locator("..")).toContainText("Not reported");
+  await expect(profile.getByText("Verifier reasons", { exact: true }).locator("..")).toContainText("Not reported");
+  await expect(profile.getByText("Verification paths omitted: 1.", { exact: true })).toBeVisible();
+  await profile.getByText("Navigation dimensions", { exact: true }).click();
+  await expect(profile.getByText("Unresolved calls", { exact: true }).locator("..")).toContainText("1");
+  await profile.getByText("Source, bounds and native evidence", { exact: true }).click();
+  await expect(profile.getByText(catalogFixtureSource(FIXTURE_REPOSITORIES.catalog).authority_id, { exact: true })).toBeVisible();
+  await expectNoAutomaticAccessibilityViolations(page);
+  await expectIceThemeIntegrity(page);
+  await expectNoDocumentHorizontalOverflow(page);
+  await expectNoSilentTextClipping(page);
+  await setReflowZoomEquivalent(page, 2);
+  await expectNoDocumentHorizontalOverflow(page);
+  await expectNoSilentTextClipping(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectNoDocumentHorizontalOverflow(page);
+  await expectNoSilentTextClipping(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("textbox", { name: "Search code", exact: true }).fill("submit_order");
+  await expect(profile.getByRole("heading", { name: "Navigation profile evidence", exact: true })).not.toBeVisible();
+  await page.getByRole("button", { name: "Explore repository", exact: true }).click();
+  await page.getByRole("button", { name: "Inspect profile for submit_order in src/service.py", exact: true }).click();
+  await expect(profile.getByText("Exact selected symbols", { exact: true })).toBeVisible();
+  await expect(profile.getByText("Lines 6–8 · 3 source lines", { exact: true })).toBeVisible();
+  await expect(profile.getByText("Showing 1 of 1 eligible callables; 0 omitted.", { exact: true })).toBeVisible();
+  await expectNoCatalogBrowserPersistence(page);
+  expect(requests.filter((entry) => entry.kind === "navigation")).toEqual([
+    { kind: "navigation", repositoryId: "repo-catalog", request: { expected_repository_instance_id: fixtureRepositoryInstanceId("repo-catalog"), path: "src", limit: 1 } },
+    { kind: "navigation", repositoryId: "repo-catalog", request: { expected_repository_instance_id: fixtureRepositoryInstanceId("repo-catalog"), expected_source_authority_id: catalogFixtureSource(FIXTURE_REPOSITORIES.catalog).authority_id, targets: ["src/service.py::submit_order"] } },
+  ]);
+  expect(requests.some((entry) => entry.kind === "run")).toBe(false);
+  await page.getByRole("combobox", { name: "Repository", exact: true }).selectOption("repo-web");
+  await expect(profile.getByRole("heading", { name: "Navigation profile evidence", exact: true })).not.toBeVisible();
+});
 
 test("reviewed catalog keeps its authorities, original Run and explicit retained export", async ({ page }, testInfo) => {
   const requests = await recordRequests(page);

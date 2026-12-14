@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated
 
 from oh_goon_catalog_renderer import CatalogCandidate
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -24,6 +25,26 @@ class CatalogExploreRequest(BaseModel):
             self.qualname is not None and self.path is None
         ):
             raise ValueError("A symbol selection requires its file and observed source identity")
+        return self
+
+
+class CatalogNavigationProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_repository_instance_id: str = Field(min_length=1)
+    expected_source_authority_id: str | None = Field(default=None, min_length=1)
+    path: str | None = Field(default=None, min_length=1, max_length=500)
+    targets: tuple[Annotated[str, Field(min_length=1, max_length=1500)], ...] | None = Field(
+        default=None, min_length=1, max_length=16
+    )
+    limit: int | None = Field(default=None, ge=1, le=16, strict=True)
+
+    @model_validator(mode="after")
+    def require_bound_selection(self) -> CatalogNavigationProfileRequest:
+        if self.targets is not None:
+            if self.expected_source_authority_id is None:
+                raise ValueError("Exact symbol profiles require their observed source identity")
+            if self.path is not None or self.limit is not None:
+                raise ValueError("Choose exact symbols or a bounded area profile")
         return self
 
 

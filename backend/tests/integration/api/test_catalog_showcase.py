@@ -144,6 +144,20 @@ def _run_request(preview: dict[str, Any], identifier: str) -> dict[str, Any]:
     }
 
 
+def _navigation_profile(case: CatalogCase, **options: Any) -> dict[str, Any]:
+    response = case.client.post(
+        case.route + "/navigation-profile",
+        json={
+            "expected_repository_instance_id": repository_subject_instance_id(case.repository),
+            **options,
+        },
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert isinstance(result, dict)
+    return result
+
+
 def test_guided_native_evidence_review_run_and_retained_export(
     catalog_case: CatalogCase, tmp_path: Path
 ) -> None:
@@ -424,6 +438,173 @@ def test_guided_empty_denied_and_private_validation_states(catalog_case: Catalog
     )
     assert denied.status_code == 404
     assert not case.runtime.runs.history().items
+
+
+def test_navigation_profile_preserves_native_bounds_and_unreported_capabilities(
+    catalog_case: CatalogCase,
+) -> None:
+    case = catalog_case
+    observed = _navigation_profile(case, path="src", limit=1)
+    native = observed["technical_evidence"]["profile"]
+    assert observed["selection"] == native["selection"]
+    assert observed["selection"]["selected_count"] == len(observed["targets"]) == 1
+    assert observed["selection"]["omitted_count"] > 0
+    assert observed["summary"] == native["summary"]
+    assert observed["freshness"] == native["freshness"]
+    assert observed["bounds"] == native["bounds"]
+    assert observed["negative_evidence_admissible"] is False
+    assert observed["execution_effect"] == "none"
+    assert observed["producer_identity"] == native["provider_implementation_identity"]
+    assert observed["source_authority"]["subject_instance_id"] == observed["repository_instance_id"]
+    assert observed["technical_evidence"]["presentation"]["supported"] is True
+
+    frontend = _navigation_profile(case, path="web")
+    target = frontend["targets"][0]
+    assert target["target"].startswith("web/client.ts::")
+    assert target["language"] is None
+    assert target["call_analysis"] is None
+    assert frontend["coverage"] is None
+    assert target["verification_paths"] == []
+    assert frontend["negative_evidence_admissible"] is False
+    assert not (case.repository / ".hashmarks").exists()
+    assert not case.runtime.runs.history().items
+
+
+def test_navigation_profile_binds_each_selected_occurrence_and_rejects_stale_source(
+    catalog_case: CatalogCase,
+) -> None:
+    case = catalog_case
+    source = case.repository / "src/service.py"
+    source.write_text(
+        "def first(): return 1\ndef second(): return 2\n"
+        "def submit(): return first()\ndef submit(): return second()\n"
+    )
+    search = case.explore(query="submit")
+    hits = [hit for hit in search["hits"] if hit["path"] == "src/service.py" and hit["qualname"]]
+    assert len(hits) == 2 and hits[0]["qualname"] != hits[1]["qualname"]
+    for hit in hits:
+        locator = f"{hit['path']}::{hit['qualname']}"
+        profile = _navigation_profile(
+            case,
+            targets=[locator],
+            expected_source_authority_id=search["source_authority"]["authority_id"],
+        )
+        assert profile["source_authority"] == search["source_authority"]
+        assert profile["selection"]["basis"] == "explicit"
+        assert profile["selection"]["selected_count"] == 1
+        assert profile["selection"]["omitted_count"] == 0
+        target = profile["targets"][0]
+        assert target["target"] == locator
+        assert [target["first_line"], target["last_line"]] == [hit["first_line"], hit["last_line"]]
+    source.write_text(source.read_text() + "\n# source changed after selection\n")
+    for selection in ({"targets": [locator]}, {"path": "src"}):
+        stale = case.client.post(
+            case.route + "/navigation-profile",
+            json={
+                "expected_repository_instance_id": search["repository_instance_id"],
+                "expected_source_authority_id": search["source_authority"]["authority_id"],
+                **selection,
+            },
+        )
+        assert stale.status_code == 409, stale.text
+        assert stale.json()["code"] == "REVIEWED_SOURCE_STALE"
+    assert not case.runtime.runs.history().items
+
+
+def test_navigation_profile_refuses_unbound_selections_and_invalid_budgets(
+    catalog_case: CatalogCase,
+) -> None:
+    case = catalog_case
+    request = {
+        "expected_repository_instance_id": repository_subject_instance_id(case.repository),
+    }
+    invalid = (
+        {"targets": ["src/service.py::submit_order"]},
+        {"targets": []},
+        {"limit": 0},
+        {"limit": 17},
+        {"limit": True},
+        {"limit": 1.5},
+        {"limit": "8"},
+        {"overlap": True},
+        {"expected_source_authority_id": "observed", "targets": ["x.py::a"] * 17},
+        {"expected_source_authority_id": "observed", "targets": ["x.py::a"], "path": "."},
+        {"expected_source_authority_id": "observed", "targets": ["x.py::a"], "limit": 1},
+    )
+    for options in invalid:
+        response = case.client.post(case.route + "/navigation-profile", json={**request, **options})
+        assert response.status_code == 422, (options, response.text)
+        assert not response.json()["details"]
+    escaped = case.client.post(
+        case.route + "/navigation-profile",
+        json={**request, "path": "../navigation-private-path-sentinel"},
+    )
+    assert escaped.status_code == 400
+    assert "navigation-private-path-sentinel" not in escaped.text
+    assert not case.runtime.runs.history().items
+
+
+def test_navigation_profile_preserves_denied_source_and_repository_scope(
+    catalog_case: CatalogCase,
+) -> None:
+    case = catalog_case
+    (case.repository / ".hashmarks-context.toml").write_text(
+        '[[rule]]\npattern="src/service.py"\nindex=true\nvisibility="deny"\n'
+    )
+    profile = _navigation_profile(case, path="src")
+    assert not any(target["target"].startswith("src/service.py::") for target in profile["targets"])
+    denied = case.client.post(
+        case.route + "/navigation-profile",
+        json={
+            "expected_repository_instance_id": profile["repository_instance_id"],
+            "expected_source_authority_id": profile["source_authority"]["authority_id"],
+            "targets": ["src/service.py::submit_order"],
+        },
+    )
+    assert denied.status_code == 400
+    assert "src/service.py" not in denied.text
+    case.runtime.repositories.exclude(
+        str(case.repository), "excluded", repository_subject_instance_id(case.repository)
+    )
+    excluded = case.client.post(
+        case.route + "/navigation-profile",
+        json={"expected_repository_instance_id": profile["repository_instance_id"]},
+    )
+    assert excluded.status_code == 404
+
+
+@pytest.mark.parametrize("replace_root", [False, True])
+def test_navigation_profile_rechecks_repository_after_observation(
+    catalog_case: CatalogCase, monkeypatch: pytest.MonkeyPatch, replace_root: bool
+) -> None:
+    from oh_goon.services import catalog_showcase
+
+    case = catalog_case
+    observe = catalog_showcase.observe_repository_navigation
+
+    def observe_then_change_scope(root: Path, **options: Any) -> dict[str, Any]:
+        evidence = observe(root, **options)
+        if replace_root:
+            case.repository.rename(case.repository.with_name("moved-source"))
+            case.repository.mkdir()
+        else:
+            case.runtime.repositories.exclude(
+                str(case.repository), "excluded", repository_subject_instance_id(case.repository)
+            )
+        return evidence
+
+    monkeypatch.setattr(
+        catalog_showcase, "observe_repository_navigation", observe_then_change_scope
+    )
+    response = case.client.post(
+        case.route + "/navigation-profile",
+        json={
+            "expected_repository_instance_id": repository_subject_instance_id(case.repository),
+            "path": "src",
+        },
+    )
+    assert response.status_code == (409 if replace_root else 404), response.text
+    assert "targets" not in response.json()
 
 
 @pytest.mark.parametrize("git_parent", [False, True])

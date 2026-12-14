@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from oh_goon.core.agent_model_selection import MAX_LOCAL_MODEL_CONTEXT_CHARS, ModelPromptJSON
+from oh_goon.integrations.hashmarks.repository_exploration import (
+    _navigation_profile,
+    _validate_navigation_profile,
+)
 from oh_goon.integrations.hashmarks.repository_scope import repository_evidence_scope
 from oh_goon.integrations.hashmarks.runtime_contract import (
     loaded_hashmarks_version,
@@ -259,22 +263,45 @@ def repository_observation(
         correlation_request = json.loads(query)
         if not isinstance(correlation_request, dict):
             raise ValueError("Evidence correlation requires a JSON request object")
+    navigation_request = None
+    if tool == "navigation_profile":
+        if not query:
+            raise ValueError("Navigation profile requires a JSON request object")
+        navigation_request = json.loads(query)
+        if not isinstance(navigation_request, dict) or not navigation_request.keys() <= {
+            "path",
+            "targets",
+            "limit",
+        }:
+            raise ValueError("Navigation profile requires supported selection fields")
     state = state_directory if state_directory is not None else root / "evidence-state"
     with repository_evidence_scope(
         root / "repo", state_dir=state, artifact_db=state / "artifacts.sqlite3"
     ) as scope:
         native = scope.native
+        envelope = {
+            "producer": "Hashmarks",
+            "producer_version": loaded_hashmarks_version(),
+            "producer_implementation_identity": require_loaded_hashmarks_runtime(),
+            "capture_identity": capture_identity,
+            "path_prefix": "repo/",
+            "repository_absence": "not-claimed",
+        }
+        if navigation_request is not None:
+            # The native profile synchronizes and owns its read session. Opening
+            # another session first would bind the observation to an older cut.
+            observation = _navigation_profile(native, **navigation_request)
+            if observation["producer_identity"] != envelope["producer_implementation_identity"]:
+                raise ValueError("Navigation profile producer changed during observation")
+            return {
+                **envelope,
+                "navigation_request": navigation_request,
+                "navigation_profile": observation["profile"],
+                "presentation": observation["presentation"],
+            }
         if correlation_request is not None:
             native.index.sync()
         with native.reads.session():
-            envelope = {
-                "producer": "Hashmarks",
-                "producer_version": loaded_hashmarks_version(),
-                "producer_implementation_identity": require_loaded_hashmarks_runtime(),
-                "capture_identity": capture_identity,
-                "path_prefix": "repo/",
-                "repository_absence": "not-claimed",
-            }
             if correlation_request is not None:
                 try:
                     correlation = native.correlation.observe(**correlation_request)
@@ -400,6 +427,7 @@ def prompt_observation(
     *,
     expected_capture_identity: str,
     expected_source_locator: str | None = None,
+    expected_navigation_request: dict[str, Any] | None = None,
     max_chars: int = 16000,
 ) -> str:
     """Disclose canonical producer projections without reselecting their facts.
@@ -421,7 +449,21 @@ def prompt_observation(
         raise FleetPlanInvalid("Agent repository tool returned an unexpected evidence envelope")
     try:
         projected = _prompt_provenance(packet, expected_capture_identity)
-        if expected_source_locator is not None or "source_read" in packet:
+        if expected_navigation_request is not None or "navigation_profile" in packet:
+            if (
+                expected_navigation_request is None
+                or packet.get("navigation_request") != expected_navigation_request
+                or expected_source_locator is not None
+                or "source_read" in packet
+            ):
+                raise ValueError("Navigation profile differs from the requested selection")
+            _validate_navigation_profile(
+                packet.get("navigation_profile"),
+                packet.get("presentation"),
+                **expected_navigation_request,
+            )
+            projected["navigation_profile"] = packet["presentation"]
+        elif expected_source_locator is not None or "source_read" in packet:
             projected["source_read"] = _requested_source_read(packet, expected_source_locator)
         else:
             for kind in ("retrieval", "source", "correlation"):
@@ -467,7 +509,14 @@ def agent_evidence_main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--tool",
-        choices=("task_evidence", "search_text", "list_paths", "correlate_evidence", "read_symbol"),
+        choices=(
+            "task_evidence",
+            "search_text",
+            "list_paths",
+            "correlate_evidence",
+            "read_symbol",
+            "navigation_profile",
+        ),
         required=True,
     )
     query = parser.add_mutually_exclusive_group()

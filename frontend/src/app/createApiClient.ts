@@ -21,6 +21,7 @@ export function createApiClient(mutations: MutationController): ApiClient {
     privacy: (options) => readOperation(op.privacy_status.operationId, {}, options),
     fleet: (options) => readOperation(op.fleet_snapshot.operationId, {}, options),
     catalogExplore: (repositoryId, request, options) => readOperation(op.catalog_explore.operationId, { path: { repository_id: repositoryId }, body: request }, options),
+    catalogNavigationProfile: (repositoryId, request, options) => readOperation(op.catalog_navigation_profile.operationId, { path: { repository_id: repositoryId }, body: request }, options),
     catalogPreview: (repositoryId, request, options) => readOperation(op.catalog_preview.operationId, { path: { repository_id: repositoryId }, body: request }, options),
     startCatalogRun: (repositoryId, request) => write("fleet-run", op.catalog_run.operationId, { path: { repository_id: repositoryId }, body: request }),
     exportRunArtifact: (runId, request) => write("fleet-run", op.export_run_artifact.operationId, { path: { fleet_run_id: runId }, body: request }),

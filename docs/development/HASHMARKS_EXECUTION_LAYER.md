@@ -353,6 +353,44 @@ after admission cannot change the active Run's frozen verification membership,
 acquire custody, establish causation or establish a terminal result. Installed
 harness conformance remains specific to the selected implementation and mode.
 
+## Captured-source navigation profiles
+
+The catalog's **Inspect area** action calls the existing catalog service's
+`navigation-profile` endpoint. It captures the selected repository under the
+same source bounds and visibility policy as exploration, and invokes the public
+`oh_goon.integrations.hashmarks.observe_repository_navigation` adapter. Hashmarks
+owns the measurements and synchronizes its profile observation. The consumer
+does not create another call graph, ranking or persistent index.
+
+Automatic requests select a literal repository-relative file or directory and
+at most 16 targets, with a default of eight. Exact requests select one to 16
+distinct native `path::qualname` locators without a path filter or automatic
+limit. Exact catalog choices require the source authority that displayed them;
+a changed capture or repository instance refuses the request. The response keeps
+the original native profile and presentation alongside typed display fields.
+Selection counts describe eligible indexed callables within the requested
+scope, not complete repository coverage. Callees may cross the selection path.
+
+The installed producer's absent language, call-analysis, coverage and verifier
+reason fields remain **not reported**. The UI does not infer them from filenames
+or reinterpret zero observed verifier paths as absent tests. Overlap scanning and
+continuation are outside this consumer action. Existing catalog metadata review
+and execution still require their own source-bound preview and approval.
+
+Native Agent prompts expose `navigation_profile` through the same captured-source
+command and bounded private JSON query file. The request accepts `path` and
+`limit`, or exact `targets`. It uses repository-relative paths without the
+`repo/` transport prefix. The raw packet retains capture and loaded-producer
+identities; prompt disclosure requires the caller's expected request and preserves
+the native compact presentation intact or refuses an exceeded budget. Presentation
+omissions remain distinct from profile selection omissions. Schema, producer,
+request and presentation checks establish transport conformance, not independent
+semantic authentication of arbitrary externally supplied packets.
+
+These observations grant no execution, verification sufficiency or result
+authority. Installed native-harness qualification keeps the existing mode and
+environment scope described in [harness compatibility](AGENT_HARNESS_COMPATIBILITY.md).
+
 ## Relevant development admission
 
 The development check owner consumes supported Hashmarks verifier nominations

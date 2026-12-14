@@ -93,6 +93,62 @@ class CatalogExploration(ImmutableModel):
     technical_evidence: dict[str, JsonValue]
 
 
+class CatalogNavigationSelection(ImmutableModel):
+    basis: str
+    path: str | None
+    limit: int = Field(ge=1)
+    eligible_count: int = Field(ge=0)
+    selected_count: int = Field(ge=0)
+    omitted_count: int = Field(ge=0)
+
+
+class CatalogNavigationSummary(ImmutableModel):
+    symbol_count: int = Field(ge=0)
+    file_count: int = Field(ge=0)
+    context_lines: int = Field(ge=0)
+    verifier_file_count: int = Field(ge=0)
+
+
+class CatalogNavigationDimensions(CatalogNavigationSummary):
+    max_navigation_depth: int = Field(ge=0)
+    forwarding_only_symbol_count: int = Field(ge=0)
+    forwarding_unknown_symbol_count: int = Field(ge=0)
+    cross_file_symbol_count: int = Field(ge=0)
+    unresolved_call_count: int = Field(ge=0)
+    external_or_unindexed_call_count: int = Field(ge=0)
+    target_exact_caller_count: int = Field(ge=0)
+
+
+class CatalogNavigationTarget(ImmutableModel):
+    target: str
+    source_identity: str
+    first_line: int = Field(ge=1)
+    last_line: int = Field(ge=1)
+    span_lines: int = Field(ge=1)
+    dimensions: CatalogNavigationDimensions
+    language: str | None = None
+    call_analysis: str | None = None
+    coverage: dict[str, JsonValue]
+    verification_paths: tuple[str, ...]
+    verification_paths_omitted: int = Field(ge=0)
+
+
+class CatalogNavigationProfile(ImmutableModel):
+    repository: RepositoryIdentity
+    repository_instance_id: str
+    source_authority: RepositorySourceAuthority
+    producer_identity: str
+    selection: CatalogNavigationSelection
+    summary: CatalogNavigationSummary
+    targets: tuple[CatalogNavigationTarget, ...]
+    freshness: dict[str, JsonValue]
+    bounds: dict[str, JsonValue]
+    coverage: dict[str, JsonValue] | None = None
+    negative_evidence_admissible: bool
+    execution_effect: str
+    technical_evidence: dict[str, JsonValue]
+
+
 class CatalogPreview(ImmutableModel):
     repository: RepositoryIdentity
     source_authority: RepositorySourceAuthority

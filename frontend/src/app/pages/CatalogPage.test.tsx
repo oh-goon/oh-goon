@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiClientProvider } from "@/app/ApiClientProvider";
@@ -8,9 +8,9 @@ import { CatalogPage } from "@/app/pages/CatalogPage";
 import { i18n } from "@/i18n/setup";
 import { InMemoryApiClient } from "@test/InMemoryApiClient";
 import { FleetRunStatus, GameTapeStatus } from "@generated/enums";
-import type { CatalogExploration, FleetRunState, RepositoryIdentity } from "@generated/models";
+import type { CatalogExploration, CatalogNavigationProfile, FleetRunState, RepositoryIdentity } from "@generated/models";
 import { createIncludedFleet } from "../../../e2e/BrowserScaleFixture";
-import { CATALOG_FIXTURE_ARTIFACT_SHA, CATALOG_FIXTURE_CANDIDATE, CATALOG_FIXTURE_REFERENCE, CATALOG_FIXTURE_TARGET, catalogFixtureExploration, catalogFixturePreview, catalogFixtureRunDetail } from "../../../e2e/fixtures/catalog";
+import { CATALOG_FIXTURE_ARTIFACT_SHA, CATALOG_FIXTURE_CANDIDATE, CATALOG_FIXTURE_REFERENCE, CATALOG_FIXTURE_TARGET, catalogFixtureExploration, catalogFixtureNavigationProfile, catalogFixturePreview, catalogFixtureRunDetail } from "../../../e2e/fixtures/catalog";
 import { FIXTURE_REPOSITORIES } from "../../../e2e/fixtures/identities";
 import { runDetail, runState } from "../../../e2e/fixtures/runProjection";
 
@@ -21,6 +21,7 @@ async function fixture() {
   const fleet = createIncludedFleet([primary, secondary], "2026-11-06T12:00:00Z");
   const client = new InMemoryApiClient({ fleet });
   const explore = vi.spyOn(client, "catalogExplore").mockImplementation(async (repositoryId) => catalogFixtureExploration(repositoryId === primary.repository_id ? primary : secondary));
+  const navigation = vi.spyOn(client, "catalogNavigationProfile").mockImplementation(async (repositoryId, request) => catalogFixtureNavigationProfile(repositoryId === primary.repository_id ? primary : secondary, request));
   const preview = vi.spyOn(client, "catalogPreview").mockImplementation(async (repositoryId) => catalogFixturePreview(repositoryId === primary.repository_id ? primary : secondary));
   const start = vi.spyOn(client, "startCatalogRun");
   const exportArtifact = vi.spyOn(client, "exportRunArtifact");
@@ -30,7 +31,7 @@ async function fixture() {
   </FleetRunProvider></AppBootstrapProvider></ApiClientProvider>);
   await screen.findByRole("combobox", { name: "Repository" });
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Repository" })).toBeEnabled());
-  return { client, explore, preview, start, exportArtifact, openRun };
+  return { client, explore, navigation, preview, start, exportArtifact, openRun };
 }
 
 async function exploreRepository(repository: RepositoryIdentity = primary) {
@@ -153,6 +154,94 @@ describe("guided catalog review", () => {
     expect(screen.getByText("README.md · File-level evidence; line unavailable")).toBeTruthy();
     expect(screen.queryByText(/README.md:0/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Show calls/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Inspect profile for/ })).toBeNull();
+  });
+
+  it("inspects a bounded area without a query and preserves native counts, omissions and unavailable capabilities", async () => {
+    const { navigation, explore, start } = await fixture();
+    const profile = catalogFixtureNavigationProfile(primary, { path: "src", limit: 1 });
+    navigation.mockResolvedValueOnce({ ...profile, selection: { ...profile.selection, eligible_count: 21, omitted_count: 20 }, summary: { ...profile.summary, context_lines: 99 } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Repository" }), { target: { value: primary.repository_id } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Profile area" }), { target: { value: "src" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Target limit" }), { target: { value: "1" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Inspect area" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Inspect area" }));
+    await screen.findByRole("heading", { name: "Navigation profile evidence" });
+    expect(navigation).toHaveBeenCalledWith(primary.repository_id, { expected_repository_instance_id: profile.repository_instance_id, path: "src", limit: 1 }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(screen.getByText("Showing 1 of 21 eligible callables; 20 omitted.")).toBeTruthy();
+    expect(screen.getAllByText("Context lines")[0]?.nextElementSibling).toHaveTextContent("99");
+    for (const label of ["Target language", "Call analysis capability", "Verifier reasons", "Profile coverage"]) expect(screen.getByText(label).nextElementSibling).toHaveTextContent("Not reported");
+    expect(screen.getByText("Verification paths omitted: 1.")).toBeTruthy();
+    expect(screen.getByText(/Zero observed calls or verification files does not establish their absence/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Source, bounds and native evidence"));
+    expect(screen.getByText(profile.source_authority.authority_id)).toBeVisible();
+    expect(screen.getByText(/compact-native-presentation/)).toBeVisible();
+    expect(explore).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Review every exported value" })).toBeNull();
+  });
+
+  it("binds a chosen repeated symbol profile to its displayed capture and span and revokes approval", async () => {
+    const { navigation, explore, start } = await fixture();
+    const observation = catalogFixtureExploration(primary);
+    const first = observation.hits[0];
+    if (!first) throw new Error("Missing fixture symbol");
+    const repeated = { ...first, qualname: "submit_order@L10", first_line: 10, last_line: 12 };
+    explore.mockResolvedValueOnce({ ...observation, hits: [first, repeated] });
+    await approveCandidate();
+    fireEvent.click(screen.getByRole("button", { name: "Inspect profile for submit_order@L10 in src/service.py" }));
+    await screen.findByRole("heading", { name: "Navigation profile evidence" });
+    expect(navigation).toHaveBeenCalledWith(primary.repository_id, {
+      expected_repository_instance_id: observation.repository_instance_id,
+      expected_source_authority_id: observation.source_authority.authority_id,
+      targets: ["src/service.py::submit_order@L10"],
+    }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    const panel = within(screen.getByRole("region", { name: "Inspect a navigation profile" }));
+    expect(panel.getByText("src/service.py::submit_order@L10", { exact: true })).toBeTruthy();
+    expect(panel.getByText("Lines 10–12 · 3 source lines")).toBeTruthy();
+    expect(panel.queryByText("src/service.py::submit_order", { exact: true })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(start).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search code" }), { target: { value: "changed" } });
+    expect(screen.queryByRole("heading", { name: "Navigation profile evidence" })).toBeNull();
+  });
+
+  it.each(["source", "span", "target", "repository"] as const)("refuses a symbol profile with a mismatched %s", async (mismatch) => {
+    const { navigation } = await fixture();
+    const profile = catalogFixtureNavigationProfile(primary, { targets: ["src/service.py::submit_order"] });
+    const target = profile.targets[0];
+    if (!target) throw new Error("Missing fixture profile");
+    navigation.mockResolvedValueOnce(mismatch === "source" ? { ...profile, source_authority: catalogFixtureExploration(secondary).source_authority }
+      : mismatch === "span" ? { ...profile, targets: [{ ...target, first_line: 10, last_line: 12 }] }
+        : mismatch === "target" ? { ...profile, targets: [{ ...target, target: "src/service.py::submit_order@L10" }] }
+          : { ...profile, repository: secondary });
+    await exploreRepository();
+    fireEvent.click(screen.getByRole("button", { name: "Inspect profile for submit_order in src/service.py" }));
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("heading", { name: "Navigation profile evidence" })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it.each(["area", "repository"] as const)("cancels a pending profile when the %s changes and discards late delivery", async (change) => {
+    const { navigation } = await fixture();
+    let release: ((value: CatalogNavigationProfile) => void) | undefined;
+    navigation.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Repository" }), { target: { value: primary.repository_id } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Inspect area" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Inspect area" }));
+    await waitFor(() => expect(navigation).toHaveBeenCalledOnce());
+    expect(screen.getByRole("button", { name: "Inspecting navigation profile…" })).toBeDisabled();
+    const signal = navigation.mock.calls[0]?.[2]?.signal;
+    if (change === "area") fireEvent.change(screen.getByRole("textbox", { name: "Profile area" }), { target: { value: "tests" } });
+    else fireEvent.change(screen.getByRole("combobox", { name: "Repository" }), { target: { value: secondary.repository_id } });
+    expect(signal?.aborted).toBe(true);
+    await act(async () => { release?.(catalogFixtureNavigationProfile(primary)); });
+    expect(screen.queryByRole("heading", { name: "Navigation profile evidence" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Inspect area" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Inspect area" }));
+    await screen.findByRole("heading", { name: "Navigation profile evidence" });
+    if (change === "area") expect(screen.getByText(/No targets were returned within this selection/)).toBeTruthy();
+    else expect(navigation).toHaveBeenLastCalledWith(secondary.repository_id, { expected_repository_instance_id: catalogFixtureExploration(secondary).repository_instance_id, limit: 8 }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
   it("requests the chosen same-file occurrence, revokes approval and forgets the choice on edit", async () => {

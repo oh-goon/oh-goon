@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+import pytest
+from hashmarks.codemap.indexing_lifecycle import RepositoryIndex
+from hashmarks.codemap.structural_locality import RepositoryStructure
+from hashmarks.evidence_presentation import present_repository_evidence
+
+from oh_goon.integrations.hashmarks import observe_repository_navigation
+from oh_goon.integrations.hashmarks.repository_exploration import _validate_navigation_profile
+
+
+def _repository(root: Path) -> Path:
+    root.mkdir()
+    (root / "alpha.py").write_text(
+        "from beta import beta\n\ndef first():\n    return beta()\n\n"
+        "def second():\n    value = 2\n    return value\n"
+    )
+    (root / "beta.py").write_text("def beta():\n    return 1\n")
+    return root
+
+
+def test_native_profiles_bind_scope_symbols_and_preserve_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path / "repo")
+    before = {path.name: path.read_bytes() for path in root.iterdir()}
+    synchronize = RepositoryIndex.sync
+    syncs = []
+
+    def sync(index: RepositoryIndex, *args: Any, **kwargs: Any) -> Any:
+        syncs.append(index)
+        return synchronize(index, *args, **kwargs)
+
+    monkeypatch.setattr(RepositoryIndex, "sync", sync)
+    automatic = observe_repository_navigation(root, path="alpha.py", limit=1)
+    assert len(syncs) == 1
+    profile = automatic["profile"]
+    assert profile["selection"] == {
+        "basis": "longest-indexed-callables",
+        "path": "alpha.py",
+        "limit": 1,
+        "eligible_count": 2,
+        "selected_count": 1,
+        "omitted_count": 1,
+    }
+    assert [row["target"] for row in profile["targets"]] == ["alpha.py::second"]
+    targets = ["alpha.py::first", "alpha.py::second"]
+    explicit = observe_repository_navigation(root, targets=targets)
+    assert len(syncs) == 2
+    profile = explicit["profile"]
+    assert [row["target"] for row in profile["targets"]] == targets
+    assert profile["summary"]["file_count"] == 2
+    assert profile["summary"]["symbol_count"] == 3
+    assert profile["selection"]["omitted_count"] == 0
+    assert profile["provider_implementation_identity"] == explicit["producer_identity"]
+    assert explicit["presentation"] == present_repository_evidence(profile, format="compact")
+    assert profile["negative_evidence_admissible"] is False
+    assert profile["execution_effect"] == "none"
+    assert before == {path.name: path.read_bytes() for path in root.iterdir()}
+
+
+def test_typescript_preserves_unreported_capabilities_and_unknown_negative_evidence(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "view.ts").write_text("export function render() { return 'hello'; }\n")
+    observed = observe_repository_navigation(root, path="view.ts")
+    profile = observed["profile"]
+    assert profile["selection"]["limit"] == 8
+    assert [row["target"] for row in profile["targets"]] == ["view.ts::render"]
+    assert profile["targets"][0]["dimensions"]["verifier_file_count"] == 0
+    # These are absent from this released packet; the consumer supplies no inferred capability.
+    assert "language" not in profile["targets"][0]
+    assert "call_analysis" not in profile["targets"][0]["coverage"]
+    assert profile["negative_evidence_admissible"] is False
+    assert observed["presentation"] == present_repository_evidence(profile, format="compact")
+
+
+def test_native_visibility_and_private_source_exclusions_remain_in_force(tmp_path: Path) -> None:
+    root = _repository(tmp_path / "repo")
+    policy = root / ".hashmarks-context.toml"
+    policy.write_text('[[rule]]\npattern = "beta.py"\nindex = false\nvisibility = "deny"\n')
+    original_policy = policy.read_bytes()
+    private = root / "docs/certification/answers"
+    private.mkdir(parents=True)
+    (private / "hidden.py").write_text("def private_answer(): return 42\n")
+    profile = observe_repository_navigation(root)["profile"]
+    assert [row["target"] for row in profile["targets"]] == ["alpha.py::second", "alpha.py::first"]
+    with pytest.raises(ValueError, match="unavailable"):
+        observe_repository_navigation(root, targets=["beta.py::beta"])
+    with pytest.raises(ValueError, match="unavailable"):
+        observe_repository_navigation(
+            root, targets=["docs/certification/answers/hidden.py::private_answer"]
+        )
+    excluded = observe_repository_navigation(root, path="docs/certification/answers")["profile"]
+    assert excluded["targets"] == []
+    assert excluded["negative_evidence_admissible"] is False
+    assert policy.read_bytes() == original_policy
+
+
+def test_policy_change_during_navigation_rejects_the_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path / "repo")
+    observe = RepositoryStructure.navigation_profile
+
+    def change_policy(structure: RepositoryStructure, *args: Any, **kwargs: Any) -> Any:
+        packet = observe(structure, *args, **kwargs)
+        (root / ".hashmarks-context.toml").write_text(
+            '[[rule]]\npattern = "**"\nvisibility = "deny"\n'
+        )
+        return packet
+
+    monkeypatch.setattr(RepositoryStructure, "navigation_profile", change_policy)
+    with pytest.raises(ValueError, match="policy changed"):
+        observe_repository_navigation(root)
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"path": "../outside"},
+        {"path": "/outside"},
+        {"path": "./alpha.py"},
+        {"path": "pkg/"},
+        {"path": "pkg\\alpha.py"},
+        {"path": " "},
+        {"path": "alpha.py\x00"},
+        {"limit": 0},
+        {"limit": 17},
+        {"limit": True},
+        {"targets": []},
+        {"targets": "alpha.py::first"},
+        {"targets": [f"alpha.py::first{i}" for i in range(17)]},
+        {"targets": ["alpha.py::first"], "limit": 1},
+        {"targets": ["alpha.py::first"], "path": "."},
+        {"targets": ["./alpha.py::first"]},
+        {"targets": ["alpha.py:: first"]},
+        {"targets": ["alpha.py::first", "alpha.py::first"]},
+    ],
+)
+def test_invalid_navigation_selection_fails_before_source_work(
+    tmp_path: Path, selection: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError):
+        observe_repository_navigation(tmp_path / "missing-repository", **selection)
+
+
+def test_navigation_transport_rejects_changed_authority_selection_and_presentation(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path / "repo")
+    targets = ["alpha.py::first"]
+    original = observe_repository_navigation(root, targets=targets)
+    for key, value in (
+        ("provider_implementation_identity", "different-runtime"),
+        ("negative_evidence_admissible", True),
+        ("execution_effect", "execute"),
+        ("repository_identity", None),
+    ):
+        profile = deepcopy(original["profile"])
+        profile[key] = value
+        presentation = present_repository_evidence(profile, format="compact")
+        with pytest.raises(ValueError):
+            _validate_navigation_profile(profile, presentation, targets=targets)
+    with pytest.raises(ValueError, match="requested symbols"):
+        _validate_navigation_profile(
+            original["profile"], original["presentation"], targets=["alpha.py::second"]
+        )
+    shown = deepcopy(original["presentation"])
+    shown["source_evidence_identity"] = "different-observation"
+    with pytest.raises(ValueError, match="differs from native"):
+        _validate_navigation_profile(original["profile"], shown, targets=targets)

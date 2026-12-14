@@ -54,6 +54,7 @@ async def validation_exception_handler(
     # Pydantic error contexts can include rejected input data; never return them.
     private_operation = getattr(request.scope.get("route"), "operation_id", None) in {
         "catalog_explore",
+        "catalog_navigation_profile",
         "catalog_preview",
         "catalog_run",
         "export_run_artifact",

@@ -35,6 +35,20 @@ qualify its source/uncertainty/privacy handoff. Installed-harness use of the new
 follow-up remains **unqualified** until exercised for that selected mode; earlier
 installed results do not establish it.
 
+Captured-source navigation profiles use that same private-query-file command
+transport and the released native Hashmarks observation/presentation owners.
+Disposition: **retain** the existing context, protocol, settlement and filesystem
+adaptations. Automatic area selection and exact symbol selection remain bounded;
+profile evidence grants no execution or verification-result authority. The
+[navigation transport tests](../../backend/tests/unit/integrations/test_hashmarks_agent_navigation.py)
+cover the installed producer command, request/capture binding and intact native
+prompt disclosure. The existing scripted native-step fixture includes the
+advertised command, but its run in the current `/workspace` checkout stopped at
+the sandbox's read-only runtime-mount check before native execution. These
+component proofs do not qualify a new installed Codex, Pi or OpenCode mode;
+those harness-specific follow-ups remain **unqualified** until exercised with
+the selected implementation in an admitted runtime layout.
+
 Resource-admission disposition: **retain** the protocol, settlement and
 reserved-directory adaptations below. Capped standard execution now verifies
 that native scope placement retains the caller's aggregate limits; see the
