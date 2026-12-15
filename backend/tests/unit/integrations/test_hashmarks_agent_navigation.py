@@ -135,6 +135,30 @@ def test_navigation_prompt_refuses_changed_display_or_selection(
         disclose(packet)
 
 
+@pytest.mark.parametrize("changed_limit", [True, 1.0])
+def test_navigation_prompt_binds_the_json_type_of_the_requested_limit(
+    navigation_capture: Path, changed_limit: object
+) -> None:
+    packet = repository_observation(
+        navigation_capture,
+        tool="navigation_profile",
+        query='{"path":"src","limit":1}',
+        capture_identity="same-source",
+    )
+
+    def project() -> str:
+        return prompt_observation(
+            json.dumps(packet),
+            expected_capture_identity="same-source",
+            expected_navigation_request={"limit": 1, "path": "src"},
+        )
+
+    assert json.loads(project())["navigation_profile"] == packet["presentation"]
+    packet["navigation_request"]["limit"] = changed_limit
+    with pytest.raises(FleetPlanInvalid, match="requested selection"):
+        project()
+
+
 def test_navigation_prompt_preserves_capture_and_explicit_request_boundary(
     navigation_packet: dict[str, Any],
 ) -> None:
@@ -178,6 +202,8 @@ def test_navigation_rejects_unsupported_request_before_observation(
     "selection",
     [
         {"path": "../outside"},
+        {"path": "\ud800"},
+        {"targets": ["worker.py::\udc00"]},
         {"targets": []},
         {"targets": ["worker.py::answer"], "limit": 1},
         {"limit": 17},

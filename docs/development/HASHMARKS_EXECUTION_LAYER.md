@@ -375,10 +375,14 @@ the original native profile and presentation alongside typed display fields.
 Snapshot path admission binds the selected and resolved source roots to the
 displayed repository instance before reading them. A temporarily redirected
 ancestor cannot supply another repository's bytes under the original authority.
+Both Catalog reads refuse a selection that would strip all or part of the
+grader-private namespace from a source path during capture. When the complete
+namespace remains in the copy, the native visibility policy excludes it.
 The existing snapshot owner revalidates the temporary source after observation;
 its facts cannot retain the original authority if those captured bytes changed.
 Edits only to the live repository leave an unchanged historical capture valid.
-An exact-symbol profile stays bound to the displayed search capture. A refreshed
+An exact-symbol profile stays bound to the displayed search capture, exact
+selection scope, requested target count and symbol occurrence. A refreshed
 search with a different or unavailable capture clears that selection and cancels
 its pending read; a standalone area profile keeps its independent capture.
 Selection counts describe eligible indexed callables within the requested
@@ -391,16 +395,18 @@ continuation are outside this consumer action. Existing catalog metadata review
 and execution still require their own source-bound preview and approval.
 Profile controls revoke that pending approval while preserving an already
 submitted Run, its Game Tape link and its retained-artifact export controls.
-Errors loading or refreshing that completed Run's details remain visible for
-the matching original Run. An absent recorded result stays **unknown**; a failed
-refresh can retain previously recorded facts alongside the read error. Successful
+Catalog reports progress stream failures and errors loading or refreshing
+completed details only for the matching original Run. During a failure an absent
+recorded result stays **unknown**. A failed refresh can retain previously
+recorded facts alongside the read error. Successful
 recovery uses the existing read owner and preserves Run and export identity.
 
 Native Agent prompts expose `navigation_profile` through the same captured-source
 command and bounded private JSON query file. The request accepts `path` and
 `limit`, or exact `targets`. It uses repository-relative paths without the
-`repo/` transport prefix. Selection paths, bounds and combinations are validated
-before opening the repository evidence scope or creating native state.
+`repo/` transport prefix. Selection paths and symbol names must encode as UTF-8.
+Selection syntax, bounds and combinations are validated before opening the
+repository evidence scope or creating native state.
 The raw packet retains capture and loaded-producer
 identities; all prompt paths also bind the reported producer version, `repo/`
 namespace and non-absence qualification to the loaded captured-source observer.

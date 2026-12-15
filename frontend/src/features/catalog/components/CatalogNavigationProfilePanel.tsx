@@ -44,12 +44,15 @@ export function CatalogNavigationProfilePanel({ repository, selection, disabled,
       if (!selection || value.repository.repository_id !== repositoryId || value.repository_instance_id !== repository.repository_instance_id) throw new Error("Navigation profile belongs to another repository selection");
       const selected = selection.request;
       if (selected.expected_source_authority_id && value.source_authority.authority_id !== selected.expected_source_authority_id) throw new Error("Navigation profile belongs to another source capture");
+      const expectedPath = selected.targets ? null : selected.path ?? ".";
+      const expectedLimit = selected.targets?.length ?? selected.limit ?? 8;
+      if (value.selection.path !== expectedPath || value.selection.limit !== expectedLimit) throw new Error("Navigation profile does not match the selected area and limit");
       if (selected.targets) {
-        if (canonicalIdentity([...selected.targets].sort()) !== canonicalIdentity(value.targets.map((target) => target.target).sort())) throw new Error("Navigation profile does not match the selected symbols");
+        if (canonicalIdentity(selected.targets) !== canonicalIdentity(value.targets.map((target) => target.target))) throw new Error("Navigation profile does not match the selected symbols");
         const hit = selection.sourceHit;
         const target = hit && value.targets.find((entry) => entry.target === `${hit.path}::${hit.qualname}`);
         if (hit && (!target || target.first_line !== hit.first_line || target.last_line !== hit.last_line)) throw new Error("Navigation profile does not match the displayed symbol occurrence");
-      } else if (value.selection.path !== (selected.path ?? ".") || value.selection.limit !== (selected.limit ?? 8)) throw new Error("Navigation profile does not match the selected area and limit");
+      }
     },
   });
   const loading = profileRead.resource.status === "read-loading" || profileRead.resource.status === "read-refreshing";

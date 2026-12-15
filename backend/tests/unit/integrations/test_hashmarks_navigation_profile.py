@@ -158,6 +158,7 @@ def test_policy_change_during_navigation_rejects_the_observation(
         {"path": "pkg\\alpha.py"},
         {"path": " "},
         {"path": "alpha.py\x00"},
+        {"path": "\ud800"},
         {"limit": 0},
         {"limit": 17},
         {"limit": True},
@@ -169,6 +170,7 @@ def test_policy_change_during_navigation_rejects_the_observation(
         {"targets": ["./alpha.py::first"]},
         {"targets": ["alpha.py ::first"]},
         {"targets": ["alpha.py:: first"]},
+        {"targets": ["alpha.py::\udc00"]},
         {"targets": ["alpha.py::first", "alpha.py::first"]},
     ],
 )

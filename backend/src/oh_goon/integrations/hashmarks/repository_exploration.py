@@ -126,6 +126,8 @@ def _navigation_path(value: str, *, allow_root: bool = True) -> str:
 
     if not isinstance(value, str) or not value.strip() or "\\" in value:
         raise ValueError("Navigation requires a contained canonical repository path")
+    # JSON escapes can carry unpaired surrogates that the native index cannot bind.
+    value.encode("utf-8")
     canonical = normalize_relative_path(value, allow_root=allow_root) or "."
     if value != canonical or "\x00" in value:
         raise ValueError("Navigation requires a contained canonical repository path")
@@ -144,6 +146,7 @@ def _navigation_target_path(target: object) -> str:
         or "\x00" in qualname
     ):
         raise ValueError("Navigation targets require exact path::qualname locators")
+    qualname.encode("utf-8")
     return _navigation_path(path, allow_root=False)
 
 

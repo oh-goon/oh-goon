@@ -21,6 +21,7 @@ interface Props {
   runStatus: {
     activeRun: FleetRunState | null;
     activeRunDetail: FleetRunDetail | null;
+    activeRunError: string | null;
     completedLocalRun: FleetRunState | null;
     completedLocalRunDetail: FleetRunDetail | null;
     completedLocalRunError: string | null;
@@ -142,7 +143,7 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   const observedDetail = ownedActive ? runStatus.activeRunDetail : ownedCompleted ? runStatus.completedLocalRunDetail : null;
   const detail = observedDetail?.run.fleet_run_id === run?.fleet_run_id ? observedDetail : null;
   const recordedResult = detail?.game_tape.status ?? null;
-  const recordedEvidenceError = ownedCompleted ? runStatus.completedLocalRunError : null;
+  const recordedEvidenceError = ownedActive ? runStatus.activeRunError : ownedCompleted ? runStatus.completedLocalRunError : null;
   const passed = run?.status === "COMPLETED" && recordedResult === "PASSED";
   const unsuccessful = run?.status === "FAILED" || run?.status === "CANCELLED" || (run?.status === "COMPLETED" && recordedResult !== null && recordedResult !== "PASSED");
   const recordedRepository = detail?.game_tape.repositories.find((entry) => entry.repository.repository_id === repositoryId);

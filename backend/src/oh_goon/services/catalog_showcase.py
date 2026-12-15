@@ -47,6 +47,7 @@ from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.core.models.run import FleetRunState
 from oh_goon.core.models.source_authority import RepositorySourceAuthority
 from oh_goon.core.product_identity import repository_subject_instance_id
+from oh_goon.core.source_tree_policy import is_grader_private_source_path
 from oh_goon.engine.command import run_command
 from oh_goon.engine.git import GitService
 from oh_goon.integrations.fleet_plan_preview import repository_plan_admission_evidence
@@ -101,11 +102,18 @@ def _captured_source(
         with TemporaryDirectory(prefix="oh-goon-catalog-source-") as directory:
             captured = (Path(directory) / "source").resolve()
 
-            def require_selected_root(root: Path, _relative: Path, _directory: bool) -> None:
+            def require_selected_root(root: Path, relative: Path, _directory: bool) -> None:
                 # The snapshot owner validates source paths before reading them
                 # and verifies its copy separately under the owned destination.
-                if root != captured:
-                    _require_repository_instance(root, instance_id)
+                if root == captured:
+                    return
+                _require_repository_instance(root, instance_id)
+                # The native policy can exclude a complete private namespace in
+                # the copy. Refuse a root that would strip any part of it.
+                if is_grader_private_source_path(
+                    root / relative
+                ) and not is_grader_private_source_path(relative):
+                    raise FleetPlanInvalid("Source capture would lose grader-private ancestry")
 
             identity = snapshot_source_directory(
                 repository.path,

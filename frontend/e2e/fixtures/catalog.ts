@@ -132,7 +132,7 @@ export function catalogFixtureNavigationProfile(repository: RepositoryIdentity, 
   return {
     repository, repository_instance_id: fixtureRepositoryInstanceId(repository.repository_id), source_authority: source,
     producer_identity: "hashmarks:synthetic-browser-evidence",
-    selection: { basis: request.targets ? "explicit-targets" : "automatic-path", path, limit, eligible_count: eligible.length, selected_count: targets.length, omitted_count: eligible.length - targets.length },
+    selection: { basis: request.targets ? "explicit" : "longest-indexed-callables", path, limit, eligible_count: eligible.length, selected_count: targets.length, omitted_count: eligible.length - targets.length },
     summary: { symbol_count: targets.length * 2, file_count: targets.length > 0 ? 2 : 0, context_lines: targets.length * 6, verifier_file_count: targets.length > 0 ? 2 : 0 },
     targets,
     freshness: { status: "unknown", fixture: "synthetic-browser-evidence" },

@@ -22,6 +22,11 @@ from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.source_authority import RepositorySourceAuthority
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.product_identity import repository_id, repository_subject_instance_id
+from oh_goon.integrations.hashmarks import (
+    observe_repository_exploration,
+    observe_repository_navigation,
+)
+from oh_goon.integrations.source_snapshot import snapshot_source_directory
 from tests.integration.api.client import authenticated_api_client
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -518,7 +523,7 @@ def test_navigation_profile_refuses_unbound_selections_and_invalid_budgets(
     request = {
         "expected_repository_instance_id": repository_subject_instance_id(case.repository),
     }
-    invalid = (
+    invalid: tuple[dict[str, object], ...] = (
         {"targets": ["src/service.py::submit_order"]},
         {"targets": []},
         {"limit": 0},
@@ -568,17 +573,15 @@ def test_navigation_rejects_bad_selectors_before_captured_source_work(
     }
     events: list[str] = []
     destinations: list[Path] = []
-    snapshot = catalog_showcase.snapshot_source_directory
-    observe = catalog_showcase.observe_repository_navigation
 
     def capture_source(source: Path, destination: Path, **options: Any) -> Any:
         events.append("capture")
         destinations.append(destination)
-        return snapshot(source, destination, **options)
+        return snapshot_source_directory(source, destination, **options)
 
     def observe_source(root: Path, **options: Any) -> dict[str, Any]:
         events.append("observe")
-        return observe(root, **options)
+        return observe_repository_navigation(root, **options)
 
     monkeypatch.setattr(catalog_showcase, "snapshot_source_directory", capture_source)
     monkeypatch.setattr(catalog_showcase, "observe_repository_navigation", observe_source)
@@ -586,7 +589,7 @@ def test_navigation_rejects_bad_selectors_before_captured_source_work(
     assert control.status_code == (200 if source_state == "available" else 400), control.text
     assert events == (["capture", "observe"] if source_state == "available" else ["capture"])
     events.clear()
-    invalid = {
+    invalid: dict[str, dict[str, object]] = {
         "path": {"path": "../navigation-private-path-sentinel"},
         "locator": {"targets": ["src/service.py"]},
         "duplicates": {"targets": ["src/service.py::submit_order"] * 2},
@@ -643,6 +646,36 @@ def test_navigation_profile_preserves_denied_source_and_repository_scope(
     assert excluded.status_code == 404
 
 
+def test_catalog_capture_keeps_grader_private_ancestry(
+    catalog_case: CatalogCase, tmp_path: Path
+) -> None:
+    case = catalog_case
+    public = tmp_path / "workspace"
+    private = public / "docs/certification/answers"
+    private.mkdir(parents=True)
+    (private / "private.py").write_text("def grader_only_answer(): return 42\n")
+    (public / "visible.py").write_text("def visible_answer(): return 1\n")
+    case.runtime.locations.add(public)
+    workspace = CatalogCase(case.client, case.runtime, public)
+    for evidence in (workspace.explore("answer", path=None), _navigation_profile(workspace)):
+        assert "visible_answer" in json.dumps(evidence)
+        assert "grader_only_answer" not in json.dumps(evidence)
+
+    # A registered filesystem subject can start within or partway through
+    # the reserved namespace. Its temporary copy must not erase that context.
+    for selected in (private, private.parent, private.parent.parent):
+        case.runtime.locations.add(selected)
+        route = f"/api/repositories/{repository_id(selected)}/catalog"
+        request = {"expected_repository_instance_id": repository_subject_instance_id(selected)}
+        for endpoint, options in (("navigation-profile", {}), ("explore", {"query": "answer"})):
+            response = case.client.post(route + "/" + endpoint, json={**request, **options})
+            assert "grader_only_answer" not in response.text
+            assert response.status_code == 400
+            assert response.json()["code"] == "FLEET_PLAN_INVALID"
+            assert str(selected) not in response.text
+            assert "source_authority" not in response.json()
+
+
 @pytest.mark.parametrize("replace_root", [False, True])
 def test_navigation_profile_rechecks_repository_after_observation(
     catalog_case: CatalogCase, monkeypatch: pytest.MonkeyPatch, replace_root: bool
@@ -650,10 +683,9 @@ def test_navigation_profile_rechecks_repository_after_observation(
     from oh_goon.services import catalog_showcase
 
     case = catalog_case
-    observe = catalog_showcase.observe_repository_navigation
 
     def observe_then_change_scope(root: Path, **options: Any) -> dict[str, Any]:
-        evidence = observe(root, **options)
+        evidence = observe_repository_navigation(root, **options)
         if replace_root:
             case.repository.rename(case.repository.with_name("moved-source"))
             case.repository.mkdir()
@@ -713,7 +745,6 @@ def test_catalog_capture_rejects_retargeted_repository_ancestor(
     baseline = case.client.post(case.route + "/" + endpoint, json=request)
     assert baseline.status_code == 200, baseline.text
     assert "private_foreign_call" not in baseline.text
-    snapshot = catalog_showcase.snapshot_source_directory
     destinations: list[Path] = []
     completed: list[Path] = []
     saved_parent = parent.with_name("original-parent")
@@ -723,7 +754,7 @@ def test_catalog_capture_rejects_retargeted_repository_ancestor(
         parent.rename(saved_parent)
         parent.symlink_to(parent if symlink_loop else foreign_parent, target_is_directory=True)
         try:
-            result = snapshot(source, destination, **options)
+            result = snapshot_source_directory(source, destination, **options)
             completed.append(destination)
             return result
         finally:
@@ -734,7 +765,9 @@ def test_catalog_capture_rejects_retargeted_repository_ancestor(
         catalog_showcase, "snapshot_source_directory", capture_through_retargeted_ancestor
     )
     with closing(
-        TestClient(case.client.app, headers=case.client.headers, raise_server_exceptions=False)
+        TestClient(
+            case.client.app, headers=dict(case.client.headers), raise_server_exceptions=False
+        )
     ) as client:
         response = client.post(case.route + "/" + endpoint, json=request)
     # Restoring the ancestor restores the same admitted root and instance token.
@@ -781,12 +814,9 @@ def test_catalog_observation_binds_unchanged_materialized_source(
     baseline = case.client.post(case.route + "/" + endpoint, json=request)
     assert baseline.status_code == 200, baseline.text
     assert baseline.json()["source_authority"] == initial["source_authority"]
-    observer_name = (
-        "observe_repository_exploration"
-        if endpoint == "explore"
-        else "observe_repository_navigation"
+    observe = (
+        observe_repository_exploration if endpoint == "explore" else observe_repository_navigation
     )
-    observe = getattr(catalog_showcase, observer_name)
     captured_roots: list[Path] = []
     observations: list[dict[str, Any]] = []
     original = (case.repository / hit["path"]).read_text()
@@ -801,7 +831,7 @@ def test_catalog_observation_binds_unchanged_materialized_source(
         observations.append(observed)
         return observed
 
-    monkeypatch.setattr(catalog_showcase, observer_name, change_source_then_observe)
+    monkeypatch.setattr(catalog_showcase, observe.__name__, change_source_then_observe)
     response = case.client.post(case.route + "/" + endpoint, json=request)
     assert len(captured_roots) == len(observations) == 1
     assert not captured_roots[0].parent.exists()
@@ -847,13 +877,9 @@ def test_catalog_observation_refuses_a_disappeared_subject_privately(
     }
     baseline = case.client.post(case.route + "/" + endpoint, json=request)
     assert baseline.status_code == 200, baseline.text
-    observe_instance = catalog_showcase.repository_subject_instance_id
-    observer_name = (
-        "observe_repository_exploration"
-        if endpoint == "explore"
-        else "observe_repository_navigation"
+    observe = (
+        observe_repository_exploration if endpoint == "explore" else observe_repository_navigation
     )
-    observe = getattr(catalog_showcase, observer_name)
     observation_completed = False
     disappeared = False
 
@@ -868,14 +894,16 @@ def test_catalog_observation_refuses_a_disappeared_subject_privately(
         if observation_completed and not disappeared:
             case.repository.rename(case.repository.with_name("moved-private-subject"))
             disappeared = True
-        return observe_instance(path)
+        return repository_subject_instance_id(path)
 
-    monkeypatch.setattr(catalog_showcase, observer_name, observe_before_disappearance)
+    monkeypatch.setattr(catalog_showcase, observe.__name__, observe_before_disappearance)
     monkeypatch.setattr(
         catalog_showcase, "repository_subject_instance_id", disappear_before_instance_read
     )
     with closing(
-        TestClient(case.client.app, headers=case.client.headers, raise_server_exceptions=False)
+        TestClient(
+            case.client.app, headers=dict(case.client.headers), raise_server_exceptions=False
+        )
     ) as client:
         response = client.post(case.route + "/" + endpoint, json=request)
     assert observation_completed and disappeared

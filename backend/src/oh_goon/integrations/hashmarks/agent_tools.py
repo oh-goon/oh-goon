@@ -460,9 +460,12 @@ def prompt_observation(
     try:
         projected = _prompt_provenance(packet, expected_capture_identity)
         if expected_navigation_request is not None or "navigation_profile" in packet:
+            # Compare JSON types independently of key order. Python dict equality
+            # would accept true or 1.0 in place of an integer limit of 1.
             if (
                 expected_navigation_request is None
-                or packet.get("navigation_request") != expected_navigation_request
+                or json.dumps(packet.get("navigation_request"), sort_keys=True)
+                != json.dumps(expected_navigation_request, sort_keys=True)
                 or expected_source_locator is not None
                 or "source_read" in packet
             ):

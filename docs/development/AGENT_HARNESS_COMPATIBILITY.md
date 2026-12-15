@@ -42,12 +42,11 @@ adaptations. Automatic area selection and exact symbol selection remain bounded;
 profile evidence grants no execution or verification-result authority. The
 [navigation transport tests](../../backend/tests/unit/integrations/test_hashmarks_agent_navigation.py)
 cover the installed producer command, request/capture binding and intact native
-prompt disclosure. The existing scripted native-step fixture includes the
-advertised command, but its run in the current `/workspace` checkout stopped at
-the sandbox's read-only runtime-mount check before native execution. These
-component proofs do not qualify a new installed Codex, Pi or OpenCode mode;
-those harness-specific follow-ups remain **unqualified** until exercised with
-the selected implementation in an admitted runtime layout.
+prompt disclosure. The [scripted native Step](../../backend/tests/dependency_complete/test_fleet_plan_native_steps.py)
+executes the advertised command inside the sandbox and checks the exact target,
+capture identity and read-only qualifications even when the repository contains
+its own `oh_goon` package. Installed Codex, Pi and OpenCode follow-ups remain **unqualified**
+until exercised with the selected implementation in an admitted runtime layout.
 
 Resource-admission disposition: **retain** the protocol, settlement and
 reserved-directory adaptations below. Capped standard execution now verifies

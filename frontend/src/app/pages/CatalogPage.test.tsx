@@ -239,15 +239,19 @@ describe("guided catalog review", () => {
     expect(screen.queryByRole("heading", { name: "Navigation profile evidence" })).toBeNull();
   });
 
-  it.each(["source", "span", "target", "repository"] as const)("refuses a symbol profile with a mismatched %s", async (mismatch) => {
+  it.each(["source", "span", "target", "area", "limit", "repository"] as const)("refuses a symbol profile with a mismatched %s", async (mismatch) => {
     const { navigation } = await fixture();
     const profile = catalogFixtureNavigationProfile(primary, { targets: ["src/service.py::submit_order"] });
     const target = profile.targets[0];
     if (!target) throw new Error("Missing fixture profile");
-    navigation.mockResolvedValueOnce(mismatch === "source" ? { ...profile, source_authority: catalogFixtureExploration(secondary).source_authority }
-      : mismatch === "span" ? { ...profile, targets: [{ ...target, first_line: 10, last_line: 12 }] }
-        : mismatch === "target" ? { ...profile, targets: [{ ...target, target: "src/service.py::submit_order@L10" }] }
-          : { ...profile, repository: secondary });
+    navigation.mockResolvedValueOnce({
+      source: { ...profile, source_authority: catalogFixtureExploration(secondary).source_authority },
+      span: { ...profile, targets: [{ ...target, first_line: 10, last_line: 12 }] },
+      target: { ...profile, targets: [{ ...target, target: "src/service.py::submit_order@L10" }] },
+      area: catalogFixtureNavigationProfile(primary, { path: "src", limit: 1 }),
+      limit: { ...profile, selection: { ...profile.selection, limit: 8 } },
+      repository: { ...profile, repository: secondary },
+    }[mismatch]);
     await exploreRepository();
     fireEvent.click(screen.getByRole("button", { name: "Inspect profile for submit_order in src/service.py" }));
     await screen.findByRole("alert");
@@ -528,10 +532,16 @@ describe("guided catalog review", () => {
     expect(start).toHaveBeenCalledOnce();
   });
 
-  it.each(["initial", "refresh"] as const)("reports a failed %s read of original Run evidence and recovers the same artifact", async (read) => {
+  it.each([
+    { read: "progress", status: FleetRunStatus.RUNNING, detailReads: 1 },
+    { read: "initial", status: FleetRunStatus.COMPLETED, detailReads: 2 },
+    { read: "refresh", status: FleetRunStatus.COMPLETED, detailReads: 3 },
+  ])("reports a failed $read read of original Run evidence and recovers the same artifact", async ({ read, status, detailReads }) => {
     const setup = await fixture();
-    const start = completeRun(setup.client);
+    const start = completeRun(setup.client, status);
     const detail = vi.mocked(setup.client.fleetRunDetail);
+    const events = vi.spyOn(setup.client, "fleetRunEvents");
+    if (read === "progress") events.mockRejectedValue(new Error("Lost progress stream"));
     if (read === "initial") detail.mockRejectedValueOnce(new Error("Recorded evidence temporarily unavailable"));
     await approveCandidate();
     fireEvent.click(screen.getByRole("button", { name: "Generate catalog" }));
@@ -547,19 +557,24 @@ describe("guided catalog review", () => {
       detail.mockRejectedValueOnce(new Error("Recorded evidence refresh failed"));
       act(() => setup.reads.invalidate("fleet-run-detail"));
     }
-    expect(await screen.findByRole("alert")).toHaveTextContent("oh-goon could not load the selected run details.");
-    expect(screen.getByText("Run lifecycle").nextElementSibling).toHaveTextContent(/^COMPLETED$/);
-    expect(screen.getByText("Recorded result").nextElementSibling).toHaveTextContent(read === "initial" ? /^Unknown$/ : /^PASSED$/);
-    if (read === "initial") expect(screen.queryByRole("button", { name: "Export retained artifact" })).toBeNull();
-    else expect(screen.getByRole("textbox", { name: "Export destination" })).toHaveValue(destination);
+    expect(await screen.findByRole("alert")).toHaveTextContent(read === "progress" ? /lost the local progress stream/ : /could not load the selected run details/);
+    expect(screen.getByText("Run lifecycle").nextElementSibling).toHaveTextContent(status);
+    expect(screen.getByText("Recorded result").nextElementSibling).toHaveTextContent(read === "refresh" ? /^PASSED$/ : /^Unknown$/);
+    if (read === "refresh") expect(screen.getByRole("textbox", { name: "Export destination" })).toHaveValue(destination);
+    else expect(screen.queryByRole("button", { name: "Export retained artifact" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open original Game Tape" }));
     expect(setup.openRun).toHaveBeenCalledWith(submitted.fleet_run_id, primary.repository_id);
 
+    if (read === "progress") {
+      const run = runState(submitted.fleet_run_id, FleetRunStatus.COMPLETED, [primary], 1, 1, CATALOG_FIXTURE_TARGET);
+      events.mockResolvedValueOnce({ run, events: [], next_sequence: 0, journal_revision: 10 });
+      detail.mockResolvedValue(catalogFixtureRunDetail(runDetail(run, GameTapeStatus.PASSED, false)));
+    }
     await act(async () => { window.dispatchEvent(new Event("online")); });
     await screen.findByRole("heading", { name: "Export the original retained artifact" });
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(detail).toHaveBeenCalledTimes(read === "initial" ? 2 : 3);
-    if (read === "initial") fireEvent.change(screen.getByRole("textbox", { name: "Export destination" }), { target: { value: destination } });
+    expect(detail).toHaveBeenCalledTimes(detailReads);
+    if (read !== "refresh") fireEvent.change(screen.getByRole("textbox", { name: "Export destination" }), { target: { value: destination } });
     expect(screen.getByRole("textbox", { name: "Export destination" })).toHaveValue(destination);
     expect(detail.mock.calls.every(([runId]) => runId === submitted.fleet_run_id)).toBe(true);
     setup.exportArtifact.mockResolvedValueOnce({ outcome: "saved", causalityRevision: 2, value: { status: "exported", fleet_run_id: submitted.fleet_run_id, repository_id: primary.repository_id, step_id: "catalog-generate.catalog", artifact_path: "catalog-info.yaml", destination, sha256: CATALOG_FIXTURE_ARTIFACT_SHA, byte_count: 296, reference_id: CATALOG_FIXTURE_REFERENCE, cleanup_status: "verified", cleanup_failure: null } });
@@ -576,7 +591,7 @@ describe("guided catalog review", () => {
     vi.spyOn(client, "catalogPreview").mockResolvedValue(catalogFixturePreview(primary));
     const original = runState("original-catalog-run", FleetRunStatus.COMPLETED, [primary], 1, 1, CATALOG_FIXTURE_TARGET);
     const openRun = vi.fn();
-    const originalStatus = { activeRun: null, activeRunDetail: null, completedLocalRun: original, completedLocalRunDetail: catalogFixtureRunDetail(runDetail(original, GameTapeStatus.PASSED, false)), completedLocalRunError: null };
+    const originalStatus = { activeRun: null, activeRunDetail: null, activeRunError: null, completedLocalRun: original, completedLocalRunDetail: catalogFixtureRunDetail(runDetail(original, GameTapeStatus.PASSED, false)), completedLocalRunError: null };
     const content = (runStatus: Parameters<typeof CatalogFeature>[0]["runStatus"]) => <ApiClientProvider client={client}><CatalogFeature repositories={fleet.repositories ?? []} fleetFresh onOpenRun={openRun} onOpenRepositories={vi.fn()} runStatus={runStatus} onGenerate={async () => ({ outcome: "saved", causalityRevision: 1, value: original })} onCancel={vi.fn()} /></ApiClientProvider>;
     const view = render(content(originalStatus));
     await approveCandidate();
