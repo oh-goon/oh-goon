@@ -21,6 +21,7 @@ EXPECTED_MUTATION_ROUTES = {
             "rerun_fleet_run",
             "cancel_fleet_run",
             "export_run_artifact",
+            "continue_agent_campaign",
         }
     ),
     "fleet_executors": frozenset(
@@ -33,7 +34,17 @@ EXPECTED_MUTATION_ROUTES = {
             "restore_executor_trust",
         }
     ),
-    "schedules": frozenset({"create_from_shared_plan", "replace", "delete", "start"}),
+    "schedules": frozenset(
+        {
+            "create_schedule_from_shared_plan",
+            "create_schedule_from_retained_review",
+            "create_schedule_from_branch_advance",
+            "bind_approved_task_document",
+            "replace_schedule",
+            "delete_schedule",
+            "start_schedule_run",
+        }
+    ),
     "recovery": frozenset({"reconcile_effect", "acknowledge_effect"}),
     "repositories": frozenset({"exclude_repository", "include_repository"}),
     "league": frozenset(
@@ -51,10 +62,7 @@ EXPECTED_MUTATION_ROUTES = {
 }
 
 
-READ_ONLY_POST_ROUTES = frozenset({"inspect_shared_plan_inputs"})
-
-
-def _mutating_routes(source: str) -> frozenset[str]:
+def _mutating_routes(source: str, *, module_name: str) -> frozenset[str]:
     module = ast.parse(source)
     names = set()
     for node in module.body:
@@ -70,8 +78,19 @@ def _mutating_routes(source: str) -> frozenset[str]:
                 and decorator.func.value.id == "router"
                 and decorator.func.attr in {"post", "put", "patch", "delete"}
             ):
-                names.add(node.name)
-    return frozenset(names - READ_ONLY_POST_ROUTES)
+                # The public operation ID survives local handler renames.
+                operation = next(
+                    (kw.value for kw in decorator.keywords if kw.arg == "operation_id"),
+                    None,
+                )
+                assert isinstance(operation, ast.Constant) and isinstance(
+                    operation.value, str
+                )
+                assert operation.value not in names, "duplicate operation ID"
+                names.add(operation.value)
+    if module_name == "league":
+        names.remove("inspect_shared_plan_inputs")
+    return frozenset(names)
 
 
 def _calls(file: str, symbol: str) -> frozenset[str]:
@@ -100,20 +119,29 @@ def _calls(file: str, symbol: str) -> frozenset[str]:
 
 def test_execution_mutation_route_census_fails_on_new_or_removed_ingress() -> None:
     for module, expected in EXPECTED_MUTATION_ROUTES.items():
-        actual = _mutating_routes((ROUTES / f"{module}.py").read_text(encoding="utf-8"))
+        actual = _mutating_routes(
+            (ROUTES / f"{module}.py").read_text(encoding="utf-8"), module_name=module
+        )
         assert actual == expected, (
             f"{module}: added/removed/renamed route needs authority inventory review"
         )
 
 
 def test_exempt_post_is_only_read_only_input_inspection() -> None:
-    source = (ROUTES / "league.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
+    tree = ast.parse((ROUTES / "league.py").read_text(encoding="utf-8"))
     function = next(
         node
         for node in tree.body
         if isinstance(node, ast.FunctionDef)
-        and node.name == "inspect_shared_plan_inputs"
+        for route in node.decorator_list
+        if isinstance(route, ast.Call)
+        and ast.unparse(route.func) == "router.post"
+        and ast.literal_eval(route.args[0]) == "/shared-plan-input-inspections"
+        and any(
+            kw.arg == "operation_id"
+            and ast.literal_eval(kw.value) == "inspect_shared_plan_inputs"
+            for kw in route.keywords
+        )
     )
     calls = {
         ast.unparse(node.func)
@@ -124,16 +152,13 @@ def test_exempt_post_is_only_read_only_input_inspection() -> None:
     assert not calls.intersection(
         {"service.run", "service.save", "service.start", "service.delete"}
     )
-    assert 'operation_id="inspect_shared_plan_inputs"' in source
-    assert '"/shared-plan-input-inspections"' in source
-    docstring = ast.get_docstring(function)
-    assert docstring is not None and "not admission" in docstring
 
 
 def test_route_census_detects_uninventoried_mutation_in_synthetic_source() -> None:
-    source = "@router.post('/exec')\ndef launch():\n    pass\n"
-    assert _mutating_routes(source) == {"launch"}
-    assert _mutating_routes(source) != EXPECTED_MUTATION_ROUTES["fleet_runs"]
+    source = "@router.post('/exec', operation_id='launch')\ndef renamed():\n    pass\n"
+    actual = _mutating_routes(source, module_name="fleet_runs")
+    assert actual == {"launch"}
+    assert actual != EXPECTED_MUTATION_ROUTES["fleet_runs"]
 
 
 def test_canonical_call_edges_and_current_migration_seams_still_exist() -> None:

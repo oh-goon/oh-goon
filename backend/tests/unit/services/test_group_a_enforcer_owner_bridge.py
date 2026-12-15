@@ -99,10 +99,13 @@ def test_common_enforcer_cut_orders_safety_before_quarantine_once() -> None:
             calls.append("admit")
             return cut
 
-        def require_repository_effects_allowed(self, admitted, *, safety, repository_ids):
+        def require_repository_effects_allowed(
+            self, admitted, *, safety, repository_ids, candidate
+        ):
             assert admitted is cut
             assert safety is CommandSafety.WORKTREE_MUTATION
             assert repository_ids == ("repo-one",)
+            assert candidate is None
             calls.append("quarantine")
 
     assert (

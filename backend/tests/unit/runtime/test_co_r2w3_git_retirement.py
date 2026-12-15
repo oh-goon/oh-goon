@@ -13,11 +13,7 @@ from oh_goon.core.errors import WorkspaceStateStale
 from oh_goon.core.vocabulary.workspace import WorkspaceLifecycleState
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
-from tests.unit.runtime.test_co_r2w2_native_git_recovery import (
-    _git,
-    _offline_identity,  # noqa: F401 - same deterministic identity in parent and child
-    _setup,
-)
+from tests.unit.runtime.test_co_r2w2_native_git_recovery import _git, _setup
 
 
 def _finalized(root: Path):
@@ -52,13 +48,7 @@ def test_original_owner_retires_real_git_and_durable_row(tmp_path: Path):
 
 
 CHILD = """
-import os,sys,hashlib
-from types import SimpleNamespace
-import oh_goon.integrations.hashmarks.identity as hashmarks
-def identity(path, **_kwargs):
-    content = (path / 'app.py').read_bytes()
-    return SimpleNamespace(sha256=hashlib.sha256(content).hexdigest(), byte_count=len(content), entry_count=1)
-hashmarks.identify_path = identity
+import os, sys
 from pathlib import Path
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority

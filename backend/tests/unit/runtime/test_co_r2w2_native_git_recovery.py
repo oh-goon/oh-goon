@@ -1,23 +1,19 @@
-"""Original owner, real native Git registration, real process-exit cuts.
-
-Only the unavailable external Hashmarks identity dependency is replaced with
-an exact-content test adapter. Git subprocesses, source copying, original DB
-transactions and process crashes are real.
-"""
+"""Workspace recovery with native Git, captured source and real process-exit cuts."""
 
 from __future__ import annotations
 
-import hashlib
 import os
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from oh_goon.core.errors import WorkspaceStateStale
+from oh_goon.core.models.workspace import WorkspaceRef
 from oh_goon.core.vocabulary.workspace import WorkspaceKind, WorkspaceLifecycleState
+from oh_goon.integrations.source_snapshot import SourceSnapshotBinding
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
 
@@ -28,23 +24,9 @@ def _git(*args: str, cwd: Path) -> str:
     ).stdout.strip()
 
 
-def _identity(path: Path, **_kwargs):
-    # A deterministic substitute ONLY for an unavailable test Hashmarks package.
-    # Git and the original workspace owner are never mocked.
-    content = (path / "app.py").read_bytes()
-    return SimpleNamespace(
-        sha256=hashlib.sha256(content).hexdigest(), byte_count=len(content), entry_count=1
-    )
-
-
-@pytest.fixture(autouse=True)
-def _offline_identity(monkeypatch: pytest.MonkeyPatch):
-    import oh_goon.integrations.hashmarks.identity as module
-
-    monkeypatch.setattr(module, "identify_path", _identity)
-
-
-def _setup(root: Path):
+def _setup(
+    root: Path,
+) -> tuple[RepositoryWorkspaceAuthority, Path, SourceSnapshotBinding, WorkspaceRef]:
     source = root / "original"
     source.mkdir()
     _git("init", "-q", cwd=source)
@@ -70,24 +52,17 @@ def _setup(root: Path):
 
 
 _CHILD = r"""
-import hashlib, os, sys
+import os, sys
 from pathlib import Path
-from types import SimpleNamespace
-from oh_goon.core.vocabulary.workspace import WorkspaceKind
-from oh_goon.integrations.source_snapshot import SourceSnapshotBinding
+from oh_goon.integrations.source_snapshot import SourceSnapshotBinding, source_snapshot_identity
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
-import oh_goon.integrations.hashmarks.identity as hashmarks
 import oh_goon.runtime.workspaces as module
 
-def identity(path, **_kwargs):
-    content = (path / 'app.py').read_bytes()
-    return SimpleNamespace(sha256=hashlib.sha256(content).hexdigest(), byte_count=len(content), entry_count=1)
-hashmarks.identify_path = identity
 root, source_path, read_path, workspace_id, cut = sys.argv[1:]
 owner = RepositoryWorkspaceAuthority(LocalDatabase(Path(root) / 'state' / 'oh-goon.db', journal_mode='DELETE'))
 workspace = owner.reference(workspace_id)
-identity_value = module.source_snapshot_identity(Path(read_path))
+identity_value = source_snapshot_identity(Path(read_path))
 binding = SourceSnapshotBinding(snapshot_path=Path(read_path), identity=identity_value)
 if cut == 'before_commit':
     owner._write_state_with_checkpoint = lambda *a, **kw: os._exit(91)
@@ -122,7 +97,7 @@ def _child(root: Path, source: Path, read: Path, workspace_id: str, cut: str) ->
 )
 def test_real_git_crash_reconciles_against_native_registration(
     tmp_path: Path, cut: str, exit_code: int, original_state: WorkspaceLifecycleState
-):
+) -> None:
     owner, source, binding, workspace = _setup(tmp_path)
     assert _child(tmp_path, source, binding.snapshot_path, workspace.workspace_id, cut) == exit_code
     marker = owner._worktree_marker_for_id(workspace.workspace_id)
@@ -144,7 +119,7 @@ def test_real_git_crash_reconciles_against_native_registration(
 
 
 @pytest.mark.skipif(os.name != "posix", reason="native Git and POSIX child-exit test")
-def test_partial_native_registration_is_preserved_not_falsely_completed(tmp_path: Path):
+def test_partial_native_registration_is_preserved_not_falsely_completed(tmp_path: Path) -> None:
     owner, source, binding, workspace = _setup(tmp_path)
     assert (
         _child(tmp_path, source, binding.snapshot_path, workspace.workspace_id, "partial_git") == 93
@@ -161,7 +136,7 @@ def test_partial_native_registration_is_preserved_not_falsely_completed(tmp_path
     )
 
 
-def test_tampered_receipt_does_not_authorize_ready(tmp_path: Path):
+def test_tampered_receipt_does_not_authorize_ready(tmp_path: Path) -> None:
     owner, source, binding, workspace = _setup(tmp_path)
     assert (
         _child(tmp_path, source, binding.snapshot_path, workspace.workspace_id, "before_commit")
@@ -178,7 +153,7 @@ def test_tampered_receipt_does_not_authorize_ready(tmp_path: Path):
     assert owner.reconcile_worktree(workspace).lifecycle_state is WorkspaceLifecycleState.READY
 
 
-def test_missing_git_marker_cannot_bypass_durable_registration_release(tmp_path: Path):
+def test_missing_git_marker_cannot_bypass_durable_registration_release(tmp_path: Path) -> None:
     owner, source, binding, workspace = _setup(tmp_path)
     owner.materialize_worktree(workspace, source, binding, expected_state_version=1)
     gitmarker = owner.physical_path(workspace) / ".git"
@@ -188,31 +163,48 @@ def test_missing_git_marker_cannot_bypass_durable_registration_release(tmp_path:
     assert owner.state(workspace.workspace_id).lifecycle_state is WorkspaceLifecycleState.READY
 
 
+@pytest.mark.parametrize("registered", [False, True], ids=["absent", "registered"])
 def test_failed_native_add_reinstates_container_only_after_absence_proof(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registered: bool
+) -> None:
+    from oh_goon.engine.command import CommandResult, run_command
     from oh_goon.engine.git import GitService
 
     owner, source, binding, workspace = _setup(tmp_path)
-    original_run = GitService.run
+    destination = owner.physical_path(workspace)
+    global_config = tmp_path / "gitconfig"
+    global_config.write_text('[filter "example"]\nclean = cat\n', encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
 
-    def deny_add(self, *args, **kwargs):
+    def fail_add(*args: str, **kwargs: Any) -> CommandResult:
         if "worktree" in args and "add" in args:
-            return original_run(self, "status", "--porcelain", cwd=source).__class__(
-                returncode=1, stdout="", stderr="native rejection with no effect"
-            )
-        return original_run(self, *args, **kwargs)
+            if registered:
+                # Git may have completed the effect before a failure is reported.
+                assert run_command(*args, **kwargs).returncode == 0
+            return CommandResult(returncode=1, stdout="", stderr="registration failed")
+        return run_command(*args, **kwargs)
 
-    monkeypatch.setattr(GitService, "run", deny_add)
-    with pytest.raises(WorkspaceStateStale, match="Cannot register candidate"):
-        owner.materialize_worktree(workspace, source, binding, expected_state_version=1)
+    with pytest.raises(
+        WorkspaceStateStale, match="Cannot register candidate Git worktree: registration failed"
+    ):
+        owner.materialize_worktree(
+            workspace,
+            source,
+            binding,
+            expected_state_version=1,
+            git=GitService(command_runner=fail_add),
+        )
     assert owner.state(workspace.workspace_id).lifecycle_state is WorkspaceLifecycleState.ALLOCATED
-    assert list(owner.physical_path(workspace).iterdir()) == []
-    assert not owner._worktree_marker_for_id(workspace.workspace_id).exists()
+    assert (str(destination) in _git("worktree", "list", "--porcelain", cwd=source)) is registered
+    assert owner._worktree_marker_for_id(workspace.workspace_id).exists() is registered
+    if registered:
+        assert (destination / ".git").is_file()
+    else:
+        assert list(destination.iterdir()) == []
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX receipt lock")
-def test_live_git_effect_cannot_be_reconciled_concurrently(tmp_path: Path):
+def test_live_git_effect_cannot_be_reconciled_concurrently(tmp_path: Path) -> None:
     owner, source, binding, workspace = _setup(tmp_path)
     state = owner.state(workspace.workspace_id)
     descriptor = owner._prepare_worktree_marker(workspace, state, source, binding.identity)
