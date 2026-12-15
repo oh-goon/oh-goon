@@ -80,6 +80,12 @@ if TYPE_CHECKING:
     from .repository_exploration import (
         observe_repository_exploration as observe_repository_exploration,
     )
+    from .repository_exploration import (
+        observe_repository_navigation as observe_repository_navigation,
+    )
+    from .repository_exploration import (
+        validate_repository_navigation_request as validate_repository_navigation_request,
+    )
     from .repository_intelligence import (
         HashmarksEvidenceDisclosure as HashmarksEvidenceDisclosure,
     )
@@ -164,6 +170,8 @@ if TYPE_CHECKING:
 
 _EXPORTS = {
     "observe_repository_exploration": "repository_exploration",
+    "observe_repository_navigation": "repository_exploration",
+    "validate_repository_navigation_request": "repository_exploration",
     "PreparedAgentEvidence": "agent_tools",
     "agent_evidence_main": "agent_tools",
     "prepare_agent_evidence": "agent_tools",

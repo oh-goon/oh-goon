@@ -147,6 +147,7 @@ export class BrowserFixtureApiClient extends InMemoryApiClient {
   }
 
   override catalogExplore(repositoryId: string, request: Parameters<ApiClient["catalogExplore"]>[1]) { return this.catalogFixture.explore(repositoryId, request); }
+  override catalogNavigationProfile(repositoryId: string, request: Parameters<ApiClient["catalogNavigationProfile"]>[1]) { return this.catalogFixture.navigationProfile(repositoryId, request); }
   override catalogPreview(repositoryId: string, request: Parameters<ApiClient["catalogPreview"]>[1]) { return this.catalogFixture.preview(repositoryId, request); }
   override startCatalogRun(repositoryId: string, request: Parameters<ApiClient["startCatalogRun"]>[1]) { return this.catalogFixture.start(repositoryId, request); }
   override exportRunArtifact(runId: string, request: Parameters<ApiClient["exportRunArtifact"]>[1]) { return this.catalogFixture.exportArtifact(runId, request); }

@@ -94,6 +94,14 @@ if mode == 'helper-shadowing':
         }], 'include_relationships': False}))
         command = prompt['repository_tools']['correlate_evidence'].replace('<private-query-file>', shlex.quote(str(query)))
         result = subprocess.run(shlex.split(command), capture_output=True, text=True, check=True)
+        query.write_text(json.dumps({'targets': ['main.py::answer']}))
+        navigation_command = prompt['repository_tools']['navigation_profile'].replace('<private-query-file>', shlex.quote(str(query)))
+        navigation_result = subprocess.run(shlex.split(navigation_command), capture_output=True, text=True, check=True)
+        navigation_packet = json.loads(navigation_result.stdout)
+        assert navigation_packet['capture_identity'] == prompt['identity']['candidate_identity']
+        assert navigation_packet['navigation_profile']['targets'][0]['target'] == 'main.py::answer'
+        assert navigation_packet['navigation_profile']['negative_evidence_admissible'] is False
+        assert navigation_packet['navigation_profile']['execution_effect'] == 'none'
     packet = json.loads(result.stdout)
     assert packet['capture_identity'] == prompt['identity']['candidate_identity']
     correlation = packet['correlation']

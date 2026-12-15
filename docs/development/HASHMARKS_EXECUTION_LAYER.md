@@ -353,6 +353,73 @@ after admission cannot change the active Run's frozen verification membership,
 acquire custody, establish causation or establish a terminal result. Installed
 harness conformance remains specific to the selected implementation and mode.
 
+## Captured-source navigation profiles
+
+The catalog's **Inspect area** action calls the existing catalog service's
+`navigation-profile` endpoint. After repository-instance admission, the service
+uses the public `validate_repository_navigation_request` helper to reject invalid
+selector syntax before capturing source. It then captures the selected repository
+under the same source bounds and visibility policy as exploration, and invokes the public
+`oh_goon.integrations.hashmarks.observe_repository_navigation` adapter. Hashmarks
+owns the measurements and synchronizes its profile observation. The consumer
+does not create another call graph, ranking or persistent index.
+
+Automatic requests select a literal repository-relative file or directory and
+at most 16 targets, with a default of eight. Catalog transports the area input
+verbatim, including significant directory-name whitespace; only an empty input
+selects the repository root. Exact requests select one to 16
+distinct native `path::qualname` locators without a path filter or automatic
+limit. Exact catalog choices require the source authority that displayed them;
+a changed capture or repository instance refuses the request. The response keeps
+the original native profile and presentation alongside typed display fields.
+Snapshot path admission binds the selected and resolved source roots to the
+displayed repository instance before reading them. A temporarily redirected
+ancestor cannot supply another repository's bytes under the original authority.
+Both Catalog reads refuse a selection that would strip all or part of the
+grader-private namespace from a source path during capture. When the complete
+namespace remains in the copy, the native visibility policy excludes it.
+The existing snapshot owner revalidates the temporary source after observation;
+its facts cannot retain the original authority if those captured bytes changed.
+Edits only to the live repository leave an unchanged historical capture valid.
+An exact-symbol profile stays bound to the displayed search capture, exact
+selection scope, requested target count and symbol occurrence. A refreshed
+search with a different or unavailable capture clears that selection and cancels
+its pending read; a standalone area profile keeps its independent capture.
+Selection counts describe eligible indexed callables within the requested
+scope, not complete repository coverage. Callees may cross the selection path.
+
+The installed producer's absent language, call-analysis, coverage and verifier
+reason fields remain **not reported**. The UI does not infer them from filenames
+or reinterpret zero observed verifier paths as absent tests. Overlap scanning and
+continuation are outside this consumer action. Existing catalog metadata review
+and execution still require their own source-bound preview and approval.
+Profile controls revoke that pending approval while preserving an already
+submitted Run, its Game Tape link and its retained-artifact export controls.
+Catalog reports progress stream failures and errors loading or refreshing
+completed details only for the matching original Run. During a failure an absent
+recorded result stays **unknown**. A failed refresh can retain previously
+recorded facts alongside the read error. Successful
+recovery uses the existing read owner and preserves Run and export identity.
+
+Native Agent prompts expose `navigation_profile` through the same captured-source
+command and bounded private JSON query file. The request accepts `path` and
+`limit`, or exact `targets`. It uses repository-relative paths without the
+`repo/` transport prefix. Selection paths and symbol names must encode as UTF-8.
+Selection syntax, bounds and combinations are validated before opening the
+repository evidence scope or creating native state.
+The raw packet retains capture and loaded-producer
+identities; all prompt paths also bind the reported producer version, `repo/`
+namespace and non-absence qualification to the loaded captured-source observer.
+Prompt disclosure requires the caller's expected request and preserves the
+native compact presentation intact or refuses an exceeded budget. Presentation
+omissions remain distinct from profile selection omissions. Schema, producer,
+request and presentation checks establish transport conformance, not independent
+semantic authentication of arbitrary externally supplied packets.
+
+These observations grant no execution, verification sufficiency or result
+authority. Installed native-harness qualification keeps the existing mode and
+environment scope described in [harness compatibility](AGENT_HARNESS_COMPATIBILITY.md).
+
 ## Relevant development admission
 
 The development check owner consumes supported Hashmarks verifier nominations

@@ -4722,6 +4722,411 @@
         "title": "CatalogLanguageObservation",
         "type": "object"
       },
+      "CatalogNavigationDimensions": {
+        "additionalProperties": false,
+        "properties": {
+          "context_lines": {
+            "minimum": 0.0,
+            "title": "Context Lines",
+            "type": "integer"
+          },
+          "cross_file_symbol_count": {
+            "minimum": 0.0,
+            "title": "Cross File Symbol Count",
+            "type": "integer"
+          },
+          "external_or_unindexed_call_count": {
+            "minimum": 0.0,
+            "title": "External Or Unindexed Call Count",
+            "type": "integer"
+          },
+          "file_count": {
+            "minimum": 0.0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "forwarding_only_symbol_count": {
+            "minimum": 0.0,
+            "title": "Forwarding Only Symbol Count",
+            "type": "integer"
+          },
+          "forwarding_unknown_symbol_count": {
+            "minimum": 0.0,
+            "title": "Forwarding Unknown Symbol Count",
+            "type": "integer"
+          },
+          "max_navigation_depth": {
+            "minimum": 0.0,
+            "title": "Max Navigation Depth",
+            "type": "integer"
+          },
+          "symbol_count": {
+            "minimum": 0.0,
+            "title": "Symbol Count",
+            "type": "integer"
+          },
+          "target_exact_caller_count": {
+            "minimum": 0.0,
+            "title": "Target Exact Caller Count",
+            "type": "integer"
+          },
+          "unresolved_call_count": {
+            "minimum": 0.0,
+            "title": "Unresolved Call Count",
+            "type": "integer"
+          },
+          "verifier_file_count": {
+            "minimum": 0.0,
+            "title": "Verifier File Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "symbol_count",
+          "file_count",
+          "context_lines",
+          "verifier_file_count",
+          "max_navigation_depth",
+          "forwarding_only_symbol_count",
+          "forwarding_unknown_symbol_count",
+          "cross_file_symbol_count",
+          "unresolved_call_count",
+          "external_or_unindexed_call_count",
+          "target_exact_caller_count"
+        ],
+        "title": "CatalogNavigationDimensions",
+        "type": "object"
+      },
+      "CatalogNavigationProfile": {
+        "additionalProperties": false,
+        "properties": {
+          "bounds": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Bounds",
+            "type": "object"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage"
+          },
+          "execution_effect": {
+            "title": "Execution Effect",
+            "type": "string"
+          },
+          "freshness": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Freshness",
+            "type": "object"
+          },
+          "negative_evidence_admissible": {
+            "title": "Negative Evidence Admissible",
+            "type": "boolean"
+          },
+          "producer_identity": {
+            "title": "Producer Identity",
+            "type": "string"
+          },
+          "repository": {
+            "$ref": "#/components/schemas/RepositoryIdentity"
+          },
+          "repository_instance_id": {
+            "title": "Repository Instance Id",
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/CatalogNavigationSelection"
+          },
+          "source_authority": {
+            "$ref": "#/components/schemas/RepositorySourceAuthority"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CatalogNavigationSummary"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogNavigationTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "technical_evidence": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Technical Evidence",
+            "type": "object"
+          }
+        },
+        "required": [
+          "repository",
+          "repository_instance_id",
+          "source_authority",
+          "producer_identity",
+          "selection",
+          "summary",
+          "targets",
+          "freshness",
+          "bounds",
+          "negative_evidence_admissible",
+          "execution_effect",
+          "technical_evidence"
+        ],
+        "title": "CatalogNavigationProfile",
+        "type": "object"
+      },
+      "CatalogNavigationProfileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_repository_instance_id": {
+            "minLength": 1,
+            "title": "Expected Repository Instance Id",
+            "type": "string"
+          },
+          "expected_source_authority_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Source Authority Id"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 1500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
+          }
+        },
+        "required": [
+          "expected_repository_instance_id"
+        ],
+        "title": "CatalogNavigationProfileRequest",
+        "type": "object"
+      },
+      "CatalogNavigationSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "eligible_count": {
+            "minimum": 0.0,
+            "title": "Eligible Count",
+            "type": "integer"
+          },
+          "limit": {
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "omitted_count": {
+            "minimum": 0.0,
+            "title": "Omitted Count",
+            "type": "integer"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "selected_count": {
+            "minimum": 0.0,
+            "title": "Selected Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "basis",
+          "path",
+          "limit",
+          "eligible_count",
+          "selected_count",
+          "omitted_count"
+        ],
+        "title": "CatalogNavigationSelection",
+        "type": "object"
+      },
+      "CatalogNavigationSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "context_lines": {
+            "minimum": 0.0,
+            "title": "Context Lines",
+            "type": "integer"
+          },
+          "file_count": {
+            "minimum": 0.0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "symbol_count": {
+            "minimum": 0.0,
+            "title": "Symbol Count",
+            "type": "integer"
+          },
+          "verifier_file_count": {
+            "minimum": 0.0,
+            "title": "Verifier File Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "symbol_count",
+          "file_count",
+          "context_lines",
+          "verifier_file_count"
+        ],
+        "title": "CatalogNavigationSummary",
+        "type": "object"
+      },
+      "CatalogNavigationTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "call_analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Analysis"
+          },
+          "coverage": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Coverage",
+            "type": "object"
+          },
+          "dimensions": {
+            "$ref": "#/components/schemas/CatalogNavigationDimensions"
+          },
+          "first_line": {
+            "minimum": 1.0,
+            "title": "First Line",
+            "type": "integer"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "last_line": {
+            "minimum": 1.0,
+            "title": "Last Line",
+            "type": "integer"
+          },
+          "source_identity": {
+            "title": "Source Identity",
+            "type": "string"
+          },
+          "span_lines": {
+            "minimum": 1.0,
+            "title": "Span Lines",
+            "type": "integer"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "verification_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Verification Paths",
+            "type": "array"
+          },
+          "verification_paths_omitted": {
+            "minimum": 0.0,
+            "title": "Verification Paths Omitted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target",
+          "source_identity",
+          "first_line",
+          "last_line",
+          "span_lines",
+          "dimensions",
+          "coverage",
+          "verification_paths",
+          "verification_paths_omitted"
+        ],
+        "title": "CatalogNavigationTarget",
+        "type": "object"
+      },
       "CatalogPreview": {
         "additionalProperties": false,
         "properties": {
@@ -47009,6 +47414,98 @@
           }
         },
         "summary": "Catalog Explore",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/repositories/{repository_id}/catalog/navigation-profile": {
+      "post": {
+        "operationId": "catalog_navigation_profile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "title": "Repository Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogNavigationProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogNavigationProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Current state conflicts with the request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal domain failure"
+          }
+        },
+        "summary": "Catalog Navigation Profile",
         "tags": [
           "catalog"
         ]

@@ -3,6 +3,8 @@ import type {
   CatalogCandidate,
   CatalogExploreRequest,
   CatalogExploration,
+  CatalogNavigationProfile,
+  CatalogNavigationProfileRequest,
   CatalogPreview,
   CatalogPreviewRequest,
   CatalogRunRequest,
@@ -112,6 +114,34 @@ export function catalogFixturePreview(repository: RepositoryIdentity): CatalogPr
   };
 }
 
+export function catalogFixtureNavigationProfile(repository: RepositoryIdentity, request: Pick<CatalogNavigationProfileRequest, "path" | "limit" | "targets"> = {}): CatalogNavigationProfile {
+  const source = catalogFixtureSource(repository);
+  const available: CatalogNavigationProfile["targets"] = [6, 10].map((first) => ({
+    target: `src/service.py::submit_order${first === 6 ? "" : "@L10"}`,
+    source_identity: `synthetic-browser-source:${source.source_snapshot.sha256}:src/service.py:${first}`,
+    first_line: first, last_line: first + 2, span_lines: 3,
+    dimensions: { symbol_count: 2, file_count: 2, context_lines: 6, verifier_file_count: 2, max_navigation_depth: 1, forwarding_only_symbol_count: 0, forwarding_unknown_symbol_count: 1, cross_file_symbol_count: 1, unresolved_call_count: 1, external_or_unindexed_call_count: 1, target_exact_caller_count: 0 },
+    language: null, call_analysis: null,
+    coverage: { fixture: "synthetic-browser-evidence", repository_wide_complete: false },
+    verification_paths: ["tests/integration/catalog/test_captured_order_source_and_exact_symbol_identity.py"], verification_paths_omitted: 1,
+  }));
+  const path = request.targets ? null : request.path ?? ".";
+  const eligible = request.targets ? available.filter((target) => request.targets?.includes(target.target)) : path === "." || path === "src" || path === "src/service.py" ? available : [];
+  const limit = request.targets?.length ?? request.limit ?? 8;
+  const targets = eligible.slice(0, limit);
+  return {
+    repository, repository_instance_id: fixtureRepositoryInstanceId(repository.repository_id), source_authority: source,
+    producer_identity: "hashmarks:synthetic-browser-evidence",
+    selection: { basis: request.targets ? "explicit" : "longest-indexed-callables", path, limit, eligible_count: eligible.length, selected_count: targets.length, omitted_count: eligible.length - targets.length },
+    summary: { symbol_count: targets.length * 2, file_count: targets.length > 0 ? 2 : 0, context_lines: targets.length * 6, verifier_file_count: targets.length > 0 ? 2 : 0 },
+    targets,
+    freshness: { status: "unknown", fixture: "synthetic-browser-evidence" },
+    bounds: { target_limit: limit, verification_path_limit_per_target: 1 },
+    coverage: null, negative_evidence_admissible: false, execution_effect: "none",
+    technical_evidence: { fixture: "synthetic-browser-evidence", producer_identity: "hashmarks:synthetic-browser-evidence", profile: { selected_targets: targets.map((target) => target.target) }, presentation: { fixture: "compact-native-presentation" } },
+  };
+}
+
 /** One recorded generator Step, with its retained output on the original Run. */
 export function catalogFixtureRunDetail(detail: FleetRunDetail): FleetRunDetail {
   const repository = detail.game_tape.repositories[0];
@@ -178,6 +208,14 @@ export class CatalogFixtureApi {
     return structuredClone(preview);
   }
 
+  async navigationProfile(repositoryId: string, request: CatalogNavigationProfileRequest): Promise<CatalogNavigationProfile> {
+    this.record("navigation", repositoryId, request);
+    const repository = this.dependencies.repositoryForId(repositoryId);
+    if (request.expected_repository_instance_id !== fixtureRepositoryInstanceId(repositoryId)) throw new Error("Catalog fixture repository instance is stale");
+    if (request.targets && (request.expected_source_authority_id !== catalogFixtureSource(repository).authority_id || request.path != null || request.limit != null)) throw new Error("Catalog fixture symbol selection is stale");
+    return catalogFixtureNavigationProfile(repository, request);
+  }
+
   async start(repositoryId: string, request: CatalogRunRequest): Promise<WriteCommandResult<FleetRunState>> {
     this.record("run", repositoryId, request);
     const repository = this.dependencies.repositoryForId(repositoryId);
@@ -214,7 +252,7 @@ export class CatalogFixtureApi {
     });
   }
 
-  private record(kind: "explore" | "preview" | "run" | "export", repositoryId: string, request: unknown): void {
+  private record(kind: "explore" | "navigation" | "preview" | "run" | "export", repositoryId: string, request: unknown): void {
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(CATALOG_REQUEST_EVENT, { detail: { kind, repositoryId, request: structuredClone(request) } }));
   }
 }

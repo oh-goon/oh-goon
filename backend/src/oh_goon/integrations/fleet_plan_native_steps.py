@@ -455,6 +455,17 @@ def _prompt(
             + " --query-file <private-query-file>",
             "correlate_evidence": shlex.join((*producer, "--tool", "correlate_evidence"))
             + " --query-file <private-query-file>",
+            "navigation_profile": shlex.join((*producer, "--tool", "navigation_profile"))
+            + " --query-file <private-query-file>",
+            "navigation_instruction": (
+                "Supply a JSON selection for the captured repository: an optional path "
+                "and limit from 1 to 16 (default 8), or 1 to 16 exact path::qualname "
+                "targets without path or limit. Use repository-relative paths without "
+                "the repo/ transport prefix. Preserve the native presentation, source "
+                "identities, bounds and omissions. Missing analysis capabilities remain "
+                "unreported; zero observed verifier paths do not establish absent tests. "
+                "Profiles grant no execution or verification-result authority."
+            ),
             "correlation_instruction": (
                 "Supply a JSON request object for Hashmarks CodeMap.correlation.observe: "
                 "bundles contain structured diagnostic anchors; optional path_mappings "

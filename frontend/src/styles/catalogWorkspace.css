@@ -3,3 +3,5 @@
 .catalog-evidence .compact-list small{display:block;margin-top:5px;overflow-wrap:anywhere}.artifact-export-form{display:grid;gap:var(--space-medium);min-width:0}.artifact-export-form p{overflow-wrap:anywhere}.artifact-export-form .button{justify-self:start}
 
 .catalog-relation-qualifiers{display:grid;gap:var(--space-medium)}.catalog-relation-qualifiers h5{margin:0 0 var(--space-small)}
+
+.catalog-navigation{display:grid;gap:var(--space-medium);min-width:0}.catalog-navigation-targets>li{display:grid;gap:var(--space-medium)}.catalog-navigation-targets h5,.catalog-navigation-targets h6,.catalog-navigation-targets p{margin:0;overflow-wrap:anywhere}.catalog-navigation-targets h5{font-size:1rem}.catalog-navigation-targets h6{font-size:.875rem}.catalog-navigation details[open]{display:grid;gap:var(--space-medium)}.catalog-navigation details>summary{cursor:pointer;overflow-wrap:anywhere}.catalog-hit-list .text-button{margin-right:var(--space-small)}

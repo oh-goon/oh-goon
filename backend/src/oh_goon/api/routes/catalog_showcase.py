@@ -3,12 +3,17 @@ from fastapi import APIRouter, Depends
 from oh_goon.api.dependencies import catalog_showcase_service
 from oh_goon.api.schemas.catalog_showcase import (
     CatalogExploreRequest,
+    CatalogNavigationProfileRequest,
     CatalogPreviewRequest,
     CatalogRunRequest,
 )
 from oh_goon.core.enforcer_lace_trust import TrustProtocolError
 from oh_goon.core.errors import StateConflict
-from oh_goon.core.models.catalog_showcase import CatalogExploration, CatalogPreview
+from oh_goon.core.models.catalog_showcase import (
+    CatalogExploration,
+    CatalogNavigationProfile,
+    CatalogPreview,
+)
 from oh_goon.core.models.run import FleetRunState
 from oh_goon.services.catalog_showcase import CatalogShowcaseService
 
@@ -22,6 +27,19 @@ def catalog_explore(
     service: CatalogShowcaseService = Depends(catalog_showcase_service),
 ) -> CatalogExploration:
     return service.explore(repository_id, **request.model_dump())
+
+
+@router.post(
+    "/navigation-profile",
+    response_model=CatalogNavigationProfile,
+    operation_id="catalog_navigation_profile",
+)
+def catalog_navigation_profile(
+    repository_id: str,
+    request: CatalogNavigationProfileRequest,
+    service: CatalogShowcaseService = Depends(catalog_showcase_service),
+) -> CatalogNavigationProfile:
+    return service.navigation_profile(repository_id, **request.model_dump())
 
 
 @router.post("/previews", response_model=CatalogPreview, operation_id="catalog_preview")

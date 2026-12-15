@@ -63,6 +63,20 @@ describe("createApiClient write fence transport", () => {
     expect(write).toHaveBeenCalledWith(mutations, "fleet-run", op.continue_agent_campaign.operationId, { path: { campaign_id: CONTINUATION_CAMPAIGN_ID }, body: request });
   });
 
+  it("transports bounded area and exact captured-symbol profiles through the generated read operation", () => {
+    const client = createApiClient(new MutationController());
+    const repository = FIXTURE_REPOSITORIES.catalog;
+    const source = catalogFixturePreview(repository).source_authority;
+    const options = { signal: new AbortController().signal };
+    const area = { expected_repository_instance_id: fixtureRepositoryInstanceId(repository.repository_id), path: "src", limit: 4 };
+    const exact = { expected_repository_instance_id: area.expected_repository_instance_id, expected_source_authority_id: source.authority_id, targets: ["src/service.py::submit_order@L10"] };
+    void client.catalogNavigationProfile(repository.repository_id, area, options);
+    void client.catalogNavigationProfile(repository.repository_id, exact, options);
+    expect(read).toHaveBeenNthCalledWith(1, op.catalog_navigation_profile.operationId, { path: { repository_id: repository.repository_id }, body: area }, options);
+    expect(read).toHaveBeenNthCalledWith(2, op.catalog_navigation_profile.operationId, { path: { repository_id: repository.repository_id }, body: exact }, options);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("keeps ecosystem and scoped package spelling in dependency reads", () => {
     const client = createApiClient(new MutationController());
     const options = { signal: new AbortController().signal };

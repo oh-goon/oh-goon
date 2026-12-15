@@ -34,6 +34,7 @@ const READ_RESOURCES = {
   privacy: ["privacy"],
   fleet: ["fleet-projection"],
   "catalog-exploration": ["catalog-evidence"],
+  "catalog-navigation-profile": ["catalog-evidence"],
   "catalog-preview": ["catalog-evidence"],
   "scout-overview": ["scout-observations"],
   "scout-findings": ["scout-observations"],

@@ -43,6 +43,7 @@ export interface ApiClient {
   privacy(options?: ReadRequestOptions): ReadOperationResult<typeof op.privacy_status.operationId>;
   fleet(options?: ReadRequestOptions): ReadOperationResult<typeof op.fleet_snapshot.operationId>;
   catalogExplore(repositoryId: string, request: OperationBody<typeof op.catalog_explore.operationId>, options?: ReadRequestOptions): ReadOperationResult<typeof op.catalog_explore.operationId>;
+  catalogNavigationProfile(repositoryId: string, request: OperationBody<typeof op.catalog_navigation_profile.operationId>, options?: ReadRequestOptions): ReadOperationResult<typeof op.catalog_navigation_profile.operationId>;
   catalogPreview(repositoryId: string, request: OperationBody<typeof op.catalog_preview.operationId>, options?: ReadRequestOptions): ReadOperationResult<typeof op.catalog_preview.operationId>;
   startCatalogRun(repositoryId: string, request: OperationBody<typeof op.catalog_run.operationId>): WriteOperationResult<typeof op.catalog_run.operationId>;
   exportRunArtifact(runId: string, request: OperationBody<typeof op.export_run_artifact.operationId>): WriteOperationResult<typeof op.export_run_artifact.operationId>;

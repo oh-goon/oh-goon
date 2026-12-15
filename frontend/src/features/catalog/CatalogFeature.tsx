@@ -9,7 +9,9 @@ import { canonicalIdentity } from "@/domain/identity/canonicalValue";
 import type { WriteCommandResult } from "@/domain/mutations/WriteCommandResult";
 import { GameTapeStepArtifacts, RunArtifactExportForm } from "@/features/game-tape/GameTapeFeature";
 import { CurrentRunPanel } from "@/features/maintenance/MaintenanceFeature";
-import type { CatalogCandidate, CatalogExploration, CatalogExploreRequest, CatalogPreview, CatalogRunRequest, FleetRepository, FleetRunDetail, FleetRunState, IncludedFleetRepository } from "@generated/models";
+import type { CatalogCandidate, CatalogExploration, CatalogExploreRequest, CatalogPreview, CatalogRunRequest, CatalogSearchHit, FleetRepository, FleetRunDetail, FleetRunState, IncludedFleetRepository } from "@generated/models";
+
+import { CatalogNavigationProfilePanel, type CatalogNavigationInspection } from "./components/CatalogNavigationProfilePanel";
 
 interface Props {
   repositories: readonly FleetRepository[];
@@ -19,8 +21,10 @@ interface Props {
   runStatus: {
     activeRun: FleetRunState | null;
     activeRunDetail: FleetRunDetail | null;
+    activeRunError: string | null;
     completedLocalRun: FleetRunState | null;
     completedLocalRunDetail: FleetRunDetail | null;
+    completedLocalRunError: string | null;
   };
   onGenerate: (repositoryId: string, request: Omit<CatalogRunRequest, "fleet_run_id">) => Promise<WriteCommandResult<FleetRunState>>;
   onCancel: (runId: string) => void;
@@ -67,6 +71,7 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   const [query, setQuery] = useState("");
   const [path, setPath] = useState("");
   const [submittedSearch, setSubmittedSearch] = useState<CatalogExploreRequest | null>(null);
+  const [navigationSelection, setNavigationSelection] = useState<CatalogNavigationInspection | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [approval, setApproval] = useState<CatalogPreview | null>(null);
   const [submittedRun, setSubmittedRun] = useState<FleetRunState | null>(null);
@@ -100,6 +105,12 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
     },
   });
   const exploration = explorationRead.resource.status === "read-fresh" ? explorationRead.resource.data : null;
+  // Retained search data keeps the binding during refresh; a changed or lost capture discards the exact selection.
+  const selectedNavigationSource = navigationSelection?.request.expected_source_authority_id;
+  const navigationSourceMatches = selectedNavigationSource == null || selectedNavigationSource === explorationRead.resource.data?.source_authority.authority_id;
+  useEffect(() => {
+    if (!navigationSourceMatches) setNavigationSelection(null);
+  }, [navigationSourceMatches]);
   const candidate = useMemo<CatalogCandidate | null>(() => {
     const type = exploration?.candidate_options.component_types.find((value) => value === draft.type);
     const lifecycle = exploration?.candidate_options.lifecycles.find((value) => value === draft.lifecycle);
@@ -132,6 +143,7 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   const observedDetail = ownedActive ? runStatus.activeRunDetail : ownedCompleted ? runStatus.completedLocalRunDetail : null;
   const detail = observedDetail?.run.fleet_run_id === run?.fleet_run_id ? observedDetail : null;
   const recordedResult = detail?.game_tape.status ?? null;
+  const recordedEvidenceError = ownedActive ? runStatus.activeRunError : ownedCompleted ? runStatus.completedLocalRunError : null;
   const passed = run?.status === "COMPLETED" && recordedResult === "PASSED";
   const unsuccessful = run?.status === "FAILED" || run?.status === "CANCELLED" || (run?.status === "COMPLETED" && recordedResult !== null && recordedResult !== "PASSED");
   const recordedRepository = detail?.game_tape.repositories.find((entry) => entry.repository.repository_id === repositoryId);
@@ -141,20 +153,25 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   const exploring = explorationRead.resource.status === "read-loading" || explorationRead.resource.status === "read-refreshing";
   const previewing = previewRead.resource.status === "read-loading" || previewRead.resource.status === "read-refreshing";
 
-  const revoke = () => {
+  const revokeApproval = () => {
     setApproval(null);
     previewRead.clear();
-    setSubmittedRun(null);
     setSubmissionFailed(false);
+  };
+  const revoke = () => {
+    revokeApproval();
+    setSubmittedRun(null);
     setArtifactKey("");
   };
   const clearSearch = () => {
     revoke();
+    setNavigationSelection(null);
     setSubmittedSearch(null);
     explorationRead.clear();
   };
   const explore = (selectedPath: string, qualname?: string) => {
     revoke();
+    setNavigationSelection(null);
     explorationRead.clear();
     setPath(selectedPath);
     setSubmittedSearch({
@@ -163,6 +180,21 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
       ...(selectedPath ? { path: selectedPath } : {}),
       ...(qualname && exploration ? { qualname, expected_source_authority_id: exploration.source_authority.authority_id } : {}),
     });
+  };
+  const inspectArea = (selectedPath: string, limit: number) => {
+    revokeApproval();
+    setSubmittedSearch(null);
+    explorationRead.clear();
+    setNavigationSelection({ request: { expected_repository_instance_id: repository.repository_instance_id, ...(selectedPath ? { path: selectedPath } : {}), limit } });
+  };
+  const inspectSymbol = (hit: CatalogSearchHit) => {
+    if (!exploration || !hit.qualname || hit.first_line == null || hit.last_line == null) return;
+    revokeApproval();
+    setNavigationSelection({ request: {
+      expected_repository_instance_id: repository.repository_instance_id,
+      expected_source_authority_id: exploration.source_authority.authority_id,
+      targets: [`${hit.path}::${hit.qualname}`],
+    }, sourceHit: hit });
   };
   const updateDraft = (field: keyof Draft, value: string) => { revoke(); setDraft((current) => ({ ...current, [field]: value })); };
   const generate = async () => {
@@ -194,8 +226,9 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
       </div>
       <button className="button button--primary" type="button" disabled={working || exploring || !fleetFresh || !query.trim()} onClick={() => explore(path.trim())}>{exploring ? t("catalog.exploring") : t("catalog.exploreButton")}</button>
       {explorationRead.resource.status === "read-error" ? <ErrorBanner message={explorationRead.resource.failure?.message ?? t("catalog.exploreFailed")} /> : null}
-      {exploration ? <ExplorationEvidence exploration={exploration} disabled={working || !fleetFresh} onSelect={explore} /> : <p className="muted">{t("catalog.exploreHelp")}</p>}
+      {exploration ? <ExplorationEvidence exploration={exploration} disabled={working || !fleetFresh} onSelect={explore} onInspectSymbol={inspectSymbol} /> : <p className="muted">{t("catalog.exploreHelp")}</p>}
     </section>
+    <CatalogNavigationProfilePanel repository={repository} selection={navigationSourceMatches ? navigationSelection : null} disabled={working || !fleetFresh} onInspect={inspectArea} onClear={() => { revokeApproval(); setNavigationSelection(null); }} />
     {exploration ? <section className="panel catalog-review" aria-busy={previewing}>
       <div className="section-heading"><div><span className="eyebrow">{t("catalog.stages.review")}</span><h2>{t("catalog.reviewTitle")}</h2><p>{t("catalog.reviewHelp")}</p></div></div>
       <div className="form-grid">{(Object.keys(EMPTY_DRAFT) as (keyof Draft)[]).map((field) => <label key={field}><span>{t(`catalog.fields.${field}`)}</span>{field === "description" ? <textarea rows={3} value={draft[field]} disabled={working} onChange={(event) => updateDraft(field, event.target.value)} /> : field === "type" || field === "lifecycle" ? <select value={draft[field]} disabled={working} onChange={(event) => updateDraft(field, event.target.value)}><option value="">{t("catalog.chooseValue")}</option>{(field === "type" ? exploration.candidate_options.component_types : exploration.candidate_options.lifecycles).map((value) => <option key={value} value={value}>{value}</option>)}</select> : <input value={draft[field]} placeholder={field === "owner" ? t("catalog.ownerPlaceholder") : undefined} disabled={working} onChange={(event) => updateDraft(field, event.target.value)} />}</label>)}</div>
@@ -212,7 +245,8 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
     </section> : null}
     {submissionFailed ? <ErrorBanner message={t("catalog.runRefused")} /> : null}
     {run ? <section className="catalog-original-run" aria-label={t("catalog.originalRun")}>
-      <div className="notice notice--scope"><strong>{t("catalog.originalRun")}</strong><p><code>{run.fleet_run_id}</code></p><dl className="catalog-facts"><div><dt>{t("catalog.runLifecycle")}</dt><dd>{run.status}</dd></div><div><dt>{t("catalog.recordedResult")}</dt><dd>{recordedResult ?? t("catalog.waitingForEvidence")}</dd></div></dl><button className="button button--secondary" type="button" onClick={() => onOpenRun(run.fleet_run_id, repositoryId)}>{t("catalog.openTape")}</button></div>
+      <div className="notice notice--scope"><strong>{t("catalog.originalRun")}</strong><p><code>{run.fleet_run_id}</code></p><dl className="catalog-facts"><div><dt>{t("catalog.runLifecycle")}</dt><dd>{run.status}</dd></div><div><dt>{t("catalog.recordedResult")}</dt><dd>{recordedResult ?? (recordedEvidenceError ? t("catalog.unknown") : t("catalog.waitingForEvidence"))}</dd></div></dl><button className="button button--secondary" type="button" onClick={() => onOpenRun(run.fleet_run_id, repositoryId)}>{t("catalog.openTape")}</button></div>
+      {recordedEvidenceError ? <ErrorBanner message={recordedEvidenceError} /> : null}
       {ownedActive ? <CurrentRunPanel run={ownedActive} detail={detail} mode="active" onCancel={onCancel} onInspect={() => onOpenRun(ownedActive.fleet_run_id, repositoryId)} /> : null}
       {unsuccessful ? <p className="notice notice--warning" role="status">{t("catalog.runNotSuccessful")}</p> : null}
       {passed ? <section className="panel catalog-export">
@@ -225,10 +259,11 @@ function CatalogSession({ repository, fleetFresh, onOpenRun, runStatus, onGenera
   </>;
 }
 
-function ExplorationEvidence({ exploration, disabled, onSelect }: {
+function ExplorationEvidence({ exploration, disabled, onSelect, onInspectSymbol }: {
   exploration: CatalogExploration;
   disabled: boolean;
   onSelect: (path: string, qualname: string) => void;
+  onInspectSymbol: (hit: CatalogSearchHit) => void;
 }) {
   const { t } = useTranslation();
   const qualification = exploration.qualification;
@@ -258,6 +293,9 @@ function ExplorationEvidence({ exploration, disabled, onSelect }: {
         {localized && qualname ? <button className="text-button" type="button" disabled={disabled}
           aria-label={t("catalog.showCallsFor", { symbol: qualname, path })}
           onClick={() => onSelect(path, qualname)}>{t("catalog.showCalls")}</button> : null}
+        {localized && qualname ? <button className="text-button" type="button" disabled={disabled}
+          aria-label={t("catalog.navigation.inspectSymbolFor", { symbol: qualname, path })}
+          onClick={() => onInspectSymbol(hit)}>{t("catalog.navigation.inspectSymbol")}</button> : null}
       </li>;
     })}</ol>}
     <h4>{t("catalog.relations")}</h4><p>{exploration.relationship_message} <small>{exploration.relationship_status}</small></p>
