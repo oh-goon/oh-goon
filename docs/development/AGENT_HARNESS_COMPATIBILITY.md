@@ -101,18 +101,35 @@ checks the receiving source before the Agent starts and checks the candidate
 afterward. No native session or tool configuration crosses the handoff.
 [Installed writable round proof](../../backend/tests/integration/services/test_native_parallel_agent_cli.py)
 
-**Retain** those adaptations for a timed writable Schedule. The selected task
-enters the same branch publication and Fleet admission path as a writable
-round. The installed Pi test exercises two timed tasks against a controlled
-local provider and reopens state after interrupted publication and admission.
-[Writable Schedule restart proof](../../backend/tests/integration/services/test_native_parallel_agent_cli.py)
-
 **Retain** the same native adaptations for an offline branch handoff. The
 receiving runtime recaptures the imported Git source and establishes its own
 verification, model connection and Schedule. The installed rehearsal uses two
-separate local state roots and restarts the receiving app process. A second
-physical host needs its own runtime evidence.
+separate local state roots and restarts the receiving app process. The local
+handoff report for `791ea3f4` records recovery of the original receiving Run
+with one admission and one edit. A second physical host needs its own evidence.
 [Offline handoff proof](../../backend/tests/integration/services/test_native_parallel_agent_cli.py)
+
+### Local writable Schedule recovery
+
+**Retain** the ephemeral Pi, managed broker, workspace isolation and original
+Step settlement adaptations for writable Schedules and approved task refills.
+The local report for Oh-Goon `956d97a2` records three successful wall-clock
+rehearsals on 2026-11-26 and 2026-11-27. They used Pi 1.3.0, Bubblewrap 0.11.1,
+an offline loopback provider, an approved synthetic note and separate runtime
+state on one Linux host. The refill product change also passed its required
+hosted merge gate. [PR #275](https://github.com/oh-goon/oh-goon/pull/275) ·
+[Run #907](https://github.com/oh-goon/oh-goon/actions/runs/45876620497)
+
+| Rehearsal | Reported result |
+| --- | --- |
+| Initial round and two approved refills | Three fresh Pi sessions used their exact verified Git bases. Each task had one admission, one edit and a passing verifier. Another real interval and two scheduler polls with the publication still in place left three occurrences. |
+| Restart after native Git publication | Before Fleet admitted the refill, Git held the verified commit and publication witness and the occurrence still had a pending child. A fresh controller recovered that occurrence, admitted the same task once from the published commit and passed verification after one edit. |
+| Restart after Fleet admission | Before the Schedule received acknowledgement, the refill worker held its original lease and was waiting on the loopback response. The replacement controller observed the same occurrence, Run and live worker. The refill completed with one admission, one edit and a passing verifier. An extra real interval and two polls left two occurrences. |
+
+These observations apply to that revision and host. Persistent Pi sessions,
+live inference and other hosts require separate evidence. For changes to this
+path, start with the [writable Schedule and refill cases](../../backend/tests/integration/services/test_native_parallel_agent_cli.py)
+and the [live worker recovery case](../../backend/tests/integration/services/test_run_worker_recovery.py).
 
 ## Frozen context continuity — 2026-11-05
 

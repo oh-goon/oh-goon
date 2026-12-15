@@ -213,13 +213,27 @@ def test_standard_scope_refuses_invalid_caller_controls(
         host.scope()
 
 
+@pytest.mark.parametrize("control", ("memory.high", "cpu.max"))
 def test_standard_scope_refuses_missing_required_control(
-    standard_scope_host: _StandardScopeHost,
+    standard_scope_host: _StandardScopeHost, control: str
 ) -> None:
     host = standard_scope_host
     assert host.scope()
-    (host.caller / "memory.high").unlink()
+    (host.caller / control).unlink()
     with pytest.raises(FleetPlanInvalid, match="controls are unavailable"):
+        host.scope()
+
+
+@pytest.mark.parametrize(("control", "value"), (("memory.max", "536870912"), ("pids.max", "64")))
+def test_standard_scope_cannot_abandon_finite_limits_when_cpu_control_is_absent(
+    standard_scope_host: _StandardScopeHost, control: str, value: str
+) -> None:
+    host = standard_scope_host
+    assert host.scope()
+    # A caller may have memory or PID limits without an active CPU controller.
+    (host.caller / control).write_text(value + "\n", encoding="ascii")
+    (host.caller / "cpu.max").unlink()
+    with pytest.raises(FleetPlanInvalid):
         host.scope()
 
 
