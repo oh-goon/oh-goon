@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import base64
 import os
 import select
 import shutil
@@ -41,7 +41,7 @@ pytestmark = pytest.mark.skipif(
 def _case(tmp_path: Path, monkeypatch, *, task="search:needle", effects=""):
     repository = tmp_path / "repositories" / "team" / "app"
     repository.mkdir(parents=True)
-    (repository / "code.txt").write_text("needle from real original Fleet\n")
+    (repository / "code.txt").write_text("token=needle from real original Fleet\n")
     subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repository, check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=repository, check=True)
@@ -169,7 +169,7 @@ def _stopped_agent_process(
 
 
 def test_original_fleet_admits_real_read_only_agent_and_persists_tape(tmp_path, monkeypatch):
-    plan, repo, opts = _case(tmp_path, monkeypatch)
+    plan, repo, opts = _case(tmp_path, monkeypatch, task="search:token=needle")
     frozen, handoff = _lock(plan, opts)
     assert len(frozen.steps) == 1 and frozen.steps[0].kind == "agent"
     assert frozen.steps[0].step_id.endswith("." + handoff.step_id)
@@ -188,7 +188,17 @@ def test_original_fleet_admits_real_read_only_agent_and_persists_tape(tmp_path, 
         assert step.step_id == frozen.steps[0].step_id
         assert step.returncode == 0
         assert step.kind == "agent"
-        assert b"needle" not in json.dumps(started.target.model_dump(mode="json")).encode()
+        # A bounded, redacted task summary is public. The original task and
+        # captured repository and Skill bytes belong to the separate delivery.
+        assert handoff.task == "search:token=needle"
+        resolved = started.target.plan.steps[0]
+        assert resolved.task_summary == "search:token=[REDACTED]" and resolved.task_redacted
+        target = started.target.model_dump_json().encode()
+        assert b"needle" not in target
+        for tree in (handoff.source.repository, handoff.source.skill):
+            (member,) = tree.members
+            assert member.data.strip() not in target
+            assert base64.b64encode(member.data) not in target
         assert step.stdout_evidence.byte_count > 0
         assert step.stdout_evidence.line_count >= 1
     finally:
@@ -198,6 +208,7 @@ def test_original_fleet_admits_real_read_only_agent_and_persists_tape(tmp_path, 
     reopened_runtime = ApplicationRuntime.build(standard_local=True)
     try:
         reopened = reopened_runtime.runs.get("agent01b2b-pass")
+        assert reopened.run.target == started.target
         assert reopened.game_tape.status.value == "PASSED"
         assert reopened.operations[0].evidence.plan.steps[0].kind == "agent"
     finally:

@@ -457,7 +457,10 @@ def test_hosted_command_step_both_modes_delegate_one_canonical_sequence(
             assert runtime.git is marker
             visits.append(("original_sequence", runtime.git))
 
-        def run_direct(self, step: object) -> None:
+        def run_direct(
+            self, step: object, *, imported_reason: str | None = None
+        ) -> None:
+            assert imported_reason is None
             visits.append(("original_direct", step))
 
         def run_strict(self, prepared: object, step: object) -> None:

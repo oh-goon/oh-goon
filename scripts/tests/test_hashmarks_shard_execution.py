@@ -18,6 +18,7 @@ from hashmarks.verification_selection import (
 
 from oh_goon.repository_tooling import hashmarks_shard_execution as subject
 from oh_goon.repository_tooling.hashmarks_shard_execution import main
+from oh_goon.runtime.execution.shards import ShardResult
 from tests.hashmarks_test_support import TEST_HASHMARKS_ARTIFACT_IDENTITY
 
 pytestmark = pytest.mark.dependency_complete
@@ -163,33 +164,22 @@ def test_hashmarks_cli_requires_exact_artifact_and_source_identity(
 def test_cli_transports_execution_window_and_timeout_refinement_semantically(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    selection = SimpleNamespace(membership_identity="selection", selected_test_nodes=())
-    plan = object()
-    report = SimpleNamespace(results=())
+    node = "tests/test_smoke.py::test_ok"
+    contract, envelope = _selection_files(tmp_path, node)
+    report_path = tmp_path / "diagnostic.json"
+    identity = "sha256:" + "1" * 64
+    failed = ShardResult("shard", identity, identity, "FAIL", (), members=(node,))
     captured: dict[str, object] = {}
-    monkeypatch.setattr(
-        subject, "load_hashmarks_verification_selection", lambda *_a, **_k: selection
-    )
-    monkeypatch.setattr(
-        subject, "build_verification_execution_plan", lambda *_a, **_k: plan
-    )
 
     def execute(*_args: object, **kwargs: object) -> object:
         captured.update(kwargs)
-        return report
+        return SimpleNamespace(results=(failed,))
 
     monkeypatch.setattr(subject, "execute_shard_plan", execute)
-    identity = "sha256:" + "1" * 64
-    args = subject._parser().parse_args(
+    monkeypatch.setattr(
+        "sys.argv",
         [
-            str(tmp_path / "contract.json"),
-            str(tmp_path / "envelope.json"),
-            "--admitted-repository-identity",
-            _REPOSITORY,
-            "--admitted-source-identity",
-            _SOURCE,
-            "--producer-artifact-identity",
-            TEST_HASHMARKS_ARTIFACT_IDENTITY,
+            *_argv(contract, envelope, tmp_path, report_path),
             "--runner-toolchain-identity",
             identity,
             "--dependency-identity",
@@ -199,11 +189,14 @@ def test_cli_transports_execution_window_and_timeout_refinement_semantically(
             "--minimum-execution-window",
             "17",
             "--no-timeout-refinement",
-        ]
+        ],
     )
-    diagnostic, observed_report = subject._execute(args)
+    assert main() == 1
+    diagnostic = json.loads(report_path.read_text(encoding="utf-8"))
     assert diagnostic["verification"] == "UNVERIFIED"
-    assert observed_report is report
+    assert diagnostic["processes"] == [
+        {"planned_selectors": [node], "status": "FAIL", "returncodes": []}
+    ]
     assert captured["resume"] is False
     assert captured["minimum_execution_window_seconds"] == 17
     assert captured["timeout_refinement"] is False

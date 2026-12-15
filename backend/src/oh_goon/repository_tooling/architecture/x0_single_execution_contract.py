@@ -704,6 +704,26 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
                 )
                 break
             previous = min(node.lineno for node in matching)
+            if name == "claim_fleet_worker":
+                # One branch's claim must not mask direct activation on the
+                # same coordinator in another. Compare receiver syntax only.
+                receivers = {
+                    ast.dump(node.func.value)
+                    for node in matching
+                    if isinstance(node.func, ast.Attribute)
+                }
+                if any(
+                    shapes.get(node) == "activate"
+                    and isinstance(node.func, ast.Attribute)
+                    and ast.dump(node.func.value) in receivers
+                    for node in calls
+                ):
+                    issues.append(
+                        Violation(
+                            package / relative,
+                            "X0 Run-worker bootstrap must use claim_fleet_worker without direct activation",
+                        )
+                    )
 
     control = trees["services/fleet_run_control_plane.py"]
     control_calls = call_shapes["services/fleet_run_control_plane.py"]

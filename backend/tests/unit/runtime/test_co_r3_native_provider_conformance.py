@@ -20,10 +20,7 @@ from oh_goon.engine.command import CommandResult
 from oh_goon.engine.git import GitService
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
-from tests.unit.runtime.test_co_r2w2_native_git_recovery import (  # noqa: F401
-    _git,
-    _offline_identity,
-)
+from tests.unit.runtime.test_co_r2w2_native_git_recovery import _git
 
 # All children call the original RepositoryWorkspaceAuthority.request operation.
 # The test-only transaction wrapper forces a *real OS exit before SQLite COMMIT*;
@@ -57,6 +54,7 @@ def _restart(tmp_path: Path, mode: str, workspace_id: str, cut: str) -> int:
     result = subprocess.run(
         [
             sys.executable,
+            "-I",
             "-c",
             _REQUEST_CHILD,
             str(tmp_path / "state" / "source.db"),
@@ -64,7 +62,6 @@ def _restart(tmp_path: Path, mode: str, workspace_id: str, cut: str) -> int:
             workspace_id,
             cut,
         ],
-        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3] / "src")},
         capture_output=True,
         text=True,
         check=False,
@@ -222,15 +219,8 @@ def test_unsupported_provider_refuses_before_database_publication(tmp_path: Path
 
 
 _RETIRE_CHILD = r"""
-import os, sys, hashlib
+import os, sys
 from pathlib import Path
-from types import SimpleNamespace
-import oh_goon.integrations.hashmarks.identity as hashmarks
-def identity(path, **_kwargs):
-    data = (path / 'app.py').read_bytes()
-    return SimpleNamespace(sha256=hashlib.sha256(data).hexdigest(),
-                           byte_count=len(data), entry_count=1)
-hashmarks.identify_path = identity  # deterministic adapter only; Git/SQLite are real
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
 root, mode, workspace_id = sys.argv[1:]
@@ -257,8 +247,7 @@ def test_native_death_then_foreign_replacement_cannot_publish_release(
         raise
     target = owner.physical_path(workspace)
     result = subprocess.run(
-        [sys.executable, "-c", _RETIRE_CHILD, str(tmp_path), mode, workspace.workspace_id],
-        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3] / "src")},
+        [sys.executable, "-I", "-c", _RETIRE_CHILD, str(tmp_path), mode, workspace.workspace_id],
         capture_output=True,
         text=True,
         check=False,

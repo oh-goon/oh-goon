@@ -143,6 +143,7 @@ def test_bounded_json_publication_preserves_previous_bytes_and_cleans_failed_sta
     assert owner._read_json(target) == gate_owner._read(target) == payload
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     previous = target.read_bytes()
+    expected: type[ValueError] | type[TypeError]
     if failure == "overflow":
         payload["padding"] += "x"
         expected = ValueError

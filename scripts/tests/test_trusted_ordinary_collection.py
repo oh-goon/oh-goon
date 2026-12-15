@@ -266,10 +266,7 @@ def test_receiver_rejects_changed_resolved_authority_before_collection(
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("native collection started before authority verification")
 
-    monkeypatch.setattr(
-        "oh_goon.repository_tooling.pytest_member_selection.run_command",
-        forbidden,
-    )
+    monkeypatch.setattr("oh_goon.engine.command.run_command", forbidden)
     with pytest.raises(ValueError, match="resolved invocation authority"):
         owner._ordinary_candidate_collection(
             root,

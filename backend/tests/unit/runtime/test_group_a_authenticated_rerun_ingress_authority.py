@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
@@ -20,16 +21,18 @@ from oh_goon.core.models.fleet_plan_execution_policy import (
 )
 from oh_goon.core.models.fleet_plan_isolation import CicdResourcePolicy
 from oh_goon.core.models.fleet_plan_step_contract import PlanStepCapabilities
-from oh_goon.core.models.run_admission import DirectFleetExecutionAdmission
+from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.run_admission import DirectFleetExecutionAdmission, fleet_repository_scope
 from oh_goon.core.models.target import FleetPlanTarget
-from oh_goon.core.vocabulary import FleetRunSource, FleetRunStatus, OperationAction
+from oh_goon.core.vocabulary import FleetRunOutcome, FleetRunSource, FleetRunStatus, OperationAction
 from oh_goon.integrations.run_resource_envelope import ResolvedRunResourceScope
 from oh_goon.runtime.execution import ExecutionCoordinator, ExecutionSession, ExecutionTicket
 from oh_goon.runtime.journal import Journal
 from oh_goon.services.fleet_run_control_plane import FleetRunControlPlane
 from oh_goon.services.fleet_run_lifecycle import FleetRunLifecycle
-from tests.factories.capabilities import capability_snapshot
+from tests.factories.capabilities import capability_snapshot, resolved_intent
 from tests.factories.fleet_plan_targets import structural_fleet_plan_target
+from tests.factories.run_admission import repository_admissions_for, source_authority_for
 from tests.factories.run_resources import run_resource_envelope
 
 
@@ -67,12 +70,14 @@ def _manager(
 ):
     manager = object.__new__(FleetRunControlPlane)
     target = _target(mode)
+    repository = RepositoryIdentity.model_validate({"path": Path("/repos/rerun")})
     parent = SimpleNamespace(
         fleet_run_id=requested,
         status=FleetRunStatus.COMPLETED,
         target=target,
         capability=capability_snapshot(OperationAction.EXECUTE_PLAN, target),
-        repository_scope=object(),
+        repository_scope=fleet_repository_scope({repository.repository_id}),
+        targets=(repository,),
         source=FleetRunSource.MANUAL,
     )
     reads: list[str] = []
@@ -82,6 +87,8 @@ def _manager(
         return SimpleNamespace(
             required_run_detail=lambda _key: SimpleNamespace(
                 run=parent,
+                outcome=FleetRunOutcome.SUCCESS,
+                repository_admissions=repository_admissions_for(parent.target, parent.targets),
                 execution=DirectFleetExecutionAdmission(
                     resource_envelope=run_resource_envelope(requested) if budgeted else None
                 ),
@@ -149,21 +156,17 @@ def test_foreign_run_projection_rejected_before_any_prework_or_capability(
     manager._start_intent.assert_not_called()
 
 
-def test_authenticated_deployment_keeps_nonplan_rerun_available(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_authenticated_deployment_keeps_nonplan_rerun_available() -> None:
     manager, parent, reads = _manager()
     parent.target = None
     parent.capability = capability_snapshot(OperationAction.INIT)
-    resolved = SimpleNamespace(definition=SimpleNamespace(rerun_supported=True))
-    monkeypatch.setattr(rerun_module, "resolve_bound_capability_intent", lambda *a: resolved)
-    monkeypatch.setattr(rerun_module, "rerun_repository_scope", lambda *a: "preserved-scope")
-    manager._start_intent = Mock(return_value="existing-native-path")  # type: ignore[method-assign]
+    manager._start_intent = Mock(return_value="existing-native-path")
     assert manager.rerun("parent", new_fleet_run_id="child") == "existing-native-path"
     manager._start_intent.assert_called_once_with(
-        resolved,
-        repository_scope="preserved-scope",
+        resolved_intent(OperationAction.INIT),
+        repository_scope=parent.repository_scope,
         fleet_run_id="child",
+        expected_repository_instance_ids=None,
         source=FleetRunSource.MANUAL,
         readmitted_from_run_id=None,
         rerun_from_run_id="parent",
@@ -171,23 +174,28 @@ def test_authenticated_deployment_keeps_nonplan_rerun_available(
     assert reads == ["read"]
 
 
-def test_legacy_plan_rerun_keeps_original_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    manager, _, reads = _manager(authenticated=False)
-    resolved = SimpleNamespace(definition=SimpleNamespace(rerun_supported=True))
-    monkeypatch.setattr(rerun_module, "resolve_bound_capability_intent", lambda *a: resolved)
-    monkeypatch.setattr(rerun_module, "rerun_repository_scope", lambda *a: "preserved-scope")
-    manager._start_intent = Mock(return_value="existing-native-path")  # type: ignore[method-assign]
+def test_legacy_plan_rerun_keeps_original_path() -> None:
+    manager, parent, reads = _manager(authenticated=False)
+    repository_id = parent.targets[0].repository_id
+    manager._start_intent = Mock(return_value="existing-native-path")
     assert manager.rerun("parent", new_fleet_run_id="child") == "existing-native-path"
-    assert manager._start_intent.call_count == 1
+    manager._start_intent.assert_called_once_with(
+        resolved_intent(OperationAction.EXECUTE_PLAN, parent.target),
+        repository_scope=parent.repository_scope,
+        fleet_run_id="child",
+        expected_repository_instance_ids={
+            repository_id: source_authority_for(repository_id).subject_instance_id
+        },
+        source=FleetRunSource.MANUAL,
+        readmitted_from_run_id=None,
+        rerun_from_run_id="parent",
+    )
     assert reads == ["read"]
 
 
 def test_budgeted_history_rerun_requires_fresh_native_envelope_before_new_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    resolved = SimpleNamespace(definition=SimpleNamespace(rerun_supported=True))
-    monkeypatch.setattr(rerun_module, "resolve_bound_capability_intent", lambda *a: resolved)
-    monkeypatch.setattr(rerun_module, "rerun_repository_scope", lambda *a: "preserved-scope")
     ordinary, _, _ = _manager(authenticated=False)
     ordinary._start_intent = Mock(return_value="existing-native-path")
     assert ordinary.rerun("parent", new_fleet_run_id="child") == "existing-native-path"

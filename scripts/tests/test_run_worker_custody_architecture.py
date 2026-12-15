@@ -37,7 +37,6 @@ def baseline(tmp_path: Path) -> Path:
     ("relative", "old", "new"),
     [
         ("_application_worker.py", "LocalDatabase.open_worker(", "LocalDatabase("),
-        ("_application_worker.py", ".claim_fleet_worker(", ".activate("),
         ("_application_worker.py", "bind_process_child_custody()", "None"),
         (
             "_application_worker.py",
@@ -67,6 +66,35 @@ def test_removed_canonical_boundary_rejected(
     path = baseline / relative
     path.write_text(replace_python_syntax(path.read_text(), old, new))
     assert _check_run_worker_custody(baseline)
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["ordinary", "resource-scoped"])
+def test_activation_cannot_replace_either_worker_claim(
+    baseline: Path, last: bool
+) -> None:
+    path = baseline / "_application_worker.py"
+    original = path.read_text()
+    # A claim in the other branch cannot authorize this branch's activation.
+    path.write_text(
+        replace_python_syntax(original, ".claim_fleet_worker(", ".activate(", last=last)
+    )
+    issues = _check_run_worker_custody(baseline)
+    assert any(
+        issue.path == path and "claim_fleet_worker" in issue.message for issue in issues
+    )
+
+
+def test_unrelated_activation_does_not_decide_worker_custody(baseline: Path) -> None:
+    path = baseline / "_application_worker.py"
+    tree = ast.parse(path.read_text())
+    handoff = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "execute_handoff"
+    )
+    handoff.body.append(ast.parse("diagnostic.activate()").body[0])
+    path.write_text(ast.unparse(tree) + "\n")
+    assert _check_run_worker_custody(baseline) == []
 
 
 @pytest.mark.parametrize(

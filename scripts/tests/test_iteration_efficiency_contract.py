@@ -538,23 +538,18 @@ def test_fast_semantic_batch_lanes_persist_exact_resume_receipts() -> None:
     assert "--resume --resume-key" not in complete_tooling
 
 
-def test_tool_lookup_and_process_cleanup_keep_existing_owners() -> None:
-    workspaces = (ROOT / "backend/src/oh_goon/runtime/workspaces.py").read_text(
-        encoding="utf-8"
-    )
-    process_tests = (ROOT / "scripts/tests/test_test_batches_process.py").read_text(
-        encoding="utf-8"
-    )
+def test_git_metadata_lookup_defaults_only_when_path_is_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from oh_goon.engine.git import workspace_metadata_git_environment
 
-    assert '"PATH": os.environ.get("PATH", os.defpath)' in workspaces
-    assert (
-        "test_long_lived_batch_runner_cleans_completed_pytest_background_groups"
-        in process_tests
-    )
-    assert (
-        "test_repeated_batch_commands_leave_no_reader_threads_or_fd_growth"
-        in process_tests
-    )
+    monkeypatch.delenv("PATH", raising=False)
+    assert workspace_metadata_git_environment()["PATH"] == os.defpath
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(ValueError):
+        workspace_metadata_git_environment()
+    captured = workspace_metadata_git_environment(executable_path="/toolchain")
+    assert captured["PATH"] == "/toolchain"
 
 
 @pytest.mark.parametrize(

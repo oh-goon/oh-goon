@@ -221,7 +221,9 @@ def training(tmp_path: Path) -> Training:
 def _step(tape: dict[str, Any]) -> dict[str, Any]:
     steps = tape["repositories"][0]["steps"]
     assert len(steps) == 1
-    return steps[0]
+    step = steps[0]
+    assert isinstance(step, dict)
+    return step
 
 
 def _exports(

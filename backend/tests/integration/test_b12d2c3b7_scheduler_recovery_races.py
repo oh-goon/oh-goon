@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
@@ -49,10 +49,16 @@ def _generic_writer(path: str, start, result, mode: str):
         def __init__(self):
             self.path = Path(path)
             self.session_id = f"b7-generic-{os.getpid()}"
+            self.write_connection = None
+
+        def require_atomic_write_cut(self, candidate):
+            if candidate is not self.write_connection or not candidate.in_transaction:
+                raise RuntimeError("original fixture atomic write cut required")
 
         @contextmanager
         def transaction(self, *, write=False):
             connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            self.write_connection = connection if write else None
             try:
                 yield connection
             except BaseException:
@@ -60,6 +66,8 @@ def _generic_writer(path: str, start, result, mode: str):
                 raise
             else:
                 connection.execute("COMMIT")
+            finally:
+                self.write_connection = None
 
     original = OriginalOwner()
     coordinator = ExecutionCoordinator(original, lease_environment=SystemLeaseEnvironment())
@@ -100,7 +108,7 @@ def test_independent_generic_writer_cannot_erase_original_dead_lease(
         assert read.poll(5)
         status, message = read.recv()
         assert status == "BLOCKED", message
-        with sqlite3.connect(path) as check:
+        with closing(sqlite3.connect(path)) as check:
             assert (
                 check.execute("SELECT lease_token FROM execution_lease").fetchone()[0]
                 == "lease-one"
@@ -145,7 +153,7 @@ def test_generic_writer_racing_signed_recovery_must_lose(original_native_owner, 
             results.append(read.recv())
         assert results[0][0] == "BLOCKED", results
         assert results[1][0] == "TRANSFERRED", results
-        with sqlite3.connect(path) as check:
+        with closing(sqlite3.connect(path)) as check:
             lease = check.execute(
                 "SELECT lease_token,owner_session_id,cancel_requested_at FROM execution_lease"
             ).fetchone()

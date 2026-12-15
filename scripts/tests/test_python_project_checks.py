@@ -737,7 +737,7 @@ def relocated_project_proof(
     shutil.copyfile(python_project_checks.__file__, owner)
     source = canonical_source_identity(producer)
     specification = importlib.util.spec_from_file_location(
-        "native_project_producer", owner
+        "_oh_goon_test_native_project_producer", owner
     )
     assert specification is not None and specification.loader is not None
     native_owner = importlib.util.module_from_spec(specification)
@@ -1190,7 +1190,6 @@ def test_changed_prepared_interpreter_refuses_before_selected_tests(
 
     case = native_project_context
     original_session = python_project_checks._project_session
-    original_command = python_project_checks.run_command
     executed: list[tuple[str, ...]] = []
     environments: list[Path] = []
 
@@ -1217,7 +1216,7 @@ def test_changed_prepared_interpreter_refuses_before_selected_tests(
     def observe_command(*args: str, **kwargs: Any) -> CommandResult:
         if args[0] != "uv":
             executed.append(args)
-        return original_command(*args, **kwargs)
+        return run_command(*args, **kwargs)
 
     monkeypatch.setattr(python_project_checks, "_project_session", changed_interpreter)
     monkeypatch.setattr(python_project_checks, "run_command", observe_command)
