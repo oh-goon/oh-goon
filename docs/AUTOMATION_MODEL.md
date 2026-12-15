@@ -222,6 +222,8 @@ publication. Use a new ID for a newly approved task.
 Captured tasks remain ordered and immutable through restart. Each writable
 round starts a fresh Pi session from the published verified commit. A paused
 Schedule or unsuccessful predecessor prevents the next refill and Run.
+See the [local recovery rehearsals](development/AGENT_HARNESS_COMPATIBILITY.md#local-writable-schedule-recovery)
+for restarts after Git publication and Fleet admission.
 
 ### Move scheduled writable work to another host
 
