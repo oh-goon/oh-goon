@@ -177,7 +177,7 @@ No new tool is installed by this specification. Benchmark focused checking on tw
 
 ## Reproduced experimental evidence (cycles 76–115)
 
-The five original standalone Python experiments are preserved in [formal-verification-experiments](formal-verification-experiments/). They are historical research fixtures, not production authority or certification gates. Run each with Python 3 (assertions enabled, not -O); no third-party packages required. All five were rerun locally before archival on 2026-12-17.
+The five original standalone Python experiments are preserved as [historical source listings](formal-verification-experiments/README.md) and as original Git blobs at commit `6531052524760dd264f73e6e5137a90eab5d83a4`. They are historical research fixtures, not production authority or certification gates. Run each with Python 3 (assertions enabled, not -O); no third-party packages required. All five were rerun locally before archival on 2026-12-17.
 
 | File | Reproduced cases and negative results | SHA-256 |
 |---|---|---|
@@ -187,6 +187,10 @@ The five original standalone Python experiments are preserved in [formal-verific
 | temporal_isolation_model.py | 21844 cases, 9309 noninterference pairs; disclosure 3226, expiry 176, read 15030, revocation 1232 mutant mismatches | 0bb410b6e0c9aef438a3531889056dfb1be55583f93b66e009b3f059687d29aa |
 | transitive_isolation_model.py | 78124 cases, 19531 noninterference pairs; direct/hop-only/strip-label mutants 6333/1744/1744 leaking pairs and 12666/3488/6976 oracle mismatches | bf926f2f06857710c99afc1dba27ec9cde44611e41fe709f25ad146c4b0968f8 |
 
-Reproduce from repository root: `for f in docs/development/formal-verification-experiments/*_model.py; do python "$f" || exit 1; done`. Use two available CPU cores for timed comparisons; no timings claimed here. The earlier 6912-case report has no recovered source and is unverified, not part of this evidence.
+For historical reproduction only, extract the five original files from the pinned commit into a disposable directory outside the checkout and run them with Python 3 and assertions enabled. Do not register these listings as native verification tests. Use two available CPU cores for timed comparisons; no timings claimed here. The earlier 6912-case report has no recovered source and is unverified, not part of this evidence.
 
 Limitations: Boolean oracle is equivalent to conjunction; typed custody omits journal/resource conditions and only models sequential orders, not real SQLite races. Static scope uses five synthetic resources. Temporal model assumes two-tick expiration and six-event bound; prior disclosure cannot be undone. Transitive model uses three Steps, synthetic labels and six-event bound; no implicit flows, derived data, arbitrary LLM transformations, cross-Run persistence, timing, filesystem or network channels. Mutations are abstract, not production vulnerabilities. Next: implicit/derived flow and provenance, recovery epoch caller, executable Lean/TLA+, native conformance and proof integrity. Do not combine counts into a security score.
+
+### Archive integration correction
+
+[Failed CI run 50088980294](https://github.com/oh-goon/oh-goon/actions/runs/50088980294) rejected all five unowned Python paths with NO_QUALIFIED_VERIFIER during plan admission. The files are now historical documentation listings, not executable repository modules. No verifier exclusion or gate change is introduced. This preserves research, not executable qualification. Future native conformance tests must be authored under their actual backend owner and selected through existing verification membership; moving abstract tests alone would not prove production behavior. Archive correction CI remains unverified until the exact candidate passes.
