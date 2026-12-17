@@ -194,3 +194,23 @@ Limitations: Boolean oracle is equivalent to conjunction; typed custody omits jo
 ### Archive integration correction
 
 [Failed CI run 50088980294](https://github.com/oh-goon/oh-goon/actions/runs/50088980294) rejected all five unowned Python paths with NO_QUALIFIED_VERIFIER during plan admission. The files are now historical documentation listings, not executable repository modules. No verifier exclusion or gate change is introduced. This preserves research, not executable qualification. Future native conformance tests must be authored under their actual backend owner and selected through existing verification membership; moving abstract tests alone would not prove production behavior. Archive correction CI remains unverified until the exact candidate passes.
+
+
+## Separation review — implementation admission
+
+The archive correction at bee5774ec82650e11a4634c0b39a13e8f3a66a67 passed [workflow 50140378767](https://github.com/oh-goon/oh-goon/actions/runs/50140378767). This qualifies the documentation change only.
+
+| Responsibility | Existing owner | Explicit non-responsibility |
+|---|---|---|
+| Normative product semantics | Existing OH-Goon domain/runtime owners and their contracts | No proof-model-driven runtime policy |
+| Repository facts, impact, flat verification membership | Hashmarks public integration | No grading, scheduling or proof-result authority |
+| Execution and candidate-bound evidence admission | Existing OH-Goon execution and verification owners | No new proof scheduler or second receipt store |
+| Abstract mathematical specification | Development-only reviewed Lean/TLA+ pilot | No native SQLite/OS replacement or runtime import |
+| Native conformance | Existing backend owner tests, native pytest and actual host probes | No self-certification by abstract model |
+| Independent comparative evaluation | EvalShot where comparative scoring is actually needed | No mandatory runtime dependency or duplicate native test runner |
+| Portable review methodology | agentsCookbook | No OH-Goon-specific product policy |
+| Historical evidence | This handoff and source archive | No executable verification membership |
+
+Before opening implementation PRs, inspect the current owner and overlapping work, identify the normative requirement and existing native test, then choose the smallest missing evidence. First pilot: exclusive custody at the existing SQLite lease owner. Extend its existing test module only for a demonstrated missing native case. Independently authored abstract models may predict outcomes but must not be imported by production or determine native permission. Lean/TLA+ project placement and toolchain admission require a separate reviewed decision under the existing repository ownership rules; do not assume arbitrary executable files under docs are admissible.
+
+Dependency direction: normative requirement -> independently reviewed model and native test expectations; native implementation -> observed trace; comparison -> existing verification evidence admission. No feedback edge grants runtime authority to model, grader or repository evidence. No proof tool installation, CI gate change, new repository or new runtime dependency is authorized by this handoff alone. Archive PASS does not imply formal or native security PASS.
