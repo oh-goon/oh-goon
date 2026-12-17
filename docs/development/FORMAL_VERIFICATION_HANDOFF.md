@@ -89,3 +89,25 @@ First executable pilot after WP00–02: exclusive ticket custody. Freeze actual 
 Threat model must distinguish malicious workload, mistaken coding agent, unauthorized local API client and compromised trusted host/dependency; guarantees against the last category require separate assumptions. Include cross-principal object-ID binding, revocation races, unauthorized egress and evidence redaction. The frontend is not universally read-only: only observation paths are; authorized mutation requests still pass backend admission.
 
 Before claiming WP00 complete, inventory remaining source/test owners (including frontend, native isolation, agent harnesses, recovery, release and evidence tooling), verify existing formal tool presence and overlapping work, and run a scoped native baseline. No tests or proof tools were executed for this initial source inventory.
+
+
+## Security authority crosswalk (WP01–02, partial)
+
+These are existing contract obligations, not new runtime policy or established proof results.
+
+| Candidate invariant | Normative/current owner reference | Required positive and negative evidence |
+|---|---|---|
+| SAFE-REV | [Safety](../SAFETY.md): revision-bound safety cut and admission CAS | Current revision admits; intervening durable mutation invalidates stale proof |
+| SAFE-EFFECT | [Safety](../SAFETY.md): generic effect attempt and recovery | Claimed effect progresses; uncertain EFFECT_STARTED cannot automatically replay or roll back |
+| SAFE-ATOMIC | [Safety](../SAFETY.md): lifecycle and session finish | Successful owned commit; injected transaction failure/lost response cannot split lease and terminal truth |
+| CAP-POLICY | [Policy](../POLICY.md): immutable PolicySnapshot | Correct precedence and deterministic identity; adapter cannot independently change defaults |
+| CAP-STEP | [Frozen tool authority](FROZEN_TOOL_AUTHORITY.md): per-Step subset | Authorized Step receives its tools; sibling cannot inherit run-wide inventory or another Step's secrets |
+| CAP-NEED | [Frozen tool authority](FROZEN_TOOL_AUTHORITY.md): discovery is not permission | Declared permitted need executes; discovered but unauthorized executable is refused |
+| INFO-HARNESS | [Agent runtime owners](AGENT_RUNTIME_OWNERS.md): fresh admission and untrusted prior context | Authorized bounded handoff works; native session/readiness or model text cannot grant effect authority |
+| INFO-SOURCE | [Agent runtime owners](AGENT_RUNTIME_OWNERS.md): source closure privacy | Public fixture captured; private answer subtree and live dotenv refused/omitted as specified before acquisition |
+| INFO-RECEIPT | [Enforcer receipts](ENFORCER_RECEIPTS.md): privacy-safe projection | Permitted variable names and identities retained; raw imported values and resolved addresses absent |
+| ARCH-RECEIPT | [Enforcer receipts](ENFORCER_RECEIPTS.md): Journal authority | Same frozen facts project deterministically; receipt cannot authorize execution or overwrite canonical outcome |
+
+Second pilot after exclusive custody: Step-specific capability isolation. Represent principals by admitted Run and Step occurrence (not merely display names), resources by scoped identity and kind, and permission by the existing admitted policy. Model run-wide capture separately from permission. Prove that a Step cannot receive a resource solely because a sibling is authorized or because it appears in the frozen inventory. Include fixed runtime support only where the existing contract permits it. Use a two-Step synthetic fixture with disjoint tools and secret canaries, positive access for each owner, negative cross-access, and observed subprocess environment/tool availability in the applicable native profile. Compare permitted observations under changes to a sibling's secret, explicitly excluding or separately qualifying timing and authorized disclosure. Test that removing the Step subset guard breaks the property. Do not equate name-only set membership with physical executable identity, path confinement or network enforcement.
+
+WP00 must still locate actual policy, effect-attempt, tool materialization, source capture and receipt implementation/test owners and execute baseline checks. The crosswalk above is contract-backed, not an assertion of source-level coverage. Do not claim exactly-once external effects.
