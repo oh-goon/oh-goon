@@ -173,3 +173,20 @@ Reference: [Lean proof validation](https://lean-lang.org/doc/reference/latest/Va
 6. Keep mathematical validity, semantic specification review and native conformance separate. Missing checker or unsupported toolchain is INCOMPLETE for any scope requiring it. Do not claim that external kernels establish OS isolation or correctness of the trusted challenge.
 
 No new tool is installed by this specification. Benchmark focused checking on two CPUs before adopting additional gates; no automatic APP certification prerequisite.
+
+
+## Reproduced experimental evidence (cycles 76–115)
+
+The five original standalone Python experiments are preserved in [formal-verification-experiments](formal-verification-experiments/). They are historical research fixtures, not production authority or certification gates. Run each with Python 3 (assertions enabled, not -O); no third-party packages required. All five were rerun locally before archival on 2026-12-17.
+
+| File | Reproduced cases and negative results | SHA-256 |
+|---|---|---|
+| custody_model.py | 1024 combinations, 1 accepted, 1023 rejected; each of 10 omitted guards admits 1 invalid combination; replay rejected even with either of two overlapping guards removed | 6752e9f23ba6667e3cdf446be13557f3c267ddb0c0720642f6f43ea1f961cb35 |
+| custody_state_model.py | 10368 combinations, 2 accepted, 10366 rejected; 8 mutation witnesses; 144 ordered claim pairs | dcdf739b21859ddab17c6951c9c821e458a81d9b90e7a5f2a00119d1dd32ac91 |
+| step_isolation_model.py | 2048 grants, 956 nonempty; 864 observation pairs, zero leaks; scope/inventory/permission mutants each 956 counterexamples; observation mutant 608 leaks | 657e2e9becfd1e862a37a03fb5cc925215a14d1f0daa9e50b5f7054742dc29dc |
+| temporal_isolation_model.py | 21844 cases, 9309 noninterference pairs; disclosure 3226, expiry 176, read 15030, revocation 1232 mutant mismatches | 0bb410b6e0c9aef438a3531889056dfb1be55583f93b66e009b3f059687d29aa |
+| transitive_isolation_model.py | 78124 cases, 19531 noninterference pairs; direct/hop-only/strip-label mutants 6333/1744/1744 leaking pairs and 12666/3488/6976 oracle mismatches | bf926f2f06857710c99afc1dba27ec9cde44611e41fe709f25ad146c4b0968f8 |
+
+Reproduce from repository root: `for f in docs/development/formal-verification-experiments/*_model.py; do python "$f" || exit 1; done`. Use two available CPU cores for timed comparisons; no timings claimed here. The earlier 6912-case report has no recovered source and is unverified, not part of this evidence.
+
+Limitations: Boolean oracle is equivalent to conjunction; typed custody omits journal/resource conditions and only models sequential orders, not real SQLite races. Static scope uses five synthetic resources. Temporal model assumes two-tick expiration and six-event bound; prior disclosure cannot be undone. Transitive model uses three Steps, synthetic labels and six-event bound; no implicit flows, derived data, arbitrary LLM transformations, cross-Run persistence, timing, filesystem or network channels. Mutations are abstract, not production vulnerabilities. Next: implicit/derived flow and provenance, recovery epoch caller, executable Lean/TLA+, native conformance and proof integrity. Do not combine counts into a security score.
