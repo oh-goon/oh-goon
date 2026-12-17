@@ -66,3 +66,26 @@ Before substantial implementation inspect current source, overlapping PRs and ex
 Review each exact candidate for authority duplication, proof vacuity, model drift, dynamic Python behavior, legitimate workflow progress, information leakage in evidence, unauthorized axioms, test weakening, stale receipts and independent oracle integrity. Policy changes require explicit independent review; protect verification configuration from candidate self-authorization. Repeat correction and relevant native verification after changes. Merge only with applicable checks and review satisfied; record remaining blockers rather than invent evidence.
 
 WP15 completion: all critical requirements within declared scope have owner and applicable evidence, required negative controls detected, no unresolved critical counterexamples, explicit trusted base and residual risks, no duplicate authority, and independent final candidate review. Unqualified scopes remain explicitly incomplete. WP00 is not yet complete; this document authorizes inventory and planning, not a claim that implementation gaps have been exhaustively established.
+
+
+## Initial source inventory and pilot selection (WP00, partial)
+
+The following source/test references were retrieved at the reviewed baseline. Presence of a test is not a passing result. This is a targeted inventory, not an exhaustive audit.
+
+| Invariant seed | Existing owner and evidence locator | Next qualification |
+|---|---|---|
+| EXEC-claim | [ExecutionCoordinator](../../backend/src/oh_goon/runtime/execution/coordinator.py) `claim_fleet_worker`, [SQLiteExecutionLeaseStore](../../backend/src/oh_goon/runtime/execution/sqlite_lease.py) `claim_fleet_worker` | Lean exclusive custody model; TLC competing claims; native transaction conformance |
+| EXEC-replay | [Lease tests](../../backend/tests/unit/runtime/test_execution_lease.py) `test_fleet_admission_replay_never_adopts_another_runtime_session` | Generate stale token/session combinations without replacing existing regression |
+| EXEC-integrity | Same lease tests: `test_owner_critical_mutation_rejects_stale_token_before_write`, `test_finish_as_owner_persists_terminal_mutation_and_releases_lease_atomically` | Atomicity and negative control; real SQLite evidence |
+| REC-liveness | Same lease tests: `test_live_owner_is_never_expired_by_elapsed_time`, `test_reused_live_pid_with_different_birth_identity_reclaims_stale_lease` | Model process generation, not elapsed time alone; conditional progress |
+| EXEC-supervision | [Supervisor tests](../../backend/tests/unit/runtime/test_run_supervisor.py) `test_supervisor_runs_a_fresh_process_and_rejects_duplicate_or_second_active_run`, `test_two_native_workers_progress_independently_and_third_never_launches` | Model explicit capacity and distinguish per-runtime from shared-store limits |
+| INFO-diagnostics | Same supervisor tests: `test_diagnostics_never_publish_native_argv_or_captured_stderr`, `test_exit_observer_failure_never_publishes_protected_transport_material` | Synthetic secret noninterference and native output controls |
+| ARCH-single | [X0 contract](../../backend/src/oh_goon/repository_tooling/architecture/x0_single_execution_contract.py) `check_x0_single_execution_path` | Inventory direct/literal dynamic import checks and remaining indirect paths before adding tooling |
+| ARCH-observe | [Observability contract](../../backend/src/oh_goon/repository_tooling/architecture/observability_projection_contract.py) `check_observability_projection_contract` | Trace original facts; no new observation authority |
+| INFO-api | [Local access middleware](../../backend/src/oh_goon/api/local_access.py) `LocalAccessMiddleware` | Locate API authorization and child/parent binding tests; verify token not inherited by subprocesses |
+
+First executable pilot after WP00–02: exclusive ticket custody. Freeze actual admissible transitions and original transaction owner; exercise positive admission/claim/finish, duplicate/stale/replayed claim denial, cancellation and finish-only submission failure. Do not model all Runs as globally singular: the selected native capacity contract permits two independent Runs under specific conditions. Distinguish logical completion from physical reservation retirement. Do not treat worker exit as terminal success.
+
+Threat model must distinguish malicious workload, mistaken coding agent, unauthorized local API client and compromised trusted host/dependency; guarantees against the last category require separate assumptions. Include cross-principal object-ID binding, revocation races, unauthorized egress and evidence redaction. The frontend is not universally read-only: only observation paths are; authorized mutation requests still pass backend admission.
+
+Before claiming WP00 complete, inventory remaining source/test owners (including frontend, native isolation, agent harnesses, recovery, release and evidence tooling), verify existing formal tool presence and overlapping work, and run a scoped native baseline. No tests or proof tools were executed for this initial source inventory.
