@@ -159,3 +159,17 @@ Source: the pinned SQLite lease owner and coordinator listed above. Ordinary wor
 | Lost response after committed settlement | Reconcile durable facts; do not blindly repeat effect |
 
 TLC should distinguish execution, recovery and finish-only permissions from resource reservation, and model cancellation/claim/settlement interleavings. Lean should prove preservation of Run identity, revocation of predecessor authority, and non-executability of recovery custody in the declared abstraction. Native tests must cover actual writer transactions and verified closure. Investigate the epoch caller and the separate generic dead-lease reclamation path before unifying any liveness theorem: existing generic PID-generation regression and this conservative recovery transfer have different obligations. These are source-derived controls, not findings of exploitable defects or executed tests.
+
+
+## PROOF-INTEGRITY001 — trusted specification and proof checking
+
+Reference: [Lean proof validation](https://lean-lang.org/doc/reference/latest/ValidatingProofs/). Pin the toolchain and use its matching documentation. Treat unreviewed agent-generated proof code as potentially hostile executable build input, not harmless mathematics.
+
+1. Independently review and freeze theorem statements and transitive definitions against normative owners. Keep the required theorem roster and acceptance policy outside candidate-controlled authority.
+2. Build required modules with no errors or unapproved warnings. Inspect transitive axioms; allow only reviewed standard logical axioms (propext, Classical.choice, Quot.sound) where needed. Reject sorryAx, custom assumptions, native-computation axioms and legacy Lean.trustCompiler for externally checked proofs.
+3. Evaluate lean4checker --fresh for kernel replay. It is not a hostile artifact parser or sandbox. For untrusted submissions evaluate comparator with --paranoid, independently authored trusted challenge, sandboxed solution build and independent kernels; verify prerequisites before claiming qualification. Challenge placeholders are not accepted solution proofs.
+4. Isolate proof builds from credentials, private source, writable trusted policy and unauthorized network. Bind receipts to candidate, challenge, toolchain, required theorem roster and actual checker configuration.
+5. Negative controls: indirect sorry, custom axiom, weakened statement, altered transitive definition, omitted theorem, impossible valid transition, stale receipt and failed checker. Require valid constructive witness and positive checker result; retain each counterexample and classify equivalent mutations.
+6. Keep mathematical validity, semantic specification review and native conformance separate. Missing checker or unsupported toolchain is INCOMPLETE for any scope requiring it. Do not claim that external kernels establish OS isolation or correctness of the trusted challenge.
+
+No new tool is installed by this specification. Benchmark focused checking on two CPUs before adopting additional gates; no automatic APP certification prerequisite.
