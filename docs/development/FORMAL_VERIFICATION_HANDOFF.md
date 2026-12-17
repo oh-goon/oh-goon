@@ -137,3 +137,25 @@ The admission token remains stable on claim. Authority is the exact current leas
 Lean pilot: prove that a successful claim changes phase and exact custodian, that replay of the original lease cannot succeed, and that accepted claims preserve Run/token identity. Include a constructive successful claim witness. TLC pilot: interleave claim, cancellation and competing claim events with a declared atomic writer-cut abstraction. Hypothesis pilot: generate combinations of invalid identity and phase fields against actual owners; keep real SQLite race tests separate from fake process identity fixtures. Negative controls: remove phase/exact predecessor check, cancellation fence or identity reobservation independently; demonstrate the relevant oracle rejects each defect. Do not assume a missing SQL predicate necessarily permits a defect if another guard in the same writer cut still prevents it; classify redundant/equivalent mutations separately.
 
 The model must explicitly assume the native transaction semantics and trustworthy process/resource observations; it cannot prove the SQLite implementation or kernel from an abstract atomic transition. Recovery-only and finish-only submission settlement are distinct from executable worker custody. No exactly-once external effect guarantee. This is a source-derived pilot specification, not an executed proof.
+
+
+## MODEL001 — recovery and settlement refinement
+
+Source: the pinned SQLite lease owner and coordinator listed above. Ordinary worker claim preserves token; recovery transfer instead creates a successor token and RECOVERY_OWNED custody. Do not reuse the claim theorem for recovery. The recovery transfer requires the original database, caller-owned writer transaction, exact Run/predecessor token, positive predecessor death (PID reuse or unknown liveness is insufficient here), fresh live replacement, no cancellation and successful CAS. The supplied predecessor epoch is validated as positive and returned in lineage; this method alone does not establish equality to an authoritative epoch. Locate and verify the caller's epoch binding before claiming replay protection across recovery generations.
+
+| Control | Required outcome |
+|---|---|
+| Original unclaimed controller settles submission failure | Finish-only; no executable custody |
+| Controller tries submission settlement after worker claim | Reject |
+| Exact worker performs terminal settlement | Atomic canonical mutation and lease settlement |
+| Concurrent worker finishes logically | RESOURCE_RESERVED persists until native closure |
+| Resource closure is absent or mismatched | No slot release |
+| Recovery predecessor still live or liveness unknown | Reject transfer |
+| Recovery predecessor PID reused by live process | Reject transfer in this specific transfer path |
+| Wrong database or stale predecessor token | Reject transfer |
+| Two recovery attempts race on same predecessor | At most one successful CAS |
+| Recovery successor attempts ordinary execution mutation | Reject |
+| Recovery custody cancelled before recovery mutation | Reject |
+| Lost response after committed settlement | Reconcile durable facts; do not blindly repeat effect |
+
+TLC should distinguish execution, recovery and finish-only permissions from resource reservation, and model cancellation/claim/settlement interleavings. Lean should prove preservation of Run identity, revocation of predecessor authority, and non-executability of recovery custody in the declared abstraction. Native tests must cover actual writer transactions and verified closure. Investigate the epoch caller and the separate generic dead-lease reclamation path before unifying any liveness theorem: existing generic PID-generation regression and this conservative recovery transfer have different obligations. These are source-derived controls, not findings of exploitable defects or executed tests.
