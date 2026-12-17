@@ -111,3 +111,29 @@ These are existing contract obligations, not new runtime policy or established p
 Second pilot after exclusive custody: Step-specific capability isolation. Represent principals by admitted Run and Step occurrence (not merely display names), resources by scoped identity and kind, and permission by the existing admitted policy. Model run-wide capture separately from permission. Prove that a Step cannot receive a resource solely because a sibling is authorized or because it appears in the frozen inventory. Include fixed runtime support only where the existing contract permits it. Use a two-Step synthetic fixture with disjoint tools and secret canaries, positive access for each owner, negative cross-access, and observed subprocess environment/tool availability in the applicable native profile. Compare permitted observations under changes to a sibling's secret, explicitly excluding or separately qualifying timing and authorized disclosure. Test that removing the Step subset guard breaks the property. Do not equate name-only set membership with physical executable identity, path confinement or network enforcement.
 
 WP00 must still locate actual policy, effect-attempt, tool materialization, source capture and receipt implementation/test owners and execute baseline checks. The crosswalk above is contract-backed, not an assertion of source-level coverage. Do not claim exactly-once external effects.
+
+
+## FORMAL001 — exact claim refinement obligations
+
+Source inspection at the reviewed baseline: coordinator blob a8a41058683f6fa9fa3d70d1f16e27c689a47c3d; SQLite lease blob 23ade9ca5d5665b41e01ace2b2ccef3f1db0905f (links in WP00 inventory).
+
+The admission token remains stable on claim. Authority is the exact current lease and custodian, not token equality. Model Run, token, phase, session, PID, birth identity, cancellation, queued status and selected resource admission. The coordinator rejects recovery-only tickets and requires queued Journal state and matching concurrency in the original writer cut. The store checks exact lease equality, fresh PID/session, positive liveness, resource claim where applicable, then reobserves claimant identity before the SQL CAS. Successful claim changes custody to WORKER_OWNED; rowcount must equal one.
+
+| Control | Expected claim result |
+|---|---|
+| Exact unclaimed admission, fresh live worker, matching resource evidence | Accepted |
+| Same original admission presented after successful claim | Rejected |
+| Same token with stale custodian/session/birth | Rejected |
+| Different Run or missing lease | Rejected |
+| Cancellation before claim writer cut | Rejected |
+| Nonqueued Journal state or mismatched concurrency | Rejected |
+| Same PID or same database session as predecessor | Rejected |
+| Claimant birth/liveness changes before CAS | Rejected |
+| Missing/mismatched required concurrent resource witness | Rejected |
+| Worker envelope without concurrent admission | Rejected |
+| Two competing claims against same original admission | At most one succeeds |
+| Two distinct independently authorized admissions | May both progress under selected capacity |
+
+Lean pilot: prove that a successful claim changes phase and exact custodian, that replay of the original lease cannot succeed, and that accepted claims preserve Run/token identity. Include a constructive successful claim witness. TLC pilot: interleave claim, cancellation and competing claim events with a declared atomic writer-cut abstraction. Hypothesis pilot: generate combinations of invalid identity and phase fields against actual owners; keep real SQLite race tests separate from fake process identity fixtures. Negative controls: remove phase/exact predecessor check, cancellation fence or identity reobservation independently; demonstrate the relevant oracle rejects each defect. Do not assume a missing SQL predicate necessarily permits a defect if another guard in the same writer cut still prevents it; classify redundant/equivalent mutations separately.
+
+The model must explicitly assume the native transaction semantics and trustworthy process/resource observations; it cannot prove the SQLite implementation or kernel from an abstract atomic transition. Recovery-only and finish-only submission settlement are distinct from executable worker custody. No exactly-once external effect guarantee. This is a source-derived pilot specification, not an executed proof.
