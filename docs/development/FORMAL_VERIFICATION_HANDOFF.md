@@ -214,3 +214,21 @@ The archive correction at bee5774ec82650e11a4634c0b39a13e8f3a66a67 passed [workf
 Before opening implementation PRs, inspect the current owner and overlapping work, identify the normative requirement and existing native test, then choose the smallest missing evidence. First pilot: exclusive custody at the existing SQLite lease owner. Extend its existing test module only for a demonstrated missing native case. Independently authored abstract models may predict outcomes but must not be imported by production or determine native permission. Lean/TLA+ project placement and toolchain admission require a separate reviewed decision under the existing repository ownership rules; do not assume arbitrary executable files under docs are admissible.
 
 Dependency direction: normative requirement -> independently reviewed model and native test expectations; native implementation -> observed trace; comparison -> existing verification evidence admission. No feedback edge grants runtime authority to model, grader or repository evidence. No proof tool installation, CI gate change, new repository or new runtime dependency is authorized by this handoff alone. Archive PASS does not imply formal or native security PASS.
+
+
+## FORMAL001 — observation-cut fidelity review
+
+The pinned claim implementation observes process identity before the transaction and again after the admitted-Journal callback, immediately before CAS. Preserve these as distinct observations in the abstract model. Do not equate an initial positive observation with a permanent process guarantee.
+
+| Proposed control | Required native observation |
+|---|---|
+| Initial valid claimant, PID changes during admitted callback | Claim rejected; no custody transition |
+| Initial valid claimant, birth identity changes during callback | Claim rejected; no custody transition |
+| Initial valid claimant, liveness becomes false or unknown | Claim rejected; no custody transition |
+| Callback rejects admission | Transaction fails; no successful custody transition |
+| All observations stable and admission valid | Worker custody accepted; original token retained |
+| Original submission owner attempts settlement after claim | Rejected by exact custody check |
+
+These are proposed conformance controls, not confirmed coverage gaps. Inspect existing coordinator, lease and recovery tests before adding cases. Use the existing fake observation environment with real SQLite for deterministic observation changes, and distinguish that evidence from real OS process qualification. Compare durable custody and relevant transaction state after rejection, not merely exception text. The model assumes atomic CAS and does not prove that a process remains alive after the last observation. A callback is not a new execution authority; use the existing coordinator for Journal semantics and the lease owner for custody semantics.
+
+The prior separation candidate a82fa8d98b8b393e6843ae2f069649f748a497f5 passed its observed workflow. This refinement is documentation only; no native test or Lean proof was executed for these controls.
