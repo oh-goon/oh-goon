@@ -343,3 +343,50 @@ def test_finish_as_owner_persists_terminal_mutation_and_releases_lease_atomicall
     assert values == ["/tmp/lease-finish-probe"]
     with pytest.raises(OwnershipLost):
         leases.mutate_as_owner(lease, lambda _connection: None)
+
+
+@pytest.mark.parametrize("change", ["pid", "birth", "dead", "stable"])
+def test_worker_claim_reobserves_identity_before_custody_transition(
+    tmp_path: Path, change: str,
+) -> None:
+    database = LocalDatabase(tmp_path / "claim.db")
+    controller = SQLiteExecutionLeaseStore(database, environment=FakeLeaseEnvironment())
+    lease, _ = controller.acquire_fleet_with(
+        "fleet-observation",
+        expected_durable_revision=database.durable_revision(),
+        mutate=lambda _connection: None,
+    )
+    worker_environment = FakeLeaseEnvironment(pid=777)
+    worker_database = LocalDatabase(database.path)
+    worker = SQLiteExecutionLeaseStore(worker_database, environment=worker_environment)
+
+    def require_admitted(connection: sqlite3.Connection) -> None:
+        connection.execute(
+            "INSERT INTO locations(path, position, added_at) VALUES (?, ?, ?)",
+            ("/tmp/claim-observation-probe", 1, "2026-09-06T00:00:00Z"),
+        )
+        if change == "pid":
+            worker_environment.pid = 778
+        elif change == "birth":
+            worker_environment.identities[777] = "replacement-birth"
+        elif change == "dead":
+            worker_environment.alive.clear()
+
+    if change == "stable":
+        claimed = worker.claim_fleet_worker(lease, require_admitted)
+        assert claimed.token == lease.token
+        assert claimed.fleet_run_id == lease.fleet_run_id
+        worker.assert_owner(claimed)
+        with pytest.raises(OwnershipLost):
+            controller.finish_submission_as_owner(lease, lambda _connection: None)
+        worker.finish_as_owner(claimed, lambda _connection: None)
+    else:
+        with pytest.raises(OwnershipLost, match="identity changed before claim"):
+            worker.claim_fleet_worker(lease, require_admitted)
+        with database.transaction() as connection:
+            assert controller.owned_fleet_lease_in(connection, "fleet-observation") == lease
+            assert connection.execute(
+                "SELECT COUNT(*) FROM locations WHERE path = ?",
+                ("/tmp/claim-observation-probe",),
+            ).fetchone()[0] == 0
+        controller.finish_submission_as_owner(lease, lambda _connection: None)
