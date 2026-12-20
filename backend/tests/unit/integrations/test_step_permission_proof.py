@@ -1,27 +1,46 @@
-"""Opt-in native Lean check of the Step permission model."""
+"""Opt-in replay of Step permissions, observations and frozen predictions."""
 
 from pathlib import Path
 
 import pytest
 
-from tests.factories.lean_replay import replay_lean_contract
+from tests.factories.lean_replay import LeanContract, replay_lean_contracts
 
 ROOT = Path(__file__).resolve().parents[4]
 # Review changes to the specification separately from the proof that consumes it.
-REVIEWED_SPEC_SHA256 = "e03e24e654a875e045c0fffa57fc4bc3a740d9befe4ad6ff999e016fa3fa1ce1"
+PERMISSIONS_SHA256 = "e03e24e654a875e045c0fffa57fc4bc3a740d9befe4ad6ff999e016fa3fa1ce1"
+OBSERVATIONS_SHA256 = "412a844d2d88ed49ee058a7d9504bea2e6cd232a69f56e73bd1e7dcec83a4339"
 
 
 @pytest.mark.certification
 @pytest.mark.no_resume
 @pytest.mark.process
 def test_step_permission_contract(tmp_path: Path) -> None:
-    data = replay_lean_contract(
-        tmp_path,
+    permissions = LeanContract(
         namespace="StepPermissions",
         spec=(ROOT / "backend/tests/fixtures/step_permissions/StepPermissions.lean").read_bytes(),
-        spec_sha256=REVIEWED_SPEC_SHA256,
+        spec_sha256=PERMISSIONS_SHA256,
         proof=(
             ROOT / "backend/tests/fixtures/step_permissions/StepPermissionsProof.lean"
         ).read_bytes(),
     )
-    assert data == b""
+    observations = LeanContract(
+        namespace="StepObservations",
+        spec=(ROOT / "backend/tests/fixtures/step_observations/StepObservations.lean").read_bytes(),
+        spec_sha256=OBSERVATIONS_SHA256,
+        proof=(
+            ROOT / "backend/tests/fixtures/step_observations/StepObservationsProof.lean"
+        ).read_bytes(),
+    )
+    expected = (
+        ROOT / "backend/tests/fixtures/step_observations/step_observations.csv"
+    ).read_bytes()
+    data = replay_lean_contracts(
+        tmp_path,
+        permissions,
+        observations,
+        trace=(
+            ROOT / "backend/tests/fixtures/step_observations/StepObservationsTrace.lean"
+        ).read_bytes(),
+    )
+    assert data == expected

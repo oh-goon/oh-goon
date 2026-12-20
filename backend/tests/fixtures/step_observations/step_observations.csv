@@ -1,0 +1,5 @@
+observer,input,visibility,relation
+left,left,visible,same
+left,right,hidden,same
+right,left,hidden,same
+right,right,visible,changed
