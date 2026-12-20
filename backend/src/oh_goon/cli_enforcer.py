@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
-from pydantic import ValidationError
 
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_plan_inputs import plan_inputs
@@ -60,8 +59,12 @@ def _compare_enforcer_receipts(before: Path, after: Path) -> int:
     try:
         before_receipt = _load_enforcer_receipt(before)
         after_receipt = _load_enforcer_receipt(after)
-    except (OSError, yaml.YAMLError, ValidationError, ValueError) as exc:
-        print(f"Enforcer compare failed: {exc}")
+    except OSError:
+        print("Enforcer compare failed. Check that both receipt files are readable.")
+        return 2
+    except (yaml.YAMLError, ValueError, RecursionError, OverflowError):
+        # Parser and validation errors can include the original input.
+        print("Enforcer compare failed. Both files must be valid Enforcer YAML receipts.")
         return 2
 
     before_text = render_enforcer_yaml(before_receipt).splitlines(keepends=True)
@@ -86,8 +89,6 @@ def _compare_enforcer_receipts(before: Path, after: Path) -> int:
 def _load_enforcer_receipt(path: Path) -> EnforcerRunReceipt:
     from oh_goon.core.models.enforcer_receipt import EnforcerRunReceipt
 
-    resolved = path.expanduser().resolve()
-    payload = yaml.safe_load(resolved.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError(f"Enforcer receipt must be a YAML mapping: {resolved}")
+    with path.expanduser().open(encoding="utf-8") as stream:
+        payload = yaml.safe_load(stream)
     return EnforcerRunReceipt.model_validate(payload)
