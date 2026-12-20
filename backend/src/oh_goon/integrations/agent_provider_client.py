@@ -87,6 +87,7 @@ def resolve_agent_connection(
     """Read only the selected credential file, once, before HTTP transport."""
     key = None
     if connection.provider.api_key_file is not None:
+        connection.provider.require_exportable_credentials()
         path = _provider_key_path(connection.provider.api_key_file)
         limit = MAX_PROVIDER_HEADER_VALUE_BYTES + 2  # optional CRLF
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)

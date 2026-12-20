@@ -1,10 +1,14 @@
-# Privacy and fully local operation
+# Privacy and local operation
 
-oh-goon is a fully local developer control plane. React, FastAPI, Git, uv, pytest, repository discovery, and state projection all execute on the developer machine.
+Oh-Goon runs its control plane on the developer machine. The selected tools,
+execution backend and model provider determine which data leaves that machine.
+Review those recipients before running a workflow with private inputs.
 
 ## Browser storage
 
-Harmless presentation preferences may persist through the dedicated `frontend/src/app/preferences.ts` boundary. Today this includes the selected language.
+The [preferences owner](../frontend/src/app/preferences.ts) stores language and
+experience mode in `localStorage`. The [access bootstrap](../frontend/src/app/api/localAccess.ts)
+keeps the verified local API capability in the tab's `sessionStorage` when available.
 
 The browser must not become a second source of truth for repository/business state. Do not persist repository locations, exclusions, readiness, operation reports, fleet runs/progress, Git/uv state, or source contents in localStorage, sessionStorage, IndexedDB, cookies, or another browser database.
 
@@ -18,49 +22,89 @@ without a second report database, automatic report files or browser storage.
 
 The folders a user chooses for the local League are a small configuration preference stored in `league.yml` outside disposable run history. It contains only versioned local folder paths; Teams and `goon.yml` state are rediscovered from disk and are never persisted as a shadow catalog.
 
-oh-goon persists canonical operational/runtime state in one SQLite database:
-
-- a runtime projection of the saved League folders for transactionally consistent Fleet admission;
-- repository exclusion policy (canonical path, reason, timestamp);
-- immutable `OperationReport` journal facts;
-- immutable fleet lifecycle events;
-- repository Schedule definitions plus internal schedule-execution bookkeeping facts;
-- one renewable execution-lease row containing local coordination metadata such as owner PID, heartbeat timestamp, run ID, and cancellation request timestamp while work is active.
+The canonical SQLite database holds the runtime projection of League folders,
+repository exclusions, immutable operation reports and Fleet lifecycle events,
+Schedule definitions and execution records. Execution leases record process
+and session identity, custody phase, cancellation and resource reservations.
+The [execution supervisor and SQLite lease](development/EXECUTION_SUPERVISOR.md)
+default to one active Run per runtime and per shared database. Explicit native
+capacity supports two under the documented conditions. A reservation can
+outlive a terminal Run.
 
 The optional Scout observer keeps only rebuildable analytical metadata/resource observations in an adjacent SQLite sidecar (for example `state.scout.sqlite3`). The sidecar is created only when Scout is enabled, contains no repository source, stdout/stderr, command output, secret/environment values, leases, Journal entries or other execution authority, and may be deleted/rebuilt without changing execution. Because it is a separate SQLite file, Scout analytical writes cannot hold the canonical execution database writer lock.
 
-The default database lives in the operating system's local application-data area. Set `OH_GOON_DB` to override the path. The default League preference lives in the operating system's local configuration area; set `OH_GOON_LEAGUE_FILE` to override it. If `OH_GOON_DB` is explicitly overridden without a League-file override, `league.yml` is kept beside that database. The database and preference file contain metadata/paths, not repository source-file contents.
+The default database lives in the operating system's local application-data area. Set `OH_GOON_DB` to override the path. The default League preference lives in the operating system's local configuration area; set `OH_GOON_LEAGUE_FILE` to override it. If `OH_GOON_DB` is explicitly overridden without a League-file override, `league.yml` is kept beside that database.
 
-`LocalState.read_view()` reads locations, exclusions, and the append-only journal in one SQLite read transaction. A published `FleetSnapshot` therefore represents one consistent database cut rather than a mixture of independently timed reads. Execution-lease heartbeats are coordination traffic rather than application facts, so they deliberately do not advance `durable_revision` or change snapshot identity.
+Treat the database, content store and their backups as sensitive. The Journal
+can include resolved commands, task summaries, review findings and explicitly
+retained bounded diagnostics. The [Fleet content store](development/TEMPLATE_ARTIFACT_RETENTION.md)
+can hold declared artifacts and [frozen Agent deliveries](../backend/src/oh_goon/services/fleet_plans.py)
+containing the original task, repository and Skill bytes. Managed persistent
+Pi sessions have [separate private storage and retirement](AGENT_PROVIDERS.md#inspect-and-retire-a-saved-pi-session).
 
-On restart, history persists and the League-folder runtime projection is restored from `league.yml`. A disposable database reset therefore does not erase the user's League. Results produced by an earlier application session project as `STALE` until revalidated in the current session. A still-live execution owner is respected rather than "recovered" by another backend process. Once the previous lease is genuinely abandoned, an interrupted cancellation is finalized as `CANCELLED`; another abandoned non-terminal run is recorded as failed instead of leaving a permanent active-run lock.
+The [Enforcer receipt](development/ENFORCER_RECEIPTS.md) excludes retained
+stream text. Its names, IDs and fingerprints can still reveal changes.
+Review each export before sharing it. [Game Tape](development/GAME_TAPE.md),
+Run feedback and live logs expose different information.
 
-UI-triggered engine execution still disables persistent engine report/history output. The engine writes its structured report to an OS temporary directory, FastAPI validates and commits the canonical report to SQLite, and the temporary directory is deleted.
+`LocalState.read_view()` reads locations, exclusions and the Journal in one
+SQLite transaction. On restart, history persists and the runtime restores
+League folders from `league.yml`. Earlier results can become stale. Recovery
+respects live owners and can leave uncertain effects blocked for reconciliation.
 
 ## Local access and network boundaries
 
-The supported server command binds only to loopback (`127.0.0.1`, `localhost`, or `::1`), but loopback is **not** treated as authorization: another operating-system user on the same host can otherwise reach a loopback TCP port. Every domain `/api/*` request therefore requires one process-local 256-bit access capability. `oh-goon app start`, `oh-goon app serve`, `make dev`, container startup and runtime certification each create or explicitly receive that capability through one transport owner. `/healthz` is the only unauthenticated liveness endpoint and contains no repository, Run, Plan, Schedule, Scout or filesystem data.
+The supported server command binds to loopback (`127.0.0.1`, `localhost` or
+`::1`). Other accounts on the host can reach that port. Every domain
+`/api/*` request must present the server's access capability. The launch
+owner generates a 256-bit token or uses the configured value. The public
+`/healthz` endpoint returns no repository, Run, Plan, Schedule, Scout or
+filesystem data.
 
-The normal browser launch URL carries the capability only in the URL fragment (`#access=...`), which stays out of the HTTP request. The frontend removes the fragment from browser history before verifying the capability through `GET /api/local-session`. The verified capability stays in the current origin's tab session and is reverified after reload. The frontend and automation clients send `X-Oh-Goon-Local-Access` explicitly. Browser API requests carry the header only to the same origin and reject redirects.
+The normal browser launch URL carries the capability in the URL fragment
+(`#access=...`), which stays out of the HTTP request. The frontend removes
+the fragment from browser history before verifying the capability through
+`GET /api/local-session` and rechecks it on reload. Browser API requests
+send `X-Oh-Goon-Local-Access` only to the same origin, omit cookies and reject
+redirects. For `oh-goon app open`, the [launch owner](development/LAUNCH_OWNERSHIP.md)
+stores the capability in a private file bound to the launch and owner generation.
+Protect the launch URL, browser origin and OS account. Anyone who obtains
+the capability can use it while the server accepts it.
 
-The capability is transport authorization only: it does not create Users, Tenants, Roles, repository ACLs or a second product identity model. IDs such as Run IDs, repository IDs, Schedule IDs and retained-content refs remain identifiers, never credentials; backend services must still prove parent/repository ownership before using them. Rerun/readmission derive authority from the durable Run identified by the parent ID and require a fresh unused child Run ID; Schedule occurrences are bound to their Schedule; retained content is bound to its repository owner. The process-local access capability is also explicitly non-exportable to command subprocesses and Plan host-environment imports.
+The capability authorizes API access. It provides no per-user or per-repository
+access control. Run IDs, repository IDs, Schedule IDs and retained-content
+references identify objects. Services must still check parent and repository
+ownership. Reruns and readmission require a fresh child Run ID. Schedule
+occurrences belong to their Schedule and retained content belongs to its
+repository. Command launch strips the capability variable. Plan imports,
+selected [model credentials](AGENT_PROVIDERS.md) and OpenSandbox executor
+credentials reject its name.
+This protects that transport only. Direct trusted commands still have
+the caller's OS permissions.
 
 On POSIX hosts, the canonical operational-data root, League configuration root, saved Plan/Lineup roots, admission-lock directory, and per-user exact-file lock directory are actively re-hardened to owner-only directories (`0700`) even when the directory already existed. The operational SQLite database, Scout sidecars, League preference file, saved Plan/Lineup files, and lock files are owner-only (`0600`). On Windows, default state lives under the current user profile and inherits that profile's ACL; custom override paths must retain equivalent user-private ACLs.
 
 FastAPI also adds same-origin Content Security Policy and trusted-host restrictions. The React application talks only to the local `/api` boundary. oh-goon does not add telemetry, analytics, or a source-code upload service.
 Opt-in watch notifications use the browser/operating-system Notification API only after the user grants permission. Notification text is generated locally from Schedule health-change projections; oh-goon does not send notification content to a remote service.
 
-Dependency maintenance itself can require network access: Git can contact configured remotes, uv can contact configured package indexes, and security-audit operations can contact their configured advisory service.
+Git can contact remotes, uv can contact package indexes and audit tools can
+contact advisory services. A selected remote executor receives the workload
+inputs needed for execution. Check the [network policy](development/TEMPLATE_NETWORK_AUTHORITY.md)
+and the selected execution backend before using private repositories.
 
 ## Provider-held conversation context
 
-Optional inference uses the explicitly selected provider. Oh-Goon does not own
-its history storage, retrieval, migration or authorization mechanisms. Each Run
-starts with fresh execution context; known provider-history selectors require an
-explicit permission in that Run's selected model policy. Shared credentials and
-prior-Run data do not grant it. This boundary does not claim stronger remote
-isolation than the native provider supplies. See [provider-history authorization](AGENT_PROVIDERS.md#provider-held-history-authorization)
-for the default denial, broad opt-in scope and unsupported strict guarantees.
+The selected inference provider can receive the task, Skill instructions,
+repository evidence, tool observations and explicitly supplied prior Run
+context. The [managed broker](development/AGENT_RUNTIME_OWNERS.md#native-integration-boundaries)
+attaches credentials on the host. A workload with no direct external network
+access can still send model input through that broker.
+
+Each Run requires fresh admission. Prior observations grant no permissions.
+Known provider-history selectors require explicit permission in the selected
+model policy. That opt-in covers the provider's credential or project scope,
+which can span Runs. Provider retention and isolation remain outside Oh-Goon's
+control. See [provider-history authorization](AGENT_PROVIDERS.md#provider-held-history-authorization).
 
 ## Enforcement
 

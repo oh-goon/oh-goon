@@ -59,7 +59,7 @@ class NativePhaseInput(TypedDict):
     context: dict[str, Any]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class _FrozenContext:
     instructions: str
     untrusted_data: str | None

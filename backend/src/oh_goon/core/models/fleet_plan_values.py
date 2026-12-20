@@ -4,9 +4,23 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from oh_goon.core import local_access_protocol
 from oh_goon.core.models.base import ImmutableModel
+from oh_goon.core.sqlite_journal_vocabulary import SQLITE_JOURNAL_MODE_ENV
+from oh_goon.core.strict_executor_authority import EXECUTORS_FILE_ENV
 
 PlanScalar = str | bool | int | None
+
+
+def is_control_plane_environment_name(name: str) -> bool:
+    """Process-local settings cannot be Step inputs or provider credentials."""
+    return name.upper() in {
+        "OH_GOON_DB",
+        EXECUTORS_FILE_ENV,
+        "OH_GOON_LEAGUE_FILE",
+        local_access_protocol.LOCAL_ACCESS_ENV,
+        SQLITE_JOURNAL_MODE_ENV,
+    }
 
 
 class HostEnvSource(ImmutableModel):

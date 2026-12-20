@@ -8,6 +8,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from oh_goon.core import local_access_protocol
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.integrations.fleet_plan_bubblewrap_isolation import BubblewrapProcessIsolation
@@ -170,6 +171,13 @@ api_key_env = "{key_b}"
     assert isinstance(configured.executors[1].backend, OpenSandboxProcessIsolation)
     assert configured.executors[1].backend.settings.api_key == "secret-a"
     assert configured.executors[2].backend.settings.domain == "sandbox-b.example"
+
+    # Keep both valid remote placements but replace just one credential reference.
+    reserved = local_access_protocol.LOCAL_ACCESS_ENV
+    monkeypatch.setenv(reserved, "synthetic-local-access")
+    path.write_text(path.read_text().replace(key_a, reserved))
+    with pytest.raises(FleetPlanInvalid, match="control-plane"):
+        configured_executor_pool()
 
 
 def test_executor_inventory_rejects_two_ids_for_same_local_host(

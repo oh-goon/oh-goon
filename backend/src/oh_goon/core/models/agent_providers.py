@@ -14,6 +14,7 @@ from pydantic import ConfigDict, Field, JsonValue, SecretStr, field_validator, m
 from oh_goon.core.errors import InvalidRequest, PiSessionRefusalCode
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan_isolation import CicdResourcePolicy
+from oh_goon.core.models.fleet_plan_values import is_control_plane_environment_name
 from oh_goon.core.models.model_usage import ModelUsageReport
 
 ProviderApi = Literal["ollama", "openai-chat-completions", "openai-responses", "anthropic-messages"]
@@ -273,6 +274,14 @@ class AgentProvider(ImmutableModel):
     max_response_bytes: int = Field(default=1_048_576, ge=1024, le=16_777_216)
     proxy_url: str | None = None
     ca_file: str | None = Field(default=None, min_length=1, max_length=2048)
+
+    def require_exportable_credentials(self) -> None:
+        """Check the selected references before reading any credential values."""
+        for name in (self.api_key_env, *self.headers_from_env.values()):
+            if name is not None and is_control_plane_environment_name(name):
+                raise AgentProviderError(
+                    "Provider credentials cannot use process-local control-plane variables"
+                )
 
     @field_validator("base_url", "proxy_url")
     @classmethod
@@ -585,6 +594,7 @@ class AgentProvidersConfig(ImmutableModel):
         model = self.models[selected]
         model.require_history_authorization()
         provider = self.providers[model.provider]
+        provider.require_exportable_credentials()
         headers = dict(provider.headers)
 
         def credential(name: str) -> str:
@@ -633,7 +643,7 @@ class AgentProvidersConfig(ImmutableModel):
 @dataclass(frozen=True, slots=True)
 class AgentMessage:
     role: Literal["system", "user", "assistant"]
-    content: str
+    content: str = field(repr=False)
 
 
 class AgentConnection(ImmutableModel):
@@ -663,10 +673,12 @@ class AgentConnection(ImmutableModel):
             raise AgentProviderError("Select an agent model profile or configure default_model")
         model = config.models[name]
         model.require_history_authorization()
+        provider = config.providers[model.provider]
+        provider.require_exportable_credentials()
         return cls(
             profile=name,
             provider_name=model.provider,
-            provider=config.providers[model.provider].model_copy(deep=True),
+            provider=provider.model_copy(deep=True),
             selection=model.model_copy(deep=True),
         )
 
@@ -714,7 +726,7 @@ class AgentReply:
     profile: str
     provider: str
     model: str
-    text: str
+    text: str = field(repr=False)
     finish_reason: str
     response_model: str | None = None
     usage: ModelUsageReport | None = None

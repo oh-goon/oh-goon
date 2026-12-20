@@ -4,7 +4,6 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from oh_goon.core import local_access_protocol
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.fleet_plan import (
     ResolvedAgentStep,
@@ -16,22 +15,8 @@ from oh_goon.core.models.fleet_plan_values import (
     HostEnvironmentPart,
     LiteralEnvironmentPart,
     ResolvedEnvironmentBinding,
+    is_control_plane_environment_name,
 )
-from oh_goon.core.sqlite_journal_vocabulary import SQLITE_JOURNAL_MODE_ENV
-from oh_goon.core.strict_executor_authority import EXECUTORS_FILE_ENV
-
-
-def _non_exportable_host_environment() -> frozenset[str]:
-    return frozenset(
-        {
-            "OH_GOON_DB",
-            EXECUTORS_FILE_ENV,
-            "OH_GOON_LEAGUE_FILE",
-            local_access_protocol.LOCAL_ACCESS_ENV,
-            SQLITE_JOURNAL_MODE_ENV,
-        }
-    )
-
 
 _RUNTIME_OWNED_ENV = frozenset(
     {
@@ -262,7 +247,7 @@ def _environment_binding_value(
 
 
 def require_exportable_host_environment_name(name: str) -> None:
-    if name.upper() in _non_exportable_host_environment():
+    if is_control_plane_environment_name(name):
         raise FleetPlanInvalid(
             f"Fleet steps cannot import process-local control-plane environment value {name}"
         )

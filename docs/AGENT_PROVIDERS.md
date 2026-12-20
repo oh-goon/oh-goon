@@ -1767,8 +1767,12 @@ before capture or launch.
 
 The client sends the key as Bearer authentication, or as `x-api-key` for Anthropic.
 Omit both fields when your endpoint needs no authentication. `headers_from_env`
-supports explicitly named additional credential headers. `headers` holds static
-non-secret metadata; credential headers cannot be pasted there. Configuration
+supports explicitly named additional credential headers. Both `api_key_env`
+and `headers_from_env` reject process-local control settings, including the
+[local API capability](PRIVACY.md#local-access-and-network-boundaries).
+Selection checks the names before reading credentials. Other profiles remain
+usable. Keep local access tokens out of key files, prompts and other variables.
+`headers` accepts only static non-secret metadata. Configuration
 errors and transport failures omit credential values and upstream error bodies.
 
 `timeout_seconds` controls native HTTP timeouts and defaults to 60 seconds. `max_request_bytes` and `max_response_bytes` each default to 1 MiB and can be configured up to 16 MiB. These are transfer limits, not model context estimates. TLS verification stays enabled. `ca_file` selects a trusted CA bundle; relative paths are relative to the configuration file. `proxy_url` explicitly selects a proxy. Ambient proxy, netrc and certificate environment variables are not reread by the transport.

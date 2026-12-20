@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from oh_goon.core import local_access_protocol
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
     AgentProviderError,
@@ -76,6 +77,29 @@ def test_selection_is_a_snapshot_of_config_and_credentials(tmp_path):
     assert headers["Authorization"] == "Bearer original"
     assert headers["X-Title"] == "Oh-Goon"
     assert b'"temperature": 0.2' in selected.parameters_json
+
+
+@pytest.mark.parametrize(
+    ("reference", "reserved"),
+    [
+        ("MY_API_KEY", local_access_protocol.LOCAL_ACCESS_ENV),
+        ("WORKSPACE_TOKEN", local_access_protocol.LOCAL_ACCESS_ENV.lower()),
+        ("WORKSPACE_TOKEN", "OH_GOON_DB"),
+    ],
+)
+def test_provider_credentials_exclude_control_plane_authority(tmp_path, reference, reserved):
+    config = load(tmp_path, CONFIG.replace(reference, reserved))
+    # An unrelated connection remains usable without reading any credentials.
+    assert config.resolve("offline", environment={}).headers == ()
+
+    class NoCredentialReads(dict[str, str]):
+        def get(self, name, default=None):
+            pytest.fail("credential lookup began before checking the selected references")
+
+    with pytest.raises(AgentProviderError, match="control-plane"):
+        config.resolve("review", environment=NoCredentialReads())
+    with pytest.raises(AgentProviderError, match="control-plane"):
+        AgentConnection.select(config, "review")
 
 
 def test_absent_file_credential_preserves_existing_connection_serialization(tmp_path):
