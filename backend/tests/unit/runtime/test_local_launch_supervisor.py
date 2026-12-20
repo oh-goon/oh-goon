@@ -470,6 +470,9 @@ def test_contributor_launch_scopes_access_token_and_shares_canonical_runtime_con
         pid = 43210
         stdout = None
 
+        def __repr__(self) -> str:
+            return "Popen(args=['private-command-argument'])"
+
         def poll(self):
             return None
 
@@ -493,6 +496,14 @@ def test_contributor_launch_scopes_access_token_and_shares_canonical_runtime_con
 
     try:
         assert set(captured_env) == {"backend", "frontend"}
+        assert running.token == "selected-test-token"
+        running.log_tail.append("[backend] launch detail Bearer private-log-token")
+        rendered = repr(running)
+        assert running.token not in rendered
+        assert "private-command-argument" not in rendered
+        assert "launch detail" not in rendered and "private-log-token" not in rendered
+        (diagnostic,) = running.diagnostic_tail(limit=1)
+        assert "launch detail" in diagnostic and "private-log-token" not in diagnostic
         expected_context = LocalLaunchRuntimeContext(
             launch_id=running.owner.identity.launch_id,
             owner_generation=running.owner.identity.owner_generation,

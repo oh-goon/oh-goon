@@ -26,7 +26,7 @@ from oh_goon.runtime.local_launch_reuse import LocalLaunchReuseAction, assess_lo
 from oh_goon.runtime.local_launch_state import LocalLaunchEventStore
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class RunningLocalLaunch:
     owner: LocalLaunchOwner
     token: str

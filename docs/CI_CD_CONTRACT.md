@@ -909,7 +909,7 @@ Effectful direct maintenance is explicit too: `oh-goon operation <action> <repos
 
 Normal `run:` Steps do not author `timeout_seconds`; the backend owns their command deadline. Typed capabilities may expose an explicit deadline only when that deadline is part of the capability boundary. GitLab migration preserves this rule: a normal command source timeout is representable only when it matches Oh Goon's backend command default, while typed source operations must map to their typed deadline semantics. Unsupported timeout semantics block migration instead of being silently dropped or clamped.
 
-Strict pipelines do not receive arbitrary host-filesystem authority. `read_only_host_paths`, host `docker_socket`, and host `docker_config` are not Fleet Plan capabilities. A host Docker daemon can mount any host path the daemon can see, so exposing its socket would make a categorical repository-isolation guarantee false even if the process sandbox itself were correct. Executable requirements are derived from the resolved steps themselves; pipeline authors do not declare a second tool manifest. Executor-inventory **v6** gives the local strict backend an exact `runtime_inspector`, non-root `trusted_host_roots`, and ordered `tool_search_paths`. Queue order, drain/trust state, admitted capacity, and Fleet admission ownership are private SQLite coordination; queue tickets are owned by the exact runtime session + PID + process-start identity and cannot be adopted by another live session in the same process. Executor inventory has no runtime state-directory/lock-path fields and executor admission uses no filesystem sidecars. Before effects, Enforcer proves every required executable exists in that admitted environment; local strict execution freezes those exact observed bytes into the run toolchain. Caller `PATH` is never inherited as authority. For image-backed executors, the pinned execution image is the natural owner of installed tool versions. Bubblewrap/cgroup/restricted-egress controls remain exact inventory facts, never ambient environment discoveries. An explicitly named secret indirection such as OpenSandbox `api_key_env` remains valid because inventory names the secret dependency without serializing its value. OpenSandbox remote executors also name an absolute `cli_executable` and `runtime_attestation_file`; executable bytes and attestation bytes are part of backend configuration identity. The attestation binds the endpoint, protocol, Kata/Firecracker runtime class, and exact server-configuration SHA. A bare runtime string does not establish isolation authority, and runc/gVisor are not admitted by the deny-all remote backend.
+Strict pipelines do not receive arbitrary host-filesystem authority. `read_only_host_paths`, host `docker_socket`, and host `docker_config` are not Fleet Plan capabilities. A host Docker daemon can mount any host path the daemon can see, so exposing its socket would make a categorical repository-isolation guarantee false even if the process sandbox itself were correct. Executable requirements are derived from the resolved steps themselves; pipeline authors do not declare a second tool manifest. The [executor inventory](../backend/src/oh_goon/runtime/_executor_configuration.py) gives the local strict backend an exact `runtime_inspector`, non-root `trusted_host_roots`, and ordered `tool_search_paths`. Queue order, drain/trust state, admitted capacity, and Fleet admission ownership are private SQLite coordination; queue tickets are owned by the exact runtime session + PID + process-start identity and cannot be adopted by another live session in the same process. Executor inventory has no runtime state-directory/lock-path fields and executor admission uses no filesystem sidecars. Before effects, Enforcer proves every required executable exists in that admitted environment; local strict execution freezes those exact observed bytes into the run toolchain. Caller `PATH` is never inherited as authority. For image-backed executors, the pinned execution image is the natural owner of installed tool versions. Bubblewrap/cgroup/restricted-egress controls remain exact inventory facts, never ambient environment discoveries. An explicitly named secret indirection such as OpenSandbox `api_key_env` remains valid because inventory names the secret dependency without serializing its value. OpenSandbox remote executors also name an absolute `cli_executable` and `runtime_attestation_file`; executable bytes and attestation bytes are part of backend configuration identity. The attestation binds the endpoint, protocol, Kata/Firecracker runtime class, and exact server-configuration SHA. A bare runtime string does not establish isolation authority, and runc/gVisor are not admitted by the deny-all remote backend.
 
 ## Repository path isolation is a trust boundary
 
@@ -919,7 +919,17 @@ Before `RUN_ADMITTED`, every selected repository is checked as a set: roots must
 
 Cross-run retained data is repository-owned authority, not a global hash lookup. Physical bytes may deduplicate by SHA-256, but a SHA/object ID is evidence only. Consumption requires an opaque `ref-...` record owned by the current `repository_id`; references and leases are stored under repository-scoped paths. Knowing another repository's object hash or reference ID does not grant access. A repository receives a reusable reference only by publishing the bytes under its own ownership.
 
-Strict preparation follows the same rule. `git`/`uv` are exact deployment-owned executables, acquisition runs with Fleet-owned HOME/tmp/cache/config and a minimal environment, and local extension sources must remain inside the declared catalog root. Managed runtime host paths are snapshotted before effects and remapped to Fleet-owned sandbox paths such as `/managed/000`. Managed content/run/preparation directories are owner-only on the host.
+OpenSandbox `api_key_env` follows the same [control-plane exclusions](../backend/src/oh_goon/core/control_plane_environment.py)
+as Step imports and model provider credentials. Use a dedicated key variable.
+
+Strict preparation uses deployment-selected executables and confines local
+extension sources to the declared catalog root. [Trusted uv preparation](../backend/src/oh_goon/integrations/fleet_plan_managed_runtime.py)
+can run project builds on the host. It owns the cache and environment paths
+while preserving the [caller's native configuration](../backend/src/oh_goon/engine/native_uv_environment.py),
+including home, search path, index and proxy settings. Untrusted project
+installation and builds must wait for the isolated attempt. Managed runtime
+paths are remapped to Fleet-owned sandbox paths such as `/managed/000`.
+Managed content, Run and preparation directories are owner-only on the host.
 
 This guarantee is scoped to oh-goon's strict CI/CD authority model. The operator/root account, host kernel, and configured isolation backend remain trust roots; a malicious privileged operator can defeat any user-space path policy. For repositories that are themselves hostile rather than maintained/trusted, use a backend with the stronger requested threat model instead of relying on the local shared-kernel Bubblewrap profile.
 
@@ -978,6 +988,14 @@ A strict Plan cannot run through the ordinary local profile. Missing strict prer
 before workload; the command never falls back to host execution. Deployment integrations select strict admission when they supply their original
 provisioner; their owner retains asynchronous execution semantics.
 
+These are admission requirements. At the current
+[strict effect boundary](development/EXECUTION_SUPERVISOR.md#frozen-work-and-remaining-qualification),
+the local Bubblewrap path lacks independent kernel custody and the
+authenticated worker refuses a remote substitute. A matching backend alone
+cannot establish a working strict deployment. See the
+[threat model](development/FORMAL_VERIFICATION_HANDOFF.md#wp01-threat-model-and-scope)
+for the scope of each guarantee.
+
 Within strict CI/CD, repository code is trusted by default and CPU, memory, and PID caps are unspecified.
 With explicit `trust_repository_code: false`, native uv dependency installation
 and build backends execute through the original strict isolated Step owner,
@@ -1015,7 +1033,10 @@ Enforcer records the resolved strict trust choice and the backend must prove the
 
 ## Network is explicit without low-level boilerplate
 
-Network remains denied by default. Most networked commands use the readable step-level shorthand:
+Steps declare no egress by default. Direct trusted host commands retain
+the caller's network access. Rely on network denial only where the selected
+[execution backend enforces it](development/TEMPLATE_NETWORK_AUTHORITY.md#the-boundary).
+The step-level shorthand requests unrestricted host networking.
 
 ```yaml
 - id: audit

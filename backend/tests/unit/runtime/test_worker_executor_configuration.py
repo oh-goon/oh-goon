@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
+from oh_goon.core import local_access_protocol
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.fleet_executor import FleetExecutorIdentity
 from oh_goon.core.path_layouts import ApplicationStatePathLayout
@@ -193,6 +194,19 @@ def test_remote_worker_retains_exact_credential_and_verified_backend(
     with pytest.raises(ValidationError) as rejected:
         OpenSandboxWorkerConfiguration.model_validate(invalid)
     assert "worker-secret-canary" not in str(rejected.value)
+
+
+def test_remote_worker_rechecks_credential_selector_without_configuration_drift(
+    remote_backend: OpenSandboxProcessIsolation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured = remote_backend.capture_worker_configuration()
+    # Keep the captured identity intact as the local capability name changes.
+    selector = remote_backend.settings.api_key_env
+    assert selector is not None
+    monkeypatch.setattr(local_access_protocol, "LOCAL_ACCESS_ENV", selector)
+    with pytest.raises(FleetPlanInvalid, match="control-plane") as refused:
+        OpenSandboxProcessIsolation.from_worker_configuration(captured)
+    assert remote_backend.settings.api_key not in str(refused.value)
 
 
 def test_remote_worker_refuses_replaced_native_cli(

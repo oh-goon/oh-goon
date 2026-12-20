@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from pydantic import ConfigDict, Field
 
+from oh_goon.core.control_plane_environment import is_control_plane_environment_name
 from oh_goon.core.errors import (
     ExecutionAuthorityDivergence,
     ExecutorPlacementLost,
@@ -66,7 +67,16 @@ class OpenSandboxSettings:
     # Direct transport fixtures may omit it; production inventory must supply one.
     api_key_env: str | None = None
 
+    @staticmethod
+    def require_exportable_api_key_env(name: str) -> None:
+        if is_control_plane_environment_name(name):
+            raise FleetPlanInvalid(
+                "OpenSandbox credentials cannot use process-local control-plane variables"
+            )
+
     def validate(self) -> None:
+        if self.api_key_env is not None:
+            self.require_exportable_api_key_env(self.api_key_env)
         if self.protocol not in {"http", "https"}:
             raise FleetPlanInvalid("OpenSandbox protocol must be http or https")
         if self.runtime not in {

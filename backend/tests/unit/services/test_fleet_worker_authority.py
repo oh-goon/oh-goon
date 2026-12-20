@@ -16,12 +16,15 @@ from oh_goon.core.enforcer_lace_trust import (
     ReceiptAuthenticator,
     TrustProtocolError,
 )
+from oh_goon.core.models.run_admission import StrictFleetExecutionAdmission
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.native_issuer.enforcer_lace_execution_environment_issuer import _inventory_snapshot
 from oh_goon.runtime._executor_configuration import (
     ExecutorPoolConfiguration,
     configured_executor_pool,
 )
+from oh_goon.runtime.database import LocalDatabase
+from oh_goon.runtime.execution import ExecutionCoordinator
 from oh_goon.services.fleet_prework_composition import FleetPreworkComposition
 from oh_goon.services.fleet_prework_provisioner import FleetPreworkProvisioner
 from oh_goon.services.fleet_run_lifecycle import FleetRunLifecycle
@@ -30,6 +33,7 @@ from oh_goon.services.fleet_worker_authority import (
     capture_fleet_worker_authority,
     restore_fleet_worker_authority,
 )
+from tests.unit.runtime.test_execution_lease import FakeLeaseEnvironment
 from tests.unit.services.test_group_a_fleet_provisioning_authority import provisioned
 from tests.unit.services.test_group_a_policy_only_fleet_provisioning import policy_only
 from tests.unit.services.test_group_a_strict_cicd_ingress import strict_fixture
@@ -151,6 +155,39 @@ def test_worker_roundtrip_retains_policy_and_preplacement_enrollment(
         assert actual.trusted_public_roots == expected.trusted_public_roots
     finally:
         connection.close()
+
+
+def test_authenticated_local_lace_intent_refuses_a_remote_placement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args, conn, lifecycle, _, _, admit, _, _ = strict_fixture(tmp_path, monkeypatch)
+    try:
+        ticket, _ = admit()
+        database = LocalDatabase.open_worker(args["journal"]._database.capture_worker_context())
+        worker = ExecutionCoordinator(database, lease_environment=FakeLeaseEnvironment(pid=777))
+        session = worker.activate(worker.claim_fleet_worker(ticket))
+        authority = lifecycle.execution_authority(session)
+        assert isinstance(authority.execution, StrictFleetExecutionAdmission)
+        revision = database.durable_revision()
+        assert callable(lifecycle.local_lace_intent_for(session, authority))
+
+        # Keep the original configuration ID so a drift check cannot mask the
+        # distinction between remote VM placement and local effect authority.
+        payload = authority.execution.model_dump(mode="json", exclude_computed_fields=True)
+        placement = payload["placement"]
+        placement["isolation_backend"].update(
+            backend_id="opensandbox-kata",
+            kernel_boundary="virtual_machine",
+            remote_execution=True,
+            experimental=True,
+        )
+        placement["executor_capacity"]["source"] = "remote_operator_attested"
+        remote = replace(authority, execution=StrictFleetExecutionAdmission.model_validate(payload))
+        with pytest.raises(TrustProtocolError):
+            lifecycle.local_lace_intent_for(session, remote)
+        assert database.durable_revision() == revision
+    finally:
+        conn.close()
 
 
 @pytest.mark.parametrize("change", ["content", "replacement", "public-root", "revocation"])

@@ -14,6 +14,7 @@ import httpx2
 import pytest
 from tests.factories.agent_review import agent_review_case
 
+from oh_goon.core import local_access_protocol
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
     AgentMessage,
@@ -399,10 +400,13 @@ def test_native_wire_protocol_authentication_model_and_parameters(api, path, mon
         observed.append(request)
         return httpx2.Response(200, json=response_for(api))
 
+    messages = [AgentMessage("system", "instructions"), AgentMessage("user", "explicit text")]
     reply = AgentProviderClient(transport=httpx2.MockTransport(handler)).complete(
-        selected, [AgentMessage("system", "instructions"), AgentMessage("user", "explicit text")]
+        selected, messages
     )
     assert reply.text == "hello" and reply.response_model == "actual-model"
+    assert "explicit text" not in repr(messages)
+    assert "hello" not in repr(reply)
     assert reply.usage is None
     assert reply.model == "org/native-model:revision"
     assert len(observed) == 1
@@ -937,16 +941,8 @@ def test_file_key_is_selected_once_and_transport_uses_frozen_authentication(tmp_
     assert "synthetic-original-key" not in repr(selected)
 
 
-@pytest.mark.parametrize(
-    "contents", [None, "", " ", "x" * 8195, "private\ninjected", "key\n\n", "\u00e9"]
-)
-def test_invalid_file_key_refuses_without_environment_fallback_or_secret_output(tmp_path, contents):
-    from oh_goon.integrations.agent_provider_client import resolve_agent_connection
-
-    key = tmp_path / "key"
-    if contents is not None:
-        key.write_text(contents)
-    connection = AgentConnection.select(
+def file_key_connection(key: Path) -> AgentConnection:
+    return AgentConnection.select(
         AgentProvidersConfig.model_validate(
             {
                 "providers": {
@@ -961,6 +957,18 @@ def test_invalid_file_key_refuses_without_environment_fallback_or_secret_output(
         ),
         "review",
     )
+
+
+@pytest.mark.parametrize(
+    "contents", [None, "", " ", "x" * 8195, "private\ninjected", "key\n\n", "\u00e9"]
+)
+def test_invalid_file_key_refuses_without_environment_fallback_or_secret_output(tmp_path, contents):
+    from oh_goon.integrations.agent_provider_client import resolve_agent_connection
+
+    key = tmp_path / "key"
+    if contents is not None:
+        key.write_text(contents)
+    connection = file_key_connection(key)
     with pytest.raises(AgentProviderError) as caught:
         resolve_agent_connection(connection, {"OPENAI_API_KEY": "available-but-unselected"})
     assert str(caught.value) in {
@@ -1009,42 +1017,27 @@ def test_file_key_refuses_special_files_and_aliases_without_blocking(tmp_path, k
         os.mkfifo(key)
     else:
         pytest.skip("native FIFO unavailable")
-    connection = AgentConnection.select(
-        AgentProvidersConfig.model_validate(
-            {
-                "providers": {
-                    "api": {
-                        "api": "openai-responses",
-                        "base_url": "https://models.example",
-                        "api_key_file": str(key),
-                    }
-                },
-                "models": {"review": {"provider": "api", "model": "test-model"}},
-            }
-        ),
-        "review",
-    )
+    connection = file_key_connection(key)
     with pytest.raises(AgentProviderError, match="Cannot load selected provider API key file"):
+        resolve_agent_connection(connection, {})
+
+
+@pytest.mark.parametrize("policy", ["control-plane", "allow_provider_history"])
+def test_connection_rechecks_policy_before_opening_a_key_file(tmp_path, policy):
+    from oh_goon.integrations.agent_provider_client import resolve_agent_connection
+
+    connection = file_key_connection(tmp_path / "absent")
+    if policy == "control-plane":
+        connection.provider.headers_from_env["X-Workspace"] = local_access_protocol.LOCAL_ACCESS_ENV
+    else:
+        connection.selection.parameters["previous_response_id"] = "synthetic-history"
+    with pytest.raises(AgentProviderError, match=policy):
         resolve_agent_connection(connection, {})
 
 
 def test_file_key_refuses_an_unresolved_path_without_using_cwd():
     from oh_goon.integrations.agent_provider_client import resolve_agent_connection
 
-    selection = AgentConnection.select(
-        AgentProvidersConfig.model_validate(
-            {
-                "providers": {
-                    "api": {
-                        "api": "openai-responses",
-                        "base_url": "https://models.example",
-                        "api_key_file": "relative-key",
-                    }
-                },
-                "models": {"review": {"provider": "api", "model": "test-model"}},
-            }
-        ),
-        "review",
-    )
+    selection = file_key_connection(Path("relative-key"))
     with pytest.raises(AgentProviderError, match="requires its resolved absolute path"):
         resolve_agent_connection(selection, {})

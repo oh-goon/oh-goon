@@ -7,14 +7,20 @@ explains the *reason* for a capability; it cannot grant that capability.
 
 ## The boundary
 
-The default for every Step is `capabilities.egress.mode: none`: an executable,
-a declared extra tool, or a dependency group does **not** imply network access.
-Use an explicit `steps[].capabilities.egress` only when the operation genuinely
-requires a destination outside the sandbox. The available modes are:
+Steps default to `capabilities.egress.mode: none`. Tools and dependency groups
+grant no additional egress. Declare `steps[].capabilities.egress` when the
+operation needs a destination outside the sandbox.
+
+The table describes requested policy. A [direct trusted command](DATAFLOW.md)
+retains the caller's OS network permissions. Denial requires an enforcing
+backend. Even a network-isolated process may communicate with an explicitly
+selected [host broker](AGENT_RUNTIME_OWNERS.md#current-execution-path),
+which makes its own authorized provider requests. Check acquisition and
+dependency preparation separately.
 
 | Mode | Authority | Authoring decision |
 | --- | --- | --- |
-| `none` | No network namespace access for the Step | Default for offline, reproducible and verification-only work |
+| `none` | No direct external network access requested | Default for offline, reproducible and verification-only work |
 | `hostname_allowlist` | Named hostnames resolved and captured before effects, then restricted to frozen IPv4 answers, ports and protocols | Prefer when a stable provider hostname set is proven and backend support is available |
 | `cidr_allowlist` | Explicit canonical IPv4 destination CIDRs, ports and protocols | Prefer for fixed private endpoints or a stable explicitly owned address range |
 | `host_unrestricted` | Host networking without destination filtering | Last resort; requires documented semantic justification and risk acceptance |
@@ -25,9 +31,8 @@ access, but must not be used by shipped production templates: the explicit
 invent a hostname policy based on a transient DNS capture, pin arbitrary CDN
 IPs, or silently select a narrower policy without testing the native command.
 An allowlist with inaccessible endpoints is not a security improvement if it
-makes an intended scan impossible. The executor must be able to enforce the
-selected mode; environment/backend incompatibility is an admission failure,
-not permission to broaden access.
+makes an intended scan impossible. Strict admission must refuse an executor
+that cannot enforce the selected mode. It cannot broaden access.
 
 ## Shipped unrestricted exceptions (audited in M137)
 
@@ -42,7 +47,7 @@ offline deployment should supply a **separately designed and tested** native
 advisory/DB mirror workflow; it must not remove egress or claim the existing
 commands will still function without proving it.
 
-All other currently shipped Atomic Goons retain deny-all network authority.
+Other shipped Atomic Goons declare no command egress.
 The security composite and `python/secure` Plan inherit the two exceptions
 *only* through explicit ordered Goon composition, not global Plan escalation.
 Typed OCI/Kubernetes operations obtain their **own** destination policies

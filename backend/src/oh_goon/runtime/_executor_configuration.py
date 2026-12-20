@@ -442,6 +442,7 @@ def _bubblewrap_backend(
 
 def _opensandbox_settings(raw: dict[str, Any], *, source: Path) -> OpenSandboxSettings:
     api_key_env = _required_string(raw, "api_key_env", source)
+    OpenSandboxSettings.require_exportable_api_key_env(api_key_env)
     api_key = os.environ.get(api_key_env)
     if not api_key:
         raise FleetPlanInvalid(

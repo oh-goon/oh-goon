@@ -57,8 +57,9 @@ before and after transfer. The model assumes those native checks, signature
 verification and intent reconciliation succeed before commit. It abstracts
 the recovery session prefix into session identity.
 Transfer does not resolve prior effects. The proof covers neither the Python
-implementation nor the OS. Independent model-to-native trace comparison,
-unbounded concurrency verification and hosted proof replay remain open.
+implementation nor the OS. A [separate comparison](WORKER_CUSTODY_TRACES.md)
+checks fixed predictions against selected SQLite traces. Unbounded
+concurrency verification and hosted proof replay remain open.
 The [WP00 inventory](#wp00-source-and-evidence-inventory) maps the native checks. Campaign continuation uses its existing owners and is outside
 this model.
 
@@ -75,7 +76,7 @@ uv run --offline --frozen --no-sync pytest \
   tests/unit/runtime/test_b12d2c3b5_atomic_restart_transfer.py
 ```
 
-The two Lean modules are test inputs outside the wheel, consumed only by the
+The Lean modules are test inputs outside the wheel, consumed only by the
 [opt-in runtime test](../../backend/tests/unit/runtime/test_worker_custody_proof.py).
 The proof has no runtime imports. The ordinary change check selects the test
 through its direct fixture references and records deferred native qualification.
@@ -274,6 +275,80 @@ test covers the revoked callback, and the optional test covers both faults.
 Neither change was equivalent. No unrelated failure occurred in these
 controls. The original runtime passed both scenarios.
 
+## Step permission pilot
+
+The [Lean model](../../backend/tests/fixtures/step_permissions/StepPermissions.lean)
+separates the frozen inventory from the permission of each admitted Run and
+Step occurrence. A resource carries its Run, kind and opaque identity. A
+request cannot change the policy. Direct use requires both need and permission.
+An admitted shell can receive fixed runtime tools. That rule cannot import
+a secret or authorize another shell.
+
+The [proof](../../backend/tests/fixtures/step_permissions/StepPermissionsProof.lean)
+establishes `StepPermissions.verified : StepPermissions.Contract` by induction
+on finite requests. Every recipient must have execution rights, the resource
+must belong to the same Run, and the request must be live at the time of use.
+Each forwarding hop requires an explicit binding at both ends for the same
+resource. Self-forwarding gives no additional rights. A shared resource can
+reach a third authorized recipient. Separate examples show that both Steps
+can use their private tools and inputs while sibling requests fail.
+
+The proof assumes the execution owner binds the Run, Step occurrence and role
+to the actual recipient. It also trusts admission, resource identity, policy,
+the fixed support list and lifecycle observations. The interval includes its
+start and excludes expiry and the instant of revocation. Forwarding and these
+time bounds describe the model's obligations. The native selectors have no
+per-tool expiry clock or general delegation API. The proof makes no claim
+about withdrawing a value already delivered to a running process.
+
+### Native Step checks
+
+[Tool requirements](../../backend/src/oh_goon/core/fleet_plan_tool_requirements.py)
+identify primary executables, children, typed companions and shell support.
+[Run preparation](../../backend/src/oh_goon/integrations/_fleet_plan_run_resources.py)
+binds each occurrence to its subset before
+[attempt creation](../../backend/src/oh_goon/integrations/fleet_plan_run.py).
+The [Step tests](../../backend/tests/unit/integrations/test_step_permissions.py)
+exercise the resulting execution identities and imported values.
+
+| Occurrence | Shell and child | Synthetic input | Sibling access checked |
+| --- | --- | --- | --- |
+| Left | `bash`, `printenv` | `STEP_LEFT` | `sh`, `awk`, `STEP_RIGHT` |
+| Right | `sh`, `awk` | `STEP_RIGHT` | `bash`, `printenv`, `STEP_LEFT` |
+
+Both children use fixed shell support. Environment values change on the host
+after preparation. Each child returns only the digest of its original synthetic
+value. Each checks that the sibling input is absent and its executables lack
+execute permission. The ordinary test separately checks the tool receipt
+against the frozen executable digest and requires rejection of the sibling
+tool and input before launch.
+
+Run from `backend/` with the [pinned Lean setup](#reproduce-the-pilot).
+The native case needs Linux Bubblewrap with FD binds and user namespaces.
+A skipped probe leaves that profile unverified.
+
+```sh
+uv run --offline --frozen --no-sync pytest -m 'not certification' \
+  tests/unit/integrations/test_step_permissions.py
+OH_GOON_LEAN_ROOT="$TOOLS/lean-4.37.1-linux" \
+  uv run --offline --frozen --no-sync pytest -m certification \
+  tests/unit/integrations/test_step_permission_proof.py \
+  tests/unit/integrations/test_step_permissions.py
+```
+
+In isolated copies, replacing the Step tool subset in `_bind_step` with
+the whole frozen inventory broke both native checks. Widening the imported
+map broke the ordinary check while environment projection still kept the
+sibling input out of the child. Removing the permission check in
+`explicitGrant` made the sibling tool request succeed and failed the proof.
+For model controls compile a disposable specification and proof together
+so the unchanged digest pin cannot mask a semantic failure.
+
+The subprocess result covers the prepared local Bubblewrap launch with
+pinned mount sources and sealed runtime descriptors. Cgroups, signed resource
+intent, other backends, physical isolation across hosts and information flow
+through outputs, timing or authorized disclosure require separate evidence.
+
 ## Work packages
 
 These dependencies describe the order of the proposed research. A focused regression test for an existing contract can land independently. Keep Lean, Hypothesis and TLA+ optional while evaluating which gaps they close and how much they cost to run.
@@ -281,7 +356,7 @@ These dependencies describe the order of the proposed research. A focused regres
 | ID | Deliverable and acceptance | Prerequisites |
 |---|---|---|
 | WP00 | Pin accessible revision; inventory actual owners, checks, tests, existing proofs, open work and gaps; record exact source references and baseline results | none |
-| WP01 | Threat model and scope; distinguish trusted local and selected strict isolation; enumerate trusted computing base, attacker powers and exclusions | WP00 |
+| [WP01](#wp01-threat-model-and-scope) | Threat model and scope for ordinary and strict execution, trusted components, attacker powers and exclusions | WP00 |
 | WP02 | Crosswalk existing normative requirements to invariant IDs, owner, evidence, negative control and qualification status; no duplicate normative registry | WP01 |
 | WP03 | Extend existing architecture checks for uncovered ownership and dependency violations; demonstrate allowed and forbidden cases | WP02 |
 | WP04 | Pilot Hypothesis properties and stateful tests against real owners; retain minimized failures and deterministic reproduction | WP02 |
@@ -310,14 +385,6 @@ WP02 must crosswalk these topics to existing requirements rather than declare th
 - VER: negative controls, independent oracle, candidate/policy/tool/environment identity, no stale evidence or gate bypass.
 - SUP: dependency provenance, artifact integrity, reproducibility, trusted toolchain.
 - PERF: bounded verification cost, no redundant reads or analyses, reproducible two-core comparisons.
-
-## Threat and leakage checklist
-
-Distinguish malicious workloads, coding-agent mistakes and unauthorized
-local API clients. A compromised trusted host or dependency requires
-separate assumptions and evidence.
-
-Model authorized principals, resource identities, sensitive sources, observable sinks, allowed disclosures, capability lifetime and enforcement. Distinguish logical access from physical enforcement. Include process memory, environment, descriptors, filesystem/symlinks and path races, temporary directories, caches, SQLite/Journal, logs/errors, prompts/responses, external providers, Git/patches, network/DNS, API/browser storage, verification artifacts, recovery/workspaces, timing/shared-resource side channels, subprocess arguments, cross-Run outputs, credential brokers and dependency/build hooks. Use synthetic secrets and isolated fixtures; never publish private data. Explicitly record unmodeled channels and residual risks. No blanket zero-leak claim.
 
 ## Tool selection and evidence
 
@@ -419,10 +486,140 @@ child tools and synthetic imports. Changing only the second input left
 the first process's reported token and executable tool set unchanged.
 The shared mount layout included non-executable placeholders for sibling
 tools. This observation covers the local command and environment only.
-Independent model-to-native trace comparison, repeated recovery generations
-and physical isolation across hosts remain open.
+The [later trace comparison](WORKER_CUSTODY_TRACES.md) covers four custody
+scenarios. Repeated recovery generations and physical isolation across
+hosts remain open.
 
-## Security authority crosswalk (WP01–02, partial)
+## WP01 threat model and scope
+
+Start with **whose code will run, what it can reach and who will see the
+result**. Include setup, dependency hooks, test collection and cleanup.
+For example, a familiar test command can execute code from a new checkout
+before the first test runs. Treat a checkout you would not run under your
+own account as untrusted throughout that path. If the required boundary
+cannot be established, leave the workload unexecuted.
+
+This review uses [c2d5452c](https://github.com/oh-goon/oh-goon/commit/c2d5452c815c54f30c9472551cf95151dc4b3244),
+including the [WP00 inventory](#wp00-source-and-evidence-inventory),
+[worker traces](WORKER_CUSTODY_TRACES.md) and [Step permission pilot](#step-permission-pilot).
+It scopes claims under the
+[execution decision](../architecture/ADR_EXECUTION_FIRST_PROPORTIONAL_SECURITY.md).
+The same admission, worker, Step, Journal and recovery owners apply across
+local, scheduled, shared and Agent Runs. A schedule or successful past Run
+cannot raise the next Run's trust level.
+
+### Execution boundary
+
+| Selection | What the operator must trust | What the selection can establish |
+| --- | --- | --- |
+| Ordinary verification, including omitted `execution` | Repository, commands, build hooks and native tools with the caller's OS permissions | Admission, a claimed worker, deadlines, cancellation and recorded outcomes. Direct host commands can reach host files and networks even with `egress.mode: none`. |
+| [Standard Bubblewrap](AGENT_RUNTIME_OWNERS.md#current-execution-path) for a selected native Agent or candidate command | Host kernel, launcher, mounted inputs, writable scope and any broker | Namespace, mount and network restrictions for that process. A managed model request can still leave via the host broker. Other host preparation and commands keep their own boundaries. |
+| Strict `purpose: cicd`, `trust_repository_code: true` or omitted | Repository and trusted host preparation, including native uv builds | Requires at least a shared host kernel boundary. Bubblewrap can match the capability demand. Actual effects also require deployment and kernel custody. |
+| Strict `purpose: cicd`, `trust_repository_code: false` | Keep repository and package code outside the trusted host. Trust the selected isolation implementation and deployment. | Requires at least an application kernel. Build hooks must run inside the isolated attempt. Shared-kernel Bubblewrap cannot satisfy this demand. |
+| Explicit `HOSTILE_GENERATED_CODE` in the [isolation model](../../backend/src/oh_goon/core/models/fleet_plan_isolation.py) | VM monitor, host and provider control plane | Requires a VM. Neither value of the Plan's trust boolean selects this distinct threat model. |
+
+Strict execution also requires private filesystem and process boundaries,
+enforced network policy, exact command arguments, identified runtime bytes,
+disposable attempts and fixed authority after start. Each requested resource
+cap needs matching enforcement. Omission leaves capacity to the executor.
+The separate [TL-1 host backend](../../backend/src/oh_goon/integrations/fleet_plan_trusted_local_isolation.py)
+requires original, scoped manual consent and unrestricted host networking.
+It is unregistered and supplies no sandbox guarantee.
+
+**Current strict limit.** Ordinary local admission refuses CI/CD. The
+[authenticated effect path](EXECUTION_SUPERVISOR.md#frozen-work-and-remaining-qualification)
+accepts only original local LACE authority with Bubblewrap. Its cgroup
+owner refuses native effects because independent kernel custody is missing.
+The experimental
+[OpenSandbox adapter](../../backend/src/oh_goon/integrations/fleet_plan_opensandbox_isolation.py)
+requires an identified CLI and image, signed endpoint, protocol, runtime and
+configuration evidence, Kata or Firecracker, and deny-all egress. It cannot
+enforce a requested PID cap or replace that local authority. A matching
+backend, successful transport check or refusal test leaves end-to-end strict
+execution **INCOMPLETE** under HUG-183. Never retry under a weaker profile.
+
+### Principals, assets and failure cases
+
+| Principal or event | Powers to account for | Property at risk and controlling decision |
+| --- | --- | --- |
+| Unauthenticated local client or stale browser tab | Can reach loopback, know identifiers and submit an old selection | Protect API reads and mutations. Health is public. Require the [local capability](../PRIVACY.md#local-access-and-network-boundaries) for domain requests. A holder can act as the local operator. Check the current parent Run, repository and object on each applicable action. |
+| Untrusted source, dependency or sibling Step | Can supply paths, symlinks, executable content, large output and changing inputs, and race filesystem use | Protect workspace, tools, credentials and other Runs. Bind the admitted source and [workspace identity](ARCHITECTURE_DECISIONS.md#git-is-optional-repository-native-metadata-not-source-authority), recheck at use and grant only the Step occurrence's inputs. Capturing a tool or content digest confers no right to use it. Physical confinement depends on the selected backend. |
+| Mistaken Agent, hostile instructions or misleading provider | Can influence prompts, propose commands and patches, omit failures or claim success | Protect current goals, grader truth and effect authority. Keep grader answers outside Agent evidence. Treat repository text, Skills, model output and prior observations as data. The [Step owner](AGENT_RUNTIME_OWNERS.md) enforces allowed actions and verifies results independently. |
+| Competing worker, cancellation, crash or lost response | Can race claim and finish, leave descendants, interrupt writes or obscure external effects | Protect exclusive custody, capacity and durable truth. Check the observed revision at admission and original ticket at claim. Reject stale owners. [Reconcile](../SAFETY.md) uncertain effects without blind replay. Terminal state alone cannot release a reservation that needs physical closure. |
+| Candidate change or stale verification evidence | Can change source, tests and proposed policy or present an earlier success | Protect membership, result accounting and publication. Use the reviewed base controls, admitted Hashmarks evidence and exact candidate. Require completed members and independent [release evidence](../CI_CD_CONTRACT.md) for the applicable decision. |
+
+### Disclosure and lifetime
+
+- **Before admission**, distinguish a public identifier from a grant. Protect
+  the browser origin, tab storage, launch URL, process memory and private
+  launch file while the server accepts the capability. The local launcher
+  supplies it to the backend service. Workload commands strip its environment
+  variable. Step imports, [model credentials](../../backend/src/oh_goon/core/models/agent_providers.py)
+  and [OpenSandbox executor credentials](../../backend/src/oh_goon/runtime/_executor_configuration.py)
+  share the [control-plane exclusions](../../backend/src/oh_goon/core/control_plane_environment.py).
+  A copied value under another name or in a file is outside that protection.
+- **During an attempt**, review arguments, environment, inherited descriptors,
+  process output, scratch, symlinks, caches and Git metadata against the actual
+  recipient. Consider DNS, proxies, remotes, indexes, build hooks and brokers
+  separately from [Step egress](TEMPLATE_NETWORK_AUTHORITY.md). A permitted
+  destination can observe what is sent. Bounded output can still be sensitive.
+- **At inference**, the selected provider can receive task, source, Skill,
+  repository evidence, tool output and feedback. Keep the existing
+  [harness adapters](AGENT_HARNESS_COMPATIBILITY.md) and their separate
+  qualification scopes. A fresh handoff carries selected untrusted history
+  into a new Run. [Provider-held history](../AGENT_PROVIDERS.md#provider-held-history-authorization)
+  can span the credential's project when enabled. Saved Pi sessions and
+  signed-in Codex have separate state and recipients. Diagnostic redaction
+  leaves intentional prompt delivery and reply output intact.
+- **On provider failure**, a [transport observation](../AGENT_PROVIDERS.md#inspect-an-inference-failure)
+  alone cannot authorize replay or a recipient change. An explicitly
+  [approved alternate](../AGENT_PROVIDERS.md#approve-alternate-providers-for-a-supervised-repair)
+  can receive the task, selected Skill, captured repository evidence and
+  applicable feedback in a freshly admitted Run. Uncertain delivery blocks
+  the switch.
+- **After completion or interruption**, check lease and owner evidence before
+  reuse or cleanup. Recovery authority permits only its scoped actions.
+  [Journal, content store and backups](../PRIVACY.md#durable-backend-state)
+  can outlive scratch and contain source or output. Inspect logs, errors,
+  patches, exports, Game Tape and CI artifacts independently. The
+  [Enforcer receipt](ENFORCER_RECEIPTS.md#explicitly-excluded) omits payloads
+  but fingerprints, names and timing can correlate activity across Runs.
+
+For example, vary one Step's synthetic credential while keeping the admitted
+tools and other Step inputs fixed. Its intended recipient may observe the
+change. A sibling without that import or a declared data dependency must
+receive the same inputs. Compare those inputs separately from Run identifiers,
+fingerprints and timing. A matching receipt alone cannot establish what a
+child process received.
+
+### Trusted computing base and limits
+
+For local integrity, assume the operator, OS account, browser origin, host
+kernel, filesystem and SQLite locking and durability work as specified.
+Trust the loaded Oh-Goon control plane, its dependencies and the native tools
+for their assigned decisions. Repository evidence relies on the loaded
+[Hashmarks implementation](HASHMARKS_RELEASE_CONSUMPTION.md). Hosted results
+also rely on the reviewed workflow, runner, toolchain and GitHub enforcement.
+A selected strict deployment adds its provisioner, signers, executor and
+isolation stack. External recipients control their own retention. Trust in
+them for confidentiality gives their responses no authority over local work.
+
+Compromised trust roots, hostile same-account peers, physical access, covert
+timing and shared-resource channels, guaranteed availability, secure erasure
+and rollback of external effects are outside these claims. The bounded
+models do not establish native process quiescence or general information
+flow. Missing evidence for a requested guarantee stays `INCOMPLETE`.
+
+Use [focused checks](#where-to-check-a-change) with synthetic data. The
+[bound selector](../../backend/tests/unit/integrations/test_fleet_plan_isolation_backends.py)
+checks profile compatibility and the
+[authenticated worker](../../backend/tests/unit/services/test_fleet_worker_authority.py)
+checks placement at the local effect boundary. The
+[provider transport tests](../../backend/tests/dependency_complete/test_agent_provider_http.py)
+distinguish intended delivery from diagnostics. Run live provider, privileged
+host, model and release qualification only for the corresponding claim.
+
+## WP02 security authority crosswalk (partial)
 
 These are existing contract obligations, not new runtime policy or established proof results.
 
@@ -439,7 +636,9 @@ These are existing contract obligations, not new runtime policy or established p
 | INFO-RECEIPT | [Enforcer receipts](ENFORCER_RECEIPTS.md): privacy-safe projection | Permitted variable names and identities retained; raw imported values and resolved addresses absent |
 | ARCH-RECEIPT | [Enforcer receipts](ENFORCER_RECEIPTS.md): Journal authority | Same frozen facts project deterministically; receipt cannot authorize execution or overwrite canonical outcome |
 
-Second pilot after exclusive custody: Step-specific capability isolation. Represent principals by admitted Run and Step occurrence (not merely display names), resources by scoped identity and kind, and permission by the existing admitted policy. Model run-wide capture separately from permission. Prove that a Step cannot receive a resource solely because a sibling is authorized or because it appears in the frozen inventory. Include fixed runtime support only where the existing contract permits it. Use a two-Step synthetic fixture with disjoint tools and secret canaries, positive access for each owner, negative cross-access, and observed subprocess environment/tool availability in the applicable native profile. Compare permitted observations under changes to a sibling's secret, explicitly excluding or separately qualifying timing and authorized disclosure. Test that removing the Step subset guard breaks the property. Do not equate name-only set membership with physical executable identity, path confinement or network enforcement.
+The [Step permission pilot](#step-permission-pilot) checks the per-occurrence
+grant boundary. WP07 separately compares permitted observations when a sibling's
+protected input changes. State the timing and disclosure assumptions explicitly.
 
 Use the [WP00 inventory](#wp00-source-and-evidence-inventory) to find implementation owners and baseline checks. This crosswalk does not establish exactly-once external effects.
 

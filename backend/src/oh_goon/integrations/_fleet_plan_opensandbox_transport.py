@@ -355,10 +355,10 @@ def _probe_server(settings: OpenSandboxSettings) -> None:
             timeout=_API_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
-    except Exception as exc:
+    except Exception:
         raise FleetPlanInvalid(
             "Configured OpenSandbox server is not reachable/authenticated before RUN_ADMITTED"
-        ) from exc
+        ) from None
 
 
 def _create_sandbox(
@@ -394,8 +394,8 @@ def _create_sandbox(
         body = response.json()
     except FleetPlanInvalid:
         raise
-    except Exception as exc:
-        raise FleetPlanInvalid("OpenSandbox sandbox creation failed") from exc
+    except Exception:
+        raise FleetPlanInvalid("OpenSandbox sandbox creation failed") from None
     if not isinstance(body, dict) or not isinstance(body.get("id"), str) or not body["id"].strip():
         raise FleetPlanInvalid("OpenSandbox create response is missing sandbox id")
     return cast(str, body["id"].strip())
@@ -420,8 +420,8 @@ def _destroy_sandbox(settings: OpenSandboxSettings, sandbox_id: str) -> None:
         result = _run_osb(
             settings, "sandbox", "kill", sandbox_id, "-o", "json", timeout=_API_TIMEOUT_SECONDS
         )
-    except Exception as error:
-        raise FleetPlanInvalid("OpenSandbox sandbox cleanup could not be established") from error
+    except Exception:
+        raise FleetPlanInvalid("OpenSandbox sandbox cleanup could not be established") from None
     if result.returncode != 0:
         raise FleetPlanInvalid(
             f"OpenSandbox sandbox cleanup did not converge: provider kill exit={result.returncode}"
@@ -460,9 +460,8 @@ def _run_osb(
 
 def _require_cli_success(result: CommandResult, action: str) -> None:
     if result.returncode != 0:
-        raise FleetPlanInvalid(
-            f"OpenSandbox CLI could not {action}: exit={result.returncode}; stderr={result.stderr[-500:]}"
-        )
+        # Provider diagnostics can contain credentials. Workload streams arrive separately.
+        raise FleetPlanInvalid(f"OpenSandbox CLI could not {action}, exit={result.returncode}")
 
 
 def _command_timeout(timeout: float | None) -> float:
