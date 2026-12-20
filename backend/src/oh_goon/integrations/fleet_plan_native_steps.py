@@ -96,6 +96,7 @@ from oh_goon.integrations.agent_pi_rpc import PiRpcContinuation, pi_broker_api
 from oh_goon.integrations.agent_review_execution import (
     accept_agent_phase_output,
     agent_phase_output_contract,
+    goal_planner,
 )
 from oh_goon.integrations.fleet_plan_process_isolation import (
     StandardReadOnlyMount,
@@ -784,7 +785,9 @@ def execute_native_agent_step(
 
             output_schema = None
             if step.workload.role == "review":
-                output_schema = review_output_schema(prepared.handoff, step.step_id)
+                output_schema = review_output_schema(
+                    prepared.handoff, step.step_id, planner=goal_planner(step)
+                )
             elif step.workload.role == "adjudication":
                 output_schema = AgentAdjudicationRecord.model_json_schema(by_alias=True)
                 properties = output_schema["properties"]

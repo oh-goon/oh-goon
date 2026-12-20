@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import ConfigDict, Field, ValidationError, model_validator
 
 from oh_goon.core.errors import FleetPlanInvalid
+from oh_goon.core.models.agent_goal import AgentGoalProposal
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.product_identity import stable_id
 
@@ -73,6 +74,9 @@ class AgentReviewRecord(ImmutableModel):
     summary: str = Field(min_length=1, max_length=4000)
     reviewed_paths: tuple[str, ...] = Field(max_length=4096)
     findings: tuple[ReviewFinding, ...] = Field(default=(), max_length=64)
+    goal_proposal: AgentGoalProposal | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_verdict(self) -> AgentReviewRecord:
@@ -158,10 +162,20 @@ def review_wire_record(
     return data
 
 
-def review_output_schema(handoff: FrozenAgentStepHandoff, occurrence: str) -> dict[str, Any]:
+def review_output_schema(
+    handoff: FrozenAgentStepHandoff, occurrence: str, *, planner: bool = False
+) -> dict[str, Any]:
     """Constrain native generation to the existing explicit or compact review wire."""
     schema = AgentReviewRecord.model_json_schema(by_alias=True)
     properties = schema["properties"]
+    if planner:
+        properties["goal_proposal"] = {"$ref": "#/$defs/AgentGoalProposal"}
+        proposal = schema["$defs"]["AgentGoalProposal"]
+        proposal["required"] = list(proposal["properties"])
+        proposal["properties"]["question"].pop("default", None)
+    else:
+        properties.pop("goal_proposal")
+        schema["$defs"].pop("AgentGoalProposal")
     scope = review_scope(handoff)
     for field, value in {
         "reviewer": occurrence,

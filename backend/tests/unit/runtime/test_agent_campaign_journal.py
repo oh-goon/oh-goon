@@ -14,8 +14,16 @@ from unittest.mock import patch
 import pytest
 
 from oh_goon.core.agent_campaign_settlement import regression_feedback_context, regression_recovery
+from oh_goon.core.agent_goal_progress import goal_context, measured_progress
 from oh_goon.core.agent_provider_failover import provider_switch_for
 from oh_goon.core.errors import JournalConflict, JournalCorruption
+from oh_goon.core.models.agent_goal import (
+    AgentGoalFile,
+    AgentGoalIntent,
+    AgentGoalPolicy,
+    AgentGoalProposal,
+    goal_check,
+)
 from oh_goon.core.models.agent_providers import AgentConnection, AgentProvidersConfig
 from oh_goon.core.models.agent_repair import (
     MAX_AGENT_CAMPAIGN_MESSAGE_CHARS,
@@ -73,6 +81,7 @@ from oh_goon.core.vocabulary import (
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
 from oh_goon.runtime.journal import Journal
+from oh_goon.services.fleet_plan_recovery import inspect_recovery
 from tests.factories.capabilities import capability_snapshot
 from tests.factories.fleet_plan_targets import (
     structural_execution_identity,
@@ -99,13 +108,16 @@ def campaign(
     write_roots: tuple[str, ...] = ("code.py",),
     recovery_digest: str | None = None,
     provider_routes: tuple[str, ...] = (),
+    goal: AgentGoalIntent | None = None,
 ) -> tuple[Journal, RepositoryIdentity, AgentCampaignIntent]:
     journal = Journal(LocalDatabase(tmp_path / "state.db"))
     repository = RepositoryIdentity(
         repository_id=repository_id(tmp_path / "repo"), name="repo", path=tmp_path / "repo"
     )
     budget = AgentRepairBudget(
-        max_attempts=3 if maximum_runs > 6 else 2, timeout_seconds=60, step_timeout_seconds=10
+        max_attempts=3 if maximum_runs > (7 if goal else 6) else 2,
+        timeout_seconds=60,
+        step_timeout_seconds=10,
     )
     intent = AgentCampaignIntent(
         campaign_id="campaign",
@@ -114,6 +126,7 @@ def campaign(
         budget=budget,
         maximum_runs=maximum_runs,
         provider_routes=provider_routes,
+        goal=goal,
         initial_phase="repair" if failure_driven else initial_phase,
         initial_step_ids=(initial_phase, "agent") if failure_driven else (initial_phase,),
         deadline_at=utc_now() + timedelta(seconds=60),
@@ -123,6 +136,36 @@ def campaign(
     )
     journal.begin_agent_campaign(intent, recovery_digest=recovery_digest)
     return journal, repository, intent
+
+
+def _phase_command(phase: str, recoverable: bool, *, scripted: bool) -> ResolvedCommandStep:
+    return ResolvedCommandStep.model_validate(
+        {
+            "step_id": phase,
+            "argv": (f"./{phase}",) if scripted else ("check",),
+            "timeout_seconds": 10,
+            **(
+                {
+                    "on_failure": "continue",
+                    "regression_failure": {
+                        "exit_codes": (1,),
+                        "feedback": "diagnostic",
+                        "reason": "Verifier exit 1 is ordinary code failure",
+                    },
+                    "outputs": (
+                        {
+                            "name": "diagnostic",
+                            "stream": "stdout",
+                            "max_bytes": 2048,
+                            "retain": True,
+                        },
+                    ),
+                }
+                if recoverable
+                else {}
+            ),
+        },
+    )
 
 
 def phase_target(
@@ -145,35 +188,7 @@ def phase_target(
         name="phase",
         description="Journal boundary fixture",
         execution=MaintenanceExecutionPolicy(),
-        steps=(
-            ResolvedCommandStep.model_validate(
-                {
-                    "step_id": phase,
-                    "argv": ("check",),
-                    "timeout_seconds": 10,
-                    **(
-                        {
-                            "on_failure": "continue",
-                            "regression_failure": {
-                                "exit_codes": (1,),
-                                "feedback": "diagnostic",
-                                "reason": "Verifier exit 1 is ordinary code failure",
-                            },
-                            "outputs": (
-                                {
-                                    "name": "diagnostic",
-                                    "stream": "stdout",
-                                    "max_bytes": 2048,
-                                    "retain": True,
-                                },
-                            ),
-                        }
-                        if recoverable
-                        else {}
-                    ),
-                },
-            ),
-        )
+        steps=(_phase_command(phase, recoverable, scripted=intent.goal is not None),)
         + (
             (
                 ResolvedAgentStep.model_validate(
@@ -337,7 +352,9 @@ def settle(
                     step_type(
                         step_id=target.plan.steps[0].step_id,
                         kind=selected.kind,
-                        argv=("check",),
+                        argv=selected.argv
+                        if isinstance(selected, ResolvedCommandStep)
+                        else ("check",),
                         stdout_evidence=output,
                         stderr_evidence=output,
                         returncode=exit_code,
@@ -379,7 +396,13 @@ def settle(
                                 physical_execution_id="physical-regression"
                                 if retained
                                 else (
-                                    f"physical-{run_id}" if provider_failure is not None else None
+                                    f"physical-{run_id}"
+                                    if provider_failure is not None
+                                    or (
+                                        isinstance(selected, ResolvedCommandStep)
+                                        and selected.argv[0].startswith("./")
+                                    )
+                                    else None
                                 ),
                                 provider_failure=provider_failure,
                                 stdout_evidence=output,
@@ -944,6 +967,7 @@ def _admit_review(
     run_id: str = "campaign",
     *,
     changed: bool = False,
+    goal_data: str | None = None,
 ) -> FleetPlanTarget:
     ordinal = len(journal.agent_campaign("campaign").phases) + 1
     context = phase_target(journal, ordinal=ordinal).agent_repair
@@ -966,7 +990,12 @@ def _admit_review(
             "delivery_sha256": "a" * 64,
             "handoff_identity": "frozen",
             "source_step_id": "review",
-            "review_context": phase,
+            "review_context": goal_data or phase,
+            **(
+                {"task_summary": "Implement the selected goal", "task_sha256": _GOAL_SHA}
+                if goal_data is not None
+                else {}
+            ),
         }
     )
     plan = ResolvedFleetPlan.create(
@@ -1000,6 +1029,148 @@ def _admit_review(
         journal, run_id, intent, fleet_repository_scope({repository.repository_id}), [repository]
     )
     return target
+
+
+_GOAL_SHA = hashlib.sha256(b"Implement the selected goal").hexdigest()
+
+
+def _goal_intent() -> AgentGoalIntent:
+    return AgentGoalIntent(
+        objective_sha256=_GOAL_SHA,
+        policy=AgentGoalPolicy(max_stalled_attempts=2, max_seconds_without_progress=30),
+        files=tuple(
+            AgentGoalFile(
+                path=phase,
+                sha256="a" * 64,
+                mode=0o755,
+                identity_digest=hashlib.sha256(phase.encode()).hexdigest(),
+            )
+            for phase in ("regression", "verification")
+        ),
+        regression=(goal_check(_phase_command("regression", True, scripted=True)),),
+        verification=(goal_check(_phase_command("verification", False, scripted=True)),),
+        review_step_ids=("review",),
+        adjudicate_step_ids=("adjudicate",),
+        repair_step_ids=("propose", "apply"),
+    )
+
+
+def test_goal_requires_supervision_and_frozen_check_membership(tmp_path: Path) -> None:
+    goal = _goal_intent()
+    with pytest.raises(JournalConflict, match="supervised"):
+        campaign(tmp_path, goal=goal, initial_phase="regression", maximum_runs=7)
+    journal, repo, _ = campaign(
+        tmp_path,
+        goal=goal,
+        initial_phase="regression",
+        maximum_runs=7,
+        recovery_digest=_RECOVERY_DIGEST,
+    )
+    before = journal.read_view().revision
+    with pytest.raises(JournalConflict, match="original command"):
+        admit_phase(journal, repo, phase="regression", recoverable=False)
+    assert journal.read_view().revision == before
+    run_id, target = admit_phase(journal, repo, phase="regression", recoverable=True)
+    settle(journal, repo, run_id, target)
+    baseline = measured_progress(goal, None, journal.read_view().required_run_detail(run_id))
+    assert baseline.passed == baseline.baseline_passed == ("regression",)
+    advancement = decision(journal).model_copy(update={"goal_progress": baseline})
+    for tampered in (
+        None,
+        baseline.model_copy(update={"gained": ("regression",)}),
+        baseline.model_copy(update={"fleet_run_id": "invented"}),
+        baseline.model_copy(update={"last_gain_at": baseline.last_gain_at + timedelta(seconds=5)}),
+    ):
+        with pytest.raises(JournalConflict, match="progress"):
+            journal.commit_agent_campaign_decision(
+                advancement.model_copy(update={"goal_progress": tampered})
+            )
+    journal.commit_agent_campaign_decision(advancement)
+    run_id, target = admit_phase(journal, repo, ordinal=2, phase="verification")
+    settle(journal, repo, run_id, target)
+    receipt = journal.commit_agent_campaign_decision(
+        decision(journal, decision_id="complete", stop=AgentRepairStopReason.CONVERGED)
+    )
+    details = tuple(journal.read_view().required_run_detail(p.fleet_run_id) for p in receipt.phases)
+    assert project_agent_campaign("campaign", details, campaign=receipt)["result"] == "converged"
+    altered = advancement.model_copy(
+        update={"goal_progress": baseline.model_copy(update={"passed": ()})}
+    )
+    records = tuple(
+        r.model_copy(update={"fact": altered}) if r.fact == advancement else r
+        for r in receipt.records
+    )
+    forged = receipt.model_copy(update={"records": records})
+    assert project_agent_campaign("campaign", details, campaign=forged)["result"] != "converged"
+
+
+def test_goal_uses_original_failure_and_does_not_credit_a_proposal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    goal = _goal_intent()
+    journal, repo, _ = campaign(
+        tmp_path,
+        goal=goal,
+        initial_phase="regression",
+        maximum_runs=7,
+        recovery_digest=_RECOVERY_DIGEST,
+    )
+    run_id, target = admit_phase(journal, repo, phase="regression", recoverable=True)
+    settle(journal, repo, run_id, target, exit_code=1)
+    detail = journal.read_view().required_run_detail(run_id)
+    baseline = measured_progress(goal, None, detail)
+    marker = regression_recovery(detail)
+    assert marker and baseline.unmet == ("regression",)
+    choice = decision(journal, next_phase="review", recovery=marker).model_copy(
+        update={"goal_progress": baseline}
+    )
+    retained = journal.commit_agent_campaign_decision(choice)
+    inspection = inspect_recovery(
+        retained, (detail,), approved=True, now=baseline.last_gain_at + timedelta(seconds=30)
+    )
+    assert inspection.action == "decide" and inspection.next_phase is None
+    assert journal.read_view().revision == retained.journal_revision
+    review_context = phase_target(journal, ordinal=2).agent_repair
+    assert review_context is not None
+    context = {
+        "candidate_identity": "candidate",
+        "scope_identity": "scope",
+        "write_roots": ["code.py"],
+        "campaign": review_context.observation(
+            maximum_review_passes=2, regression=("regression",), verification=("verification",)
+        ),
+        "goal": goal_context(goal, baseline, None),
+        "regression_feedback": regression_feedback_context(detail, marker),
+    }
+    with monkeypatch.context() as clock:
+        clock.setattr(
+            "oh_goon.runtime.journal.utc_now", lambda: baseline.last_gain_at + timedelta(seconds=30)
+        )
+        with pytest.raises(JournalConflict, match="no-progress"):
+            _admit_review(journal, repo, _PRIMARY, "second", goal_data=json.dumps(context))
+    tampered = {**context, "goal": {**goal_context(goal, baseline, None), "unmet": []}}
+    with pytest.raises(JournalConflict, match="measured progress"):
+        _admit_review(journal, repo, _PRIMARY, "second", goal_data=json.dumps(tampered))
+    step = _admit_review(journal, repo, _PRIMARY, "second", goal_data=json.dumps(context))
+    proposal = AgentGoalProposal(
+        action="repair", milestone="Repair first check", check_ids=baseline.unmet
+    )
+    review = _recovery_review("candidate").model_copy(update={"goal_proposal": proposal})
+    settle(journal, repo, "second", step, record=review)
+    forward = decision(journal, decision_id="adjudicate", next_phase="adjudicate").model_copy(
+        update={"goal_proposal": proposal}
+    )
+    with pytest.raises(JournalConflict, match="wrong phase"):
+        journal.commit_agent_campaign_decision(
+            forward.model_copy(update={"goal_progress": baseline})
+        )
+    with pytest.raises(JournalConflict, match="reviewer proposal"):
+        journal.commit_agent_campaign_decision(
+            forward.model_copy(
+                update={"goal_proposal": proposal.model_copy(update={"milestone": "invented"})}
+            )
+        )
+    assert journal.commit_agent_campaign_decision(forward).records[-1].fact == forward
 
 
 def test_provider_switch_binds_failure_successor_and_convergence(

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from oh_goon.core.models.agent_goal import AgentGoalIntent, AgentGoalProgress, AgentGoalProposal
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan_execution_policy import FleetPlanRunLimits
 from oh_goon.core.models.provider_failure import ProviderFailureEvidence
@@ -78,6 +79,26 @@ class AgentRepairContext(ImmutableModel):
             )
         return self
 
+    def observation(
+        self,
+        *,
+        maximum_review_passes: int,
+        regression: tuple[str, ...],
+        verification: tuple[str, ...],
+    ) -> dict[str, object]:
+        """Bounded context common to delivery and independent readback."""
+        return {
+            "authority": "observation_only",
+            "phase": self.phase,
+            "review_pass": self.review_pass,
+            "maximum_review_passes": maximum_review_passes,
+            "run_ordinal": self.attempt,
+            "remaining_runs_after_admission": self.max_attempts - self.attempt,
+            "limits": self.limits.model_dump(mode="json"),
+            "regression_after_edit": regression,
+            "required_final_verification": verification,
+        }
+
 
 class AgentRepairStopReason(StrEnum):
     CONVERGED = "converged"
@@ -86,6 +107,7 @@ class AgentRepairStopReason(StrEnum):
     REGRESSION_FAILED = "regression_failed"
     VERIFICATION_FAILED = "verification_failed"
     NO_PROGRESS = "no_progress"
+    DECISION_REQUIRED = "decision_required"
     TEST_PASSED = "test_passed"
     ATTEMPTS_EXHAUSTED = "attempts_exhausted"
     CANCELLED = "cancelled"
@@ -173,6 +195,7 @@ class AgentCampaignIntent(ImmutableModel):
     deadline_at: AwareDatetime
     initial_phase: str = Field(min_length=1)
     initial_step_ids: tuple[str, ...] = Field(min_length=1)
+    goal: AgentGoalIntent | None = Field(default=None, exclude_if=lambda value: value is None)
     provider_routes: tuple[ProviderRouteDigest, ...] = Field(
         default=(), max_length=4, exclude_if=lambda value: not value
     )
@@ -182,10 +205,19 @@ class AgentCampaignIntent(ImmutableModel):
 
     @model_validator(mode="after")
     def validate_provider_routes(self) -> AgentCampaignIntent:
+        if self.goal is not None and (
+            self.initial_phase != "regression"
+            or self.initial_step_ids != tuple(c.step_id for c in self.goal.regression)
+            or self.maximum_runs != 4 * (self.budget.max_attempts - 1) + 3
+            or not self.candidate_identity
+            or not self.scope_identity
+            or not self.write_roots
+        ):
+            raise ValueError("Goal campaigns must start with the entire admitted baseline")
         if self.provider_routes and (
             len(self.provider_routes) < 2
             or len(set(self.provider_routes)) != len(self.provider_routes)
-            or self.initial_phase != "review"
+            or (self.goal is None and self.initial_phase != "review")
         ):
             raise ValueError("Failover requires a phased campaign and distinct ordered providers")
         return self
@@ -269,6 +301,12 @@ class AgentCampaignDecision(ImmutableModel):
         default=None, exclude_if=lambda value: value is None
     )
     provider_switch: AgentProviderSwitch | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    goal_progress: AgentGoalProgress | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    goal_proposal: AgentGoalProposal | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     message: str = Field(default="", max_length=MAX_AGENT_CAMPAIGN_MESSAGE_CHARS)

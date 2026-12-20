@@ -99,7 +99,7 @@ def validate_agent_phase_steps(
     for phase in ("regression", "verification"):
         for item in selected[phase]:
             require_native_verification_step(phase, steps[item])
-    for step in steps.values():
+    for step_id, step in steps.items():
         assert not isinstance(step, CompiledGoonImportStep)
         if isinstance(step, AgentPlanStep):
             # Authored Agent intent has no retry/lifecycle/cache/workspace fields;
@@ -113,7 +113,7 @@ def validate_agent_phase_steps(
                 or (
                     step.on_failure.value != "stop"
                     and not (
-                        owners[step.step_id] == "regression"
+                        owners[step_id] == "regression"
                         and isinstance(step, CommandPlanStep)
                         and step.regression_failure is not None
                     )
