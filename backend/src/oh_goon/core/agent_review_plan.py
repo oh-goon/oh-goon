@@ -59,6 +59,16 @@ def agent_review_phases(plan: ResolvedFleetPlan) -> dict[str, tuple[str, ...]]:
     return validate_agent_phase_steps({step.step_id: step for step in plan.steps}, owners)
 
 
+def require_native_verification_step(phase: str, step: PlanStep | ResolvedPlanStep) -> None:
+    """Keep authoring and replacement admission on the same verification boundary."""
+    if isinstance(step, (AgentPlanStep, ResolvedAgentStep)):
+        raise FleetPlanInvalid(f"{phase} requires native verification Steps")
+    if isinstance(step, DependencyInventoryPlanStep):
+        raise FleetPlanInvalid(
+            f"{phase} requires native verification; dependency_inventory is an in-process observation"
+        )
+
+
 def validate_agent_phase_steps(
     steps: Mapping[str, PlanStep | ResolvedPlanStep], owners: Mapping[str, str]
 ) -> dict[str, tuple[str, ...]]:
@@ -87,14 +97,8 @@ def validate_agent_phase_steps(
             "repair phase requires one read-only proposal Agent followed by native batch apply"
         )
     for phase in ("regression", "verification"):
-        if any(
-            isinstance(steps[item], (AgentPlanStep, ResolvedAgentStep)) for item in selected[phase]
-        ):
-            raise FleetPlanInvalid(f"{phase} requires native verification Steps")
-        if any(isinstance(steps[item], DependencyInventoryPlanStep) for item in selected[phase]):
-            raise FleetPlanInvalid(
-                f"{phase} requires native verification; dependency_inventory is an in-process observation"
-            )
+        for item in selected[phase]:
+            require_native_verification_step(phase, steps[item])
     for step in steps.values():
         assert not isinstance(step, CompiledGoonImportStep)
         if isinstance(step, AgentPlanStep):

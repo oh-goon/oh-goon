@@ -17,15 +17,19 @@ from oh_goon.core.agent_campaign_settlement import (
     regression_feedback_context,
     regression_recovery,
 )
+from oh_goon.core.agent_provider_failover import provider_switch_error
 from oh_goon.core.agent_review_plan import agent_review_phases
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.execution_lock_identity import build_execution_lock
 from oh_goon.core.fleet_plan_output_refs import step_output_reference
+from oh_goon.core.models.agent_providers import AgentConnection
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
     AgentCampaignReadback,
+    AgentProviderSwitch,
     AgentRegressionRecovery,
     AgentRepairContext,
+    provider_connection_digest,
 )
 from oh_goon.core.models.agent_repair import AgentRepairStopReason as Stop
 from oh_goon.core.models.agent_review import (
@@ -62,7 +66,9 @@ from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.path_authority import repository_relative_parts
 from oh_goon.integrations.agent_patch_apply import parse_apply_arguments, validate_write_roots
+from oh_goon.services.fleet_plan_provider_failover import validate_failover_handoffs
 from oh_goon.services.fleet_plan_resolution_context import AgentCaptureOptions
+from oh_goon.services.fleet_plan_step_resolution import resolve_delivered_agent_step
 
 if TYPE_CHECKING:
     from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
@@ -290,8 +296,13 @@ class AgentReviewRepairCampaign:
         passes: int,
         write_roots: tuple[str, ...],
         lock_artifacts: tuple[LockedExternalArtifact, ...] = (),
+        provider_connections: tuple[AgentConnection, ...] = (),
     ) -> None:
         self.original = plan
+        self.provider_connections = provider_connections
+        self.provider_routes = tuple(provider_connection_digest(c) for c in provider_connections)
+        self.provider_index = 0
+        validate_failover_handoffs(handoffs, provider_connections[1:])
         self.handoffs = handoffs
         self.resolver = resolver
         self.plan_path = plan_path
@@ -396,6 +407,19 @@ class AgentReviewRepairCampaign:
         self.plan = self._select_phase(admission)
         return self.plan
 
+    def select_successor(self, switch: AgentProviderSwitch) -> None:
+        """Only fold a Journal decision. Keep the approved original capture intact."""
+        if self.provider_routes[self.provider_index : self.provider_index + 2] != (
+            switch.from_digest,
+            switch.to_digest,
+        ):
+            raise FleetPlanInvalid("Provider switch differs from the frozen recipient order")
+        self.provider_index += 1
+
+    def revalidate_successor(self) -> None:
+        self._recapture(require_unchanged=True)
+        validate_failover_handoffs(self.handoffs, self.provider_connections[1:])
+
     def _select_phase(self, admission: AgentRepairContext | None = None) -> ResolvedFleetPlan:
         members = set(self.phases[self.phase])
         reviews = []
@@ -441,6 +465,12 @@ class AgentReviewRepairCampaign:
             if step.step_id not in members:
                 continue
             if isinstance(step, ResolvedAgentStep):
+                if self.provider_index:
+                    replacement = resolve_delivered_agent_step(
+                        self.handoffs[step.step_id],
+                        connection=self.provider_connections[self.provider_index],
+                    )
+                    step = step.model_copy(update={"workload": replacement.workload})
                 step = step.model_copy(update={"review_context": context})
             elif self.phase == "repair":
                 if not isinstance(step, ResolvedCommandStep):
@@ -558,6 +588,8 @@ class AgentReviewRepairCampaign:
         intent = retained.intent
         if intent is None or not intent.candidate_identity or not intent.scope_identity:
             raise FleetPlanInvalid("Missing initial review candidate")
+        if intent.provider_routes != self.provider_routes:
+            raise FleetPlanInvalid("Recovery changed the approved provider selection")
         self.original_digest = intent.original_execution_digest
         candidate, scope = intent.candidate_identity, intent.scope_identity
         self.history = {candidate}
@@ -595,6 +627,11 @@ class AgentReviewRepairCampaign:
                 or decision.regression_recovery != regression_recovery(detail)
             ):
                 raise FleetPlanInvalid("Campaign advancement evidence is inconsistent")
+            if decision.provider_switch is not None:
+                if error := provider_switch_error(retained, detail, decision):
+                    raise FleetPlanInvalid(error)
+                self.select_successor(decision.provider_switch)
+                continue
             if self.phase == "repair":
                 candidate, scope = decision.candidate_identity, decision.scope_identity
                 if candidate in self.history:

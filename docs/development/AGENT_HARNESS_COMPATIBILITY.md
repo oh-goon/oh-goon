@@ -27,6 +27,39 @@ SQLite claim; HUG-181/HUG-183 retain broader qualification.
 The historical installed observations below do not qualify the worker cutover
 or create a CLI/service compatibility route around its required atomic claim.
 
+## Direct provider failover · HUG-217 package 05
+
+**Retain** native session ownership and the direct Step transport. Only the
+[explicit supervised workflow](../AGENT_PROVIDERS.md#approve-alternate-providers-for-a-supervised-repair)
+can authorize an ordered alternate for a direct, read-only provider Step.
+The existing campaign controller selects a fresh phase Run. Its original
+Journal validates the failed attempt, remaining authority and replacement.
+Native broker evidence alone cannot authorize a change of harness or session.
+
+The [loopback campaign tests](../../backend/tests/integration/services/test_agent_provider_failover.py)
+exercise refusal, restart, cancellation, uncertain delivery, remaining budget
+and independent verification. The [regression fixture](../../backend/tests/integration/services/test_agent_regression_recovery.py)
+checks that refused proposals preserve prior feedback and leave apply unstarted.
+These cases do not qualify live providers, cross-harness fallback or billing.
+
+## Provider failure evidence · HUG-217 package 04
+
+**Retain** native terminal parsing, the managed broker, Step supervision and
+the original worker receipt. Attribute HTTP failures at the selected transport.
+Capture a single bounded observation after broker shutdown. Treat overlapping
+requests conservatively and keep separate notes operations out of inference
+accounting. A native tool report can flag possible effects but cannot certify
+cleanup or authorize further work.
+
+The [broker tests][broker-tests] cover concurrent requests, partial replies,
+local policy and cancellation. The [managed Run cases](../../backend/tests/integration/services/test_native_provider_failure.py)
+exercise a controlled native protocol under Bubblewrap and inspect the original
+Journal after shutdown. The [direct worker cases](../../backend/tests/integration/api/test_run_feedback_readback.py)
+compare the original evidence with authenticated API, campaign and CLI reads.
+These checks use loopback fixtures. No provider status inferred from harness
+text is qualified. Signed-in and native service transports that bypass this
+broker have no new positive rejection evidence.
+
 ## Goal and failed-check continuity · HUG-217 package 03
 
 **Retain** native compaction, the existing CLI and RPC adapters, scoped

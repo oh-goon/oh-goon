@@ -18,7 +18,7 @@ import yaml
 
 from oh_goon.application import ApplicationRuntime
 from oh_goon.core.execution_lock_identity import build_execution_lock
-from oh_goon.core.models.agent_providers import ResolvedNativeAgent
+from oh_goon.core.models.agent_providers import AgentConnection, ResolvedNativeAgent
 from oh_goon.core.models.agent_repair import AgentRepairBudget
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.target import FleetPlanTarget
@@ -44,6 +44,7 @@ def exercise_regression_recovery(
     monkeypatch: pytest.MonkeyPatch,
     *,
     false_clean: bool = False,
+    switch_on_repair: bool = False,
     native_agent: ResolvedNativeAgent | None = None,
     process_isolation: ProcessIsolationBackend | None = None,
 ) -> dict[str, Any]:
@@ -51,6 +52,7 @@ def exercise_regression_recovery(
     observed: list[dict[str, Any]] = []
     requests: list[dict[str, Any]] = []
     replies: list[dict[str, Any]] = []
+    routes: list[str] = []
     assert (native_agent is None) == (process_isolation is None)
     code_path = "code.txt" if native_agent is None else "src/code.txt"
     regression_path = "regression.txt" if native_agent is None else "tests/regression.txt"
@@ -68,6 +70,20 @@ def exercise_regression_recovery(
             members = {item["path"]: item for item in source["repository"]}
             member = members["repo/" + code_path]
             stage = member["content"].strip()
+            if switch_on_repair:
+                routes.append(self.path.split("/")[1])
+                if (
+                    source["context"]["campaign"]["phase"] == "repair"
+                    and stage == "introduced-regression"
+                    and routes[-1] != "final"
+                ):
+                    rejection = b'{"error":{"code":"rate_limit_exceeded"}}'
+                    self.send_response(429)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(rejection)))
+                    self.end_headers()
+                    self.wfile.write(rejection)
+                    return
             requests.append(source)
             observed.append(
                 {
@@ -159,7 +175,7 @@ def exercise_regression_recovery(
             self.end_headers()
             self.wfile.write(payload)
 
-        def log_message(self, *_args: object) -> None:
+        def log_message(self, format: str, *_args: object) -> None:
             pass
 
     root.mkdir(parents=True, exist_ok=True)
@@ -235,13 +251,31 @@ def exercise_regression_recovery(
                     git_service=git,
                 )
             runtime.locations.add(repo.parent)
+            alternatives: tuple[AgentConnection, ...] = ()
+            if switch_on_repair:
+                primary: AgentConnection = options["connection"]
+                alternatives = tuple(
+                    AgentConnection(
+                        provider_name=name,
+                        profile=name,
+                        provider=primary.provider.model_copy(
+                            update={"base_url": f"http://127.0.0.1:{server.server_port}/{name}"}
+                        ),
+                        selection=primary.selection.model_copy(update={"provider": name}),
+                    )
+                    for name in ("reserve", "final")
+                )
             result = runtime.plans.repair(
                 path,
                 lock_path=lock_path,
                 repository_id=repository_id(repo),
                 budget=AgentRepairBudget(
-                    max_attempts=3, timeout_seconds=120, step_timeout_seconds=20
+                    max_attempts=4 if switch_on_repair else 3,
+                    timeout_seconds=180 if switch_on_repair else 120,
+                    step_timeout_seconds=20,
                 ),
+                automatic_recovery=switch_on_repair,
+                failover_connections=alternatives,
                 inputs=options["inputs"],
                 agent_repository_root=options["repository_root"],
                 agent_skill_root=options["skill_root"],
@@ -273,7 +307,7 @@ def exercise_regression_recovery(
                 assert isinstance(detail.run.target, FleetPlanTarget)
                 context = detail.run.target.agent_repair
                 assert context is not None and context.attempt == ordinal + 1
-                assert context.max_attempts == 10
+                assert context.max_attempts == (14 if switch_on_repair else 10)
                 assert context.previous_run_id == (
                     result.attempts[ordinal - 1].run.fleet_run_id if ordinal else None
                 )
@@ -281,6 +315,10 @@ def exercise_regression_recovery(
                 evidence = detail.operations[0].evidence
                 assert isinstance(evidence, FleetPlanOperationEvidence)
                 for step in evidence.plan.steps:
+                    if switch_on_repair and step.status == "SKIPPED":
+                        assert context.phase == "repair" and step.kind == "command"
+                        assert step.settlement.reason == "NOT_STARTED" and not step.attempts
+                        continue
                     assert step.settlement.cleanup == "VERIFIED"
                     assert len(step.attempts) == 1
                     assert step.attempts[0].supervisor is not None
@@ -359,6 +397,7 @@ def exercise_regression_recovery(
             report = {
                 "stop_reason": result.stop_reason.value,
                 "phases": phases,
+                "routes": routes,
                 "run_ids": list(result.admitted_run_ids),
                 "observed": observed,
                 "requests": requests,
@@ -407,6 +446,34 @@ def exercise_regression_recovery(
                 original_error.add_note(
                     f"Fixture cleanup also failed: {type(cleanup_error).__name__}"
                 )
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Requires Linux controller identity")
+def test_refused_proposals_preserve_failed_regression_and_apply_only_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = exercise_regression_recovery(tmp_path, monkeypatch, switch_on_repair=True)
+    assert report["stop_reason"] == "converged"
+    assert report["candidate"] == "repaired\n"
+    assert report["phases"] == [
+        "review",
+        "adjudicate",
+        "repair",
+        "regression",
+        "review",
+        "adjudicate",
+        "repair",
+        "repair",
+        "repair",
+        "regression",
+        "review",
+        "verification",
+    ]
+    assert report["routes"][-3:] == ["reserve", "final", "final"]
+    assert len(set(report["routes"][:6])) == 1
+    assert len(report["routes"]) == 9
+    assert report["observed"][-2]["regression_feedback"] is not None
+    assert report["observed"][-1]["regression_feedback"] is None
 
 
 def test_failed_regression_recovers_with_fresh_candidate_and_preserved_history(

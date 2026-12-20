@@ -17,6 +17,13 @@ from oh_goon.core.agent_campaign_settlement import (
     regression_phase_context_error,
     regression_recovery,
 )
+from oh_goon.core.agent_provider_failover import (
+    minimum_phase_runs,
+    provider_failure_can_resume,
+    provider_replacement_error,
+    provider_route_error,
+    provider_switch_error,
+)
 from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.effect_attempts import LIVE_OWNED_EFFECT_STATUSES
 from oh_goon.core.errors import (
@@ -252,6 +259,8 @@ class Journal:
         self, intent: AgentCampaignIntent, *, recovery_digest: str | None = None
     ) -> AgentCampaignReadback:
         """Retain original intent; this does not admit any child or resume work."""
+        if intent.provider_routes and recovery_digest is None:
+            raise JournalConflict("Provider failover requires supervised campaign recovery")
         with self._database.transaction(write=True) as connection:
             view = self._facts.read_view(connection)
             current = view.campaign(intent.campaign_id)
@@ -335,7 +344,13 @@ class Journal:
             if current.latest_revision != expected_revision or current.terminal_decision:
                 raise JournalConflict("Campaign predecessor changed or is already terminal")
             last = current.records[-1].fact
-            if isinstance(last, AgentCampaignPhase) and last.context.phase == "repair":
+            if (
+                isinstance(last, AgentCampaignPhase)
+                and last.context.phase == "repair"
+                and not provider_failure_can_resume(
+                    current, view.required_run_detail(last.fleet_run_id)
+                )
+            ):
                 raise JournalConflict(
                     "Applied repair lacks a committed post-edit candidate identity"
                 )
@@ -394,7 +409,9 @@ class Journal:
                 )
             ):
                 raise JournalConflict("Campaign Run is cancelled, active or unresolved")
-            if regression_recovery(detail) is None:
+            if regression_recovery(detail) is None and not provider_failure_can_resume(
+                current, detail
+            ):
                 try:
                     completed_phase_steps(detail, target.plan)
                 except FleetPlanInvalid as exc:
@@ -528,6 +545,11 @@ class Journal:
                 )
             if (
                 view.run_detail(selected.selected_run_id) is not None
+                or (
+                    isinstance(previous, AgentCampaignDecision)
+                    and previous.provider_switch is not None
+                    and selected.selected_run_id != previous.provider_switch.successor_run_id
+                )
                 or selected.phase_ordinal != len(phases) + 1
                 or selected.phase_ordinal > intent.maximum_runs
             ):
@@ -640,7 +662,27 @@ class Journal:
                 )
             latest_detail = view.required_run_detail(phases[-1].fleet_run_id)
             marker = decision.regression_recovery
-            if phases[-1].context.phase is not None and latest_detail.outcome.value != "SUCCESS":
+            if (
+                intent.provider_routes
+                and any(
+                    isinstance(record.fact, AgentCampaignDecision) and record.fact.provider_switch
+                    for record in current.records
+                )
+                and (
+                    decision.next_phase
+                    not in {"review", "adjudicate", "repair", "regression", "verification"}
+                    or decision.remaining_runs < minimum_phase_runs(decision.next_phase)
+                )
+            ):
+                raise JournalConflict(
+                    "Provider campaign lacks budget for the selected continuation"
+                )
+            if decision.provider_switch is not None:
+                if error := provider_switch_error(current, latest_detail, decision):
+                    raise JournalConflict(error)
+                if view.run_detail(decision.provider_switch.successor_run_id) is not None:
+                    raise JournalConflict("Provider replacement Run identity is already admitted")
+            elif phases[-1].context.phase is not None and latest_detail.outcome.value != "SUCCESS":
                 eligible = regression_recovery(latest_detail)
                 if (
                     eligible is None
@@ -653,6 +695,8 @@ class Journal:
                     )
             elif marker is not None:
                 raise JournalConflict("Campaign advancement contains spurious regression recovery")
+            elif intent.provider_routes and phases[-1].context.phase == decision.next_phase:
+                raise JournalConflict("Provider phase replay requires an exact switch decision")
         if decision.stop_reason is AgentRepairStopReason.CONVERGED:
             error = campaign_convergence_error(
                 current,
@@ -678,13 +722,17 @@ class Journal:
         if current.terminal_decision is not None:
             raise JournalConflict("Campaign already has a committed terminal decision")
         owner = view.campaign_controller(current.campaign_id)
+        if current.intent.provider_routes and owner is None:
+            raise JournalConflict("Provider failover lacks original campaign supervision")
         session_id = owner.session_id if owner else current.records[0].session_id
         if session_id != self._database.session_id:
             raise JournalConflict("Campaign observation cannot resume a prior controller session")
         if owner is not None:
             if (owner.fact.birth, owner.fact.pid_namespace) != _campaign_controller_identity():
                 raise JournalConflict("Campaign controller process identity changed")
-            if advancing and owner.fact.previous_controller_revision:
+            if advancing and (
+                owner.fact.previous_controller_revision or current.intent.provider_routes
+            ):
                 self._require_campaign_recovery_cut(connection, view, current)
 
     def _bind_agent_campaign_phase_in(
@@ -727,6 +775,9 @@ class Journal:
                 "Campaign admission changed its original authority, budget or lineage"
             )
         previous = current.records[-1].fact
+        details = tuple(view.required_run_detail(phase.fleet_run_id) for phase in phases)
+        if error := provider_route_error(current, target):
+            raise JournalConflict(error)
         if phases:
             if (
                 not isinstance(previous, AgentCampaignDecision)
@@ -739,6 +790,11 @@ class Journal:
                 raise JournalConflict(
                     "Campaign phase lacks its exact committed advancement decision"
                 )
+            if previous.provider_switch is not None:
+                if error := provider_replacement_error(
+                    current, details, previous, target, fleet_run_id, utc_now()
+                ):
+                    raise JournalConflict(error)
         elif not isinstance(previous, AgentCampaignIntent) or (
             intent.initial_phase != (context.phase or "repair")
             or intent.initial_step_ids != tuple(step.step_id for step in target.plan.steps)
@@ -748,11 +804,7 @@ class Journal:
             raise JournalConflict(
                 "Initial campaign admission differs from original selected candidate/scope"
             )
-        error = regression_phase_context_error(
-            current,
-            tuple(view.required_run_detail(phase.fleet_run_id) for phase in phases),
-            target,
-        )
+        error = regression_phase_context_error(current, details, target)
         if error is not None:
             raise JournalConflict(error)
         self._facts.append_campaign(

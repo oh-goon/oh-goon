@@ -54,6 +54,7 @@ class _AgentReviewRepairOptions(TypedDict, total=False):
     automatic_recovery: bool
     review_write_roots: tuple[str, ...]
     agent_connection: AgentConnection
+    failover_connections: tuple[AgentConnection, ...]
     native_agent: ResolvedNativeAgent
     native_workspace: Path
 
@@ -294,6 +295,10 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 if native is not None:
                     review_options["native_agent"] = native
                     review_options["native_workspace"] = args.native_workspace
+                elif hasattr(args, "_repair_providers"):
+                    primary, alternatives = args._repair_providers
+                    review_options["agent_connection"] = primary
+                    review_options["failover_connections"] = alternatives
                 else:
                     review_options["agent_connection"] = agent_connection_from_args(args)
             elif native is not None:

@@ -1,4 +1,4 @@
-// OPENAPI_SHA256: b5293570fa4c09e4ea9f7b0590f09541b781d13679184d3cf3be684a0f166710
+// OPENAPI_SHA256: a86313d27c4abe2c5fdd5dc532825716cbb188837cd3d745d55c3dde53a451d1
 // AUTO-GENERATED static runtime validators compiled from FastAPI/OpenAPI.
 // Component validators live in deterministic internal shards; transport consumes this facade only.
 // This file executes schema-specific checks; it does not interpret JSON Schema at runtime.
@@ -9,7 +9,8 @@ import type { OperationName } from "@generated/operations";
 import { fail, validateReference, validateUnion } from "@generated/validatorRuntime";
 import { validateAdoptUvPreview } from "@generated/validatorParts/validatorPart000";
 import { validateAgentCampaignResult, validateAgentContinuationInspection, validateAgentContinuationRequest, validateAgentContinuationResult } from "@generated/validatorParts/validatorPart001";
-import { validateApiErrorResponse, validateApprovedTaskDocumentBindRequest, validateBrowseResponse, validateCancellationRequestedPlacementQueueEntry } from "@generated/validatorParts/validatorPart004";
+import { validateApiErrorResponse, validateApprovedTaskDocumentBindRequest, validateBrowseResponse } from "@generated/validatorParts/validatorPart004";
+import { validateCancellationRequestedPlacementQueueEntry } from "@generated/validatorParts/validatorPart005";
 import { validateCapabilityInfo } from "@generated/validatorParts/validatorPart006";
 import { validateCatalogExploration, validateCatalogExploreRequest } from "@generated/validatorParts/validatorPart007";
 import { validateCatalogNavigationProfile, validateCatalogNavigationProfileRequest, validateCatalogPreview, validateCatalogPreviewRequest, validateCatalogRunRequest } from "@generated/validatorParts/validatorPart008";

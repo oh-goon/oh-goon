@@ -35,6 +35,7 @@ from oh_goon.core.models.fleet_plan_release_evidence import (
 from oh_goon.core.models.fleet_plan_step_primitives import StepFailurePolicy, StepLifecycle
 from oh_goon.core.models.model_usage import ModelUsageReport
 from oh_goon.core.models.parallel_candidate_verification import ParallelCandidateVerifierObservation
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 from oh_goon.engine.command import CommandResult, CommandSupervisorReceipt
 from oh_goon.engine.command_runtime_authority import RuntimeAuthorityReceipt
 from oh_goon.engine.errors import OperationCancelledError
@@ -74,6 +75,7 @@ class StepOutcome:
     resource_cleanup: Literal["verified", "unverified"] = "verified"
     failure_kind: PlanStepFailureKind | None = None
     model_usage: ModelUsageReport | None = None
+    provider_failure: ProviderFailureEvidence | None = None
     parallel_verifier: ParallelCandidateVerifierObservation | None = None
 
     def __post_init__(self) -> None:
@@ -374,7 +376,17 @@ def timeout_outcome(step: ResolvedPlanStep, error: subprocess.TimeoutExpired) ->
         standard_isolation=getattr(error, "standard_isolation", None),
         stdout_evidence=getattr(error, "stdout_evidence", None),
         model_usage=model_usage_from_error(error),
+        provider_failure=provider_failure_from_error(error),
     )
+
+
+def provider_failure_from_error(error: BaseException) -> ProviderFailureEvidence | None:
+    """Only original, typed transport observations survive physical interruption."""
+    for original in (error, error.__cause__):
+        failure = getattr(original, "provider_failure", None)
+        if isinstance(failure, ProviderFailureEvidence):
+            return failure
+    return None
 
 
 def model_usage_from_error(error: BaseException) -> ModelUsageReport | None:

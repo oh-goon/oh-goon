@@ -31,6 +31,7 @@ from oh_goon.core.models.fleet_plan_retry import PlanRetryDecisionEvidence
 from oh_goon.core.models.fleet_plan_tool_authority import PlanHostToolAuthorityEvidence
 from oh_goon.core.models.model_usage import ModelUsageReport
 from oh_goon.core.models.parallel_candidate_verification import ParallelCandidateVerifierObservation
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 from oh_goon.core.models.shard_execution import CanonicalShardExecutionEvidence
 from oh_goon.core.process_birth import ProcessBirthIdentity
 from oh_goon.core.product_identity import stable_id
@@ -471,6 +472,9 @@ class PlanStepAttemptEvidence(ImmutableModel):
     model_usage: ModelUsageReport | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    provider_failure: ProviderFailureEvidence | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     parallel_verifier: ParallelCandidateVerifierObservation | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -546,6 +550,9 @@ class PlanStepCancellationEvidence(ImmutableModel):
     model_usage: ModelUsageReport | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    provider_failure: ProviderFailureEvidence | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def require_cancellation_authority(self) -> PlanStepCancellationEvidence:
@@ -602,6 +609,8 @@ class _PlanStepExecutionBase(ImmutableModel):
 
     @model_validator(mode="after")
     def validate_timing(self) -> _PlanStepExecutionBase:
+        if self.kind != "agent" and any(a.provider_failure is not None for a in self.attempts):
+            raise ValueError("Provider failure evidence requires an Agent attempt")
         if self.failure_kind is not None and (
             self.kind != "agent" or getattr(self, "status", None) != "FAILED"
         ):

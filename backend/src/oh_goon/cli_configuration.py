@@ -62,6 +62,22 @@ def prepare_configuration(
     repair = snapshot.selection.repair
     if args.command == "run":
         require_run_repair_authorization(snapshot, authorized=args.authorize_repair)
+        if getattr(args, "failover_provider", None):
+            from oh_goon.cli_agent_providers import repair_provider_connections
+
+            agent = snapshot.selection.agent
+            if (
+                not args.supervise_repair
+                or repair is None
+                or agent is None
+                or not agent.model_profile
+            ):
+                raise FleetPlanInvalid(
+                    "Provider failover requires supervised repair and an explicit model profile"
+                )
+            args._repair_providers = repair_provider_connections(
+                agent.model_profile, args.failover_provider
+            )
     targets = targets or resolve_run_configuration_targets(snapshot, target_root=target_root)
     if bool(getattr(args, "review_source", False)):
         if len(targets) != 1 or not targets[0].registered:

@@ -16,10 +16,10 @@ import ssl
 import tempfile
 import threading
 from collections.abc import Callable, Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 from urllib.parse import urlsplit
 
 from oh_goon.core.errors import OwnershipLost
@@ -31,11 +31,20 @@ from oh_goon.core.models.agent_providers import (
     ResolvedAgentModel,
     validate_provider_history_policy,
 )
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence, ProviderRequestStage
 from oh_goon.integrations.agent_pi_notes import (
     PI_NOTES_REQUEST_BYTES,
     PI_NOTES_ROUTE,
     PiNoteChannel,
 )
+from oh_goon.integrations.agent_provider_failures import (
+    rejection_body_limit,
+    transport_failure,
+    upstream_failure,
+)
+
+if TYPE_CHECKING:
+    import httpx2
 
 _ROUTES = {
     "openai-chat-completions": ("/v1/chat/completions", "/chat/completions"),
@@ -46,9 +55,41 @@ _ROUTES = {
 _MAX_CONNECTIONS = 16
 
 
+@dataclass(slots=True)
+class _BrokerHistory:
+    """Keep one conservative Step observation, irrespective of native request count."""
+
+    seen: bool = False
+    closed: bool = False
+    failure: ProviderFailureEvidence | None = None
+
+    def observe(self, failure: ProviderFailureEvidence | None) -> None:
+        if self.seen and (failure is not None or self.failure is not None):
+            # A different submission may already have reached the provider.
+            cancelled = any(
+                item is not None and item.kind == "cancelled" for item in (self.failure, failure)
+            )
+            self.failure = ProviderFailureEvidence(
+                origin="broker",
+                kind="cancelled" if cancelled else "unknown",
+                stage="unknown",
+                acceptance="unknown",
+                multiple_requests=True,
+            )
+        else:
+            self.failure = failure
+        self.seen = True
+
+
 @dataclass(frozen=True, slots=True)
 class ApprovedModelBroker:
     socket_path: Path
+    _history: _BrokerHistory = field(repr=False, compare=False)
+
+    @property
+    def failure(self) -> ProviderFailureEvidence | None:
+        # A concurrent or later submission can invalidate a single refusal.
+        return self._history.failure if self._history.closed else None
 
 
 class NativePhaseInput(TypedDict):
@@ -224,6 +265,7 @@ class _BrokerServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.notes = notes
         self.revoked = threading.Event()
         self.lock = threading.Lock()
+        self.history = _BrokerHistory()
         self.connections: set[socket.socket] = set()
         self.transfers: set[tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]]] = set()
         super().__init__(str(path), _BrokerHandler)
@@ -265,6 +307,7 @@ class _BrokerHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # _BrokerServer constructs this handler with itself as the native server.
     server: _BrokerServer  # ty: ignore[invalid-mutable-override]
+    _failure: ProviderFailureEvidence | None
 
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -274,6 +317,14 @@ class _BrokerHandler(BaseHTTPRequestHandler):
         return False
 
     def _error(self, status: int, message: str) -> None:
+        if self.command == "POST" and self._failure is None:
+            self._failure = ProviderFailureEvidence(
+                origin="broker",
+                kind="cancelled" if self.server.revoked.is_set() else "policy",
+                stage="before_send",
+                acceptance="not_sent",
+                http_status=status,
+            )
         self.close_connection = True
         data = json.dumps({"error": {"message": message, "type": "inference_boundary"}}).encode()
         self.send_response(status)
@@ -348,6 +399,23 @@ class _BrokerHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self) -> None:
+        self._failure = None
+        try:
+            self._post()
+        except Exception:
+            if self._failure is None:
+                self._failure = ProviderFailureEvidence(
+                    origin="broker", kind="unknown", stage="unknown", acceptance="unknown"
+                )
+            raise
+        finally:
+            # A local notes operation is never an inference submission, even
+            # when it fails. A blocked model request still has its own route.
+            if self.path != PI_NOTES_ROUTE or self.server.notes is None:
+                with self.server.lock:
+                    self.server.history.observe(self._failure)
+
+    def _post(self) -> None:
         if not self._validate_envelope():
             return
         if self.path == PI_NOTES_ROUTE and self.server.notes is not None:
@@ -431,6 +499,19 @@ class _BrokerHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    @staticmethod
+    async def _rejection_body(response: httpx2.Response, limit: int) -> bytes:
+        """Only complete, bounded identity responses may supply a typed error code."""
+        declared = response.headers.get("content-length")
+        body = bytearray()
+        async for chunk in response.aiter_raw(chunk_size=limit + 1):
+            if len(body) + len(chunk) > limit:
+                return b""
+            body.extend(chunk)
+        if declared is not None and len(body) != int(declared):
+            return b""
+        return bytes(body)
+
     async def _forward(self, body: bytes) -> None:
         import httpx2
 
@@ -441,6 +522,10 @@ class _BrokerHandler(BaseHTTPRequestHandler):
         with self.server.lock:
             self.server.transfers.add(transfer)
         sent_headers = False
+        completed = False
+        stage: ProviderRequestStage = "before_send"
+        status = None
+        via_proxy = selected.provider.proxy_url is not None
         try:
             if self.server.revoked.is_set():
                 raise asyncio.CancelledError
@@ -463,24 +548,49 @@ class _BrokerHandler(BaseHTTPRequestHandler):
                 verify=verify,
             ) as client:
                 endpoint = selected.provider.base_url + _ROUTES[selected.provider.api][1]
+                stage = "awaiting_response"
                 async with client.stream(
                     "POST", endpoint, headers=headers, content=body
                 ) as response:
-                    if not 200 <= response.status_code < 300:
+                    status = response.status_code
+                    stage = "response_headers"
+                    if not 200 <= status < 300:
+                        limit = rejection_body_limit(
+                            status, response.headers, selected.provider.max_response_bytes
+                        )
+                        rejection = b""
+                        if limit and not via_proxy:
+                            stage = "response_body"
+                            rejection = await self._rejection_body(response, limit)
+                        self._failure = upstream_failure(
+                            status,
+                            rejection,
+                            api=selected.provider.api,
+                            via_proxy=via_proxy,
+                        )
                         self._error(502, "The selected provider refused the inference request")
                         return
+                    refusal = None
+                    declared = response.headers.get("content-length", "")
                     if response.headers.get("content-encoding", "identity").lower() not in {
                         "",
                         "identity",
                     }:
-                        self._error(502, "The selected provider must return identity encoding")
-                        return
-                    declared = response.headers.get("content-length", "")
-                    if (
+                        refusal = "The selected provider must return identity encoding"
+                    elif (
                         declared.isdecimal()
                         and int(declared) > selected.provider.max_response_bytes
                     ):
-                        self._error(502, "The selected provider response exceeds its byte limit")
+                        refusal = "The selected provider response exceeds its byte limit"
+                    if refusal is not None:
+                        self._failure = ProviderFailureEvidence(
+                            origin="broker",
+                            kind="invalid_response",
+                            stage="response_headers",
+                            acceptance="response_started",
+                            http_status=status,
+                        )
+                        self._error(502, refusal)
                         return
                     self.send_response(response.status_code)
                     self.send_header(
@@ -490,24 +600,53 @@ class _BrokerHandler(BaseHTTPRequestHandler):
                     self.send_header("Connection", "close")
                     self.end_headers()
                     sent_headers = True
+                    stage = "response_body"
                     total = 0
-                    complete = True
                     async for chunk in response.aiter_raw():
                         total += len(chunk)
-                        if (
-                            total > selected.provider.max_response_bytes
-                            or self.server.revoked.is_set()
-                        ):
-                            complete = False
-                            break
+                        if self.server.revoked.is_set():
+                            raise asyncio.CancelledError
+                        if total > selected.provider.max_response_bytes:
+                            self._failure = ProviderFailureEvidence(
+                                origin="broker",
+                                kind="partial_stream",
+                                stage="response_body",
+                                acceptance="response_started",
+                                http_status=status,
+                            )
+                            return
                         if not chunk:
                             continue
                         self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
                         self.wfile.flush()
-                    if complete and not self.server.revoked.is_set():
-                        self.wfile.write(b"0\r\n\r\n")
-                        self.wfile.flush()
-        except (asyncio.CancelledError, httpx2.HTTPError, OSError, ValueError):
+                    if self.server.revoked.is_set():
+                        raise asyncio.CancelledError
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                    completed = True
+        except (asyncio.CancelledError, httpx2.HTTPError, OSError, ValueError) as error:
+            # Closing the channel may cancel HTTP client cleanup after the
+            # completed stream or rejection was already delivered.
+            if completed or self._failure is not None:
+                return
+            if self.server.revoked.is_set() or isinstance(error, asyncio.CancelledError):
+                self._failure = ProviderFailureEvidence(
+                    origin="broker",
+                    kind="cancelled",
+                    stage=stage,
+                    acceptance="not_sent"
+                    if stage == "before_send"
+                    else (
+                        "response_started"
+                        if status is not None and 200 <= status < 300
+                        else "unknown"
+                    ),
+                    http_status=status,
+                )
+            else:
+                self._failure = transport_failure(
+                    error, stage=stage, via_proxy=via_proxy, http_status=status
+                )
             if not sent_headers and not self.server.revoked.is_set():
                 with contextlib.suppress(OSError):
                     self._error(502, "Selected inference transport failed")
@@ -612,7 +751,7 @@ def approved_model_broker(
                 watcher = threading.Thread(target=watch, name="oh-goon-inference-cancellation")
                 watcher.start()
                 watcher_started = True
-            yield ApprovedModelBroker(path)
+            yield ApprovedModelBroker(path, server.history)
         finally:
             stopped.set()
             server.revoke()
@@ -623,3 +762,4 @@ def approved_model_broker(
                 thread.join()
             if watcher is not None and watcher_started:
                 watcher.join()
+            server.history.closed = True

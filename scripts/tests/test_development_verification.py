@@ -1165,10 +1165,20 @@ def test_required_membership_cannot_be_qualified_by_pytest_exit_zero(
         owner.require_complete_membership(invalid)
 
 
+@pytest.mark.parametrize(
+    "node,isolated",
+    [
+        ("backend/tests/unit/test_behavior.py::test_behavior", False),
+        (
+            "backend/tests/integration/services/test_agent_provider_failover.py::test_switch[a=b]",
+            True,
+        ),
+    ],
+)
 def test_selected_pytest_requests_compact_exact_membership_proof(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, node: str, isolated: bool
 ) -> None:
-    node = "backend/tests/unit/test_behavior.py::test_behavior"
+    filename = node.split("::", 1)[0]
     identity = "sha256:" + "c" * 64
     plan = owner.ChangeVerificationPlan(
         base="a" * 40,
@@ -1179,7 +1189,16 @@ def test_selected_pytest_requests_compact_exact_membership_proof(
         pytest=(node,),
         frontend=(),
         unverified=(),
-        evidence={},
+        evidence={
+            "pytest_admission": {
+                "collection": {
+                    "selected": [{"file": filename, "selector": node}],
+                    "deselected": [
+                        {"file": filename, "selector": filename + "::test_unselected"}
+                    ],
+                }
+            }
+        },
         behavioral_status="REQUIRED",
         policy_status="ORDINARY",
     )
@@ -1215,6 +1234,11 @@ def test_selected_pytest_requests_compact_exact_membership_proof(
 
     assert result["status"] == "CHECKS_PASSED"
     assert len(commands) == 1 and commands[0][-1] == node
+    deadline = commands[0][commands[0].index("--batch-timeout") + 1]
+    assert deadline == "180"
+    assert [arg for arg in commands[0] if arg.startswith("--member-timeout=")] == (
+        [f"--member-timeout={node}={deadline}"] if isolated else []
+    )
     assert result["outcomes"][0]["native_report"] == native
 
 

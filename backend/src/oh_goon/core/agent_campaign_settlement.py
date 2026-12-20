@@ -7,6 +7,8 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+from oh_goon.core.agent_campaign_attempts import plan_steps, settled_attempt
+from oh_goon.core.agent_provider_failover import superseded_provider_failures
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
@@ -71,56 +73,6 @@ def completed_phase_steps(
     return evidence.steps
 
 
-def _plan_steps(detail: FleetRunDetail) -> tuple[PlanStepExecution, ...] | None:
-    target = detail.run.target
-    if (
-        not isinstance(target, FleetPlanTarget)
-        or detail.run.status.value != "COMPLETED"
-        or len(detail.operations) != 1
-    ):
-        return None
-    operation = detail.operations[0]
-    evidence = operation.evidence
-    if (
-        operation.resource_settlement == "UNRESOLVED"
-        or not isinstance(evidence, FleetPlanOperationEvidence)
-        or evidence.plan is None
-        or evidence.plan.plan_id != target.plan.plan_id
-        or tuple((step.step_id, step.kind) for step in evidence.plan.steps)
-        != tuple((step.step_id, step.kind) for step in target.plan.steps)
-    ):
-        return None
-    return evidence.plan.steps
-
-
-def _settled_attempt(step: PlanStepExecution) -> bool:
-    if (
-        step.status not in {"COMPLETED", "FAILED"}
-        or step.settlement.cleanup != "VERIFIED"
-        or isinstance(step.teardown, FailedPlanStepTeardownEvidence)
-        or len(step.attempts) != 1
-    ):
-        return False
-    attempt = step.attempts[0]
-    supervisor = attempt.supervisor
-    return (
-        attempt.attempt == 1
-        and supervisor is not None
-        and supervisor.final_process_group_quiescent is True
-        and supervisor.forced_termination is False
-        and supervisor.cleanup_reason == "none"
-        and not supervisor.process_group_cleanup_requested
-        and (
-            attempt.standard_isolation is None
-            or attempt.standard_isolation.filesystem_cleanup == "verified"
-        )
-        and step.settlement.observed_returncode
-        == attempt.observed_returncode
-        == attempt.returncode
-        == getattr(step, "returncode", None)
-    )
-
-
 def declared_regression_feedback(
     selected: ResolvedPlanStep, step: PlanStepExecution
 ) -> AgentRegressionFeedbackReference | None:
@@ -135,7 +87,7 @@ def declared_regression_feedback(
         or selected.kind != step.kind
         or selected.uv is not None
         or selected.project_source is not None
-        or not _settled_attempt(step)
+        or not settled_attempt(step)
     ):
         return None
     policy = selected.regression_failure
@@ -207,7 +159,7 @@ def regression_recovery(detail: FleetRunDetail) -> AgentRegressionRecovery | Non
         or detail.outcome.value in {"SUCCESS", "CANCELLED"}
     ):
         return None
-    steps = _plan_steps(detail)
+    steps = plan_steps(detail)
     if (
         steps is None
         or detail.operations[0].provenance.fleet_run_id != detail.run.fleet_run_id
@@ -222,7 +174,7 @@ def regression_recovery(detail: FleetRunDetail) -> AgentRegressionRecovery | Non
                 not isinstance(selected, ResolvedCommandStep)
                 or selected.uv is not None
                 or selected.project_source is not None
-                or not _settled_attempt(step)
+                or not settled_attempt(step)
                 or step.status != "COMPLETED"
             ):
                 return None
@@ -248,7 +200,7 @@ def regression_feedback_context(
     """Transport retained failed-test bytes, never ambient logs or old approvals."""
     if regression_recovery(detail) != recovery:
         raise FleetPlanInvalid("Regression feedback differs from its exact accepted native result")
-    steps = _plan_steps(detail)
+    steps = plan_steps(detail)
     assert steps is not None
     entries = []
     for reference in recovery.feedback:
@@ -276,7 +228,7 @@ def regression_feedback_context(
 
 
 def _successful(detail: FleetRunDetail) -> bool:
-    steps = _plan_steps(detail)
+    steps = plan_steps(detail)
     return (
         detail.outcome.value == "SUCCESS"
         and steps is not None
@@ -331,7 +283,7 @@ def regression_phase_context_error(
 
 
 def _review_records(detail: FleetRunDetail) -> tuple[AgentReviewRecord, ...]:
-    steps = _plan_steps(detail)
+    steps = plan_steps(detail)
     return tuple(
         observation.record
         for step in steps or ()
@@ -352,7 +304,15 @@ def campaign_convergence_error(
         detail.run.fleet_run_id for detail in details
     ):
         return "Campaign convergence lacks exact admitted child membership"
-    failed = [index for index, detail in enumerate(details) if not _successful(detail)]
+    try:
+        switched = superseded_provider_failures(campaign, details)
+    except FleetPlanInvalid as exc:
+        return str(exc)
+    failed = [
+        index
+        for index, detail in enumerate(details)
+        if index not in switched and not _successful(detail)
+    ]
     recoveries = [
         record.fact.regression_recovery
         for record in campaign.records
@@ -368,7 +328,7 @@ def campaign_convergence_error(
         for recovery in recoveries
     ):
         return "Campaign convergence contains spurious regression recovery"
-    if not failed:
+    if not failed and not switched:
         return None
     for index in failed:
         recovery = regression_recovery(details[index])
@@ -404,9 +364,11 @@ def campaign_convergence_error(
         "repair": {"regression"},
         "regression": {"review"},
     }
-    seen_candidates = {phase.context.candidate_identity for phase in phases[: failed[0] + 1]}
+    first = 0 if switched else failed[0]
+    seen_candidates = {phase.context.candidate_identity for phase in phases[: first + 1]}
     passing_candidate = None
-    for index in range(failed[0], len(phases)):
+    regression_required = False
+    for index in range(first, len(phases)):
         context = phases[index].context
         target = details[index].run.target
         if (
@@ -421,7 +383,17 @@ def campaign_convergence_error(
             return "Campaign recovery changed its admitted candidate or scope"
         if (error := regression_phase_context_error(campaign, details, target)) is not None:
             return error
+        if index in switched:
+            # The replacement has the same selected phase and review pass. Its
+            # own accepted result is required before advancing logical work.
+            continue
+        if switched and index not in failed:
+            try:
+                completed_phase_steps(details[index], target.plan)
+            except FleetPlanInvalid:
+                return "Provider campaign lacks fully settled successful phase evidence"
         if context.phase == "regression":
+            regression_required = True
             passing_candidate = context.candidate_identity if _successful(details[index]) else None
         if context.phase == "review":
             records = _review_records(details[index])
@@ -432,12 +404,14 @@ def campaign_convergence_error(
             ):
                 return "Campaign recovery lacks fresh candidate-bound review evidence"
             clean = all(record.verdict == "CLEAN" for record in records)
-            if clean and passing_candidate != context.candidate_identity:
+            if switched and tuple(r.reviewer for r in records) != phases[index].selected_step_ids:
+                return "Provider campaign lacks each admitted reviewer result"
+            if clean and regression_required and passing_candidate != context.candidate_identity:
                 return "A CLEAN review cannot supersede a known failed regression"
             if not clean and any(record.verdict not in {"CLEAN", "FINDING"} for record in records):
                 return "Campaign recovery lacks an accepted fresh review"
         if context.phase == "adjudicate":
-            steps = _plan_steps(details[index])
+            steps = plan_steps(details[index])
             adjudications = [
                 observation.record
                 for step in steps or ()
@@ -457,7 +431,7 @@ def campaign_convergence_error(
                 context.phase != "verification"
                 or context.candidate_identity != decision.candidate_identity
                 or context.scope_identity != decision.scope_identity
-                or passing_candidate != decision.candidate_identity
+                or (regression_required and passing_candidate != decision.candidate_identity)
                 or index == 0
                 or phases[index - 1].context.phase != "review"
                 or not all(

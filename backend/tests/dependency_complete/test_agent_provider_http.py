@@ -1,6 +1,8 @@
+import errno
 import json
 import os
 import traceback
+from collections.abc import Iterator
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,7 +24,11 @@ from oh_goon.core.models.agent_providers import (
     ResolvedAgentModel,
 )
 from oh_goon.engine.command import run_command
-from oh_goon.integrations.agent_provider_client import AgentProviderClient
+from oh_goon.integrations.agent_provider_client import (
+    AgentProviderClient,
+    AgentProviderRequestError,
+)
+from oh_goon.integrations.agent_provider_failures import MAX_REJECTION_BYTES
 from oh_goon.integrations.agent_review_execution import execute_provider_agent
 
 
@@ -533,9 +539,11 @@ def test_explicit_direct_history_permission_preserves_provider_decision(
 
 
 @pytest.mark.process
-@pytest.mark.parametrize("credential_source", ["environment", "file"])
+@pytest.mark.parametrize(
+    "credential_source,status", [("environment", 403), ("file", 403), ("environment", 429)]
+)
 def test_authorized_history_reaches_native_provider_review_worker_once(
-    tmp_path: Path, credential_source: str
+    tmp_path: Path, credential_source: str, status: int
 ) -> None:
     observed: list[dict[str, object]] = []
     authorization: list[str | None] = []
@@ -544,8 +552,8 @@ def test_authorized_history_reaches_native_provider_review_worker_once(
         def do_POST(self) -> None:
             authorization.append(self.headers.get("Authorization"))
             observed.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            body = b"PRIVATE_PROVIDER_HISTORY_REFUSAL"
-            self.send_response(403)
+            body = b'{"error":{"code":"rate_limit_exceeded","message":"PRIVATE_PROVIDER_HISTORY_REFUSAL"}}'
+            self.send_response(status)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -613,7 +621,14 @@ def test_authorized_history_reaches_native_provider_review_worker_once(
             repository_evidence="Producer-qualified synthetic evidence",
         )
         assert outcome.returncode == 2
-        assert "HTTP 403" in outcome.stderr
+        assert f"HTTP {status}" in outcome.stderr
+        failure = outcome.provider_failure
+        assert failure is not None
+        assert failure.origin == "provider" and failure.http_status == status
+        assert failure.stage == "response_headers" and failure.tool_effects == "unknown"
+        assert failure.kind == ("transient_refusal" if status == 429 else "policy")
+        assert failure.rejection_code == ("rate_limit_exceeded" if status == 429 else None)
+        assert "PRIVATE" not in failure.model_dump_json()
         assert "PRIVATE_PROVIDER_HISTORY_REFUSAL" not in outcome.stderr
         assert len(observed) == 1
         assert authorization == [f"Bearer {fixture_key}"]
@@ -621,7 +636,7 @@ def test_authorized_history_reaches_native_provider_review_worker_once(
         assert fixture_key not in json.dumps(observed)
         assert observed[0]["previous_response_id"] == "authorized-reference"
         assert "allow_provider_history" not in observed[0]
-        assert not (scratch / "agent-provider-request.json").exists()
+        assert not list(scratch.iterdir())
     finally:
         provider.shutdown()
         serving.join(timeout=5)
@@ -629,11 +644,11 @@ def test_authorized_history_reaches_native_provider_review_worker_once(
         assert not serving.is_alive()
 
 
-@pytest.mark.parametrize("status", [301, 302, 307, 401, 403, 429, 500])
-def test_http_failures_are_not_retried_followed_or_echoed(status):
-    requests = []
+@pytest.mark.parametrize("status", [301, 302, 307, 401, 403, 429, 500, 503])
+def test_http_failures_are_not_retried_followed_or_echoed(status: int) -> None:
+    requests: list[httpx2.Request] = []
 
-    def handler(request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         return httpx2.Response(
             status,
@@ -641,38 +656,144 @@ def test_http_failures_are_not_retried_followed_or_echoed(status):
             text="PRIVATE_KEY PRIVATE_PROMPT",
         )
 
-    with pytest.raises(AgentProviderError, match=f"HTTP {status}") as error:
+    with pytest.raises(AgentProviderRequestError, match=f"HTTP {status}") as error:
         AgentProviderClient(transport=httpx2.MockTransport(handler)).complete(
             selection(), [AgentMessage("user", "PRIVATE_PROMPT")]
         )
     assert len(requests) == 1
     assert "PRIVATE" not in str(error.value)
+    observed = error.value.provider_failure
+    assert observed.kind == {401: "authentication", 403: "policy"}.get(status, "unknown")
+    assert observed.acceptance == "unknown" and observed.rejection_code is None
 
 
-@pytest.mark.parametrize("error_type", [httpx2.ConnectError, httpx2.ReadTimeout])
-def test_network_and_timeout_errors_are_sanitized(error_type):
-    def handler(request):
+@pytest.mark.parametrize(
+    "error_type,kind",
+    [
+        (httpx2.ConnectError, "unknown"),
+        (httpx2.ReadTimeout, "timeout"),
+        (httpx2.ReadError, "lost_acknowledgement"),
+        (httpx2.WriteError, "lost_acknowledgement"),
+    ],
+)
+def test_network_and_timeout_errors_are_sanitized(
+    error_type: type[httpx2.RequestError], kind: str
+) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         raise error_type("PRIVATE_KEY PRIVATE_PROMPT", request=request)
 
     messages = [AgentMessage("user", "PRIVATE_PROMPT")]
-    with pytest.raises(AgentProviderError) as error:
+    with pytest.raises(AgentProviderRequestError) as error:
         AgentProviderClient(transport=httpx2.MockTransport(handler)).complete(selection(), messages)
     assert "PRIVATE" not in "".join(traceback.format_exception(error.value))
+    failure = error.value.provider_failure
+    assert failure.kind == kind and failure.stage == "awaiting_response"
+    assert failure.origin == "transport" and failure.acceptance == "unknown"
+    assert "PRIVATE" not in failure.model_dump_json()
+
+
+def test_typed_connection_refusal_establishes_a_pre_send_outage() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("PRIVATE", request=request) from ConnectionRefusedError(
+            errno.ECONNREFUSED, "PRIVATE"
+        )
+
+    with pytest.raises(AgentProviderRequestError) as error:
+        AgentProviderClient(transport=httpx2.MockTransport(handler)).complete(
+            selection(), [AgentMessage("user", "Inspect the candidate")]
+        )
+    failure = error.value.provider_failure
+    assert (failure.origin, failure.kind) == ("transport", "pre_send_unavailable")
+    assert (failure.stage, failure.acceptance) == ("before_send", "not_sent")
+    assert failure.http_status is None and failure.tool_effects == "not_applicable"
+
+
+@pytest.mark.parametrize("extension", ["tools", "functions", "actions"])
+def test_provider_extensions_preserve_unknown_tool_effects(extension: str) -> None:
+    selected = selection(parameters={extension: [{"name": "example"}]})
+    client = AgentProviderClient(
+        transport=httpx2.MockTransport(
+            lambda _: httpx2.Response(429, json={"error": {"code": "rate_limit_exceeded"}})
+        )
+    )
+    with pytest.raises(AgentProviderRequestError) as error:
+        client.complete(selected, [AgentMessage("user", "Inspect the candidate")])
+    assert error.value.provider_failure.kind == "transient_refusal"
+    assert error.value.provider_failure.tool_effects == "unknown"
 
 
 class TrackingStream(httpx2.SyncByteStream):
-    def __init__(self, chunks):
+    def __init__(self, chunks: list[bytes]) -> None:
         self.chunks = chunks
         self.closed = False
         self.read_count = 0
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[bytes]:
         for chunk in self.chunks:
             self.read_count += 1
             yield chunk
 
-    def close(self):
+    def close(self) -> None:
         self.closed = True
+
+
+@pytest.mark.parametrize(
+    "status,headers,reads",
+    [
+        (503, {}, 0),
+        (429, {"Content-Encoding": "gzip"}, 0),
+        (429, {"Content-Length": str(MAX_REJECTION_BYTES + 1)}, 0),
+        (429, {"Content-Length": "256"}, 1),
+    ],
+)
+def test_unqualified_error_body_cannot_prove_temporary_refusal(
+    status: int, headers: dict[str, str], reads: int
+) -> None:
+    stream = TrackingStream([b'{"error":{"code":"rate_limit_exceeded"}}'])
+    client = AgentProviderClient(
+        transport=httpx2.MockTransport(
+            lambda _: httpx2.Response(status, headers=headers, stream=stream)
+        )
+    )
+    with pytest.raises(AgentProviderRequestError) as error:
+        client.complete(selection(), [AgentMessage("user", "Inspect the candidate")])
+    assert stream.closed and stream.read_count == reads
+    failure = error.value.provider_failure
+    assert failure.kind == "unknown" and failure.rejection_code is None
+
+
+def test_bounded_rejection_does_not_consume_or_trust_an_oversized_prefix() -> None:
+    stream = TrackingStream(
+        [
+            b'{"error":{"code":"rate_limit_exceeded"}}' + b" " * MAX_REJECTION_BYTES,
+            b"must not read",
+        ]
+    )
+    client = AgentProviderClient(
+        transport=httpx2.MockTransport(lambda _: httpx2.Response(429, stream=stream))
+    )
+    with pytest.raises(AgentProviderRequestError) as error:
+        client.complete(selection(), [AgentMessage("user", "Inspect the candidate")])
+    assert stream.closed and stream.read_count == 1
+    assert error.value.provider_failure.kind == "unknown"
+
+
+@pytest.mark.parametrize("status", [200, 429])
+def test_incomplete_stream_never_promotes_a_visible_error_code(status: int) -> None:
+    class Interrupted(httpx2.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b'{"error":{"code":"rate_limit_exceeded"}}'
+            raise httpx2.ReadError("PRIVATE")
+
+    client = AgentProviderClient(
+        transport=httpx2.MockTransport(lambda _: httpx2.Response(status, stream=Interrupted()))
+    )
+    with pytest.raises(AgentProviderRequestError) as error:
+        client.complete(selection(), [AgentMessage("user", "Inspect the candidate")])
+    failure = error.value.provider_failure
+    assert failure.kind == "partial_stream" and failure.rejection_code is None
+    assert failure.stage == "response_body" and failure.acceptance == "response_started"
+    assert failure.http_status == status
 
 
 def test_oversized_response_stops_reading_and_closes_the_stream():
@@ -715,17 +836,26 @@ def test_oversized_request_fails_before_transport(length):
 
 @pytest.mark.parametrize(
     "payload",
-    [b"not json", b'{"error":"PRIVATE_KEY"}', b'{"choices":[],"choices":[]}', b'{"x":NaN}'],
+    [
+        b"not json",
+        b'{"error":"PRIVATE_KEY"}',
+        b'{"error":{"code":"rate_limit_exceeded"}}',
+        b'{"choices":[],"choices":[]}',
+        b'{"x":NaN}',
+    ],
 )
-def test_malformed_or_error_payloads_are_not_success(payload):
-    def handler(request):
+def test_malformed_or_error_payloads_are_not_success(payload: bytes) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, content=payload)
 
-    with pytest.raises(AgentProviderError) as error:
+    with pytest.raises(AgentProviderRequestError) as error:
         AgentProviderClient(transport=httpx2.MockTransport(handler)).complete(
             selection(), [AgentMessage("user", "hello")]
         )
     assert "PRIVATE_KEY" not in str(error.value)
+    failure = error.value.provider_failure
+    assert failure.kind == "invalid_response" and failure.origin == "client"
+    assert failure.acceptance == "response_started" and failure.stage == "response_body"
 
 
 @pytest.mark.parametrize(

@@ -9,10 +9,12 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import httpx2
 import pytest
@@ -23,8 +25,14 @@ from oh_goon.core.models.agent_providers import (
     ResolvedAgentModel,
 )
 from oh_goon.engine.command import run_command
-from oh_goon.integrations.agent_inference_broker import NativePhaseInput, approved_model_broker
+from oh_goon.integrations.agent_inference_broker import (
+    ApprovedModelBroker,
+    NativePhaseInput,
+    approved_model_broker,
+)
 from oh_goon.integrations.agent_inference_relay import model_inference_relay
+from oh_goon.integrations.agent_pi_notes import PI_NOTES_ROUTE, PiNoteChannel
+from oh_goon.integrations.agent_provider_failures import MAX_REJECTION_BYTES
 
 EVIDENCE = "Exact Hashmarks packet: qualified=true; coverage=bounded; freshness=captured; π"
 SKILL = "# Native Skill\nPreserve complete scope and report evidence."
@@ -42,6 +50,7 @@ PHASE: NativePhaseInput = {
 STREAM = b'data: {"choices":[{"delta":{"tool_calls":[{"function":{"name":"edit","arguments":"{}"}}]}}]}\n\ndata: [DONE]\n\n'
 HOSTED_PROMPT_ID = "pmpt-fixture-private-identifier"
 HOSTED_PROMPT_SECRET = "fixture-private-prompt-variable"
+_RATE_REFUSAL = b'{"error":{"code":"rate_limit_exceeded","message":"private-refusal"}}'
 
 
 @dataclass
@@ -54,6 +63,7 @@ class _Provider:
     release: threading.Event = field(default_factory=threading.Event)
     hold: bool = False
     hold_after_first: bool = False
+    drop_after_request: bool = False
     base_url: str = ""
     respond: Callable[[bytes], tuple[int, tuple[bytes, ...]]] | None = None
 
@@ -72,6 +82,9 @@ def provider() -> Iterator[_Provider]:
                 (self.path, {k.lower(): v for k, v in self.headers.items()}, body)
             )
             state.started.set()
+            if state.drop_after_request:
+                self.close_connection = True
+                return
             if state.hold:
                 state.release.wait(5)
             status, chunks = (
@@ -225,6 +238,7 @@ def test_exact_native_stream_tools_settings_and_frozen_context_reach_only_select
                 assert response.status_code == 200
                 assert response.content == STREAM
     assert not broker.socket_path.exists()
+    assert broker.failure is None
     assert len(provider.requests) == 2
     for path, headers, raw in provider.requests:
         assert path == upstream
@@ -1175,6 +1189,242 @@ def test_namespace_custom_tools_and_inline_images_remain_native_data(
     assert json.loads(provider.requests[0][2])["tools"] == body["tools"]
 
 
+def _step_broker(
+    directory: Path, selected: ResolvedAgentModel, *, notes: PiNoteChannel | None = None
+) -> contextlib.AbstractContextManager[ApprovedModelBroker]:
+    return approved_model_broker(
+        directory,
+        selected,
+        task=TASK,
+        repository_evidence=EVIDENCE,
+        skill_instructions=SKILL,
+        phase=PHASE,
+        notes=notes,
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "kind", "code"),
+    [
+        (429, "transient_refusal", "rate_limit_exceeded"),
+        (401, "authentication", None),
+        (403, "policy", None),
+        (503, "unknown", None),
+    ],
+)
+def test_rejection_uses_upstream_origin_and_machine_fields_without_leaking_details(
+    directory: Path, provider: _Provider, status: int, kind: str, code: str | None
+) -> None:
+    provider.status = status
+    provider.headers = {"Content-Type": "application/json", "X-Request-ID": "private-trace"}
+    provider.chunks = (_RATE_REFUSAL[:18], _RATE_REFUSAL[18:])
+    with _step_broker(directory, _selected(provider)) as broker:
+        with _client(broker.socket_path) as client:
+            response = client.post("/v1/chat/completions", json=_body())
+            assert response.status_code == 502
+            assert broker.failure is None  # The Step may submit again until closure.
+    failure = broker.failure
+    assert failure is not None
+    assert (failure.origin, failure.kind, failure.http_status) == ("provider", kind, status)
+    assert failure.rejection_code == code and not failure.multiple_requests
+    assert failure.acceptance == ("rejected" if code else "unknown")
+    assert failure.stage == "response_headers" and failure.tool_effects == "unknown"
+    assert len(provider.requests) == 1
+    for private in ("host-only-secret", "private-refusal", "private-trace", provider.base_url):
+        assert private not in failure.model_dump_json() and private not in response.text
+
+
+@pytest.mark.parametrize(
+    ("api", "route", "expected"),
+    [
+        ("anthropic-messages", "/v1/messages", "transient_refusal"),
+        ("openai-responses", "/v1/responses", "unknown"),
+    ],
+)
+def test_overload_rejection_requires_the_selected_wire_protocol(
+    directory: Path, provider: _Provider, api: str, route: str, expected: str
+) -> None:
+    provider.status = 529
+    provider.chunks = (b'{"type":"error","error":{"type":"overloaded_error"}}',)
+    provider.headers = {
+        "Content-Type": "application/json",
+        "Content-Length": str(len(provider.chunks[0])),
+    }
+    with _step_broker(directory, _selected(provider, api)) as broker:
+        with _client(broker.socket_path) as client:
+            assert client.post(route, json=_body(api)).status_code == 502
+    failure = broker.failure
+    assert failure is not None and failure.kind == expected
+    assert failure.rejection_code == (
+        "overloaded_error" if expected == "transient_refusal" else None
+    )
+    assert len(provider.requests) == 1
+
+
+@pytest.mark.parametrize("fault", ["exact", "oversize", "short", "stalled", "compressed", "proxy"])
+def test_only_complete_bounded_direct_error_proves_provider_rejection(
+    directory: Path, provider: _Provider, fault: str
+) -> None:
+    provider.status = 429
+    provider.headers = {"Content-Type": "application/json"}
+    provider.chunks = (_RATE_REFUSAL.ljust(MAX_REJECTION_BYTES),)
+    selected = _selected(provider)
+    if fault == "oversize":
+        provider.chunks += (b" ",)
+    elif fault in {"short", "stalled"}:
+        provider.chunks = (_RATE_REFUSAL,)
+        provider.headers["Content-Length"] = str(len(_RATE_REFUSAL) + 1)
+        if fault == "stalled":
+            provider.hold_after_first = True
+            selected = _selected(provider, timeout_seconds=0.5)
+    elif fault == "compressed":
+        provider.headers["Content-Encoding"] = "gzip"
+    elif fault == "proxy":
+        # A proxy cannot prove provider rejection. It withholds the end of
+        # its response until teardown, so waiting for body bytes would stall.
+        provider.chunks = (_RATE_REFUSAL[:18],)
+        provider.hold_after_first = True
+        selected = _selected(
+            provider, base_url="http://provider.invalid/v1", proxy_url=provider.base_url
+        )
+    with _step_broker(directory, selected) as broker:
+        with _client(broker.socket_path) as client:
+            assert client.post("/v1/chat/completions", json=_body()).status_code == 502
+    failure = broker.failure
+    assert failure is not None and len(provider.requests) == 1
+    if fault == "exact":
+        assert failure.kind == "transient_refusal" and failure.acceptance == "rejected"
+    elif fault in {"short", "stalled"}:
+        assert failure.origin == "transport" and failure.http_status == 429
+        assert failure.stage == "response_body" and failure.acceptance == "response_started"
+        assert failure.kind == ("partial_stream" if fault == "short" else "timeout")
+        assert failure.rejection_code is None
+    else:
+        assert failure.kind == failure.acceptance == "unknown"
+        assert failure.rejection_code is None
+
+
+@pytest.mark.parametrize("also_infer", [False, True])
+def test_refused_notes_operation_does_not_count_as_an_inference_request(
+    directory: Path, provider: _Provider, also_infer: bool
+) -> None:
+    provider.status = 429
+    provider.chunks = (_RATE_REFUSAL,)
+    headers = {"Authorization": "Bearer oh-goon-local"}
+    with _step_broker(directory, _selected(provider), notes=PiNoteChannel(Mock())) as broker:
+        with _client(broker.socket_path) as client:
+            refused = client.post(
+                PI_NOTES_ROUTE, headers=headers, json={"operation": "read", "after": 0}
+            )
+            assert refused.status_code == 409 and not provider.requests
+            if also_infer:
+                ready = client.post(PI_NOTES_ROUTE, headers=headers, json={"operation": "ready"})
+                assert ready.status_code == 200
+                assert client.post("/v1/chat/completions", json=_body()).status_code == 502
+    if also_infer:
+        assert len(provider.requests) == 1
+        assert broker.failure is not None and not broker.failure.multiple_requests
+        assert broker.failure.kind == "transient_refusal"
+    else:
+        assert broker.failure is None and not provider.requests
+
+
+def test_local_notes_unavailable_is_not_an_upstream_503(
+    directory: Path, provider: _Provider
+) -> None:
+    with _step_broker(directory, _selected(provider), notes=PiNoteChannel(Mock())) as broker:
+        with _client(broker.socket_path) as client:
+            assert client.post("/v1/chat/completions", json=_body()).status_code == 503
+    failure = broker.failure
+    assert failure is not None and not provider.requests
+    assert failure.origin == "broker" and failure.http_status == 503
+    assert failure.kind == "policy" and failure.acceptance == "not_sent"
+    assert failure.stage == "before_send" and failure.rejection_code is None
+
+
+@pytest.mark.parametrize("statuses", [(429, 200), (200, 429), (429, 429)])
+def test_one_native_step_cannot_infer_single_refusal_after_several_requests(
+    directory: Path, provider: _Provider, statuses: tuple[int, int]
+) -> None:
+    with _step_broker(directory, _selected(provider)) as broker:
+        with _client(broker.socket_path) as client:
+            for status in statuses:
+                provider.status = status
+                provider.chunks = (_RATE_REFUSAL,) if status == 429 else (STREAM,)
+                result = client.post("/v1/chat/completions", json=_body())
+                assert result.status_code == (502 if status == 429 else 200)
+    failure = broker.failure
+    assert failure is not None and failure.multiple_requests and len(provider.requests) == 2
+    assert failure.kind == failure.acceptance == "unknown"
+    assert failure.rejection_code is None and failure.http_status is None
+
+
+def test_concurrent_native_request_invalidates_apparent_single_rejection(
+    directory: Path, provider: _Provider
+) -> None:
+    def respond(body: bytes) -> tuple[int, tuple[bytes, ...]]:
+        if json.loads(body)["stream"]:
+            provider.release.wait(5)
+            return 200, (STREAM,)
+        return 429, (_RATE_REFUSAL,)
+
+    provider.respond = respond
+    with _step_broker(directory, _selected(provider)) as broker:
+        with _client(broker.socket_path) as client, ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(client.post, "/v1/chat/completions", json=_body())
+            try:
+                assert provider.started.wait(2)
+                refusal = client.post("/v1/chat/completions", json={**_body(), "stream": False})
+                assert refusal.status_code == 502
+                assert broker.failure is None and not pending.done()
+            finally:
+                provider.release.set()
+            assert pending.result(timeout=3).status_code == 200
+    failure = broker.failure
+    assert failure is not None and failure.multiple_requests
+    assert failure.acceptance == failure.kind == "unknown"
+    assert len(provider.requests) == 2
+
+
+def test_connection_refused_before_any_upstream_request(
+    directory: Path, provider: _Provider
+) -> None:
+    with socket.socket() as offline:
+        offline.bind(("127.0.0.1", 0))
+        selected = _selected(provider, base_url=f"http://127.0.0.1:{offline.getsockname()[1]}")
+        with _step_broker(directory, selected) as broker:
+            with _client(broker.socket_path) as client:
+                assert client.post("/v1/chat/completions", json=_body()).status_code == 502
+    failure = broker.failure
+    assert failure is not None and not provider.requests
+    assert (failure.origin, failure.kind) == ("transport", "pre_send_unavailable")
+    assert failure.stage == "before_send" and failure.acceptance == "not_sent"
+
+
+@pytest.mark.parametrize("fault", ["lost_acknowledgement", "timeout", "partial_stream"])
+def test_provider_failure_after_submission_preserves_uncertainty(
+    directory: Path, provider: _Provider, fault: str
+) -> None:
+    provider.hold = fault == "timeout"
+    provider.drop_after_request = fault == "lost_acknowledgement"
+    if fault == "partial_stream":
+        provider.headers["Content-Length"] = str(len(STREAM) + 1)
+    with _step_broker(directory, _selected(provider, timeout_seconds=0.5)) as broker:
+        with _client(broker.socket_path) as client:
+            if fault == "partial_stream":
+                with pytest.raises(httpx2.RemoteProtocolError):
+                    client.post("/v1/chat/completions", json=_body())
+            else:
+                assert client.post("/v1/chat/completions", json=_body()).status_code == 502
+    failure = broker.failure
+    assert failure is not None and len(provider.requests) == 1
+    assert failure.origin == "transport" and failure.kind == fault
+    if fault == "partial_stream":
+        assert failure.stage == "response_body" and failure.acceptance == "response_started"
+    else:
+        assert failure.stage == "awaiting_response" and failure.acceptance == "unknown"
+
+
 @pytest.mark.parametrize("mode", ["redirect", "declared-bound", "stream-bound", "compressed"])
 def test_provider_redirects_and_response_expansion_fail_closed(
     directory: Path, provider: _Provider, mode: str
@@ -1205,6 +1455,12 @@ def test_provider_redirects_and_response_expansion_fail_closed(
                 assert response.status_code == 502
                 assert "host-only-secret" not in response.text
     assert len(provider.requests) == 1
+    assert broker.failure is not None and broker.failure.rejection_code is None
+    if mode != "redirect":
+        assert broker.failure.acceptance == "response_started"
+        assert broker.failure.kind == (
+            "partial_stream" if mode == "stream-bound" else "invalid_response"
+        )
 
 
 def test_selected_model_catalog_and_raw_loopback_relay(
@@ -1326,6 +1582,8 @@ def test_cancellation_closes_inflight_http_and_private_socket(
         thread.join()
         assert time.monotonic() - started < 2
     assert failures
+    assert broker.failure is not None and broker.failure.kind == "cancelled"
+    assert broker.failure.acceptance == "unknown"
     assert not broker.socket_path.exists()
     assert not any(thread.name.startswith("oh-goon-inference") for thread in threading.enumerate())
 
@@ -1390,6 +1648,8 @@ def test_cancellation_after_first_stream_chunk_reports_incomplete_transport(
                 cancelled.set()
                 with pytest.raises(httpx2.RemoteProtocolError):
                     next(iterator)
+    assert broker.failure is not None and broker.failure.kind == "cancelled"
+    assert broker.failure.acceptance == "response_started"
 
 
 def test_cancelled_or_oversized_context_rejects_before_socket_creation(

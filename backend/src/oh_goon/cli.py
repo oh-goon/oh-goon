@@ -517,6 +517,11 @@ def _main(
     from oh_goon.cli_result import CliUsageRejected, select_json_output
 
     select_json_output(bool(getattr(args, "as_json", False)))
+    if args.command == "run" and args.failover_provider and not args.supervise_repair:
+        raise CliUsageRejected(
+            "REPAIR_FAILOVER_SELECTION_INVALID",
+            "Use --failover-provider with --authorize-repair and --supervise-repair CAMPAIGN_ID.",
+        )
     if args.command == "run" and args.supervise_repair is not None:
         if (
             len(args.supervise_repair) != 1

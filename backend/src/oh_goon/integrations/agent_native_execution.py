@@ -649,6 +649,7 @@ class NativeAgentEventParser:
         self._pending = ""
         self._pending_bytes = 0
         self._observations: list[AgentHarnessObservation] = []
+        self.reported_tool_activity = False
         self._omitted = 0
         self._final_text = ""
         self._final_text_bytes = 0
@@ -749,6 +750,10 @@ class NativeAgentEventParser:
     def _observe(
         self, kind: Literal["agent", "tool", "context"], name: str, identifier: object = None
     ) -> None:
+        # Retain this conservative signal even if the bounded event list is full
+        # or the original process is cancelled before a terminal protocol frame.
+        if kind == "tool":
+            self.reported_tool_activity = True
         if len(self._observations) >= _MAX_OBSERVATIONS:
             self._omitted += 1
             return
