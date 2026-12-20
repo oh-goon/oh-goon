@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
+from oh_goon.core.models.pytest_selection import StructuredPytestMember
+from oh_goon.runtime.execution.executed_membership_identity import (
+    executed_verification_membership_identity,
+)
 from oh_goon.runtime.execution.shard_models import ShardExecutionReport, ShardResult
 
 
@@ -28,14 +33,6 @@ def _walk_results(results: tuple[ShardResult, ...]) -> tuple[ShardResult, ...]:
     for result in results:
         visit(result)
     return tuple(rows)
-
-
-def _completed_leaf_members(result: ShardResult) -> tuple[str, ...]:
-    if result.children:
-        return tuple(
-            member for child in result.children for member in _completed_leaf_members(child)
-        )
-    return result.members if result.passed else ()
 
 
 def _attempt_payload(result: ShardResult) -> list[dict[str, object]]:
@@ -68,20 +65,56 @@ def _lineage_row(result: ShardResult) -> dict[str, object]:
     }
 
 
+def _require_passing_leaf(leaf: ShardResult) -> None:
+    """Check the recorded attempts without making a new retry or resume decision."""
+    if leaf.status == "RESUMED_PASS":
+        if leaf.resumed is not True or leaf.attempts:
+            raise ValueError("resumed pass requires reuse without a fresh attempt")
+        return
+    if leaf.resumed is not False or not leaf.attempts:
+        raise ValueError("fresh pass requires its own execution attempts")
+    for number, attempt in enumerate(leaf.attempts, start=1):
+        if (
+            attempt.physical_work_identity != leaf.work_identity
+            or type(attempt.attempt) is not int
+            or attempt.attempt != number
+        ):
+            raise ValueError("passing shard has an inconsistent physical attempt sequence")
+        if number < len(leaf.attempts):
+            if (
+                attempt.retry_admitted is not True
+                or not attempt.retry_reason
+                or attempt.status not in {"FAIL", "TIMEOUT", "ENVIRONMENT_BLOCKED"}
+                or attempt.returncode == 0
+                or (attempt.status == "TIMEOUT" and attempt.returncode is not None)
+                or (attempt.status == "FAIL" and attempt.returncode is None)
+            ):
+                raise ValueError("passing shard has an inconsistent retry history")
+        elif (
+            attempt.status != "PASS"
+            or type(attempt.returncode) is not int
+            or attempt.returncode != 0
+            or attempt.retry_admitted is not False
+            or attempt.retry_reason is not None
+        ):
+            raise ValueError("passing shard requires a terminal zero-exit pass")
+
+
 def build_execution_coverage(
-    selected: tuple[str, ...],
+    selected: Mapping[str, StructuredPytestMember],
     report: ShardExecutionReport,
 ) -> VerificationExecutionCoverage:
     walked = _walk_results(report.results)
     attempted = tuple(
         sorted({member for result in walked if result.attempts for member in result.members})
     )
-    resumed = tuple(
-        sorted({member for result in walked if result.resumed for member in result.members})
-    )
-    completed_raw = tuple(
-        member for result in report.results for member in _completed_leaf_members(result)
-    )
+    # A resumed refinement restores the split. Only resumed leaves reused results.
+    leaves = tuple(result for result in walked if not result.children)
+    for leaf in leaves:
+        if leaf.passed:
+            _require_passing_leaf(leaf)
+    resumed = tuple(sorted({member for leaf in leaves if leaf.resumed for member in leaf.members}))
+    completed_raw = tuple(member for leaf in leaves if leaf.passed for member in leaf.members)
     counts: dict[str, int] = {}
     for member in completed_raw:
         counts[member] = counts.get(member, 0) + 1
@@ -95,13 +128,37 @@ def build_execution_coverage(
     missing = tuple(sorted(selected_set - completed_set))
     extras = tuple(sorted(observed_set - selected_set))
     duplicates = tuple(sorted(member for member, count in counts.items() if count > 1))
+    # A partial report can be accurate. Check its summary against the actual passing
+    # leaves before projecting any terminal membership onto the admitted selection.
+    completed = tuple(sorted(completed_raw))
+    complete = not duplicates and selected_set == completed_set
+    if (
+        report.actual_executed_members != completed
+        or report.actual_executed_membership_identity
+        != executed_verification_membership_identity(completed)
+        or report.membership_complete is not complete
+    ):
+        raise ValueError("execution report membership disagrees with terminal results")
+    success = report.passed and not missing and not extras and not duplicates
+    if success:
+        # A selector string alone cannot establish the original producer member.
+        for result in walked:
+            if result.children and result.members != tuple(
+                member for child in result.children for member in child.members
+            ):
+                raise ValueError("refined results disagree with their parent membership")
+            if len(result.members) != len(result.pytest_members) or any(
+                selected.get(selector) != member
+                for selector, member in zip(result.members, result.pytest_members, strict=True)
+            ):
+                raise ValueError("execution result differs from the admitted pytest projection")
     return VerificationExecutionCoverage(
         attempted=attempted,
         resumed=resumed,
-        completed=tuple(sorted(completed_raw)),
+        completed=completed,
         missing=missing,
         duplicates=duplicates,
         extras=extras,
         lineage=tuple(_lineage_row(result) for result in walked),
-        terminal_success=bool(report.passed and not missing and not extras and not duplicates),
+        terminal_success=success,
     )
