@@ -139,6 +139,11 @@ def nominate_changed_verification(
                     nomination = native.verification.nomination(member)
                     if validate_verification_nomination(nomination).get("valid") is not True:
                         raise ValueError("Hashmarks rejected a required verification nomination")
+                    target = (
+                        nomination["verification_target"] if nomination["available"] else nomination
+                    )
+                    if not isinstance(target, Mapping) or target.get("path") != member:
+                        raise ValueError("Hashmarks nomination names a different file")
                     direct[member] = {"nomination": nomination, "workspace_prefix": ""}
                 return direct[member]
 
@@ -172,15 +177,15 @@ def nominate_changed_verification(
                     ):
                         own = explicit_check(member)
                         nomination = own["nomination"]
-                        if (
-                            nomination.get("available") is not True
-                            or nomination["scope"] != "test-file"
+                        # A test-shaped fixture may have no native runner. Preserve that
+                        # observation alongside its consumers just as the packet would.
+                        if nomination["available"] and (
+                            nomination["scope"] != "test-file"
                             or nomination["verification_target"].get("test_symbol") is not None
-                            or nomination["verification_target"]["path"] != member
                             or nomination["source_member_revision"]
                             != change["source"]["member"]["member_revision"]
                         ):
-                            raise ValueError("Missing or inconsistent changed verifier nomination")
+                            raise ValueError("Inconsistent changed verifier nomination")
                         nominations.append(own)
                     observation = {
                         "changed_path": member,

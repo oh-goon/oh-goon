@@ -282,6 +282,15 @@ def test_changed_verifier_keeps_its_own_nomination_when_consumers_fill_the_packe
         own["source_member_revision"] == packet["changes"][0]["source"]["member"]["member_revision"]
     )
 
+    # A required policy check for this same file shares the one direct lookup.
+    with CodeMap(nested_repository) as native, monkeypatch.context() as patch:
+        observed = Mock(wraps=native, workspace=native.workspace)
+        patch.setattr("hashmarks.CodeMap", lambda *_args, **_kwargs: nullcontext(observed))
+        overlap = nominate_changed_verification(nested_repository, (shared,), required=(shared,))
+        observed.verification.nomination.assert_called_once_with(shared)
+    assert overlap["required_checks"] == [{"nomination": own, "workspace_prefix": ""}]
+    assert overlap["observations"] == [row]
+
     # A valid nomination from before an edit cannot qualify the new source.
     member = nested_repository / shared
     member.write_text(member.read_text().replace("17", "18"))
@@ -291,6 +300,38 @@ def test_changed_verifier_keeps_its_own_nomination_when_consumers_fill_the_packe
         monkeypatch.setattr("hashmarks.CodeMap", lambda *_args, **_kwargs: nullcontext(observed))
         with pytest.raises(ValueError, match="changed verifier nomination"):
             nominate_changed_verification(nested_repository, (shared,))
+        with pytest.raises(ValueError, match="different file"):
+            nominate_changed_verification(nested_repository, (), required=(consumers[0],))
+
+
+def test_test_shaped_data_keeps_both_consumers_without_a_runnable_self_nomination(
+    nested_repository: Path,
+) -> None:
+    fixture = "scripts/tests/fixtures/data/example.test.ts"
+    member = nested_repository / fixture
+    member.parent.mkdir(parents=True)
+    member.write_text("export const value = 17;\n")
+    consumers = ("backend/tests/test_alpha.py", "backend/tests/test_bravo.py")
+    for consumer in consumers:
+        (nested_repository / consumer).write_text(
+            "from pathlib import Path\nfrom shutil import copytree\n"
+            "ROOT = Path(__file__).resolve().parents[2]\n"
+            "def test_fixture(tmp_path):\n"
+            "    app = copytree(ROOT / 'scripts/tests/fixtures/data', tmp_path / 'app')\n"
+            "    assert (app / 'example.test.ts').is_file()\n"
+        )
+
+    evidence = nominate_changed_verification(nested_repository, (fixture,))
+    (row,) = evidence["observations"]
+    assert row["state"] == "LINKED"
+    assert row["changed_set"]["bounds"]["omitted_targets"] == 1
+    nominations = [item["nomination"] for item in row["nominations"]]
+    assert sorted(n["verification_target"]["path"] for n in nominations if n["available"]) == list(
+        consumers
+    )
+    (unavailable,) = [n for n in nominations if not n["available"]]
+    assert unavailable["path"] == fixture
+    assert row["qualification"]["negative_evidence_admissible"] is False
 
 
 def test_verification_support_keeps_its_needed_relationship_view_and_intact_packet(

@@ -446,13 +446,18 @@ Each observation retains its complete native changed-set packet. The ordinary
 executable projection omits duplicate contexts and relationships; support and
 dependency admission retain their consumed relationship views. Canonical packet
 facts and exact membership remain unchanged.
+
 Two consumers can fill both target slots when a changed verifier also
 provides a fixture. If Hashmarks classifies the change as a verifier and
 reports omitted targets without returning the verifier itself, request
 its file nomination within the same native read. Reuse an existing explicit
-policy nomination for that file when available. Require the exact path and
-member revision. Keep both consumers and the intact bounded packet, including
-its omissions. No other change expands the search to recover omitted targets.
+policy nomination for that file when available. Check the returned path.
+An executable nomination must cover the entire file at its current revision.
+If Hashmarks reports the file as unavailable, preserve that observation
+alongside the consumers. For example, a TypeScript file copied as test data
+can have Python consumers without a runnable Vitest target. In both cases,
+keep the bounded packet intact, including its omissions. Native collection
+and the independent merge check still determine which cases must run.
 The [regression](../../backend/tests/unit/integrations/test_hashmarks_development_verification.py)
 also checks that a nomination from before an edit cannot qualify the new file.
 

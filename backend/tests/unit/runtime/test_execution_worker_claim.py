@@ -17,6 +17,7 @@ from oh_goon.core.models.run_admission import (
     FleetRunAdmissionIntent,
     fleet_repository_scope,
 )
+from oh_goon.core.models.run_resources import RunConcurrencyAdmission
 from oh_goon.core.vocabulary import (
     FleetRunEventType,
     FleetRunStatus,
@@ -29,8 +30,11 @@ from oh_goon.runtime.execution.lease_environment import SystemLeaseEnvironment
 from oh_goon.runtime.execution.sqlite_lease import SQLiteExecutionLeaseStore
 from oh_goon.runtime.journal import Journal
 from tests.factories.capabilities import capability_snapshot
-from tests.factories.run_concurrency import run_concurrency_admission
-from tests.factories.run_resources import run_resource_envelope
+from tests.factories.run_resources import (
+    native_runtime_slice_evidence,
+    run_concurrency_policy,
+    run_resource_envelope,
+)
 
 
 class _ProcessEnvironment:
@@ -149,7 +153,13 @@ def test_worker_claim_requires_agreement_between_reservation_and_queued_run(
     revision = database.durable_revision()
     # Keep the ticket, Journal and native identity fixed. Only the reservation
     # observation in the claim transaction disagrees with the serial Run.
-    reservation = run_concurrency_admission(ticket.require_fleet_run_id())
+    reservation = RunConcurrencyAdmission(
+        policy=run_concurrency_policy(),
+        aggregate=native_runtime_slice_evidence(),
+        fleet_run_id=ticket.require_fleet_run_id(),
+        worker_unit_name="oh-goon-run-fixture.scope",
+        worker_scope_identity="sha256:" + "b" * 64,
+    )
     with monkeypatch.context() as observed:
         observed.setattr(SQLiteExecutionLeaseStore, "concurrency_in", lambda *_: reservation)
         with pytest.raises(OwnershipLost):
