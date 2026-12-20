@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from oh_goon.core.models.operation import ReadinessOperationEvidence
-from oh_goon.core.vocabulary import OperationAction
+from oh_goon.core.vocabulary import OperationAction, PolicySource
 from oh_goon.engine.git import GitService
 from oh_goon.engine.runner import EngineRunner
 from tests.factories.capabilities import capability_request, execute_capability_runner
@@ -51,6 +51,8 @@ def test_init_report_binds_effective_policy_and_sources(
     policy = report.evidence.policy
     assert report.policy == policy
     assert policy.values.require_remote is False
+    assert policy.sources.require_remote is PolicySource.FLEET_POLICY
+    assert policy.sources.workspace_scope is PolicySource.DERIVED
     values = policy.values.model_dump(mode="json")
     sources = policy.sources.model_dump(mode="json")
     for native_uv_field in (
