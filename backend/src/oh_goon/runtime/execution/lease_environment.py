@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+import select
+from collections.abc import Callable
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Protocol
 
 from oh_goon.core.process_birth import observe_process_birth, observe_process_state
@@ -15,6 +18,33 @@ class LeaseEnvironment(Protocol):
 
 
 class SystemLeaseEnvironment:
+    def observe_worker_exit(
+        self,
+        pid: int,
+        identity: str,
+        *,
+        deadline: float,
+        cancelled: Callable[[], bool] | None,
+    ) -> None:
+        """Wait on the original Linux process only. The caller must reread settlement."""
+        try:
+            descriptor = os.pidfd_open(pid)
+        except ProcessLookupError:
+            return
+        try:
+            # Bind the descriptor before comparing birth. Never follow a reused PID.
+            if self.process_identity(pid) != identity:
+                return
+            poller = select.poll()
+            poller.register(descriptor, select.POLLIN)
+            while (remaining := deadline - monotonic()) > 0:
+                if cancelled is not None and cancelled():
+                    return
+                if poller.poll(max(1, int(min(remaining, 0.25) * 1000))):
+                    return
+        finally:
+            os.close(descriptor)
+
     def now(self) -> datetime:
         return datetime.now(UTC)
 

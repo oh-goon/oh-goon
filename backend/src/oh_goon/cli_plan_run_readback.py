@@ -903,6 +903,30 @@ def _campaign(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
+def _repair_recovery(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
+    inspection = runtime.plans.inspect_repair_recovery(args.fleet_run_id)
+    if args.as_json:
+        _print_json(
+            {
+                "schema": "oh-goon.repair-recovery/v1",
+                "campaign_id": args.fleet_run_id,
+                "action": inspection.action,
+                "reason": inspection.reason,
+                "next_phase": inspection.next_phase,
+                "remaining_runs": inspection.remaining_runs,
+            }
+        )
+    else:
+        print(f"Campaign {args.fleet_run_id} | recovery action {inspection.action}")
+        print(
+            f"Next phase {inspection.next_phase or 'none'} | remaining Runs {inspection.remaining_runs}"
+        )
+        if inspection.reason:
+            print(inspection.reason)
+        print("Read-only inspection. No work was started.")
+    return 0
+
+
 def _feedback(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     """Render the same bounded observation returned by the original Run API."""
     feedback = runtime.runs.get(args.fleet_run_id).feedback
@@ -931,6 +955,7 @@ _READ_COMMANDS = {
     "handoff": _handoff,
     "feedback": _feedback,
     "campaign": _campaign,
+    "repair-recovery": _repair_recovery,
 }
 
 

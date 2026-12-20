@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
+
+from pydantic import Field
 
 from oh_goon.core.models.agent_repair import AgentCampaignFact
+from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.operation import OperationReport
 from oh_goon.core.models.reconciliation import (
     RepositoryEffectAcknowledgementEvidence,
     RepositoryEffectReconciliationEvidence,
 )
 from oh_goon.core.models.run_events import FleetRunEvent
+from oh_goon.core.process_birth import ProcessBirthIdentity
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +61,25 @@ class AgentCampaignCommitted:
     fact: AgentCampaignFact
 
 
+class CampaignController(ImmutableModel):
+    """Private opt-in controller custody, outside the phase/decision sequence."""
+
+    kind: Literal["controller"] = "controller"
+    campaign_id: str = Field(min_length=1, max_length=160)
+    expected_revision: int = Field(strict=True, ge=1)
+    previous_controller_revision: int = Field(strict=True, ge=0)
+    recovery_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    birth: ProcessBirthIdentity
+    pid_namespace: tuple[int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignControllerCommitted:
+    revision: int
+    session_id: str
+    fact: CampaignController
+
+
 OperationFact = OperationCommitted | FleetOperationCommitted
 JournalEntry = (
     OperationFact
@@ -63,4 +87,5 @@ JournalEntry = (
     | EffectReconciliationCommitted
     | EffectAcknowledgementCommitted
     | AgentCampaignCommitted
+    | CampaignControllerCommitted
 )

@@ -11,7 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -659,27 +659,136 @@ def test_basic_readonly_commands_do_not_initialize_or_repair_state(
 
 
 @contextmanager
-def _denied_git_endpoint() -> Iterator[tuple[str, list[str]]]:
-    requests: list[str] = []
-
-    class Denied(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            requests.append(self.path)
-            self.send_error(403)
-
-        def log_message(self, format: str, *args: object) -> None:
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), Denied)
-    thread = Thread(target=server.serve_forever, daemon=True)
+def _http_endpoint(handler: type[BaseHTTPRequestHandler]) -> Generator[str, None, None]:
+    server = HTTPServer(("127.0.0.1", 0), handler)
+    thread = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}/denied.git", requests
+        yield f"http://127.0.0.1:{server.server_port}"
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
         assert not thread.is_alive()
+
+
+@pytest.mark.process
+@pytest.mark.skipif(sys.platform != "linux", reason="Controller identity requires Linux procfs")
+def test_supervised_repair_reopens_one_terminal_campaign_without_resubmitting(
+    tmp_path: Path,
+) -> None:
+    from tests.factories.agent_review import agent_review_case
+
+    state = tmp_path / "state"
+    state.mkdir()
+    environment = _environment(state)
+    reviewers: list[str] = []
+
+    class CleanReview(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            size = int(self.headers["Content-Length"])
+            assert 0 < size <= 512 * 1024
+            body = json.loads(self.rfile.read(size))
+            source = json.loads(body["messages"][1]["content"])
+            reviewers.append(source["identity"]["reviewer"])
+            review = {
+                **source["identity"],
+                "schema": "oh-goon.agent-review/v1",
+                "verdict": "CLEAN",
+                "summary": "Reviewed captured source",
+                "reviewed_paths": [member["path"] for member in source["repository"]],
+                "findings": [],
+            }
+            choice = {"finish_reason": "stop", "message": {"content": json.dumps(review)}}
+            response = json.dumps({"choices": [choice]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with _http_endpoint(CleanReview) as endpoint:
+        workflow = tmp_path / "workflow"
+        _, _, repository, options = agent_review_case(workflow, endpoint=endpoint)
+        candidate = repository / "code.txt"
+        candidate.write_text("repaired\n")
+        subprocess.run(["git", "init", "-q", str(repository)], check=True, timeout=10)
+        (state / "league.yml").write_text(
+            yaml.safe_dump({"version": 1, "folders": [str(repository)]})
+        )
+        connection = options["connection"]
+        catalog = state / "providers.json"
+        catalog.write_text(
+            json.dumps(
+                {
+                    "providers": {"test": connection.provider.model_dump(mode="json")},
+                    "models": {"review": connection.selection.model_dump(mode="json")},
+                }
+            )
+        )
+        environment["OH_GOON_PROVIDERS_FILE"] = str(catalog)
+        (workflow / "run.yml").write_text(
+            yaml.safe_dump(
+                {
+                    "version": 2,
+                    "source": {"kind": "file-plan", "path": "plan.yml"},
+                    "target": {"repository": str(repository)},
+                    "inputs": options["inputs"],
+                    "agent": {
+                        "model_profile": "review",
+                        "acceptance": "agentic-review",
+                        "repository_root": str(repository.parent),
+                        "skill_root": ".",
+                    },
+                    "repair": {
+                        "review_passes": 2,
+                        "write_roots": ["code.txt"],
+                        "timeout_seconds": 60,
+                        "step_timeout_seconds": 20,
+                    },
+                }
+            )
+        )
+        campaign = "stable-campaign.1"
+        _cli(environment, tmp_path, "workflow", "prepare", str(workflow), "--json")
+        lock = (workflow / "goon.lock").read_bytes()
+        command = (
+            "run",
+            str(workflow),
+            "--authorize-repair",
+            "--supervise-repair",
+            campaign,
+            "--json",
+        )
+        first = json.loads(_cli(environment, tmp_path, *command))
+        assert first["stop_reason"] == "converged" and first["committed_decision_id"]
+        assert first["repair_id"] == campaign and first["admitted_run_ids"][0] == campaign
+        assert len(first["admitted_run_ids"]) == 2
+        assert len(reviewers) == len(set(reviewers)) == 4
+        before = _database_snapshot(state / "runtime.sqlite")
+        observed = _cli(environment, tmp_path, "runs", "repair-recovery", campaign, "--json")
+        assert json.loads(observed)["action"] == "terminal"
+        assert str(tmp_path) not in observed and "providers.json" not in observed
+        assert _database_snapshot(state / "runtime.sqlite") == before
+        reopened = json.loads(_cli(environment, tmp_path, *command))
+        assert reopened["committed_decision_id"] == first["committed_decision_id"]
+        assert reopened["admitted_run_ids"] == first["admitted_run_ids"]
+        original_catalog = catalog.read_bytes()
+        changed = json.loads(original_catalog)
+        changed["models"]["review"]["model"] = "synthetic/different-recipient"
+        catalog.write_text(json.dumps(changed))
+        refused = json.loads(_cli(environment, tmp_path, *command, expected=2))
+        assert refused["status"] == "error" and "committed_decision_id" not in refused
+        catalog.write_bytes(original_catalog)
+        candidate.write_text("broken\n")
+        _cli(environment, tmp_path, *command, expected=2)
+        candidate.write_text("repaired\n")
+        (workflow / "run.yml").write_bytes((workflow / "run.yml").read_bytes() + b"\n")
+        _cli(environment, tmp_path, *command, expected=2)
+        assert len(reviewers) == 4
+        assert (workflow / "goon.lock").read_bytes() == lock
 
 
 def test_unprepared_git_source_never_acquires_from_readonly_or_run_flags(tmp_path: Path) -> None:
@@ -692,7 +801,18 @@ def test_unprepared_git_source_never_acquires_from_readonly_or_run_flags(tmp_pat
     (state / "league.yml").write_text(yaml.safe_dump({"version": 1, "folders": [str(repository)]}))
     workflow = tmp_path / "workflow"
     workflow.mkdir()
-    with _denied_git_endpoint() as (origin, requests):
+    requests: list[str] = []
+
+    class Denied(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requests.append(self.path)
+            self.send_error(403)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with _http_endpoint(Denied) as endpoint:
+        origin = endpoint + "/denied.git"
         (workflow / "run.yml").write_text(
             yaml.safe_dump(
                 {

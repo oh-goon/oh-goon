@@ -16,7 +16,12 @@ from oh_goon.core.models.agent_repair import (
 )
 from oh_goon.core.models.agent_review import AgentAdjudicationRecord, AgentReviewRecord
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
-from oh_goon.core.models.fleet_plan import ResolvedAgentStep, ResolvedCommandStep, ResolvedPlanStep
+from oh_goon.core.models.fleet_plan import (
+    ResolvedAgentStep,
+    ResolvedCommandStep,
+    ResolvedFleetPlan,
+    ResolvedPlanStep,
+)
 from oh_goon.core.models.fleet_plan_evidence import (
     FailedPlanStepTeardownEvidence,
     PlanStepExecution,
@@ -25,6 +30,45 @@ from oh_goon.core.models.fleet_plan_step_primitives import PlanStreamOutput
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.target import FleetPlanTarget
+
+
+def completed_phase_steps(
+    detail: FleetRunDetail, plan: ResolvedFleetPlan
+) -> tuple[PlanStepExecution, ...]:
+    """Require exact native terminal accounting, including supervision and cleanup."""
+    if (
+        not detail.run.status.terminal
+        or len(detail.operations) != 1
+        or detail.outcome.value != "SUCCESS"
+    ):
+        raise FleetPlanInvalid("phase Run did not finish successfully")
+    operation = detail.operations[0].evidence
+    if not isinstance(operation, FleetPlanOperationEvidence):
+        raise FleetPlanInvalid("phase Run lacks native Plan evidence")
+    evidence = operation.plan
+    if (
+        evidence is None
+        or evidence.plan_id != plan.plan_id
+        or tuple((s.step_id, s.kind) for s in evidence.steps)
+        != tuple((s.step_id, s.kind) for s in plan.steps)
+    ):
+        raise FleetPlanInvalid("phase result has incomplete or different Step membership")
+    for step in evidence.steps:
+        if (
+            step.status != "COMPLETED"
+            or len(step.attempts) != 1
+            or step.attempts[0].supervisor is None
+            or step.attempts[0].supervisor.final_process_group_quiescent is not True
+            or (
+                step.attempts[0].standard_isolation is not None
+                and step.attempts[0].standard_isolation.filesystem_cleanup != "verified"
+            )
+            or isinstance(step.teardown, FailedPlanStepTeardownEvidence)
+            or step.settlement.outcome != "SUCCESS"
+            or step.settlement.cleanup != "VERIFIED"
+        ):
+            raise FleetPlanInvalid("phase lacks complete successful native attempt evidence")
+    return evidence.steps
 
 
 def _plan_steps(detail: FleetRunDetail) -> tuple[PlanStepExecution, ...] | None:
