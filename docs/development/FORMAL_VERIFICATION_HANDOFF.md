@@ -348,6 +348,8 @@ The subprocess result covers the prepared local Bubblewrap launch with
 pinned mount sources and sealed runtime descriptors. Cgroups, signed resource
 intent, other backends, physical isolation across hosts and information flow
 through outputs, timing or authorized disclosure require separate evidence.
+The [paired observation pilot](STEP_OBSERVATIONS.md) compares what each
+recipient sees when only one protected import changes.
 
 ## Work packages
 
@@ -357,7 +359,7 @@ These dependencies describe the order of the proposed research. A focused regres
 |---|---|---|
 | WP00 | Pin accessible revision; inventory actual owners, checks, tests, existing proofs, open work and gaps; record exact source references and baseline results | none |
 | [WP01](#wp01-threat-model-and-scope) | Threat model and scope for ordinary and strict execution, trusted components, attacker powers and exclusions | WP00 |
-| WP02 | Crosswalk existing normative requirements to invariant IDs, owner, evidence, negative control and qualification status; no duplicate normative registry | WP01 |
+| [WP02](#wp02-requirements-and-evidence) | Connect the existing requirements to invariant IDs, owners, evidence, negative controls and qualification limits | WP01 |
 | WP03 | Extend existing architecture checks for uncovered ownership and dependency violations; demonstrate allowed and forbidden cases | WP02 |
 | WP04 | Pilot Hypothesis properties and stateful tests against real owners; retain minimized failures and deterministic reproduction | WP02 |
 | WP05 | Targeted mutation controls on passing baseline; demonstrate specific defect detection, not unrelated failures | WP03, WP04 |
@@ -371,20 +373,6 @@ These dependencies describe the order of the proposed research. A focused regres
 | WP13 | Anti-bypass controls, candidate-bound evidence, independent policy review, stale receipt rejection and proof-assumption audit | WP03–12 |
 | WP14 | Measure cost and effectiveness, remove duplication, integrate appropriate focused checks through existing frontdoors | WP13 |
 | WP15 | Independent scope-based final qualification, traceability and residual-risk review | all applicable packages |
-
-## Invariant inventory seed
-
-WP02 must crosswalk these topics to existing requirements rather than declare them new runtime semantics.
-
-- ARCH: single execution path, unique semantic owner, allowed dependencies/public APIs, read-only Game Tape and frontend observation paths, Hashmarks boundary.
-- EXEC: immutable admission, exclusive ticket claim, stale/replayed ticket rejection, ordered Steps, cancellation, terminal truth, exact candidate identity.
-- CAP: resource-scoped permissions, attenuation, no self-granted authority, revocation, expiration, capacity conservation.
-- INFO: cross-Run, repository, agent, Step, credential and private/public isolation; authorized disclosure and observation policy.
-- REC: crash consistency, atomicity, linearizability of claims, causal ordering, uncertain effect quarantine, no blind replay, cleanup and concurrent recovery.
-- FORM: safety, conditional liveness, termination, determinism of pure transformations, idempotence only where specified, trace refinement, proof fidelity and non-vacuity.
-- VER: negative controls, independent oracle, candidate/policy/tool/environment identity, no stale evidence or gate bypass.
-- SUP: dependency provenance, artifact integrity, reproducibility, trusted toolchain.
-- PERF: bounded verification cost, no redundant reads or analyses, reproducible two-core comparisons.
 
 ## Tool selection and evidence
 
@@ -619,74 +607,202 @@ checks placement at the local effect boundary. The
 distinguish intended delivery from diagnostics. Run live provider, privileged
 host, model and release qualification only for the corresponding claim.
 
-## WP02 security authority crosswalk (partial)
+## WP02 requirements and evidence
 
-These are existing contract obligations, not new runtime policy or established proof results.
+Use an invariant ID below to locate the decision that enforces a requirement
+and the observation that would contradict it. The [WP00 inventory](#where-to-check-a-change)
+links the implementation files. [WP01](#wp01-threat-model-and-scope) limits the
+claim to the selected execution profile and disclosure recipients.
 
-| Candidate invariant | Normative/current owner reference | Required positive and negative evidence |
-|---|---|---|
-| SAFE-REV | [Safety](../SAFETY.md): revision-bound safety cut and admission CAS | Current revision admits; intervening durable mutation invalidates stale proof |
-| SAFE-EFFECT | [Safety](../SAFETY.md): generic effect attempt and recovery | Claimed effect progresses; uncertain EFFECT_STARTED cannot automatically replay or roll back |
-| SAFE-ATOMIC | [Safety](../SAFETY.md): lifecycle and session finish | Successful owned commit; injected transaction failure/lost response cannot split lease and terminal truth |
-| CAP-POLICY | [Policy](../POLICY.md): immutable PolicySnapshot | Correct precedence and deterministic identity; adapter cannot independently change defaults |
-| CAP-STEP | [Frozen tool authority](FROZEN_TOOL_AUTHORITY.md): per-Step subset | Authorized Step receives its tools; sibling cannot inherit run-wide inventory or another Step's secrets |
-| CAP-NEED | [Frozen tool authority](FROZEN_TOOL_AUTHORITY.md): discovery is not permission | Declared permitted need executes; discovered but unauthorized executable is refused |
-| INFO-HARNESS | [Agent runtime owners](AGENT_RUNTIME_OWNERS.md): fresh admission and untrusted prior context | Authorized bounded handoff works; native session/readiness or model text cannot grant effect authority |
-| INFO-SOURCE | [Agent runtime owners](AGENT_RUNTIME_OWNERS.md): source closure privacy | Public fixture captured; private answer subtree and live dotenv refused/omitted as specified before acquisition |
-| INFO-RECEIPT | [Enforcer receipts](ENFORCER_RECEIPTS.md): privacy-safe projection | Permitted variable names and identities retained; raw imported values and resolved addresses absent |
-| ARCH-RECEIPT | [Enforcer receipts](ENFORCER_RECEIPTS.md): Journal authority | Same frozen facts project deterministically; receipt cannot authorize execution or overwrite canonical outcome |
+- **EL** refers to the [canonical execution lifecycle](OH_GOON_CANONICAL_EXECUTION_LIFECYCLE_REQUIREMENTS.md).
+  Its [failure matrix](OH_GOON_CANONICAL_EXECUTION_LIFECYCLE_REQUIREMENTS.md#101-mandatory-execution-failure-matrix)
+  and [deterministic tests](OH_GOON_CANONICAL_EXECUTION_LIFECYCLE_REQUIREMENTS.md#103-mandatory-deterministic-execution-tests)
+  distinguish failure before claim, during execution and after durable settlement.
+- **HM** refers to the [Hashmarks SSOT](OH_GOON_HASHMARKS_MANDATORY_SSOT_API_REQUIREMENTS.md).
+  AC numbers refer to its [acceptance criteria](OH_GOON_HASHMARKS_MANDATORY_SSOT_API_REQUIREMENTS.md#17-acceptance-criteria).
+  The [test matrix](OH_GOON_HASHMARKS_MANDATORY_SSOT_API_REQUIREMENTS.md#18-required-test-matrix)
+  and [producer and adapter challenges](OH_GOON_HASHMARKS_MANDATORY_SSOT_API_REQUIREMENTS.md#25-producer-and-adapter-conformance-retained-from-lifecycle-rev2)
+  retain the full scope.
 
-The [Step permission pilot](#step-permission-pilot) checks the per-occurrence
-grant boundary. WP07 separately compares permitted observations when a sibling's
-protected input changes. State the timing and disclosure assumptions explicitly.
+**PASS** applies only to the named observation and control in the
+[review sample](#wp02-review-sample). **Recorded** points to a separately
+witnessed pilot or hosted result on its original revision. **INCOMPLETE**
+identifies a claim that still needs evidence. A successful refusal proves
+the refusal alone. These labels add no runtime decisions or required suites.
 
-Use the [WP00 inventory](#wp00-source-and-evidence-inventory) to find implementation owners and baseline checks. This crosswalk does not establish exactly-once external effects.
+### Architecture and execution
+
+| Invariant and requirement | Decision owner | Positive evidence | Negative control | Qualification |
+| --- | --- | --- | --- | --- |
+| ARCH-PATH · EL §§7–10, 42–46, 85, 103 A–B | FleetRunLifecycle, RunExecutionSupervisor and the X0 architecture checks | [Worker process](../../backend/tests/integration/services/test_run_worker_process.py) consumes the protected admission. [Simulated Schedule dispatch](../../backend/tests/unit/services/test_schedule_runtime.py) requests distinct child IDs. A [restarted Schedule](../../backend/tests/integration/services/test_shared_plan_real_workflows.py) completes two Runs with frozen source, one per selected target. | [Custody architecture](../../scripts/tests/test_run_worker_custody_architecture.py) accepts the canonical owner through an alias and rejects an alternate execution path. [Worker authority](../../backend/tests/unit/services/test_fleet_worker_authority.py) rejects substituted placement. | PASS for these paths. INCOMPLETE for convergence across every ingress and a live strict effect under [HUG-183](EXECUTION_SUPERVISOR.md#frozen-work-and-remaining-qualification). |
+| ARCH-HM · HM §§3–4, 10, AC-01–02, 13, 16–19, 24–25 | Public [integration exports](../../backend/src/oh_goon/integrations/hashmarks/__init__.py) and application startup | [Public API](../../backend/tests/unit/integrations/test_hashmarks_public_api.py) exposes the producer capabilities. | [Boundary checks](../../scripts/tests/test_hashmarks_harness_boundary_contract.py) reject private consumers, a hollow census and execution imports. [Missing producer](../../backend/tests/unit/entrypoints/test_application_hashmarks_requirement.py) stops startup before database work. | PASS for the exercised structures and startup. INCOMPLETE for the full semantic sweep. |
+| ARCH-OBS · EL §§51–52, 86G/H/Q/S, HM AC-22, [Game Tape](GAME_TAPE.md#invariants) | Game Tape projection and original mutation routes | [Projection cases](../../backend/tests/unit/core/test_game_tape_projection.py) retain Plan order and Journal sequence at equal times. | An interrupted Run cannot invent results for unreported Steps. [Route controls](../../scripts/tests/test_observability_projection_contract.py) allow a harmless rename and reject a switch from GET to POST. | PASS for projection and static route controls. Browser behavior has separate [component evidence](#where-to-check-a-change). |
+| SAFE-REV · EL §10, [revision semantics](../SAFETY.md#revision-semantics-and-scheduling) | RuntimeSafetyService and FleetAdmissionPlanner | [Admission tests](../../backend/tests/unit/runtime/test_revision_bound_admission.py) distinguish a real write from an empty transaction. | A durable change invalidates an earlier safety observation before admission. | PASS for the SQLite revision boundary. |
+| EXEC-BOOT · ELR-010–014, §§13, 36–39, 103 H/N | RunExecutionSupervisor and the application worker | A [fresh process](../../backend/tests/integration/services/test_run_worker_process.py) consumes the original handoff and opens its database session. | Changed identity or closed transport prevents execution. [Spawn failure](../../backend/tests/unit/runtime/test_run_supervisor.py) retires submission. [Database loss](../../backend/tests/integration/services/test_run_worker_recovery.py) cannot create replacement state. | PASS on the exercised Linux process path. |
+| EXEC-CLAIM · ELR-001–006, §§13, 90–91, 103 C–D | Coordinator and SQLite lease store | [Two real claimants](../../backend/tests/unit/runtime/test_execution_worker_claim.py) produce one executable winner. | Replay, stale custody, cancellation and a changed process observation fail before transfer. | PASS for the [FORMAL001](#formal001--exact-claim-refinement-obligations) claim cases. Process observations are sampled. |
+| EXEC-DRAIN · EL §§25–31, 90–93, 103 I–K | Runtime supervisor and executor pool | [Runtime drain](../../backend/tests/integration/services/test_run_worker_drain.py) lets admitted work finish. [Executor drain](../../backend/tests/unit/runtime/test_executor_pool.py) preserves a bound Run. | New admission is refused. Deadline expiry proceeds through cancellation, grace, containment and reconciliation. Trust revocation invalidates placement even after trust is restored. | PASS for the exercised orderings. INCOMPLETE for general progress or descendant closure on other hosts. |
+
+### Effects, recovery and resources
+
+| Invariant and requirement | Decision owner | Positive evidence | Negative control | Qualification |
+| --- | --- | --- | --- | --- |
+| SAFE-ATOMIC · ELR-020–021, §§49–50, 92, 103 M | FleetRunLifecycle and worker settlement | [Terminal readback](../../backend/tests/unit/runtime/test_fleet_worker_settlement.py) accepts the same committed fact after a lost response. | A different fact fails. [Abnormal exit after commit](../../backend/tests/integration/services/test_run_worker_process.py) leaves the terminal result intact. | PASS for exact settlement and readback. |
+| SAFE-EFFECT · EL §§19–24, 103 L, 108, [recovery rules](../SAFETY.md#recovery-rules) | RepositoryEffectExecution and RepositoryEffectRecovery | [Effect cases](../../backend/tests/unit/runtime/test_effect_boundary.py) allow retry after claim but before effect start. Report and attempt retirement roll back together. | A [dead worker](../../backend/tests/integration/services/test_run_worker_recovery.py) with uncertain effects leaves them unresolved without automatic replay. | PASS for observed crash boundaries. No guarantee of rollback or exactly-once external effects. |
+| REC-TRANSFER · ELR-030–033, §§17–21, 103 E–G | Signed restart transfer and original SQLite writer | [Independent contenders](../../backend/tests/integration/test_b12d2c3b6_native_restart_witness.py) race for one predecessor. One succeeds and signed lineage survives reopen. | [Competing generic recovery](../../backend/tests/integration/test_b12d2c3b7_scheduler_recovery_races.py) cannot take signed custody. A live worker survives loss of its parent without redispatch. | PASS for the [MODEL001](#model001--recovery-and-settlement-refinement) cases with a test signer. INCOMPLETE for production issuer custody. |
+| REC-CLEANUP · EL §§30–32, 97 | Supervisor and original resource owners | [Supervisor checks](../../backend/tests/unit/runtime/test_run_supervisor.py) retire the child and report its result. | Cleanup or diagnostic failure cannot replace the original result. Unproved resource closure retains capacity. | PASS for result separation and refusal. INCOMPLETE for privileged teardown. |
+| CAP-CAPACITY · EL §§33, 47, 97 | SQLite reservations and Run resource verifier | [Two slots](../../backend/tests/unit/runtime/test_concurrent_execution_reservations.py) admit distinct Runs. A sibling stays active after the other's failed publication. | A third admission fails. A passive envelope cannot issue a claim. [Missing closure evidence](../../backend/tests/unit/integrations/test_run_concurrency_resources.py) cannot release the slot. | PASS for transactional accounting and simulated manager evidence. Physical enforcement is deployment-specific. |
+| CAP-POLICY · EL §§81–82, [policy](../POLICY.md) | Engine policy resolution and PolicySnapshot | [Engine report](../../backend/tests/integration/engine/test_engine_policy_provenance.py) records the effective value and its selected or derived source. | [Identity controls](../../backend/tests/unit/core/test_policy_provenance.py) change only a value, only its source or only the timestamp. Only the first two change the ID. | PASS for provenance and deterministic identity. |
+| CAP-NEED · [tool authority](FROZEN_TOOL_AUTHORITY.md) | Canonical Goon tool projection and workload permission ceiling | [Make and package cases](../../backend/tests/unit/integrations/test_package_script_execution_authority.py) derive the required child tools. | A forwarded command requiring an ungranted tool reports the missing permission. | PASS for projection and [materialization](../../backend/tests/unit/integrations/test_executable_materialization_authority.py), including refusal of a retargeted package binary. |
+| CAP-STEP · [tool authority](FROZEN_TOOL_AUTHORITY.md), EL §39 | Step binding and attempt materialization | [Step permissions](../../backend/tests/unit/integrations/test_step_permissions.py) bind the admitted executable digest and input for this occurrence. | Binding a sibling's executable or input from that inventory is refused. | PASS for ordinary binding. [Recorded in #303](https://github.com/oh-goon/oh-goon/pull/303) for the [model and local Bubblewrap sample](#step-permission-pilot). General attenuation, expiration and revocation across backends remain INCOMPLETE. |
+
+### Information and observation
+
+| Invariant and requirement | Decision owner | Positive evidence | Negative control | Qualification |
+| --- | --- | --- | --- | --- |
+| INFO-ACCESS · [local access](../PRIVACY.md#local-access-and-network-boundaries), EL §§38–39 | Local access middleware and artifact export | [Public liveness and authenticated requests](../../backend/tests/integration/api/test_api_local_access.py) have distinct behavior. [Export](../../backend/tests/unit/services/test_fleet_run_artifact_export.py) resolves the recorded producer and repository. | Missing capability, ambiguous repository selection, unsettled producer or changed retained bytes prevent access at the relevant boundary. | PASS for request and object checks. Same-account isolation is excluded. |
+| INFO-SOURCE · HM §§5–6, [source capture](AGENT_RUNTIME_OWNERS.md) | Agent authoring source closure | [Frozen capture](../../backend/tests/unit/services/test_ag02_frozen_agent_source_capture.py) admits public inputs. [Resolution](../../backend/tests/unit/services/test_agent_review_resolution.py) includes the authored dotenv example. | Grader material stays outside capture. A live dotenv file is refused before opening. | PASS for the exercised source and cache boundaries. |
+| INFO-HARNESS · EL §§40–42, [native handoff](AGENT_RUNTIME_OWNERS.md#run-custody-and-native-sessions) | Agent Step delivery and new Run admission | [Cross-harness handoff](../../backend/tests/integration/services/test_native_agent_run.py) carries observations into a fresh Run and keeps the original check. | [Recapture](../../backend/tests/unit/services/test_agent_repair_source_capture.py) refuses a changed prior handoff identity, a different task or cancelled work. | PASS for scripted protocols. INCOMPLETE for arbitrary installed versions and live inference. |
+| INFO-RECIPIENT · EL §39, [approved recipients](../PRIVACY.md#provider-held-conversation-context) | Provider selection, failover preflight and Step output | [Profile resolution](../../backend/tests/unit/runtime/test_agent_providers.py) uses the checked snapshot. [Protected output](../../backend/tests/unit/services/test_fleet_plan_execution_runtime.py) reaches the intended native protocol. | Reserved credential names, unauthorized history and [unapproved forwarding](../../backend/tests/unit/services/test_fleet_plan_provider_failover.py) fail. Protected text stays out of the public stream. | PASS for synthetic credentials and channels. External retention and general information flow remain outside this evidence. |
+| INFO-RECEIPT · [excluded fields](ENFORCER_RECEIPTS.md#explicitly-excluded) | Enforcer v19 projection | [Receipt cases](../../backend/tests/unit/services/test_enforcer_run_receipt.py) retain import names and output identity. Changing a DNS answer changes the fingerprint. | Raw addresses and retained stream text stay out of the receipt. | PASS for the receipt projection. Names and fingerprints can still reveal changes. |
+| INFO-SIBLING · EL §39, [observation and release policy](STEP_OBSERVATIONS.md#observation-and-release-policy) | Step environment binding and the observation model | [Paired preparations](../../backend/tests/unit/integrations/test_step_permissions.py) deliver the changed right input to the right Step while keeping the left input fixed. | Each sibling input must be absent in both runs. Even an empty extra binding changes the predicted visibility. | PASS for four import predictions. [Recorded in #305](https://github.com/oh-goon/oh-goon/pull/305) for [paired Linux launches](STEP_OBSERVATIONS.md#paired-observations-on-linux). Timing, arbitrary outputs and cross-provider flows remain INCOMPLETE. |
+| ARCH-RECEIPT · EL §86H, [Journal authority](ENFORCER_RECEIPTS.md#why-this-belongs-to-enforcer) | Journal and `enforcer_run_receipt` | The same recorded facts produce deterministic YAML in the [receipt cases](../../backend/tests/unit/services/test_enforcer_run_receipt.py). | A substituted Plan or mismatched placement is refused. | PASS for readback. A receipt grants no permission to execute. |
+
+### Verification, supply and cost
+
+| Invariant and requirement | Decision owner | Positive evidence | Negative control | Qualification |
+| --- | --- | --- | --- | --- |
+| VER-IDENTITY · HM §§11–13, AC-05–06, 08–11, 23, EL §§79–83, 87 | Hashmarks verification selection and Oh-Goon admission | [Native membership](../../backend/tests/unit/integrations/test_hashmarks_verification_selection.py) survives transport and permitted reordering. | A different repository, stale selection, missing or duplicate member, same-version producer substitution or embedded execution authority fails. | PASS for admission. Producer selection cannot certify execution. |
+| VER-CHANGE · HM-CHANGE-001, 004–008, AC-03–04, 12, 21 | [Development adapter](../../backend/src/oh_goon/integrations/hashmarks/development_verification.py) and native collection | [Changed verifier](../../backend/tests/unit/integrations/test_hashmarks_development_verification.py) retains its own nomination alongside two consumers. | A stale nomination fails. A copied fixture without a runnable target keeps its two consumers. [Related tests alone](../../scripts/tests/test_development_verification.py) cannot discharge an independently changed test. | PASS for bounded positive nominations. Consumer completeness remains unknown. The adapter uses per-member packets within one composite read. |
+| VER-CORRELATION · HM §§13, 24–25, AC-08–10, 22–23 | Hashmarks source correlation and Oh-Goon diagnostic observations | [Diagnostic cases](../../backend/tests/unit/integrations/test_hashmarks_repository_intelligence.py) classify a path within the reported change scope and preserve evidence identity. | Without a reported path, locality remains unknown even if that file exists. Observer evidence grants no effects. | PASS for these observations. INCOMPLETE for general diagnostic causality. |
+| VER-RESULT · OH-HM-004, EL §§75–80, HM AC-05–06, 09 | Execution shards and [verification receipts](../../backend/src/oh_goon/repository_tooling/hashmarks_verification_execution.py) | [Accounting cases](../../scripts/tests/test_hashmarks_verification_execution.py) preserve exact membership through grouping, split, retry and resume. | Missing, duplicate, extra and timed-out members cannot count as complete coverage. | PASS for tested terminal partitions. A resumed result is distinct from a new attempt. |
+| VER-GATE · EL §§83, 98, 102, [CI contract](../CI_CD_CONTRACT.md#repository-checks-on-github) | Reviewed base controller and native collectors | [Gate controls](../../scripts/tests/test_verification_gate_control.py) bind the effective candidate, policy, producer bytes and actual executed members. | A candidate cannot approve itself or replace its own missing tests with related passes. | PASS for controls. [Recorded failure](https://github.com/oh-goon/oh-goon/actions/runs/50655671531) and [later accepted proof](https://github.com/oh-goon/oh-goon/actions/runs/50658399221) belong to different candidates. Each new PR needs its own proof. |
+| SUP-DEPENDENCY · HM-DEP-001–004, AC-07, 20–21, [release consumption](HASHMARKS_RELEASE_CONSUMPTION.md) | Native uv lock and Hashmarks dependency boundary | [Metadata evidence](../../backend/tests/unit/integrations/test_hashmarks_changed_dependency_consumers.py) joins a distribution to a differently named import. | [Lock observation](../../backend/tests/unit/integrations/test_hashmarks_dependency_observation.py) detects equal-size edits and preserves unknown evidence despite current bytes. | PASS for the sampled Python cases. INCOMPLETE for equivalent coverage in other ecosystems. |
+| SUP-RELEASE · [release reproducibility](RELEASE_REPRODUCIBILITY.md), [release contract](../CI_CD_CONTRACT.md) | Version authoring, Plan success verifier and artifact validator | [Exact Run](../../backend/tests/unit/services/test_m212_exact_run_app_success.py) and [managed wheel](../../scripts/tests/test_release_runtime_behavior.py) checks accept matching inputs. | Reject prior success, stale bytes and [invalid archive entries](../../scripts/tests/test_release_artifact_archive.py). [Failed version authoring](../../scripts/tests/test_m89_release_version_native_authority.py) restores owned state. | PASS for fixtures. INCOMPLETE for publication and independently reproduced artifacts. |
+| PERF-BOUNDS · EL §§81, 96–97, HM-CHANGE-008 | Evidence read scope, source transport and [development admission](HASHMARKS_EXECUTION_LAYER.md#relevant-development-admission) | [Dependency preparation](../../backend/tests/unit/integrations/test_hashmarks_changed_dependency_consumers.py) reuses the captured inventory. The changed-test fix keeps the existing two-target search. | [Source controls](../../backend/tests/unit/integrations/test_hashmarks_source_facts.py) bound growth and prevent a truncated view from claiming completeness. | PASS for these work bounds. The [paired sample](#wp02-review-sample) covers a small project. Repository-wide speed and CI latency percentiles remain INCOMPLETE. |
+
+### Formal claims and independent evidence
+
+| Invariant and requirement | Owner and positive evidence | Negative control | Qualification |
+| --- | --- | --- | --- |
+| FORM-CLAIM · EL §§89–91, ELR-001–006 | [Lean custody contract](#worker-custody-pilot) includes a successful witness and uniqueness in writer order. | The original ticket loses eligibility after transfer. [Step permission controls](#step-permission-pilot) exercise sibling denial separately. | Recorded for the specified models. Native writer semantics and process observations are assumptions. |
+| FORM-PROGRESS · EL §§89–92 | [TLC](#bounded-custody-interleavings) reaches concurrent work, takeover and response reconciliation under its stated weak fairness assumption. | The recorded variants admit competing claims, unsupported takeover or duplicate settlement. | Recorded for 4,394 distinct states. Quiescence can include a retained slot. Unbounded liveness and guaranteed release remain INCOMPLETE. |
+| FORM-TRACE · EL §§89–94, 103 | [Independent predictions](WORKER_CUSTODY_TRACES.md) match four ordered [SQLite traces](../../backend/tests/unit/runtime/test_worker_custody_traces.py). | Hidden callback entry fails comparison even when final state could agree. The revised [generated sequences](#stateful-lease-and-recovery-sequences) detected two independently injected custody faults. | PASS for fixed native traces. Recorded for the optional generator. Repeated recovery generations and full refinement remain INCOMPLETE. |
+| PROOF-INTEGRITY001 · [proof checking](#proof-integrity001--trusted-specification-and-proof-checking) | The [custody replay](#reproduce-the-pilot) pins the specification, checks the named theorem and audits its transitive axioms. | A changed specification must not pass on the strength of the old proof. The candidate could change a locally held pin. | Recorded for trusted pilot inputs only. Independent challenge custody and hostile proof checking remain INCOMPLETE. |
+
+### WP02 review sample
+
+The source baseline is [adf355e7](https://github.com/oh-goon/oh-goon/commit/adf355e78bcff7a9134e6f4d20209348d0b4834a).
+The five groups below were sampled during development through `31590c01ee3cdc88481d795e738fe205050e6dbd`.
+The reservation mismatch case ran in the last group, after the execution group.
+The local review ran on Linux x86-64 with uv 0.13.3, Python 3.14.8,
+SQLite 3.53.1, pytest 9.0.2 and the locked Hashmarks 0.37.0 release.
+Separate reviews covered execution, capabilities and repository verification.
+Independent acceptance of a candidate remains with the existing merge gate.
+
+For a change, use the linked owner file or case with
+`uv run --offline --frozen --no-sync --project backend pytest -c backend/pyproject.toml -o addopts= -q -m 'not certification and not slow and not daily'`.
+These are historical samples of selected cases. Running every linked file
+on a newer revision can select different cases. Each group used CPU affinity
+0–1. Some groups ran concurrently, so these observations cannot establish a
+speedup. Peak RSS is the maximum reported by
+GNU time for a process in the group. It excludes aggregate memory use.
+
+| Selected group | Passed | Elapsed | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: |
+| Execution, settlement, resource and recovery cases | 249 | 270.73 s | 309,540 |
+| Policy, Step, Agent, API, artifact and receipt cases | 148 | 126.59 s | 604,372 |
+| Hashmarks and exact APP Run binding | 79 | 17.54 s | 221,536 |
+| Architecture, verification, release tooling and gate controls | 207 | 347.43 s | 201,240 |
+| Reservation mismatch, package materialization and diagnostic correlation | 10 | 2.63 s | 170,596 |
+
+After integrating [041ecb4b](https://github.com/oh-goon/oh-goon/commit/041ecb4b6fe6112f11f9396c00bca9719c355a3a),
+the ordinary Step observation and worker trace files passed three cases
+on the combined checkout. The certification-only Bubblewrap case was deselected.
+After integrating [b1f38ef7](https://github.com/oh-goon/oh-goon/commit/b1f38ef76485c7af4af362336603b8c37ff955bc),
+the post-review ran `test_saved_shared_schedule_ticks_frozen_source_once_per_selected_target_after_restart`
+with the standard local runtime. It observed no Run before the due time,
+two successful targets after restart and the same result on fresh API readback.
+Lean, TLC and Hypothesis replays were outside this sample. HM AC-14, AC-15
+and AC-25 require a broader review of removed paths, documentation and semantics.
+Their full cross-repository qualification remains INCOMPLETE.
+
+Keep the [normal development loop](../CI_CD_CONTRACT.md#fast-feedback-and-complete-release-verification)
+and the existing optional pilot commands.
+
+The initial changed-verifier fixture returned just the two consumers.
+After correction, both remain and the changed file has its own file-level
+nomination from Hashmarks in the same read. Reusing the earlier nomination
+after editing that file fails. A separate disposable checkout exercised
+native admission and execution. All three ordinary cases passed. Changing
+only the shared file's assertion then failed exactly that case while both
+consumers passed. The unrelated file stayed out of the plan and the daily
+case stayed deselected. The independent merge gate was unchanged.
+In a second checkout, two Python tests copied a TypeScript data fixture
+with a test-shaped name. Both consumers ran and passed. Hashmarks reported
+the fixture's own nomination as unavailable and no frontend test was selected.
+
+A separate two-CPU timing sample compared the baseline and WP02 adapter on
+a temporary Python project with a changed source and a changed verifier.
+Each version ran four groups of five calls after one warm-up per group.
+The median was 102.08 ms before and 100.62 ms after with no competing
+consumers. With two consumers the median moved from 146.87 ms to 147.58 ms
+and the changed verifier was included. This measures nomination only, with
+warm local caches and other work on the host. It cannot predict CI latency.
+
+Five isolated mutations of the owners under test were detected against passing fixtures. Omitting either the
+values or their provenance from policy identity used to escape the test.
+The new controls detect each omission separately. On the custody path they
+also detect accepting a worker envelope for a serial Run, treating PID reuse
+as death for signed takeover and entering a cancelled recovery callback.
+These are targeted controls. They give no suite-wide mutation score.
 
 ## FORMAL001 — exact claim refinement obligations
 
-Source inspection at the reviewed baseline: coordinator blob a8a41058683f6fa9fa3d70d1f16e27c689a47c3d; SQLite lease blob 23ade9ca5d5665b41e01ace2b2ccef3f1db0905f (links in WP00 inventory).
+The reviewed [coordinator](../../backend/src/oh_goon/runtime/execution/coordinator.py)
+and [SQLite lease store](../../backend/src/oh_goon/runtime/execution/sqlite_lease.py)
+have Git blob IDs `a8a41058683f6fa9fa3d70d1f16e27c689a47c3d` and
+`23ade9ca5d5665b41e01ace2b2ccef3f1db0905f`. The admission token stays stable.
+Only the exact current lease and custodian have executable authority.
+The claim changes one row to `WORKER_OWNED` in the same writer transaction
+that checks the queued Journal entry and reservation.
 
-The admission token remains stable on claim. Authority is the exact current lease and custodian, not token equality. Model Run, token, phase, session, PID, birth identity, cancellation, queued status and selected resource admission. The coordinator rejects recovery-only tickets and requires queued Journal state and matching concurrency in the original writer cut. The store checks exact lease equality, fresh PID/session, positive liveness, resource claim where applicable, then reobserves claimant identity before the SQL CAS. Successful claim changes custody to WORKER_OWNED; rowcount must equal one.
+| Control and evidence | Observed result and limit |
+| --- | --- |
+| [Worker claim](../../backend/tests/unit/runtime/test_execution_worker_claim.py) with the original unclaimed admission | A fresh live worker in a new database session keeps the Run and token. Two competing native processes produce one winner. A stale custodian, wrong Run, absent or changed identity, reused session or replay cannot claim. |
+| Journal and reservation in that same transaction | Cancellation, a nonqueued Run or an injected reservation that disagrees with the queued Run prevents claim. Supplying a worker resource envelope to a serial admission leaves the ticket usable without it. |
+| [Claim observations](#formal001--observation-cut-fidelity-review) | A change before the final compare-and-swap rolls back callback writes. Later loss of liveness needs separate observation. |
+| [Concurrent reservations](../../backend/tests/unit/runtime/test_concurrent_execution_reservations.py) | Distinct admissions can hold both slots. Even a matching passive envelope cannot replace a verified resource claim. A successful two-worker physical launch requires its [own environment](EXECUTION_SUPERVISOR.md#opt-in-native-capacity). |
 
-| Control | Expected claim result |
-|---|---|
-| Exact unclaimed admission, fresh live worker, matching resource evidence | Accepted |
-| Same original admission presented after successful claim | Rejected |
-| Same token with stale custodian/session/birth | Rejected |
-| Different Run or missing lease | Rejected |
-| Cancellation before claim writer cut | Rejected |
-| Nonqueued Journal state or mismatched concurrency | Rejected |
-| Same PID or same database session as predecessor | Rejected |
-| Final pre-CAS observation detects a changed PID, changed birth identity or failed liveness check | Rejected |
-| Missing/mismatched required concurrent resource witness | Rejected |
-| Worker envelope without concurrent admission | Rejected |
-| Two competing claims against same original admission | At most one succeeds |
-| Two distinct independently authorized admissions | May both progress under selected capacity |
-
-Lean pilot: prove that a successful claim changes phase and exact custodian, that replay of the original lease cannot succeed, and that accepted claims preserve Run/token identity. Include a constructive successful claim witness. The [TLC pilot](#bounded-custody-interleavings) interleaves claim, cancellation and competing claims in writer order. The [Hypothesis pilot](#stateful-lease-and-recovery-sequences) exercises invalid identity and phase fields separately from real process races. Negative controls: remove phase/exact predecessor check, cancellation fence or identity reobservation independently; demonstrate the relevant oracle rejects each defect. Do not assume a missing SQL predicate necessarily permits a defect if another guard in the same writer cut still prevents it; classify redundant/equivalent mutations separately.
-
-The model must explicitly assume the native transaction semantics and trustworthy process/resource observations; it cannot prove the SQLite implementation or kernel from an abstract atomic transition. Recovery-only and finish-only submission settlement are distinct from executable worker custody. No exactly-once external effect guarantee. The [worker custody pilot](#worker-custody-pilot) checks the scoped claim properties above.
+The [Lean claim](#worker-custody-pilot) assumes serial writer order and
+trustworthy observations. Its constructive witness demonstrates a valid claim.
+[TLC](#bounded-custody-interleavings) checks bounded interleavings and
+[generated sequences](#stateful-lease-and-recovery-sequences) exercise the
+native store. If an omitted predicate is redundant with another guard in
+the same transaction, record that equivalence separately from a detected fault.
 
 ## MODEL001 — recovery and settlement refinement
 
-Source: the pinned SQLite lease owner and coordinator listed above. Ordinary worker claim preserves token; recovery transfer instead creates a successor token and RECOVERY_OWNED custody. Do not reuse the claim theorem for recovery. The recovery transfer requires the original database, caller-owned writer transaction, exact Run/predecessor token, positive predecessor death (PID reuse or unknown liveness is insufficient here), fresh live replacement, no cancellation and successful CAS. The supplied predecessor epoch is validated as positive and returned in lineage; this method alone does not establish equality to an authoritative epoch. The [restart transfer owner](../../backend/src/oh_goon/runtime/enforcer_lace_restart_transfer.py) checks the predecessor epoch and token against the causal Journal and advances the epoch in the same transaction. Start with the [existing atomic transfer cases](../../backend/tests/unit/runtime/test_b12d2c3b5_atomic_restart_transfer.py) for wrong epochs, stale predecessors and rollback.
+[Signed restart](../../backend/src/oh_goon/runtime/enforcer_lace_restart_transfer.py)
+issues a new token and `RECOVERY_OWNED` custody. The caller must hold the
+original database writer transaction. The store checks a positive epoch,
+predecessor token and death, a fresh live successor and no cancellation.
+The restart owner checks the authoritative token and epoch against the
+causal Journal and advances the epoch atomically.
 
-| Control | Required outcome |
-|---|---|
-| Original unclaimed controller settles submission failure | Finish-only; no executable custody |
-| Controller tries submission settlement after worker claim | Reject |
-| Exact worker performs terminal settlement | Atomic canonical mutation and lease settlement |
-| Concurrent worker finishes logically | RESOURCE_RESERVED persists until native closure |
-| Resource closure is absent or mismatched | No slot release |
-| Recovery predecessor still live or liveness unknown | Reject transfer |
-| Recovery predecessor PID reused by live process | Reject transfer in this specific transfer path |
-| Wrong database or stale predecessor token | Reject transfer |
-| Two recovery attempts race on same predecessor | At most one successful CAS |
-| Recovery successor attempts ordinary execution mutation | Reject |
-| Recovery custody cancelled before recovery mutation | Reject |
-| Lost response after committed settlement | Reconcile durable facts; do not blindly repeat effect |
+| Control and evidence | Observed result and limit |
+| --- | --- |
+| [Submission and claim](../../backend/tests/unit/runtime/test_execution_worker_claim.py) | Only the unclaimed controller can settle a failed submission. It cannot execute and loses settlement authority at claim. |
+| [Exact worker settlement](../../backend/tests/unit/runtime/test_fleet_worker_settlement.py) | Terminal truth survives lost replies. Only a matching durable decision is accepted. A changed fact fails without repeating the effect. |
+| [Retained reservation](../../backend/tests/unit/integrations/test_run_concurrency_resources.py) | Logical completion can leave `RESOURCE_RESERVED`. Missing or mismatched closure evidence cannot free capacity. |
+| [Generic stale lease](../../backend/tests/unit/runtime/test_execution_lease.py) versus [signed takeover](../../backend/tests/unit/runtime/test_b12d2c3b5_atomic_restart_transfer.py) | A live PID with a different process birth can justify generic reclamation. Signed transfer requires positive death. A live or unobservable predecessor, reused live PID, stale token, wrong epoch or cancellation leaves the lease and signed history unchanged. |
+| [Process races and interruption](../../backend/tests/integration/test_b12d2c3b6_native_restart_witness.py) | One competing recoverer succeeds. A crash before commit rolls back. After commit the old owner cannot replay. These cases use a historical schema and test signer. |
+| [Recovery callback](../../backend/tests/unit/runtime/test_b12d2c3b5_atomic_restart_transfer.py) | The successor may reconcile and cannot execute ordinary work. An injected cancellation after transfer blocks callback entry. The fixture injects this inconsistent row because ordinary cancellation refuses recovery custody. |
 
-The [TLC model](#bounded-custody-interleavings) distinguishes execution, recovery and finish-only settlement from resource retention. Lean should prove preservation of Run identity, revocation of predecessor authority, and non-executability of recovery custody in the declared abstraction. Native tests must cover actual writer transactions and verified closure. A reused PID can justify reclaiming a generic stale lease. Recovery transfer requires positive evidence that the predecessor died. Evaluate these cases separately. The [pilot](#worker-custody-pilot) identifies the modeled subset and corresponding native tests. Other rows remain proposed controls.
+The [bounded model](#bounded-custody-interleavings) covers one generation
+of transfer. A successor does not resolve prior external effects by claiming
+custody. [Database identity loss](../../backend/tests/integration/services/test_run_worker_recovery.py)
+is exercised for worker reopening. Wrong-database takeover under a deployed
+issuer and repeated recovery generations remain INCOMPLETE.
 
 ## PROOF-INTEGRITY001 — trusted specification and proof checking
 
@@ -751,17 +867,21 @@ Dependency direction: normative requirement -> independently reviewed model and 
 
 ## FORMAL001 — observation-cut fidelity review
 
-The pinned claim implementation observes process identity before the transaction and again after the admitted-Journal callback, immediately before CAS. Preserve these as distinct observations in the abstract model. Do not equate an initial positive observation with a permanent process guarantee.
+The [lease store tests](../../backend/tests/unit/runtime/test_execution_lease.py)
+change one observation during the admitted-Journal callback. They use actual
+SQLite writes and simulated processes. The coordinator's
+[claim cases](../../backend/tests/unit/runtime/test_execution_worker_claim.py)
+exercise the Journal decision in the same writer transaction.
 
-| Proposed control | Required native observation |
-|---|---|
-| Initial valid claimant, PID changes during admitted callback | Claim rejected; no custody transition |
-| Initial valid claimant, final birth identity differs or is unavailable | Claim rejected; no custody transition |
-| Initial valid claimant, final liveness check returns false with unchanged PID and birth identity | Claim rejected; no custody transition |
-| Callback rejects admission | Transaction fails; no successful custody transition |
-| All observations stable and admission valid | Worker custody accepted; original token retained |
-| Original submission owner attempts settlement after claim | Rejected by exact custody check |
+| Observation at the final check | Result in the reviewed cases |
+| --- | --- |
+| PID changes, birth changes or becomes unavailable, or liveness fails with the same birth | Claim fails and the callback's write rolls back. The original lease remains intact. |
+| Journal refuses the queued state or disagrees with the reservation | No claim or durable revision change. |
+| Identity stays stable and admission is valid | The callback commits, the worker keeps the original token and the controller can no longer settle submission failure. |
 
-Check existing coordinator, lease and recovery tests before adding cases. Use the coordinator for Journal semantics and the lease store for custody. The [system lease environment](../../backend/src/oh_goon/runtime/execution/lease_environment.py) reports a Boolean liveness result. If it cannot read the process state, it falls back to the OS lookup and treats permission errors conservatively. An unavailable birth identity is a separate observation.
-
-For deterministic tests, vary one fake process observation at a time against real SQLite. Check that the callback ran, rejected claims rolled back its writes and the original lease remained intact. Verify that a valid claim commits and revokes the submission owner's authority. These tests cover the transaction. Qualifying actual OS observations requires a separate native process test. The model assumes atomic CAS and makes no guarantee about liveness after the last observation.
+The [system lease environment](../../backend/src/oh_goon/runtime/execution/lease_environment.py)
+uses an OS lookup if process state is unreadable. Permission errors are
+conservative. An unavailable birth identity is a separate observation.
+The [two-process race](../../backend/tests/unit/runtime/test_execution_worker_claim.py)
+checks actual contenders. Neither observation proves continued liveness
+after the last check.
