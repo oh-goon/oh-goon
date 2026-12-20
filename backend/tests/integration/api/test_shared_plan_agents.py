@@ -356,6 +356,7 @@ def test_shared_repair_capture_uses_original_deadline_and_reports_no_unwritten_j
         ("provider", 400),
         ("authorization", 422),
         ("authorization_number", 422),
+        ("local_milestones", 422),
         ("missing_model", 400),
         ("unknown_selection", 422),
         ("duplicate_acceptance", 400),
@@ -391,6 +392,12 @@ def test_changed_shared_agent_authority_refuses_before_delivery_or_admission(
         request["authorize_repair"] = False
     elif change == "authorization_number":
         request["authorize_repair"] = 1
+    elif change == "local_milestones":
+        request["repair"]["milestones"] = {
+            "max_stalled_attempts": 2,
+            "max_seconds_without_progress": 60,
+        }
+        monkeypatch.setattr(runtime.plans, "require_plan_ingress_preparation", unexpected)
     elif change == "missing_model":
         request["agent"].pop("model_profile")
     elif change == "unknown_selection":
@@ -404,6 +411,7 @@ def test_changed_shared_agent_authority_refuses_before_delivery_or_admission(
         "instance",
         "authorization",
         "authorization_number",
+        "local_milestones",
         "unknown_selection",
         "budget",
     ):

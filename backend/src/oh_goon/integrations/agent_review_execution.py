@@ -291,6 +291,13 @@ def provider_agent_request(
     return request
 
 
+def goal_planner(step: ResolvedAgentStep) -> bool:
+    from oh_goon.core.models.agent_review import decode_agent_record
+
+    goal = decode_agent_record(step.review_context or "{}").get("goal")
+    return isinstance(goal, dict) and goal.get("planner_step_id") == step.step_id
+
+
 def agent_phase_output_contract(step: ResolvedAgentStep) -> str:
     """One typed output instruction for provider and selected native phase agents."""
     from oh_goon.core.agent_review_plan import agent_phase_role
@@ -335,6 +342,15 @@ def agent_phase_output_contract(step: ResolvedAgentStep) -> str:
     role = agent_phase_role(step)
     if role not in contracts:
         raise FleetPlanInvalid("Agent Step has no typed phase output contract")
+    if role == "review" and goal_planner(step):
+        return contracts[role] + (
+            " Include goal_proposal with action, milestone (one short next step), check_ids and question. "
+            "Use the measured check outcomes in context.goal to revise your prior approach. "
+            "For FINDING choose repair and name one or more unmet check IDs. "
+            "Only when all checks pass and review is CLEAN choose verify with empty check_ids. "
+            "If a decision is needed choose ask with INSUFFICIENT_EVIDENCE, empty check_ids and "
+            "one concrete question. Otherwise question is null. Do not propose commands or permissions."
+        )
     return contracts[role]
 
 
@@ -456,6 +472,10 @@ def accept_agent_phase_output(
         return outcome
     if role == "review":
         record = accept_review(outcome.stdout, handoff, step.step_id)
+        if (record.goal_proposal is not None) != goal_planner(step):
+            raise FleetPlanInvalid(
+                "A milestone proposal belongs only to the designated goal reviewer"
+            )
         output = review_wire_record(record, handoff, step.step_id)
         outcome = replace(
             outcome, observations=(*outcome.observations, AgentReviewObservation(record=record))

@@ -438,6 +438,8 @@ class SharedPlanService:
         fleet_run_id: str,
         inputs: dict[str, PlanInputValue] | None = None,
     ) -> AgentRepairResult:
+        if type(repair) is not RunRepairSelection:
+            raise FleetPlanInvalid("Shared repair requires its reviewed shared selection")
         self._plans.require_plan_ingress_preparation(fleet_run_id)
         if authorize_repair is not True:
             raise FleetPlanInvalid(

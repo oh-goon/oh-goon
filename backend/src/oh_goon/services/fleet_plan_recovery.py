@@ -8,10 +8,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from oh_goon.core.agent_campaign_settlement import completed_phase_steps, regression_recovery
+from oh_goon.core.agent_goal_progress import goal_stalled
+from oh_goon.core.agent_goal_settlement import goal_history_error
 from oh_goon.core.agent_provider_failover import provider_failure_can_resume, provider_route_error
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.execution_lock_identity import sha256_digest
 from oh_goon.core.models.agent_repair import (
+    AgentCampaignDecision,
     AgentCampaignIntent,
     AgentCampaignPhase,
     AgentCampaignReadback,
@@ -90,6 +93,25 @@ def inspect_recovery(
             except FleetPlanInvalid:
                 return blocked("Campaign Run lacks verified settlement or eligible regression")
     last = retained.records[-1].fact
+    if intent.goal is not None:
+        if error := goal_history_error(retained, details):
+            return blocked(error)
+        latest = next(
+            (
+                row.fact.goal_progress
+                for row in reversed(retained.records)
+                if isinstance(row.fact, AgentCampaignDecision) and row.fact.goal_progress
+            ),
+            None,
+        )
+        if (
+            isinstance(last, AgentCampaignDecision)
+            and latest
+            and goal_stalled(intent.goal, latest, now)
+        ):
+            return RepairRecoveryInspection(
+                "decide", "No progress within the approved limit. Record the stop.", None, remaining
+            )
     if isinstance(last, AgentCampaignPhase):
         if last.context.phase == "repair" and not provider_failure_can_resume(
             retained, details[-1]
@@ -134,6 +156,9 @@ def recovery_digest(
             "subject": subject,
             "original_lock": lock.model_dump(mode="json"),
             "configuration": campaign.frozen_configuration(),
+            **(
+                {"goal": campaign.goal.model_dump(mode="json")} if campaign.goal is not None else {}
+            ),
             **({"provider_routes": campaign.provider_routes} if campaign.provider_routes else {}),
             "caller": caller.model_dump(mode="json") if caller else None,
             "priority": priority.value,

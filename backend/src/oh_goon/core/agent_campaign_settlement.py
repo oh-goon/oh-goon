@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from oh_goon.core.agent_campaign_attempts import plan_steps, settled_attempt
+from oh_goon.core.agent_goal_settlement import goal_history_error
 from oh_goon.core.agent_provider_failover import superseded_provider_failures
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_repair import (
@@ -304,6 +305,8 @@ def campaign_convergence_error(
         detail.run.fleet_run_id for detail in details
     ):
         return "Campaign convergence lacks exact admitted child membership"
+    if error := goal_history_error(campaign, details, decision=decision):
+        return error
     try:
         switched = superseded_provider_failures(campaign, details)
     except FleetPlanInvalid as exc:
@@ -441,11 +444,13 @@ def campaign_convergence_error(
                 return "Campaign recovery lacks verification of the repaired final candidate"
             continue
         successor = phases[index + 1].context
+        baseline = index == 0 and campaign.intent is not None and campaign.intent.goal is not None
         if (
             successor.phase not in allowed.get(context.phase or "", set())
             or successor.previous_run_id != phases[index].fleet_run_id
             or (context.phase != "repair" and successor.scope_identity != context.scope_identity)
-            or successor.review_pass != (context.review_pass or 0) + (context.phase == "regression")
+            or successor.review_pass
+            != (context.review_pass or 0) + (context.phase == "regression" and not baseline)
         ):
             return "Campaign recovery has a conflicting phase or predecessor chain"
         if context.phase == "repair":

@@ -18,6 +18,7 @@ import yaml
 
 from oh_goon.application import ApplicationRuntime
 from oh_goon.core.execution_lock_identity import build_execution_lock
+from oh_goon.core.models.agent_goal import AgentGoalPolicy
 from oh_goon.core.models.agent_providers import AgentConnection, ResolvedNativeAgent
 from oh_goon.core.models.agent_repair import AgentRepairBudget
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
@@ -45,6 +46,7 @@ def exercise_regression_recovery(
     *,
     false_clean: bool = False,
     switch_on_repair: bool = False,
+    milestones: bool = False,
     native_agent: ResolvedNativeAgent | None = None,
     process_isolation: ProcessIsolationBackend | None = None,
 ) -> dict[str, Any]:
@@ -226,6 +228,14 @@ def exercise_regression_recovery(
                 f'#!/bin/sh\nset -eu\n[ "$(cat {code_path})" = repaired ]\n[ -f {regression_path} ]\n'
             )
             (repo / "verify").chmod(0o755)
+            if milestones:
+                # This check is independent of every test file the Agent can propose.
+                options["inputs"]["goal"] = "Repair the single-line value."
+                (repo / "check").write_text(
+                    f'#!/bin/sh\n[ "$(cat {code_path})" = repaired ] && exit 0\n'
+                    "printf 'Regression assertion failed: expected repaired, observed '\n"
+                    f"cat {code_path}\nexit 1\n"
+                )
             options["inputs"]["verification_command"] = "verify"
             subprocess.run(("git", "init", "-q", str(repo)), check=True, timeout=10)
             plan, _, _ = resolver.resolve_frozen_agents(path, **options)
@@ -271,10 +281,20 @@ def exercise_regression_recovery(
                 repository_id=repository_id(repo),
                 budget=AgentRepairBudget(
                     max_attempts=4 if switch_on_repair else 3,
-                    timeout_seconds=180 if switch_on_repair else 120,
+                    # The protected native journeys start 10 or 11 fresh workers.
+                    # Leave room for final verification under concurrent test load
+                    # and for process cleanup inside the 180-second batch bound.
+                    timeout_seconds=165
+                    if native_agent is not None
+                    else 180
+                    if switch_on_repair
+                    else 120,
                     step_timeout_seconds=20,
                 ),
-                automatic_recovery=switch_on_repair,
+                automatic_recovery=switch_on_repair or milestones,
+                milestones=AgentGoalPolicy(max_stalled_attempts=2, max_seconds_without_progress=180)
+                if milestones
+                else None,
                 failover_connections=alternatives,
                 inputs=options["inputs"],
                 agent_repository_root=options["repository_root"],
@@ -297,8 +317,12 @@ def exercise_regression_recovery(
                 phases.append(repair.phase)
                 if repair.phase == "regression" and item.outcome.value != "SUCCESS":
                     failed.append(item)
-            assert len(failed) == 1
-            failure = failed[0]
+            assert len(failed) == (2 if milestones else 1), (
+                result.stop_reason,
+                result.message,
+                phases,
+            )
+            failure = failed[-1]
             old_failure = failure.model_dump(mode="json", exclude={"journal_revision"})
             projection = runtime.runs.agent_campaign("regression-recovery")
             assert lock_path.read_bytes() == original_lock
@@ -307,11 +331,20 @@ def exercise_regression_recovery(
                 assert isinstance(detail.run.target, FleetPlanTarget)
                 context = detail.run.target.agent_repair
                 assert context is not None and context.attempt == ordinal + 1
-                assert context.max_attempts == (14 if switch_on_repair else 10)
+                assert context.max_attempts == (14 if switch_on_repair else 10 + milestones)
                 assert context.previous_run_id == (
                     result.attempts[ordinal - 1].run.fleet_run_id if ordinal else None
                 )
                 assert detail.run.status.terminal
+                assert len(detail.operations) == 1, (
+                    "Expected the original completed campaign operation",
+                    context.phase,
+                    context.attempt,
+                    detail.run.status,
+                    result.stop_reason,
+                    result.message,
+                    (context.limits.deadline_at - detail.run.accepted_at).total_seconds(),
+                )
                 evidence = detail.operations[0].evidence
                 assert isinstance(evidence, FleetPlanOperationEvidence)
                 for step in evidence.plan.steps:

@@ -17,11 +17,13 @@ from oh_goon.core.agent_campaign_settlement import (
     regression_feedback_context,
     regression_recovery,
 )
+from oh_goon.core.agent_goal_progress import goal_context, measured_progress, require_goal_proposal
 from oh_goon.core.agent_provider_failover import provider_switch_error
 from oh_goon.core.agent_review_plan import agent_review_phases
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.execution_lock_identity import build_execution_lock
 from oh_goon.core.fleet_plan_output_refs import step_output_reference
+from oh_goon.core.models.agent_goal import AgentGoalIntent, AgentGoalProgress, AgentGoalProposal
 from oh_goon.core.models.agent_providers import AgentConnection
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
@@ -320,6 +322,10 @@ class AgentReviewRepairCampaign:
             )
         self.phase = "review"
         self.review_pass = 1
+        self.goal: AgentGoalIntent | None = None
+        self.progress: AgentGoalProgress | None = None
+        self.proposal: AgentGoalProposal | None = None
+        self.proposal_run_id: str | None = None
         self.message = ""
         self.reviews: tuple[AgentReviewRecord, ...] = ()
         self.adjudication: AgentAdjudicationRecord | None = None
@@ -340,6 +346,12 @@ class AgentReviewRepairCampaign:
                 "Agent phase projections must retain valid local dependencies"
             ) from exc
         self.phase = "review"
+        self.plan = self._select_phase()
+
+    def start_goal(self, goal: AgentGoalIntent) -> None:
+        """Measure the locked initial source before any Agent receives the task."""
+        self.goal = goal
+        self.phase = "regression"
         self.plan = self._select_phase()
 
     @property
@@ -442,18 +454,16 @@ class AgentReviewRepairCampaign:
         }
         if self.regression_feedback is not None:
             context_data["regression_feedback"] = self.regression_feedback
+        if self.goal is not None and self.phase in {"review", "adjudicate", "repair"}:
+            if self.progress is None or self.progress.candidate_identity != self.candidate_identity:
+                raise FleetPlanInvalid("Missing goal measurements for this exact candidate")
+            context_data["goal"] = goal_context(self.goal, self.progress, self.proposal)
         if admission is not None and self.phase in {"review", "adjudicate", "repair"}:
-            context_data["campaign"] = {
-                "authority": "observation_only",
-                "phase": admission.phase,
-                "review_pass": admission.review_pass,
-                "maximum_review_passes": self.passes,
-                "run_ordinal": admission.attempt,
-                "remaining_runs_after_admission": admission.max_attempts - admission.attempt,
-                "limits": admission.limits.model_dump(mode="json"),
-                "regression_after_edit": self.phases["regression"],
-                "required_final_verification": self.phases["verification"],
-            }
+            context_data["campaign"] = admission.observation(
+                maximum_review_passes=self.passes,
+                regression=self.phases["regression"],
+                verification=self.phases["verification"],
+            )
         context = json.dumps(
             context_data,
             separators=(",", ":"),
@@ -590,6 +600,8 @@ class AgentReviewRepairCampaign:
             raise FleetPlanInvalid("Missing initial review candidate")
         if intent.provider_routes != self.provider_routes:
             raise FleetPlanInvalid("Recovery changed the approved provider selection")
+        if intent.goal != self.goal:
+            raise FleetPlanInvalid("Recovery changed the approved goal or independent checks")
         self.original_digest = intent.original_execution_digest
         candidate, scope = intent.candidate_identity, intent.scope_identity
         self.history = {candidate}
@@ -641,9 +653,15 @@ class AgentReviewRepairCampaign:
             elif (decision.candidate_identity, decision.scope_identity) != (candidate, scope):
                 raise FleetPlanInvalid("Campaign changed candidate outside repair")
             if self.phase == "regression":
-                self.review_pass += 1
+                if self.goal is not None:
+                    self.progress = measured_progress(self.goal, self.progress, detail)
+                    if self.progress != decision.goal_progress:
+                        raise FleetPlanInvalid("Goal history changed its measured progress")
+                if self.goal is None or index:
+                    self.review_pass += 1
                 self.reviews = ()
                 self.adjudication = None
+                self.regression_feedback = None
                 if decision.regression_recovery is not None:
                     self.regression_feedback = regression_feedback_context(
                         detail, decision.regression_recovery
@@ -663,6 +681,12 @@ class AgentReviewRepairCampaign:
                         or not self._remember_findings()
                     ):
                         raise FleetPlanInvalid("Incomplete or repeated review history")
+                    if self.goal is not None:
+                        assert self.progress is not None
+                        self.proposal = require_goal_proposal(self.reviews, self.progress)
+                        if self.proposal != decision.goal_proposal:
+                            raise FleetPlanInvalid("Goal proposal changed during recovery")
+                        self.proposal_run_id = detail.run.fleet_run_id
                 else:
                     if len(records) != 1 or not isinstance(records[0], AgentAdjudicationRecord):
                         raise FleetPlanInvalid("Missing adjudication history")
@@ -747,6 +771,17 @@ class AgentReviewRepairCampaign:
                 records.append(record)
             self.reviews = tuple(records)
             self._recapture(require_unchanged=True)
+            if self.goal is not None:
+                assert self.progress is not None
+                try:
+                    self.proposal = require_goal_proposal(self.reviews, self.progress)
+                except FleetPlanInvalid as exc:
+                    self.message = str(exc)
+                    return Stop.REVIEW_INCOMPLETE
+                self.proposal_run_id = detail.run.fleet_run_id
+                if self.proposal.action == "ask":
+                    self.message = self.proposal.question or ""
+                    return Stop.DECISION_REQUIRED
             if not self._remember_findings():
                 return Stop.NO_PROGRESS
             if all(record.verdict == "CLEAN" for record in self.reviews):
@@ -791,10 +826,21 @@ class AgentReviewRepairCampaign:
             self._recapture(require_unchanged=True)
             if recovery is None:
                 self.regression_feedback = None
-            self.review_pass += 1
+            baseline = self.goal is not None and self.progress is None
+            if self.goal is not None:
+                self.progress = measured_progress(self.goal, self.progress, detail)
+                if self.progress.stalled_attempts >= self.goal.policy.max_stalled_attempts:
+                    self.message = "No verified gain. Reconsider the unmet checks or write scope."
+                    return Stop.NO_PROGRESS
+            if not baseline:
+                self.review_pass += 1
             self.reviews = ()
             self.adjudication = None
-            self.phase = "review"
+            self.phase = (
+                "verification"
+                if baseline and self.progress and not self.progress.unmet
+                else "review"
+            )
         else:
             self._recapture(require_unchanged=True)
             return Stop.CONVERGED

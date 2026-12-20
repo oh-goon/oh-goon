@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from oh_goon.core.errors import FleetPlanInvalid
+from oh_goon.core.models.agent_goal import AgentGoalPolicy
 from oh_goon.core.models.agent_repair import AgentRepairBudget
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan_composition import PlanInputValue
@@ -147,13 +148,26 @@ class RunRepairSelection(_SelectionModel):
         )
 
 
+class LocalRepairSelection(RunRepairSelection):
+    """Only a supervised local workflow can bind an independent goal baseline."""
+
+    milestones: AgentGoalPolicy | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("milestones", mode="before")
+    @classmethod
+    def require_milestone_policy(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("repair.milestones requires an explicit policy")
+        return value
+
+
 class RunConfiguration(_SelectionModel):
     version: Literal[2]
     source: RunSourceSelection
     target: RunTargetSelection
     inputs: tuple[tuple[str, PlanInputValue], ...] = Field(default=(), max_length=64)
     agent: RunAgentSelection | None = None
-    repair: RunRepairSelection | None = None
+    repair: LocalRepairSelection | None = None
     resources: CicdResourcePolicy | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -187,9 +201,15 @@ class RunConfiguration(_SelectionModel):
 
     @model_validator(mode="after")
     def validate_groups(self) -> RunConfiguration:
-        self.caller_inputs()
+        inputs = self.caller_inputs()
         if self.repair is not None and self.agent is None:
             raise ValueError("repair requires an explicit agent selection")
+        if self.repair is not None and self.repair.milestones is not None:
+            goal = inputs.get("goal")
+            if not isinstance(goal, str) or not goal.strip():
+                raise ValueError("repair.milestones requires an explicit nonempty inputs.goal")
+            if self.agent is None or not (self.agent.model_profile or self.agent.implementation):
+                raise ValueError("repair.milestones requires a direct provider or native Agent")
         if self.repair is not None and self.target.reviewed_source is not None:
             raise ValueError("reviewed source selects one frozen Run, not a repair campaign")
         if self.resources is not None:
