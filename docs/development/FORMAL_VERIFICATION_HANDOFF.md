@@ -360,7 +360,7 @@ These dependencies describe the order of the proposed research. A focused regres
 | WP00 | Pin accessible revision; inventory actual owners, checks, tests, existing proofs, open work and gaps; record exact source references and baseline results | none |
 | [WP01](#wp01-threat-model-and-scope) | Threat model and scope for ordinary and strict execution, trusted components, attacker powers and exclusions | WP00 |
 | [WP02](#wp02-requirements-and-evidence) | Connect the existing requirements to invariant IDs, owners, evidence, negative controls and qualification limits | WP01 |
-| WP03 | Extend existing architecture checks for uncovered ownership and dependency violations; demonstrate allowed and forbidden cases | WP02 |
+| [WP03](#wp03-architecture-enforcement) | Extend existing architecture checks for uncovered ownership and dependency violations and demonstrate allowed and forbidden cases | WP02 |
 | WP04 | Pilot Hypothesis properties and stateful tests against real owners; retain minimized failures and deterministic reproduction | WP02 |
 | WP05 | Targeted mutation controls on passing baseline; demonstrate specific defect detection, not unrelated failures | WP03, WP04 |
 | WP06 | Lean 4 ownership, capability attenuation, admission, revocation and receipt integrity proofs; audit axioms and positive reachability | WP02 |
@@ -755,6 +755,39 @@ The new controls detect each omission separately. On the custody path they
 also detect accepting a worker envelope for a serial Run, treating PID reuse
 as death for signed takeover and entering a cancelled recovery callback.
 These are targeted controls. They give no suite-wide mutation score.
+
+## WP03 architecture enforcement
+
+The [WP02 crosswalk](#wp02-requirements-and-evidence) identifies the owner
+of each decision. These controls extend the existing `make architecture`
+checks against [d5d97aaa](https://github.com/oh-goon/oh-goon/commit/d5d97aaa0b824e4c5f344d9c4fec46acefe5bcf6).
+Each test starts with permitted source or pairs the refusal with a permitted
+case. The checks apply to authored structure. Native execution and recovery
+still need the evidence in [FORMAL001](#formal001--exact-claim-refinement-obligations)
+and [MODEL001](#model001--recovery-and-settlement-refinement).
+
+| Boundary | Allowed example | Rejected example |
+| --- | --- | --- |
+| [Backend layers and tooling](../../scripts/tests/test_architecture_contract_adversarial.py) | A runtime module imports core. The developer CLI imports the bootstrap protocol. | Core imports runtime through a parent package. A permitted CLI import adds a second, unrelated tooling module. |
+| ARCH-PATH · [Run worker](../../scripts/tests/test_run_worker_custody_architecture.py) | An alias reaches the original worker builder. The parent can submit and retain its recovery delegate. | A different module supplies a same-named function, an uncalled nested body contains the only required call, or another owner imports an execution entry through a direct re-export. |
+| ARCH-HM · [Public capabilities](../../scripts/tests/test_hashmarks_harness_boundary_contract.py) | A consumer imports an exported capability under an alias and uses its attributes. | A consumer imports an implementation module with the same name as an export. An adapter requests producer execution machinery. |
+| ARCH-HM · [Qualification](../../scripts/tests/test_repository_understanding_qualification_boundary_contract.py) | The grader reads admitted evidence. Adapters use core vocabulary. | An adapter imports grading helpers or a qualification owner imports live repository intelligence. |
+| ARCH-OBS · [Scout](../../scripts/tests/test_scout_architecture_adversarial.py) | A reader imports the Journal through the runtime package. An unrelated module can share a name prefix. | An execution owner depends on Scout or a Scout reader imports executor control alongside the Journal. |
+| ARCH-OBS · [Execution timeline](../../scripts/tests/test_observability_projection_contract.py) | The handler, parameter and imported model names may change. The route still uses the canonical type. | A conflicting route, substituted Run or status type, or a direct Run command on the handler's control plane violates the read boundary. |
+
+The [live API test](../../backend/tests/integration/api/test_api_run_lifecycle.py)
+checks that rejected and successful timeline queries leave the durable
+revision unchanged. It covers the exercised requests. It cannot rule out
+effects in every possible helper.
+
+The [shared source snapshot](../../backend/src/oh_goon/repository_tooling/architecture/common.py)
+reuses import observations within one invocation. Python supplies relative
+package spelling. Hashmarks supplies call origins and typed references.
+Conditional import evidence can identify a possible forbidden dependency
+but cannot establish a required call. The checks cover qualified literal
+loaders and distinguish unresolved import syntax where the Hashmarks
+boundary requires it. They do not prove reachability, transitive re-exports,
+computed imports or arbitrary runtime dispatch.
 
 ## FORMAL001 — exact claim refinement obligations
 

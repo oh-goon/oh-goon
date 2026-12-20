@@ -466,6 +466,7 @@ def test_execution_observations_api_projects_existing_run_game_tape_facts(tmp_pa
         manager.wait_for_terminal(run_id, timeout=2)
         detail = client.get(f"/api/fleet/runs/{run_id}").json()
         started_at = detail["run"]["started_at"]
+        revision = database.durable_revision()
 
         response = client.get(
             "/api/fleet/runs/observations",
@@ -477,6 +478,7 @@ def test_execution_observations_api_projects_existing_run_game_tape_facts(tmp_pa
             },
         )
         assert response.status_code == 400  # bounded historical query is enforced
+        assert database.durable_revision() == revision
 
         from datetime import datetime, timedelta
 
@@ -497,6 +499,7 @@ def test_execution_observations_api_projects_existing_run_game_tape_facts(tmp_pa
         assert payload["items"][0]["buckets"][0]["run_count"] == 1
         statuses = payload["items"][0]["buckets"][0]["statuses"]
         assert statuses == [{"status": "PASSED", "count": 1}]
+        assert database.durable_revision() == revision
     finally:
         client.close()
         manager.shutdown()
