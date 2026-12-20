@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from oh_goon.core.agent_campaign_settlement import completed_phase_steps, regression_recovery
+from oh_goon.core.agent_provider_failover import provider_failure_can_resume, provider_route_error
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.execution_lock_identity import sha256_digest
 from oh_goon.core.models.agent_repair import (
@@ -73,20 +74,26 @@ def inspect_recovery(
             or detail.run.targets[0].repository_id != intent.repository_id
         ):
             return blocked("Campaign Run differs from its admitted authority")
+        if route_error := provider_route_error(retained, target):
+            return blocked(route_error)
         if not detail.run.status.terminal:
             return RepairRecoveryInspection(
                 "observe", "Original Run has no terminal receipt", phase.context.phase, remaining
             )
         if detail.outcome.value == "CANCELLED":
             return blocked("Campaign Run was cancelled")
-        if regression_recovery(detail) is None:
+        if regression_recovery(detail) is None and not provider_failure_can_resume(
+            retained, detail
+        ):
             try:
                 completed_phase_steps(detail, target.plan)
             except FleetPlanInvalid:
                 return blocked("Campaign Run lacks verified settlement or eligible regression")
     last = retained.records[-1].fact
     if isinstance(last, AgentCampaignPhase):
-        if last.context.phase == "repair":
+        if last.context.phase == "repair" and not provider_failure_can_resume(
+            retained, details[-1]
+        ):
             # The proposal and successful apply do not prove the bytes now on disk.
             return blocked("Applied repair lacks a committed post-edit candidate identity")
         return RepairRecoveryInspection(
@@ -127,6 +134,7 @@ def recovery_digest(
             "subject": subject,
             "original_lock": lock.model_dump(mode="json"),
             "configuration": campaign.frozen_configuration(),
+            **({"provider_routes": campaign.provider_routes} if campaign.provider_routes else {}),
             "caller": caller.model_dump(mode="json") if caller else None,
             "priority": priority.value,
             "repository_goon": repository_goon,

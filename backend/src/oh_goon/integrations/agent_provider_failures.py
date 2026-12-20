@@ -11,6 +11,7 @@ from oh_goon.core.models.provider_failure import (
     ProviderFailureEvidence,
     ProviderRejectionCode,
     ProviderRequestStage,
+    selected_rejection_code,
 )
 
 MAX_REJECTION_BYTES = 8192
@@ -46,30 +47,8 @@ def _nonfinite(_: str) -> NoReturn:
     raise ValueError("Invalid error response")
 
 
-def _selected_code(api: str, status: int | None) -> ProviderRejectionCode | None:
-    if api in {"openai-responses", "openai-chat-completions"} and status == 429:
-        return "rate_limit_exceeded"
-    if api == "anthropic-messages":
-        if status == 429:
-            return "rate_limit_error"
-        if status == 529:
-            return "overloaded_error"
-    return None
-
-
-def matches_provider_selection(
-    failure: ProviderFailureEvidence, *, api: str, via_proxy: bool
-) -> bool:
-    """Verify that the private receipt is possible under the frozen transport."""
-    if via_proxy and (failure.origin == "provider" or failure.kind == "pre_send_unavailable"):
-        return False
-    return failure.rejection_code is None or (
-        failure.rejection_code == _selected_code(api, failure.http_status)
-    )
-
-
 def _rejection_code(status: int, body: bytes, api: str) -> ProviderRejectionCode | None:
-    code = _selected_code(api, status)
+    code = selected_rejection_code(api, status)
     if code is None or not 0 < len(body) <= MAX_REJECTION_BYTES:
         return None
     try:

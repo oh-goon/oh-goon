@@ -10,8 +10,11 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan_execution_policy import FleetPlanRunLimits
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence
+from oh_goon.core.product_identity import stable_id
 
 if TYPE_CHECKING:
+    from oh_goon.core.models.agent_providers import AgentConnection
     from oh_goon.core.models.run import FleetRunDetail
 
 
@@ -121,6 +124,42 @@ class AgentRepairResult:
         return self.stop_reason is AgentRepairStopReason.CONVERGED
 
 
+ProviderRouteDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+def provider_connection_digest(connection: AgentConnection) -> str:
+    """Bind the frozen model and endpoint including credential references, never values."""
+    return stable_id("provider-route", connection.model_dump(mode="json")).removeprefix(
+        "provider-route-"
+    )
+
+
+class AgentProviderSwitch(ImmutableModel):
+    """Single-use successor selection under the original campaign decision."""
+
+    fleet_run_id: str = Field(min_length=1)
+    operation_id: str = Field(min_length=1)
+    step_id: str = Field(min_length=1)
+    physical_execution_id: str = Field(min_length=1)
+    failure: ProviderFailureEvidence
+    from_digest: ProviderRouteDigest
+    to_digest: ProviderRouteDigest
+    successor_run_id: str = Field(min_length=1, max_length=160)
+    not_before: AwareDatetime
+
+    @model_validator(mode="after")
+    def require_distinct_successor(self) -> AgentProviderSwitch:
+        if self.fleet_run_id == self.successor_run_id or self.from_digest == self.to_digest:
+            raise ValueError("A provider switch requires a new Run and a different route")
+        if (
+            self.failure.kind not in {"pre_send_unavailable", "transient_refusal"}
+            or self.failure.multiple_requests
+            or self.failure.tool_effects != "not_applicable"
+        ):
+            raise ValueError("A provider switch requires one unambiguous tool-free refusal")
+        return self
+
+
 class AgentCampaignIntent(ImmutableModel):
     """Bounded original intent retained once before phase admission."""
 
@@ -134,9 +173,22 @@ class AgentCampaignIntent(ImmutableModel):
     deadline_at: AwareDatetime
     initial_phase: str = Field(min_length=1)
     initial_step_ids: tuple[str, ...] = Field(min_length=1)
+    provider_routes: tuple[ProviderRouteDigest, ...] = Field(
+        default=(), max_length=4, exclude_if=lambda value: not value
+    )
     candidate_identity: str | None = None
     scope_identity: str | None = None
     write_roots: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_provider_routes(self) -> AgentCampaignIntent:
+        if self.provider_routes and (
+            len(self.provider_routes) < 2
+            or len(set(self.provider_routes)) != len(self.provider_routes)
+            or self.initial_phase != "review"
+        ):
+            raise ValueError("Failover requires a phased campaign and distinct ordered providers")
+        return self
 
 
 class AgentCampaignPhase(ImmutableModel):
@@ -216,6 +268,9 @@ class AgentCampaignDecision(ImmutableModel):
     regression_recovery: AgentRegressionRecovery | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    provider_switch: AgentProviderSwitch | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     message: str = Field(default="", max_length=MAX_AGENT_CAMPAIGN_MESSAGE_CHARS)
 
     @model_validator(mode="after")
@@ -236,6 +291,14 @@ class AgentCampaignDecision(ImmutableModel):
             self.stop_reason is not None or self.next_phase != "review"
         ):
             raise ValueError("Regression recovery requires a fresh review advancement")
+        if self.provider_switch is not None and (
+            self.stop_reason is not None
+            or self.next_phase not in {"review", "adjudicate", "repair"}
+            or self.regression_recovery is not None
+            or self.unresolved_run_ids
+            or not self.remaining_runs
+        ):
+            raise ValueError("A provider switch can only select a settled Agent phase successor")
         return self
 
 

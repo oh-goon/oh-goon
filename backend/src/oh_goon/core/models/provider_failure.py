@@ -96,3 +96,25 @@ class ProviderFailureEvidence(ImmutableModel):
         ):
             raise ValueError("Lost acknowledgement leaves submission uncertain")
         return self
+
+
+def selected_rejection_code(api: str, status: int | None) -> ProviderRejectionCode | None:
+    if api in {"openai-responses", "openai-chat-completions"} and status == 429:
+        return "rate_limit_exceeded"
+    if api == "anthropic-messages":
+        if status == 429:
+            return "rate_limit_error"
+        if status == 529:
+            return "overloaded_error"
+    return None
+
+
+def matches_provider_selection(
+    failure: ProviderFailureEvidence, *, api: str, via_proxy: bool
+) -> bool:
+    """Verify that the private receipt is possible under the frozen transport."""
+    if via_proxy and (failure.origin == "provider" or failure.kind == "pre_send_unavailable"):
+        return False
+    return failure.rejection_code is None or (
+        failure.rejection_code == selected_rejection_code(api, failure.http_status)
+    )

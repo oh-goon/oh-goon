@@ -299,6 +299,16 @@
             "title": "Phase Ordinal",
             "type": "integer"
           },
+          "provider_switch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentProviderSwitch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "regression_recovery": {
             "anyOf": [
               {
@@ -429,6 +439,16 @@
             "minLength": 1,
             "title": "Original Execution Digest",
             "type": "string"
+          },
+          "provider_routes": {
+            "default": [],
+            "items": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Provider Routes",
+            "type": "array"
           },
           "repository_id": {
             "minLength": 1,
@@ -1924,6 +1944,69 @@
           "base_url"
         ],
         "title": "AgentProvider",
+        "type": "object"
+      },
+      "AgentProviderSwitch": {
+        "additionalProperties": false,
+        "description": "Single-use successor selection under the original campaign decision.",
+        "properties": {
+          "failure": {
+            "$ref": "#/components/schemas/ProviderFailureEvidence"
+          },
+          "fleet_run_id": {
+            "minLength": 1,
+            "title": "Fleet Run Id",
+            "type": "string"
+          },
+          "from_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "From Digest",
+            "type": "string"
+          },
+          "not_before": {
+            "format": "date-time",
+            "title": "Not Before",
+            "type": "string"
+          },
+          "operation_id": {
+            "minLength": 1,
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "physical_execution_id": {
+            "minLength": 1,
+            "title": "Physical Execution Id",
+            "type": "string"
+          },
+          "step_id": {
+            "minLength": 1,
+            "title": "Step Id",
+            "type": "string"
+          },
+          "successor_run_id": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Successor Run Id",
+            "type": "string"
+          },
+          "to_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "To Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fleet_run_id",
+          "operation_id",
+          "step_id",
+          "physical_execution_id",
+          "failure",
+          "from_digest",
+          "to_digest",
+          "successor_run_id",
+          "not_before"
+        ],
+        "title": "AgentProviderSwitch",
         "type": "object"
       },
       "AgentRegressionFeedbackReference": {

@@ -33,7 +33,7 @@ from oh_goon.engine.errors import OperationCancelledError
 from oh_goon.engine.git import GitService
 from oh_goon.integrations import _fleet_plan_step_retry as retries
 from oh_goon.integrations._fleet_plan_step_evidence import cancellation_evidence
-from oh_goon.integrations._fleet_plan_step_outcome import StepOutcome
+from oh_goon.integrations._fleet_plan_step_outcome import StepOutcome, settle_step_execution
 from oh_goon.integrations.agent_review_execution import execute_provider_agent
 from oh_goon.integrations.fleet_plan_output_limit import bounded_execution_failure_outcome
 from oh_goon.integrations.fleet_plan_step_execution import StepRuntime
@@ -255,6 +255,40 @@ def test_provider_failure_requires_one_exact_child_receipt_and_matching_exit(
     assert outcome.provider_failure == (observed if accepted else None)
     assert outcome.model_usage == (usage if accepted else None)
     assert not list(process.paths.tmp.iterdir())
+
+
+def test_refusal_with_private_request_cleanup_failure_cannot_settle(
+    provider_attempt: tuple[Any, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    step, _, process, _ = provider_attempt
+    unlink = Path.unlink
+
+    def fail_private_unlink(path: Path, missing_ok: bool = False) -> None:
+        if path.parent == process.paths.tmp and path.name == "agent-provider-request.json":
+            raise OSError("private diagnostic")
+        unlink(path, missing_ok=missing_ok)
+
+    def runner(*args: str, **options: Any) -> CommandResult:
+        request = Path(args[-1])
+        receipt = _receipt(request, options["env"], None)
+        receipt["provider_failure"] = _refusal().model_dump(mode="json")
+        request.with_suffix(".usage.json").write_text(json.dumps(receipt))
+        return CommandResult(
+            2,
+            "",
+            "",
+            argv=args,
+            supervisor=CommandSupervisorReceipt(),
+            physical_execution_id="original-physical",
+        )
+
+    process.command_runner = runner
+    monkeypatch.setattr(Path, "unlink", fail_private_unlink)
+    outcome = _execute(provider_attempt)
+    assert outcome.provider_failure == _refusal() and outcome.returncode == 2
+    assert "private diagnostic" not in outcome.stderr
+    settlement = settle_step_execution(step, outcome)
+    assert settlement.reason == "CLEANUP_UNVERIFIED" and settlement.cleanup == "UNVERIFIED"
 
 
 def test_rejected_typed_output_keeps_original_process_and_observed_usage(provider_attempt):

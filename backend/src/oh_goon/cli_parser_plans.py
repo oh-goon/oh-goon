@@ -47,6 +47,13 @@ def _campaign_id(value: str) -> str:
     return value
 
 
+def _provider_pair(value: str) -> tuple[str, str]:
+    provider, _, profile = value.partition(":")
+    if not provider or not profile or ":" in profile or max(len(provider), len(profile)) > 64:
+        raise argparse.ArgumentTypeError("select an exact PROVIDER:PROFILE pair")
+    return provider, profile
+
+
 def add_workflow_commands[_Parser: argparse.ArgumentParser](
     subparsers: argparse._SubParsersAction[_Parser],
 ) -> None:
@@ -128,6 +135,14 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
         "--authorize-repair",
         action="store_true",
         help="Authorize this bounded repair Run using the selected explicit scope",
+    )
+    run.add_argument(
+        "--failover-provider",
+        metavar="PROVIDER:PROFILE",
+        type=_provider_pair,
+        action="append",
+        help="Permit disclosure to this alternate direct provider for supervised repair. "
+        "Repeat in order for up to three alternatives.",
     )
     runs = subparsers.add_parser(
         "runs", help="Read Run evidence or request cancellation from its original live owner"

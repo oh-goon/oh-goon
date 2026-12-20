@@ -300,6 +300,31 @@ def _protected_header_values(headers: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(protected)
 
 
+def contains_provider_credential(text: str, headers: Mapping[str, str]) -> bool:
+    """Check bounded Agent records before publishing them or forwarding prior context."""
+    protected = _protected_header_values(headers)
+    if not protected:
+        return False
+    if any(value in text for value in protected):
+        return True
+    # A provider may escape individual characters inside JSON string values.
+    # An undecodable record must not reach the next recipient.
+    try:
+        pending: list[object] = [json.loads(text)]
+    except (ValueError, RecursionError):
+        return True
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, str) and any(value in item for value in protected):
+            return True
+    return False
+
+
 def _without_credential_echo(model: str | None, protected_values: tuple[str, ...]) -> str | None:
     if model is not None and any(protected in model for protected in protected_values):
         return None

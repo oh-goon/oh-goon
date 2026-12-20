@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -674,8 +675,10 @@ def _http_endpoint(handler: type[BaseHTTPRequestHandler]) -> Generator[str, None
 
 @pytest.mark.process
 @pytest.mark.skipif(sys.platform != "linux", reason="Controller identity requires Linux procfs")
+@pytest.mark.parametrize("failover", [False, True], ids=["original", "pre-send-outage"])
 def test_supervised_repair_reopens_one_terminal_campaign_without_resubmitting(
     tmp_path: Path,
+    failover: bool,
 ) -> None:
     from tests.factories.agent_review import agent_review_case
 
@@ -709,7 +712,7 @@ def test_supervised_repair_reopens_one_terminal_campaign_without_resubmitting(
         def log_message(self, format: str, *args: object) -> None:
             pass
 
-    with _http_endpoint(CleanReview) as endpoint:
+    with _http_endpoint(CleanReview) as endpoint, socket.socket() as offline:
         workflow = tmp_path / "workflow"
         _, _, repository, options = agent_review_case(workflow, endpoint=endpoint)
         candidate = repository / "code.txt"
@@ -720,14 +723,20 @@ def test_supervised_repair_reopens_one_terminal_campaign_without_resubmitting(
         )
         connection = options["connection"]
         catalog = state / "providers.json"
-        catalog.write_text(
-            json.dumps(
-                {
-                    "providers": {"test": connection.provider.model_dump(mode="json")},
-                    "models": {"review": connection.selection.model_dump(mode="json")},
-                }
-            )
-        )
+        providers = {"test": connection.provider.model_dump(mode="json")}
+        models = {"review": connection.selection.model_dump(mode="json")}
+        if failover:
+            # Keep the primary TCP port reserved but not listening, so only
+            # the explicitly selected alternate can receive a request.
+            offline.bind(("127.0.0.1", 0))
+            providers["backup"] = dict(providers["test"])
+            providers["test"]["base_url"] = f"http://127.0.0.1:{offline.getsockname()[1]}"
+            models["alternate"] = {
+                **models["review"],
+                "provider": "backup",
+                "model": "backup/model",
+            }
+        catalog.write_text(json.dumps({"providers": providers, "models": models}))
         environment["OH_GOON_PROVIDERS_FILE"] = str(catalog)
         (workflow / "run.yml").write_text(
             yaml.safe_dump(
@@ -760,12 +769,25 @@ def test_supervised_repair_reopens_one_terminal_campaign_without_resubmitting(
             "--authorize-repair",
             "--supervise-repair",
             campaign,
+            *(("--failover-provider", "backup:alternate") if failover else ()),
             "--json",
         )
         first = json.loads(_cli(environment, tmp_path, *command))
         assert first["stop_reason"] == "converged" and first["committed_decision_id"]
         assert first["repair_id"] == campaign and first["admitted_run_ids"][0] == campaign
-        assert len(first["admitted_run_ids"]) == 2
+        if failover:
+            original, successor, verification = first["admitted_run_ids"]
+            assert len({original, successor, verification}) == 3
+            (switch,) = (
+                record["fact"]["provider_switch"]
+                for record in first["campaign"]["decision_history"]
+                if record["fact"].get("provider_switch")
+            )
+            assert switch["fleet_run_id"] == original and switch["successor_run_id"] == successor
+            assert switch["failure"]["kind"] == "pre_send_unavailable"
+            assert switch["failure"]["acceptance"] == "not_sent"
+        else:
+            assert len(first["admitted_run_ids"]) == 2
         assert len(reviewers) == len(set(reviewers)) == 4
         before = _database_snapshot(state / "runtime.sqlite")
         observed = _cli(environment, tmp_path, "runs", "repair-recovery", campaign, "--json")
@@ -777,7 +799,9 @@ def test_supervised_repair_reopens_one_terminal_campaign_without_resubmitting(
         assert reopened["admitted_run_ids"] == first["admitted_run_ids"]
         original_catalog = catalog.read_bytes()
         changed = json.loads(original_catalog)
-        changed["models"]["review"]["model"] = "synthetic/different-recipient"
+        changed["models"]["alternate" if failover else "review"]["model"] = (
+            "synthetic/different-recipient"
+        )
         catalog.write_text(json.dumps(changed))
         refused = json.loads(_cli(environment, tmp_path, *command, expected=2))
         assert refused["status"] == "error" and "committed_decision_id" not in refused

@@ -27,6 +27,21 @@ SQLite claim; HUG-181/HUG-183 retain broader qualification.
 The historical installed observations below do not qualify the worker cutover
 or create a CLI/service compatibility route around its required atomic claim.
 
+## Direct provider failover · HUG-217 package 05
+
+**Retain** native session ownership and the direct Step transport. Only the
+[explicit supervised workflow](../AGENT_PROVIDERS.md#approve-alternate-providers-for-a-supervised-repair)
+can authorize an ordered alternate for a direct, read-only provider Step.
+The existing campaign controller selects a fresh phase Run. Its original
+Journal validates the failed attempt, remaining authority and replacement.
+Native broker evidence alone cannot authorize a change of harness or session.
+
+The [loopback campaign tests](../../backend/tests/integration/services/test_agent_provider_failover.py)
+exercise refusal, restart, cancellation, uncertain delivery, remaining budget
+and independent verification. The [regression fixture](../../backend/tests/integration/services/test_agent_regression_recovery.py)
+checks that refused proposals preserve prior feedback and leave apply unstarted.
+These cases do not qualify live providers, cross-harness fallback or billing.
+
 ## Provider failure evidence · HUG-217 package 04
 
 **Retain** native terminal parsing, the managed broker, Step supervision and

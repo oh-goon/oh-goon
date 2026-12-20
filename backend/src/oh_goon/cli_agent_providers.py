@@ -365,6 +365,28 @@ def agent_connection_from_args(args: argparse.Namespace) -> AgentConnection:
     )
 
 
+def repair_provider_connections(
+    primary_profile: str, alternatives: list[tuple[str, str]]
+) -> tuple[AgentConnection, tuple[AgentConnection, ...]]:
+    """Resolve the ordered disclosure selection from one catalog, without reading credentials."""
+    from oh_goon.core.agent_provider_routes import (
+        MAX_FAILOVER_CONNECTIONS,
+        validate_failover_connections,
+    )
+
+    if not 1 <= len(alternatives) <= MAX_FAILOVER_CONNECTIONS:
+        raise AgentProviderError("Select one to three alternate providers")
+    catalog = load_agent_providers(agent_providers_path(os.environ))
+    primary = AgentConnection.select(catalog, primary_profile)
+    selected = []
+    for provider, profile in alternatives:
+        connection = AgentConnection.select(catalog, profile)
+        if connection.provider_name != provider:
+            raise AgentProviderError("Alternate provider does not match the selected profile")
+        selected.append(connection)
+    return primary, validate_failover_connections(primary, tuple(selected))
+
+
 def add_provider_commands[_Parser: argparse.ArgumentParser](
     commands: argparse._SubParsersAction[_Parser],
 ) -> None:
