@@ -361,6 +361,11 @@ def test_restarted_goal_keeps_prior_measurements_and_replans_only_remaining_work
             assert len(case.requests) == 3
             result = runtime.plans.repair(**case.options)
             assert result.converged, (result.stop_reason, result.message)
+            operator = runtime.runs.agent_campaign(_ID)["operator"]
+            assert operator["last_milestone"] == right and operator["last_gain_age_seconds"] > 0
+            assert operator["goal_sha256"] == _PROMPT_DIGEST
+            assert operator["goal_summary"] == _TASK
+            assert operator["state"] == "stopped" and not operator["allowed_actions"]
 
         final = journal.agent_campaign(_ID)
         assert final.records[: len(checkpoint.records)] == checkpoint.records

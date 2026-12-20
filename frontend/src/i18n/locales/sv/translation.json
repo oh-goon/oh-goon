@@ -3131,6 +3131,117 @@
     "unresolvedRelationships": "Olösta relationsobservationer",
     "externalRelationships": "Externa eller oindexerade relationsobservationer"
   },
+  "campaignOperator": {
+    "title": "Kampanjens förlopp",
+    "openOriginal": "Öppna ursprunglig kampanj",
+    "states": {
+      "running": "Öppen för arbete",
+      "paused": "Pausad",
+      "cancel_requested": "Avbrott begärt",
+      "stopped": "Stoppad",
+      "unavailable": "Tillstånd saknas"
+    },
+    "unknown": "Okänt",
+    "seconds": "{{value}} s",
+    "goal": "Godkänt mål",
+    "activeRun": "Aktiv körning",
+    "noneActive": "Ingen aktiv körning registrerad",
+    "cleanup": "Rensning efter körning",
+    "cleanupStates": {
+      "pending": "Rensning väntar",
+      "verified": "Rensning verifierad",
+      "unresolved": "Rensning ej bekräftad",
+      "not_applicable": "Ej tillämpligt"
+    },
+    "provider": "Aktuell leverantör",
+    "switch": "Orsak till leverantörsbyte",
+    "switches": {
+      "transient_refusal": "Tillfällig avvisning",
+      "pre_send_unavailable": "Otillgänglig före sändning"
+    },
+    "noSwitch": "Inget byte registrerat",
+    "remainingTime": "Återstående tid",
+    "milestone": "Senaste uppmätta förbättring",
+    "lastGainAge": "Tid sedan senaste förbättring",
+    "finalCandidate": "Slutlig kandidat",
+    "timing": {
+      "elapsed_seconds": "Förfluten tid",
+      "active_seconds": "Aktiv tid",
+      "waiting_seconds": "Väntetid",
+      "unknown_seconds": "Oredovisad tid"
+    },
+    "durationRule": "Tiden mäter aktivitet och väntan. Bara kontrollresultat visar framsteg.",
+    "nextAction": "Nästa säkra åtgärd",
+    "next": {
+      "review_history": "Granska kampanjhistoriken.",
+      "inspect_original_runs": "Granska ursprungliga körningar innan du fortsätter.",
+      "await_cleanup": "Vänta på bekräftelse av rensningen.",
+      "await_current_run": "Vänta tills den aktiva körningen är avslutad.",
+      "resume_after_revalidation": "Granska det ursprungliga godkännandet innan du begär återupptagning.",
+      "await_controller": "Vänta tills övervakaren fortsätter.",
+      "wait_for_retry": "Vänta på godkänd tid för nytt försök.",
+      "review_operator_question": "Granska frågan i beslutshistoriken.",
+      "review_limits": "Granska ursprungliga gränser."
+    },
+    "regression": "Regressionskontroller",
+    "verification": "Slutverifiering",
+    "protected": "Skyddade filer och kontrollsummor",
+    "successor": "Ersättningskörning",
+    "earliest": "Tidigaste nya försök",
+    "proposed": "Agentförslag, ej verifierat",
+    "measured": "Uppmätta kontrollresultat",
+    "lastGain": "Senaste förbättring registrerades",
+    "stalled": "Försök utan framsteg",
+    "checks": {
+      "baseline_passed": "Godkända från början",
+      "passed": "Godkända nu",
+      "best_passed": "Bästa uppsättning godkända kontroller",
+      "unmet": "Fortfarande underkända",
+      "gained": "Nyligen godkända",
+      "regressed": "Regressioner"
+    }
+  },
+  "campaignControls": {
+    "providers": "Godkända leverantörer i ordning",
+    "stallLimits": "Stopp vid uteblivna framsteg",
+    "stallRule": "Försöksgräns {{attempts}} · Tidsgräns {{seconds}} s",
+    "replay": "Bekräftelsen återanvänder det obekräftade begärans-ID:t.",
+    "title": "Kampanjkontroller",
+    "refresh": "Uppdatera kampanj",
+    "review": {
+      "pause": "Granska paus",
+      "resume": "Granska återupptagning",
+      "cancel": "Granska avbrott"
+    },
+    "confirm": {
+      "pause": "Bekräfta paus",
+      "resume": "Bekräfta återupptagning",
+      "cancel": "Bekräfta avbrott"
+    },
+    "effect": {
+      "pause": "En paus hindrar nästa körning från att starta. En aktiv körning kan slutföras och tidsfristen fortsätter att löpa.",
+      "resume": "Be övervakaren att återuppta arbetet. Källan och ursprungliga godkännanden måste verifieras på nytt innan arbetet får fortsätta.",
+      "cancel": "Stoppa kommande körningar och begär avbrott av den aktiva körningen. Kontrollera rensningen separat för att avgöra om processerna har stoppats."
+    },
+    "recorded": {
+      "pause": "Pausbegäran registrerad.",
+      "resume": "Begäran om återupptagning registrerad. Övervakaren måste verifiera på nytt innan arbetet fortsätter.",
+      "cancel": "Begäran om avbrott registrerad. Kontrollera rensningen separat."
+    },
+    "submission": {
+      "pending": "Väntar på kvitto.",
+      "unknown": "Kvittot har inte bekräftats. Uppdatera kampanjen och kontrollera detta begärans-ID innan du vidtar en ny åtgärd.",
+      "stale": "Begäran stämde inte med kampanjens aktuella tillstånd. Uppdatera och granska det senaste tillståndet."
+    },
+    "expired": "Denna förhandsvisning är inaktuell. Gå tillbaka och granska aktuell kampanj.",
+    "back": "Gå tillbaka",
+    "writeRoots": "Godkända skrivsökvägar",
+    "attempts": "Maximalt antal försök",
+    "stepTimeout": "Tidsgräns per steg",
+    "limits": "Godkänt omfång, tidsfrist och körningsbudget ligger fast. Inget ytterligare arbete godkänns.",
+    "none": "Inga styråtgärder är tillgängliga.",
+    "receipts": "Registrerade styrbegäranden"
+  },
   "campaignContinuation": {
     "title": "Undersök och fortsätt med en ny Run",
     "explanation": "Granska det aktuella registrerade repositoriet och det ursprungliga försöket och lämna sedan ny återkoppling eller ett förtydligande. Fortsättningen startar en separat Run med aktuell konfiguration och en ny inbyggd session. Ursprungliga resultat finns kvar.",

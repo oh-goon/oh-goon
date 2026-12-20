@@ -333,7 +333,7 @@ def _phase_authority(target: FleetPlanTarget) -> dict[str, Any]:
         exclude_computed_fields=True,
         exclude={
             "identity": True,
-            "agent_repair": {"attempt", "previous_run_id", "campaign_revision"},
+            "agent_repair": {"attempt", "previous_run_id", "campaign_revision", "control_revision"},
             "agent_deliveries": {"__all__": {"reference_id"}},
             "plan": {
                 "plan_id": True,

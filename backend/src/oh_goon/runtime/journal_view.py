@@ -10,6 +10,7 @@ from oh_goon.core.errors import InvalidRequest, InvalidRunTransition, OperationN
 from oh_goon.core.execution_lifecycle_validation import pi_writer_cleanup_unverified
 from oh_goon.core.fleet_plan_projection import atomic_goon_by_step
 from oh_goon.core.game_tape_pi_session import project_pi_session_evidence
+from oh_goon.core.models.agent_campaign_control import AgentCampaignControlReceipt
 from oh_goon.core.models.agent_providers import (
     PiSessionCleanupUnverified,
     PiSessionHistoryUnqualified,
@@ -152,14 +153,21 @@ class JournalReadView:
     def campaign_controller(self, campaign_id: str) -> CampaignControllerCommitted | None:
         return self._index.campaign_controllers.get(campaign_id)
 
+    def campaign_control(self, campaign_id: str) -> AgentCampaignControlReceipt | None:
+        controls = self._index.campaign_controls.get(campaign_id, ())
+        return controls[-1] if controls else None
+
     def campaign_results_invalidated(self, campaign: AgentCampaignReadback) -> bool:
         return self._index.campaign_results_invalidated(campaign)
 
     def campaign(self, campaign_id: str) -> AgentCampaignReadback:
+        owner = self.campaign_controller(campaign_id)
         return AgentCampaignReadback(
             campaign_id=campaign_id,
             journal_revision=self.revision,
             records=self._index.campaigns.get(campaign_id, ()),
+            controller_revision=owner.revision if owner is not None else None,
+            controls=self._index.campaign_controls.get(campaign_id, ()),
         ).model_copy(deep=True)
 
     def operation(self, operation_id: str) -> OperationReport | None:

@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from oh_goon.core.models.agent_campaign_control import AgentCampaignControlReceipt
 from oh_goon.core.models.agent_repair import AgentCampaignFact
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.operation import OperationReport
@@ -80,6 +81,20 @@ class CampaignControllerCommitted:
     fact: CampaignController
 
 
+class CampaignControl(ImmutableModel):
+    """A control request never impersonates a phase, a controller claim or a verdict."""
+
+    kind: Literal["control"] = "control"
+    receipt: AgentCampaignControlReceipt
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignControlCommitted:
+    revision: int
+    session_id: str
+    fact: CampaignControl
+
+
 OperationFact = OperationCommitted | FleetOperationCommitted
 JournalEntry = (
     OperationFact
@@ -88,4 +103,5 @@ JournalEntry = (
     | EffectAcknowledgementCommitted
     | AgentCampaignCommitted
     | CampaignControllerCommitted
+    | CampaignControlCommitted
 )

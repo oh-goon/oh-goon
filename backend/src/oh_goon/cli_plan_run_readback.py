@@ -786,13 +786,86 @@ def _handoff(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_campaign_operator(operator: dict[str, Any]) -> None:
+    def seconds(name: str) -> str:
+        value = operator[name]
+        return "unknown" if value is None else f"{value:.1f}s"
+
+    print(
+        f"State: {operator['state']} | revision {operator['revision']} | cleanup {operator['cleanup']}"
+    )
+    if operator["active_run_id"]:
+        print(f"Active Run: {operator['active_run_id']}")
+    if operator["goal_summary"]:
+        print(f"Goal: {json.dumps(operator['goal_summary'])}")
+    elif operator["goal_sha256"]:
+        print(f"Goal SHA-256: {operator['goal_sha256']}")
+    if operator["last_milestone"]:
+        print(f"Last milestone: {json.dumps(operator['last_milestone'])}")
+    if operator["last_gain_age_seconds"] is not None:
+        print(f"Last measured gain: {seconds('last_gain_age_seconds')} ago")
+    print(
+        f"Time: {seconds('elapsed_seconds')} elapsed | {seconds('active_seconds')} active | "
+        f"{seconds('waiting_seconds')} waiting | {seconds('unknown_seconds')} unclassified"
+    )
+    print(f"Remaining: {operator['remaining_runs']} Runs | {seconds('remaining_seconds')}")
+    if operator["current_provider"]:
+        print(f"Provider: {operator['current_provider']}")
+    if operator["switch_reason"]:
+        print(f"Switch reason: {json.dumps(operator['switch_reason'])}")
+    if operator["final_candidate"]:
+        print(f"Final candidate: {operator['final_candidate']}")
+    if operator["allowed_actions"]:
+        print(f"Available controls: {', '.join(operator['allowed_actions'])}")
+        print(
+            "Review --operator-only --json for the revision and authority token before using runs campaign-control."
+        )
+    print(f"Next action: {operator['next_safe_action'].replace('_', ' ')}")
+
+
 def _campaign(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     result = runtime.runs.agent_campaign(args.fleet_run_id)
+    controller = result["controller_result"]
+    if args.operator_only and args.as_json:
+        # Retain the complete original authority even when cumulative Run
+        # history exceeds the CLI JSON bound. Never truncate the scope.
+        _print_json(
+            {
+                "schema": "oh-goon.campaign-operator/v1",
+                "campaign_id": result["campaign_id"],
+                "journal_revision": result["journal_revision"],
+                "result": result["result"],
+                "intent": result["intent"],
+                "operator": result.get("operator"),
+                "stop_reason": controller["stop_reason"],
+                "message": controller.get("message"),
+            }
+        )
+        return 0
     if args.as_json:
         _print_json(result)
     else:
         print(f"Campaign: {result['campaign_id']}")
         print(f"Result: {result['result']}")
+        if operator := result.get("operator"):
+            _print_campaign_operator(operator)
+        if controller["stop_reason"]:
+            print(f"Stop reason: {controller['stop_reason']}")
+            if controller.get("message"):
+                print(f"Campaign message: {json.dumps(controller['message'])}")
+        if args.operator_only:
+            if intent := result["intent"]:
+                print(f"Repository: {intent['repository_id']}")
+                print(f"Write roots: {json.dumps(intent['write_roots'])}")
+                print(f"Original budget: {json.dumps(intent['budget'])}")
+                print(f"Maximum Runs: {intent['maximum_runs']} | deadline {intent['deadline_at']}")
+                if goal := intent.get("goal"):
+                    print(f"Goal policy: {json.dumps(goal['policy'])}")
+                if providers := intent.get("provider_labels"):
+                    print(f"Provider order: {json.dumps(providers)}")
+            else:
+                print("Original campaign intent unavailable.")
+            return 0
         for run in result["runs"]:
             print(
                 f"  {run['phase']} pass {run['review_pass']}: "

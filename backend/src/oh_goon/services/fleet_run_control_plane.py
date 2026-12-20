@@ -42,6 +42,10 @@ from oh_goon.core.file_digest import sha256_file_with_size
 from oh_goon.core.game_tape_comparison import compare_game_tapes
 from oh_goon.core.game_tape_failure_history import project_game_tape_failure_history
 from oh_goon.core.game_tape_performance import project_game_tape_performance
+from oh_goon.core.models.agent_campaign_control import (
+    AgentCampaignControlReceipt,
+    AgentCampaignControlRequest,
+)
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
     AgentCampaignIntent,
@@ -1259,6 +1263,14 @@ class FleetRunControlPlane:
 
     def campaign_journal(self, campaign_id: str) -> AgentCampaignReadback:
         return self._journal.agent_campaign(campaign_id)
+
+    def agent_campaign_control(self, campaign_id: str) -> AgentCampaignControlReceipt | None:
+        return self._journal.agent_campaign_control(campaign_id)
+
+    def control_agent_campaign(
+        self, campaign_id: str, request: AgentCampaignControlRequest
+    ) -> AgentCampaignControlReceipt:
+        return self._journal.control_agent_campaign(campaign_id, request)
 
     def campaign_decision_inputs(
         self, campaign_id: str
