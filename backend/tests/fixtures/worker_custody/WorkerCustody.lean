@@ -140,6 +140,7 @@ structure Contract : Prop where
     owns t t a.worker .worker
   revoked : ∀ s a t, claim s a = some t →
     claim t a = none ∧ ¬ owns t s s.owner .admitted ∧
+    (∀ ticket caller, ticket ≠ t → ¬ owns t ticket caller .worker) ∧
     ∀ ticket, ¬ owns t ticket s.owner .worker
   recoverable : ∃ s a t r fresh u epoch, claim s a = some t ∧
     fresh ≠ t.token ∧ recover t r fresh = some (u, epoch)

@@ -127,9 +127,11 @@ theorem verified : Contract where
     · next h =>
       cases result
       obtain ⟨_, _, _, _, pid, _⟩ := h
-      refine ⟨closed (by intro eq; cases eq) a, ?_, ?_⟩
+      refine ⟨closed (by intro eq; cases eq) a, ?_, ?_, ?_⟩
       · intro permission
         cases permission.2.1
+      · intro ticket caller stale permission
+        exact stale permission.1
       · intro ticket permission
         exact pid (congrArg Owner.pid permission.2.2.symm)
     · contradiction

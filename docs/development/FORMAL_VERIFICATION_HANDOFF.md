@@ -29,8 +29,11 @@ and a successful worker-to-recovery transfer.
 ### Contract and native baseline
 
 Review the `Contract` statements and their definitions independently of the
-proof. For this pilot the specification SHA-256 is
-`2bfe5440a1b2a2a4add42e9a29796f3c521b0cd70f0ee7a0af8e90cf5c106708`.
+proof. The [replay test](../../backend/tests/unit/runtime/test_worker_custody_proof.py)
+pins the reviewed specification by SHA-256 and checks the captured bytes before
+starting Lean. A change to this pin requires review of the definitions and
+obligations. This detects drift within a trusted test checkout. A party able
+to replace the test itself can also change the pin.
 The specification models opaque identities by equality. It assumes
 well-formed lease rows, the original database, an atomic single-row update,
 transaction rollback on refusal and trustworthy native observations. Missing
@@ -46,8 +49,11 @@ claim about continued liveness after the second observation.
 | Resource witness and retirement | [Resource verifier](../../backend/src/oh_goon/integrations/run_resource_envelope.py), [reservation tests](../../backend/tests/unit/runtime/test_concurrent_execution_reservations.py) | Native verification supplies the witness. The proof checks its Run, reservation and observed process. Serial claims exclude a worker envelope. Independent Runs may progress concurrently. Native closure and slot release stay outside the proof. |
 | Signed restart, ELR-030–033 | [Restart transfer](../../backend/src/oh_goon/runtime/enforcer_lace_restart_transfer.py), [atomic transfer tests](../../backend/tests/unit/runtime/test_b12d2c3b5_atomic_restart_transfer.py) | The causal Journal checks the expected epoch and token. Transfer requires positive predecessor death, a live replacement and the original issuer and reconciliation checks. Given a fresh successor token, the epoch advances and the successor can neither claim, execute nor settle a submission. |
 
-The restart model abstracts the recovery session prefix into session identity
-and assumes native signature and intent checks succeed before commit.
+The [strict Fleet restart owner](../../backend/src/oh_goon/services/fleet_run_lifecycle.py)
+requires the original provisioned Bubblewrap placement and checks the issuer
+before and after transfer. The model assumes those native checks, signature
+verification and intent reconciliation succeed before commit. It abstracts
+the recovery session prefix into session identity.
 Transfer does not resolve prior effects. The proof covers neither the Python
 implementation nor the OS. Independent model-to-native trace comparison,
 interleaving analysis, hosted proof replay and the wider WP00 inventory
@@ -100,6 +106,12 @@ These disabled the phase, cancellation, final observation or verified witness
 check, granted worker rights on recovery, made a valid claim impossible, or
 substituted an unapproved axiom for the proof. These controls test the model
 and checker only. They are separate from mutations of production code.
+
+An additional control weakens exact ticket equality in `owns` to equality
+of Run IDs. A replay refuses the changed specification. Even when the test
+explicitly selects that altered model in a disposable copy, the revocation
+proof fails because the current worker could present a stale ticket for the
+same Run.
 
 ## Work packages
 

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import subprocess
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
+# Review changes to the specification separately from the proof that consumes it.
+REVIEWED_SPEC_SHA256 = "4eded2b8bdb7584ff61ba4c90b2e9d89bfd7530a116764d38db54644a241a035"
 
 
 @pytest.mark.certification
@@ -20,6 +23,8 @@ def test_worker_custody_contract(tmp_path: Path) -> None:
         pytest.skip("Select the reviewed Lean 4.37.1 distribution with OH_GOON_LEAN_ROOT")
     toolchain = Path(root).resolve(strict=True)
     spec = (ROOT / "backend/tests/fixtures/worker_custody/WorkerCustody.lean").read_bytes()
+    if sha256(spec).hexdigest() != REVIEWED_SPEC_SHA256:
+        pytest.fail("Worker custody specification changed. Review the contract before replay.")
     proof = (ROOT / "backend/tests/fixtures/worker_custody/WorkerCustodyProof.lean").read_bytes()
     # Mount only the captured sources, never the checkout or prebuilt proof modules.
     source = tmp_path / "src"
