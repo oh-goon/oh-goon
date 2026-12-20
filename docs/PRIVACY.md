@@ -76,7 +76,8 @@ access control. Run IDs, repository IDs, Schedule IDs and retained-content
 references identify objects. Services must still check parent and repository
 ownership. Reruns and readmission require a fresh child Run ID. Schedule
 occurrences belong to their Schedule and retained content belongs to its
-repository. Command launch strips the capability variable. Plan imports,
+repository. The launcher supplies the capability to the backend service.
+Workload command launch strips the capability variable. Plan imports,
 selected [model credentials](AGENT_PROVIDERS.md) and OpenSandbox executor
 credentials reject its name.
 This protects that transport only. Direct trusted commands still have
@@ -99,6 +100,12 @@ repository evidence, tool observations and explicitly supplied prior Run
 context. The [managed broker](development/AGENT_RUNTIME_OWNERS.md#native-integration-boundaries)
 attaches credentials on the host. A workload with no direct external network
 access can still send model input through that broker.
+
+For a supervised repair, each [approved alternate](AGENT_PROVIDERS.md#approve-alternate-providers-for-a-supervised-repair)
+can receive the task, Skill, captured repository evidence and prior feedback
+in a new Run. [Failure feedback](AGENT_PROVIDERS.md#inspect-an-inference-failure)
+records bounded observations. A missing reply leaves delivery uncertain
+and cannot authorize switching providers.
 
 Each Run requires fresh admission. Prior observations grant no permissions.
 Known provider-history selectors require explicit permission in the selected

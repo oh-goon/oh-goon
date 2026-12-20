@@ -1022,12 +1022,16 @@ def test_file_key_refuses_special_files_and_aliases_without_blocking(tmp_path, k
         resolve_agent_connection(connection, {})
 
 
-def test_connection_rechecks_header_authority_before_opening_a_key_file(tmp_path):
+@pytest.mark.parametrize("policy", ["control-plane", "allow_provider_history"])
+def test_connection_rechecks_policy_before_opening_a_key_file(tmp_path, policy):
     from oh_goon.integrations.agent_provider_client import resolve_agent_connection
 
     connection = file_key_connection(tmp_path / "absent")
-    connection.provider.headers_from_env["X-Workspace"] = local_access_protocol.LOCAL_ACCESS_ENV
-    with pytest.raises(AgentProviderError, match="control-plane"):
+    if policy == "control-plane":
+        connection.provider.headers_from_env["X-Workspace"] = local_access_protocol.LOCAL_ACCESS_ENV
+    else:
+        connection.selection.parameters["previous_response_id"] = "synthetic-history"
+    with pytest.raises(AgentProviderError, match=policy):
         resolve_agent_connection(connection, {})
 
 

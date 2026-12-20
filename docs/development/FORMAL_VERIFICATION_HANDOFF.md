@@ -425,7 +425,7 @@ before the first test runs. Treat a checkout you would not run under your
 own account as untrusted throughout that path. If the required boundary
 cannot be established, leave the workload unexecuted.
 
-This review uses [97045ddf](https://github.com/oh-goon/oh-goon/commit/97045ddfa3bb00c53cf422bc74cfed6099e1732c),
+This review uses [0764e608](https://github.com/oh-goon/oh-goon/commit/0764e6084af16e60b74d1534e991c6edd49d014b),
 including the [WP00 inventory](#wp00-source-and-evidence-inventory) and
 [worker traces](WORKER_CUSTODY_TRACES.md). It scopes claims under the
 [execution decision](../architecture/ADR_EXECUTION_FIRST_PROPORTIONAL_SECURITY.md).
@@ -477,10 +477,11 @@ execution **INCOMPLETE** under HUG-183. Never retry under a weaker profile.
 
 - **Before admission**, distinguish a public identifier from a grant. Protect
   the browser origin, tab storage, launch URL, process memory and private
-  launch file while the server accepts the capability. Child launch strips
-  its environment name. Step imports, [model credentials](../../backend/src/oh_goon/core/models/agent_providers.py)
+  launch file while the server accepts the capability. The local launcher
+  supplies it to the backend service. Workload commands strip its environment
+  variable. Step imports, [model credentials](../../backend/src/oh_goon/core/models/agent_providers.py)
   and [OpenSandbox executor credentials](../../backend/src/oh_goon/runtime/_executor_configuration.py)
-  share the [control-plane exclusions](../../backend/src/oh_goon/core/models/fleet_plan_values.py).
+  share the [control-plane exclusions](../../backend/src/oh_goon/core/control_plane_environment.py).
   A copied value under another name or in a file is outside that protection.
 - **During an attempt**, review arguments, environment, inherited descriptors,
   process output, scratch, symlinks, caches and Git metadata against the actual
@@ -495,6 +496,12 @@ execution **INCOMPLETE** under HUG-183. Never retry under a weaker profile.
   can span the credential's project when enabled. Saved Pi sessions and
   signed-in Codex have separate state and recipients. Diagnostic redaction
   leaves intentional prompt delivery and reply output intact.
+- **On provider failure**, a [transport observation](../AGENT_PROVIDERS.md#inspect-an-inference-failure)
+  alone cannot authorize replay or a recipient change. An explicitly
+  [approved alternate](../AGENT_PROVIDERS.md#approve-alternate-providers-for-a-supervised-repair)
+  can receive the task, selected Skill, captured repository evidence and
+  applicable feedback in a freshly admitted Run. Uncertain delivery blocks
+  the switch.
 - **After completion or interruption**, check lease and owner evidence before
   reuse or cleanup. Recovery authority permits only its scoped actions.
   [Journal, content store and backups](../PRIVACY.md#durable-backend-state)

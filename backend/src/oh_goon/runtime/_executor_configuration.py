@@ -15,7 +15,6 @@ from oh_goon.core.execution_environment import (
 )
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_executor import FleetExecutorIdentity
-from oh_goon.core.models.fleet_plan_values import is_control_plane_environment_name
 from oh_goon.core.path_authority import StrictHostPathAuthority, require_absolute_host_path
 from oh_goon.core.strict_executor_authority import EXECUTORS_FILE_ENV
 from oh_goon.integrations.fleet_plan_bubblewrap_isolation import (
@@ -443,10 +442,7 @@ def _bubblewrap_backend(
 
 def _opensandbox_settings(raw: dict[str, Any], *, source: Path) -> OpenSandboxSettings:
     api_key_env = _required_string(raw, "api_key_env", source)
-    if is_control_plane_environment_name(api_key_env):
-        raise FleetPlanInvalid(
-            "OpenSandbox credentials cannot use process-local control-plane variables"
-        )
+    OpenSandboxSettings.require_exportable_api_key_env(api_key_env)
     api_key = os.environ.get(api_key_env)
     if not api_key:
         raise FleetPlanInvalid(

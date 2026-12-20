@@ -4,6 +4,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from oh_goon.core.control_plane_environment import is_control_plane_environment_name
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.fleet_plan import (
     ResolvedAgentStep,
@@ -15,7 +16,6 @@ from oh_goon.core.models.fleet_plan_values import (
     HostEnvironmentPart,
     LiteralEnvironmentPart,
     ResolvedEnvironmentBinding,
-    is_control_plane_environment_name,
 )
 
 _RUNTIME_OWNED_ENV = frozenset(

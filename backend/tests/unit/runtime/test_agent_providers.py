@@ -16,6 +16,7 @@ from oh_goon.core.models.fleet_plan import (
     ResolvedProviderAgentWorkload,
 )
 from oh_goon.core.models.fleet_plan_execution_policy import MaintenanceExecutionPolicy
+from oh_goon.core.strict_executor_authority import SYSTEMD_SUBGROUP_ENV
 from oh_goon.runtime.agent_providers import agent_providers_path, load_agent_providers
 
 CONFIG = """version = 1
@@ -64,6 +65,7 @@ def test_catalog_is_offline_and_only_selected_credentials_are_required(tmp_path)
     assert b'"temperature": 0.2' in selected.parameters_json
     assert "workspace-secret" not in repr(selected)
     assert "Bearer secret" not in repr(selected)
+    assert "Oh-Goon" not in repr(selected)
 
 
 def test_selection_is_a_snapshot_of_config_and_credentials(tmp_path):
@@ -79,12 +81,40 @@ def test_selection_is_a_snapshot_of_config_and_credentials(tmp_path):
     assert b'"temperature": 0.2' in selected.parameters_json
 
 
+def test_credential_lookup_uses_the_same_profile_that_was_checked(tmp_path):
+    config = load(
+        tmp_path, CONFIG.replace('"WORKSPACE_TOKEN"', '"WORKSPACE_TOKEN", "X-Team" = "TEAM"')
+    )
+    reads = []
+
+    class ChangingEnvironment(dict[str, str]):
+        def get(self, name, default=None):
+            reads.append(name)
+            if name == "WORKSPACE_TOKEN":
+                config.providers["gateway"].headers_from_env["X-Team"] = "OTHER_TEAM"
+                config.models["review"].parameters["previous_response_id"] = "later"
+            return super().get(name, default)
+
+    selected = config.resolve(
+        "review",
+        environment=ChangingEnvironment(
+            MY_API_KEY="test", WORKSPACE_TOKEN="workspace", TEAM="initial", OTHER_TEAM="changed"
+        ),
+    )
+    assert "OTHER_TEAM" not in reads
+    assert dict(selected.headers)["X-Team"].get_secret_value() == "initial"
+    assert selected.provider.headers_from_env["X-Team"] == "TEAM"
+    assert json.loads(selected.parameters_json) == {"temperature": 0.2}
+
+
 @pytest.mark.parametrize(
     ("reference", "reserved"),
     [
         ("MY_API_KEY", local_access_protocol.LOCAL_ACCESS_ENV),
         ("WORKSPACE_TOKEN", local_access_protocol.LOCAL_ACCESS_ENV.lower()),
         ("WORKSPACE_TOKEN", "OH_GOON_DB"),
+        ("MY_API_KEY", SYSTEMD_SUBGROUP_ENV),
+        ("WORKSPACE_TOKEN", "OH_GOON_PROGRESS_FD"),
     ],
 )
 def test_provider_credentials_exclude_control_plane_authority(tmp_path, reference, reserved):
@@ -160,6 +190,8 @@ def test_declared_history_parameters_require_explicit_authorization_before_selec
     )
     decoded = AgentConnection.model_validate_json(recorded.model_dump_json())
     assert decoded.selection.parameters == reference
+    assert "PRIVATE_HISTORY_REFERENCE" not in repr(config)
+    assert "PRIVATE_HISTORY_REFERENCE" not in repr(decoded)
     with pytest.raises(AgentProviderError) as refused:
         AgentConnection.select(config, "review")
     with pytest.raises(AgentProviderError, match="allow_provider_history"):
@@ -172,6 +204,7 @@ def test_declared_history_parameters_require_explicit_authorization_before_selec
     )
     assert selected.allow_provider_history is True
     assert json.loads(selected.parameters_json) == reference
+    assert "PRIVATE_HISTORY_REFERENCE" not in repr(selected)
 
 
 @pytest.mark.parametrize(

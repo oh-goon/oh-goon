@@ -444,6 +444,7 @@ def run_provider_command(args: argparse.Namespace) -> int:
                 },
                 models={args.profile: AgentModel(provider=args.provider, model=args.model)},
             )
+            config.providers[args.provider].require_exportable_credentials()
             create_agent_providers(path, config)
             if args.as_json:
                 print(json.dumps({"status": "configured_not_connected", "config": str(path)}))
