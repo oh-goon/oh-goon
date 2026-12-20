@@ -6,6 +6,7 @@ import os
 import subprocess
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryFile
 
 import pytest
 
@@ -26,52 +27,54 @@ def test_worker_custody_contract(tmp_path: Path) -> None:
     if sha256(spec).hexdigest() != REVIEWED_SPEC_SHA256:
         pytest.fail("Worker custody specification changed. Review the contract before replay.")
     proof = (ROOT / "backend/tests/fixtures/worker_custody/WorkerCustodyProof.lean").read_bytes()
+    trace = (ROOT / "backend/tests/fixtures/worker_custody/WorkerCustodyTrace.lean").read_bytes()
+    expected = (ROOT / "backend/tests/fixtures/worker_custody/worker_custody.csv").read_bytes()
     # Mount only the captured sources, never the checkout or prebuilt proof modules.
     source = tmp_path / "src"
     source.mkdir()
     (source / "WorkerCustody.lean").write_bytes(spec)
     (source / "WorkerCustodyProof.lean").write_bytes(proof)
-    subprocess.run(
-        [
-            "bwrap",
-            "--unshare-all",
-            "--die-with-parent",
-            "--new-session",
-            "--clearenv",
-            "--ro-bind",
-            "/lib",
-            "/lib",
-            "--ro-bind",
-            "/lib64",
-            "/lib64",
-            "--ro-bind",
-            "/bin/sh",
-            "/bin/sh",
-            "--ro-bind",
-            toolchain / "bin/lean",
-            "/lean/bin/lean",
-            "--ro-bind",
-            toolchain / "lib",
-            "/lean/lib",
-            "--ro-bind",
-            source,
-            "/src",
-            "--dev",
-            "/dev",
-            "--proc",
-            "/proc",
-            "--tmpfs",
-            "/build",
-            "--chdir",
-            "/build",
-            "--setenv",
-            "LEAN_PATH",
-            "/build",
-            "--",
-            "/bin/sh",
-            "-eu",
-            "-c",
-            """
+    (source / "WorkerCustodyTrace.lean").write_bytes(trace)
+    command: list[str | Path] = [
+        "bwrap",
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--ro-bind",
+        "/lib",
+        "/lib",
+        "--ro-bind",
+        "/lib64",
+        "/lib64",
+        "--ro-bind",
+        "/bin/sh",
+        "/bin/sh",
+        "--ro-bind",
+        toolchain / "bin/lean",
+        "/lean/bin/lean",
+        "--ro-bind",
+        toolchain / "lib",
+        "/lean/lib",
+        "--ro-bind",
+        source,
+        "/src",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/build",
+        "--chdir",
+        "/build",
+        "--setenv",
+        "LEAN_PATH",
+        "/build",
+        "--",
+        "/bin/sh",
+        "-eu",
+        "-c",
+        """
             test "$(/lean/bin/lean --githash)" = 6be762c4573d467cf3159beda61a8e74cc269a36
             for module in WorkerCustody WorkerCustodyProof; do
                 /lean/bin/lean -j1 -DwarningAsError=true -R /src -o "$module.olean" "/src/$module.lean"
@@ -83,8 +86,14 @@ example : WorkerCustody.Contract := WorkerCustody.verified
 #guard_msgs in
 #print axioms WorkerCustody.verified
 LEAN
+            /lean/bin/lean -j1 -DwarningAsError=true -R /src --run /src/WorkerCustodyTrace.lean
             """,
-        ],
-        check=True,
-        timeout=60,
-    )
+    ]
+    # The model cannot read the expected file or any native trace. Check all rows.
+    with TemporaryFile() as output:
+        run = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, timeout=60)
+        output.seek(0)
+        data = output.read(65537)
+        assert len(data) <= 65536, "Lean trace output exceeded 64 KiB"
+        assert run.returncode == 0, data.decode(errors="replace")
+        assert data == expected
