@@ -313,6 +313,10 @@ WP02 must crosswalk these topics to existing requirements rather than declare th
 
 ## Threat and leakage checklist
 
+Distinguish malicious workloads, coding-agent mistakes and unauthorized
+local API clients. A compromised trusted host or dependency requires
+separate assumptions and evidence.
+
 Model authorized principals, resource identities, sensitive sources, observable sinks, allowed disclosures, capability lifetime and enforcement. Distinguish logical access from physical enforcement. Include process memory, environment, descriptors, filesystem/symlinks and path races, temporary directories, caches, SQLite/Journal, logs/errors, prompts/responses, external providers, Git/patches, network/DNS, API/browser storage, verification artifacts, recovery/workspaces, timing/shared-resource side channels, subprocess arguments, cross-Run outputs, credential brokers and dependency/build hooks. Use synthetic secrets and isolated fixtures; never publish private data. Explicitly record unmodeled channels and residual risks. No blanket zero-leak claim.
 
 ## Tool selection and evidence
@@ -403,12 +407,12 @@ Recheck those owners on the selected revision before extending a pilot.
   faults. One accepted unknown worker liveness. The other ignored a cgroup
   that returned during the journal read. Both now have focused controls.
 - Enforcer keeps output identity and leaves retained text with the original
-  Run. Independent controls cover Plan ID and name mismatches and changes
-  to a second DNS answer.
+  Run. Independent controls cover Plan binding, DNS changes, the download
+  and comparison paths, and privacy of rejected inputs.
 - Verification receipts check source, producer, member identity and
   completion summaries. Refined children must partition the parent.
-  Only resumed leaves count as reused results. An accurate partial result
-  remains reportable.
+  Only resumed leaves count as reused results. Fresh passes require matching
+  attempt evidence. An accurate partial result remains reportable.
 
 Four local Bubblewrap 0.11.1 launches exercised two Steps with distinct
 child tools and synthetic imports. Changing only the second input left

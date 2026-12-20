@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import AwareDatetime, Field, model_validator
@@ -12,7 +13,7 @@ from oh_goon.core.models.fleet_plan_evidence import (
     PlanImportApplicabilityEvidence,
     PlanSnapshotEvidence,
     PlanStepTeardownEvidence,
-    PublishedPlanOutputEvidence,
+    PublishedPlanOutputIdentity,
 )
 from oh_goon.core.models.fleet_plan_execution_policy import CicdExecutionPolicy
 from oh_goon.core.models.fleet_plan_requirements import RequirementCount
@@ -22,6 +23,14 @@ from oh_goon.core.models.fleet_plan_step_primitives import StepRetryPolicy
 from oh_goon.core.models.goon_plan_source import validate_plan_source_repository_count
 from oh_goon.core.models.operation import OperationOutcome
 from oh_goon.core.vocabulary import FleetRunOutcome, FleetRunStatus
+
+PATH_REQUIREMENT_KINDS = frozenset({"file_exists", "folder_exists", "path_exists"})
+_FINGERPRINT = r"^sha256:[0-9a-f]{64}$"
+
+
+def _require_fingerprint(value: str) -> None:
+    if not re.fullmatch(_FINGERPRINT, value):
+        raise ValueError("Enforcer receipt requires a fingerprint for this field")
 
 
 class EnforcerRunLifecycleFact(ImmutableModel):
@@ -108,6 +117,12 @@ class EnforcerResolvedStepFact(ImmutableModel):
     egress_mode: str = Field(min_length=1)
     repository_policy_id: str | None = None
 
+    @model_validator(mode="after")
+    def validate_retry_reason(self) -> EnforcerResolvedStepFact:
+        if self.retry.reason is not None:
+            _require_fingerprint(self.retry.reason)
+        return self
+
 
 class EnforcerEgressFact(ImmutableModel):
     mode: Literal["none", "cidr_allowlist", "hostname_allowlist", "host_unrestricted"]
@@ -126,12 +141,18 @@ class EnforcerAttemptFact(ImmutableModel):
     resource_policy_id: str | None = None
     retry: PlanRetryDecisionEvidence | None = None
 
+    @model_validator(mode="after")
+    def validate_retry_reason(self) -> EnforcerAttemptFact:
+        if self.retry is not None and self.retry.disposition != "EXIT_CODE_NOT_DECLARED":
+            _require_fingerprint(self.retry.policy_reason)
+        return self
+
 
 class EnforcerStepResultFact(ImmutableModel):
     step_id: str = Field(min_length=1)
     kind: str = Field(min_length=1)
     status: str = Field(min_length=1)
-    reason: str | None = Field(default=None, max_length=500)
+    reason: str | None = Field(default=None, pattern=_FINGERPRINT)
     returncode: int | None = None
     duration_ms: int = Field(ge=0)
     repository_state_before: str = Field(min_length=1)
@@ -139,13 +160,7 @@ class EnforcerStepResultFact(ImmutableModel):
     attempts: tuple[EnforcerAttemptFact, ...] = Field(default_factory=tuple)
     teardown: PlanStepTeardownEvidence | None = None
     artifact_digests: tuple[str, ...] = Field(default_factory=tuple)
-    outputs: tuple[PublishedPlanOutputEvidence, ...] = Field(default_factory=tuple)
-
-    @model_validator(mode="after")
-    def exclude_retained_streams(self) -> EnforcerStepResultFact:
-        if any(output.retained_stream is not None for output in self.outputs):
-            raise ValueError("Enforcer receipts cannot contain retained stream payloads")
-        return self
+    outputs: tuple[PublishedPlanOutputIdentity, ...] = Field(default_factory=tuple)
 
 
 class EnforcerRequirementsAdmissionFact(ImmutableModel):
@@ -161,6 +176,12 @@ EnforcerRepositoryAdmissionFact = EnforcerRequirementsAdmissionFact
 class EnforcerRequirementFact(ImmutableModel):
     kind: str = Field(min_length=1)
     detail: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_path_detail(self) -> EnforcerRequirementFact:
+        if self.kind in PATH_REQUIREMENT_KINDS:
+            _require_fingerprint(self.detail)
+        return self
 
 
 class EnforcerImportFact(ImmutableModel):
@@ -204,6 +225,13 @@ class EnforcerExecutionInputFact(ImmutableModel):
     managed_inputs: tuple[PlanSnapshotEvidence, ...] = Field(default_factory=tuple)
     content_inputs: tuple[PlanContentObjectEvidence, ...] = Field(default_factory=tuple)
     import_applicability: tuple[PlanImportApplicabilityEvidence, ...] = Field(default_factory=tuple)
+
+    @model_validator(mode="after")
+    def validate_import_reasons(self) -> EnforcerExecutionInputFact:
+        for item in self.import_applicability:
+            if item.reason:
+                _require_fingerprint(item.reason)
+        return self
 
 
 class EnforcerOperationFact(ImmutableModel):

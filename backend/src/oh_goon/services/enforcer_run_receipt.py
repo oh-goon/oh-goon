@@ -9,6 +9,7 @@ import yaml
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.fleet_plan_tool_requirements import step_execution_tool
 from oh_goon.core.models.enforcer_receipt import (
+    PATH_REQUIREMENT_KINDS,
     EnforcerAttemptFact,
     EnforcerEgressFact,
     EnforcerExecutionInputFact,
@@ -31,6 +32,7 @@ from oh_goon.core.models.enforcer_receipt import (
 from oh_goon.core.models.fleet_plan import ResolvedAgentStep
 from oh_goon.core.models.fleet_plan_evidence import (
     MissingPlanArtifact,
+    PublishedPlanOutputIdentity,
     RequirementsRepositoryAdmissionEvidence,
 )
 from oh_goon.core.models.fleet_plan_execution_policy import CicdExecutionPolicy
@@ -106,8 +108,16 @@ def render_enforcer_yaml(receipt: EnforcerRunReceipt) -> str:
     return yaml.safe_dump(payload, sort_keys=False, allow_unicode=False, default_flow_style=False)
 
 
+def _fingerprint(value: str) -> str:
+    """Keep changes to paths and diagnostics comparable without publishing their text."""
+    return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
 def _resolved_step(step: Any) -> EnforcerResolvedStepFact:
     required_tool = step_execution_tool(step)
+    retry = getattr(step, "retry", None) or StepRetryPolicy()
+    if retry.reason is not None:
+        retry = retry.model_copy(update={"reason": _fingerprint(retry.reason)})
     if isinstance(step, ResolvedAgentStep) and step.workload.harness == "native":
         # Receipts retain a display label, never a native host path or a second
         # lookup authority. Attempt tool evidence independently names its launcher.
@@ -121,7 +131,7 @@ def _resolved_step(step: Any) -> EnforcerResolvedStepFact:
         timeout_seconds=getattr(step, "timeout_seconds", None),
         workspace=step.workspace,
         cache=step.cache,
-        retry=getattr(step, "retry", None) or StepRetryPolicy(),
+        retry=retry,
         egress_mode=step.capabilities.egress.mode,
         repository_policy_id=(
             oci_build_repository_policy_id(step) if step.kind == "oci_build" else None
@@ -164,7 +174,12 @@ def _repository(repository_id: str, name: str, report: Any | None) -> EnforcerRe
             host_tools=tuple(_tool(item) for item in inputs.host_tools),
             managed_inputs=inputs.managed_inputs,
             content_inputs=inputs.content_inputs,
-            import_applicability=inputs.import_applicability,
+            import_applicability=tuple(
+                item.model_copy(update={"reason": _fingerprint(item.reason)})
+                if item.reason
+                else item
+                for item in inputs.import_applicability
+            ),
         ),
         steps=tuple(_step_result(step) for step in result.steps),
     )
@@ -176,11 +191,12 @@ def _step_result(step: Any) -> EnforcerStepResultFact:
         for artifact in step.artifacts
         if not isinstance(artifact, MissingPlanArtifact)
     )
+    reason = getattr(step, "reason", None)
     return EnforcerStepResultFact(
         step_id=step.step_id,
         kind=step.kind,
         status=step.status,
-        reason=getattr(step, "reason", None),
+        reason=_fingerprint(reason) if reason else None,
         returncode=getattr(step, "returncode", None),
         duration_ms=step.duration_ms,
         repository_state_before=step.repository_state_before,
@@ -189,15 +205,21 @@ def _step_result(step: Any) -> EnforcerStepResultFact:
         teardown=step.teardown,
         artifact_digests=artifacts,
         outputs=tuple(
-            output.model_copy(update={"retained_stream": None})
-            if output.retained_stream is not None
-            else output
+            PublishedPlanOutputIdentity(
+                name=output.name,
+                sha256=output.sha256,
+                byte_count=output.byte_count,
+                producer_execution_identity=output.producer_execution_identity,
+            )
             for output in step.outputs
         ),
     )
 
 
 def _attempt(item: Any) -> EnforcerAttemptFact:
+    retry = item.retry
+    if retry is not None and retry.disposition != "EXIT_CODE_NOT_DECLARED":
+        retry = retry.model_copy(update={"policy_reason": _fingerprint(retry.policy_reason)})
     return EnforcerAttemptFact(
         attempt=item.attempt,
         returncode=item.returncode,
@@ -210,7 +232,7 @@ def _attempt(item: Any) -> EnforcerAttemptFact:
         ),
         egress=EnforcerEgressFact(mode=item.egress.mode, policy_id=item.egress.policy_id),
         resource_policy_id=(item.resources.policy_id if item.resources is not None else None),
-        retry=item.retry,
+        retry=retry,
     )
 
 
@@ -257,8 +279,8 @@ def _import_fact(item: Any) -> EnforcerImportFact:
 
 def _requirement(item: Any) -> EnforcerRequirementFact:
     kind = item.kind
-    if kind in {"file_exists", "folder_exists", "path_exists"}:
-        detail = item.path
+    if kind in PATH_REQUIREMENT_KINDS:
+        detail = _fingerprint(item.path)
     elif kind == "uv_project":
         detail = item.group if item.group is not None else "base dependencies"
     elif kind == "pyproject_value":

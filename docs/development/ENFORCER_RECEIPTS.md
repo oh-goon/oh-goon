@@ -14,6 +14,12 @@ oh-goon enforcer compare before-enforcer.yml after-enforcer.yml
 
 Runs also exposes `GET /api/fleet/runs/{fleet_run_id}/enforcer.yml` and a download action.
 
+Comparison validates both files before printing a diff. It returns 0 for
+identical receipts, 1 for differences and 2 for unreadable or invalid input.
+An error never quotes the rejected file's contents. Regenerate older exports
+from their original Runs if they contain stream text or plain text in fields
+that now require fingerprints. Existing downloaded copies remain unchanged.
+
 ## Recorded facts
 
 The [receipt model](../../backend/src/oh_goon/core/models/enforcer_receipt.py) defines
@@ -131,7 +137,7 @@ attempts:
     retry:
       disposition: SCHEDULED
       exit_code: 1
-      policy_reason: transient-test-failure
+      policy_reason: "sha256:<reason digest>"
       delay_seconds: 1.0
       next_attempt: 2
 ```
@@ -139,6 +145,11 @@ attempts:
 Cache snapshots use path-free `PlanSnapshotEvidence`. Retry uses
 `PlanRetryDecisionEvidence`. Egress keeps the mode and policy ID only.
 The schema rejects raw destination rules.
+
+The receipt uses SHA-256 fingerprints for file, folder and path requirement
+details, non-applicability explanations, skipped Step reasons and retry
+explanations in both the Plan and its attempts. Matching fingerprints help
+identify unchanged inputs. They do not make a guessable value confidential.
 
 Each Step result records status, duration, return code when available,
 repository-state fingerprints, attempts, teardown, artifact digests and outputs.
@@ -195,4 +206,7 @@ For `oci_build` steps, `repository_policy_id` identifies the resolved
 Containerfile, context and registry policy. The root requirements remain
 exactly what the author declared.
 
-Resolved-plan step evidence reuses `PlanStepWorkspace`, `PlanStepCache`, and `StepRetryPolicy` directly because they are path-free and value-safe. The receipt therefore preserves typed workspace/cache lineage and the declared retry schedule without separate `workspace_source`, `workspace_publish`, `cache_source`, `cache_publish`, `cache_retain`, or `retry_max_attempts` mirrors. Egress is intentionally represented only by its mode: canonical destination rules may contain CIDRs, hostnames, protocols, and ports and remain outside `enforcer.yml`. Executable payloads such as argv, working directories, conditions, env bindings, artifact paths, and extension arguments remain excluded.
+Resolved Steps preserve typed workspace and cache lineage, retry counts,
+exit codes and delays. Egress records only its mode. Keep destination rules,
+working directories, conditions, environment bindings, artifact paths and
+extension arguments in the original Plan.
