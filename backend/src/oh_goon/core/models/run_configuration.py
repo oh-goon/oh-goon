@@ -134,14 +134,6 @@ class RunRepairSelection(_SelectionModel):
     write_roots: tuple[str, ...] = Field(min_length=1)
     timeout_seconds: float = Field(gt=0, le=86400, allow_inf_nan=False)
     step_timeout_seconds: float = Field(gt=0, le=21600, allow_inf_nan=False)
-    milestones: AgentGoalPolicy | None = Field(default=None, exclude_if=lambda value: value is None)
-
-    @field_validator("milestones", mode="before")
-    @classmethod
-    def require_milestone_policy(cls, value: object) -> object:
-        if value is None:
-            raise ValueError("repair.milestones requires an explicit policy")
-        return value
 
     @field_validator("write_roots", mode="before")
     @classmethod
@@ -156,13 +148,26 @@ class RunRepairSelection(_SelectionModel):
         )
 
 
+class LocalRepairSelection(RunRepairSelection):
+    """Only a supervised local workflow can bind an independent goal baseline."""
+
+    milestones: AgentGoalPolicy | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("milestones", mode="before")
+    @classmethod
+    def require_milestone_policy(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("repair.milestones requires an explicit policy")
+        return value
+
+
 class RunConfiguration(_SelectionModel):
     version: Literal[2]
     source: RunSourceSelection
     target: RunTargetSelection
     inputs: tuple[tuple[str, PlanInputValue], ...] = Field(default=(), max_length=64)
     agent: RunAgentSelection | None = None
-    repair: RunRepairSelection | None = None
+    repair: LocalRepairSelection | None = None
     resources: CicdResourcePolicy | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

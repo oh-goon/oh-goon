@@ -33761,16 +33761,6 @@
       "RunRepairSelection": {
         "additionalProperties": false,
         "properties": {
-          "milestones": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentGoalPolicy"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "review_passes": {
             "maximum": 32.0,
             "minimum": 1.0,
