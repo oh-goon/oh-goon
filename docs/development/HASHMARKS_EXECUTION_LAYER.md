@@ -77,9 +77,12 @@ including failure, cancellation, timeout, and unexecuted remainder.
 The [verification receipt](../../backend/src/oh_goon/repository_tooling/hashmarks_verification_execution.py)
 checks the report against the admitted source, producer, membership and
 owner qualifications. Its execution summary must agree with the passing
-leaves, including resumed members. A successful receipt also requires the
-original structured pytest member for each selector. An accurate partial
-report can show what remains. Contradictory evidence is rejected.
+leaves, including resumed members. Even in a partial report each fresh pass
+requires ordered attempts for the same work, recorded retry decisions and
+a terminal zero exit. A resumed pass requires reuse without fresh attempts.
+A successful receipt also requires the original structured pytest member
+for each selector. An accurate partial report can show what remains.
+Contradictory evidence is rejected.
 
 Historical interoperability series remain audit evidence for their original
 sources. They neither select the current dependency nor create a compatibility
@@ -129,7 +132,9 @@ Refinement is owned by the current Oh-Goon execution/recovery path. Any refineme
 
 ## Resume evidence
 
-Only PASS results are resumable. Evidence schema remains `oh-goon.shard-pass-evidence/v1`, but the evidence/key now binds the material repository-evidence inputs as well as execution work:
+Only PASS results are resumable. The [shard model](../../backend/src/oh_goon/runtime/execution/shard_models.py)
+defines the current evidence schema. The [resume owner](../../backend/src/oh_goon/runtime/execution/_shard_resume.py)
+binds reuse to the following repository and execution facts.
 
 - admitted repository generation identity;
 - Hashmarks inner plan identity;

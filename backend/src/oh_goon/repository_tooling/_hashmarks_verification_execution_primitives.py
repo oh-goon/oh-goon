@@ -65,6 +65,41 @@ def _lineage_row(result: ShardResult) -> dict[str, object]:
     }
 
 
+def _require_passing_leaf(leaf: ShardResult) -> None:
+    """Check the recorded attempts without making a new retry or resume decision."""
+    if leaf.status == "RESUMED_PASS":
+        if leaf.resumed is not True or leaf.attempts:
+            raise ValueError("resumed pass requires reuse without a fresh attempt")
+        return
+    if leaf.resumed is not False or not leaf.attempts:
+        raise ValueError("fresh pass requires its own execution attempts")
+    for number, attempt in enumerate(leaf.attempts, start=1):
+        if (
+            attempt.physical_work_identity != leaf.work_identity
+            or type(attempt.attempt) is not int
+            or attempt.attempt != number
+        ):
+            raise ValueError("passing shard has an inconsistent physical attempt sequence")
+        if number < len(leaf.attempts):
+            if (
+                attempt.retry_admitted is not True
+                or not attempt.retry_reason
+                or attempt.status not in {"FAIL", "TIMEOUT", "ENVIRONMENT_BLOCKED"}
+                or attempt.returncode == 0
+                or (attempt.status == "TIMEOUT" and attempt.returncode is not None)
+                or (attempt.status == "FAIL" and attempt.returncode is None)
+            ):
+                raise ValueError("passing shard has an inconsistent retry history")
+        elif (
+            attempt.status != "PASS"
+            or type(attempt.returncode) is not int
+            or attempt.returncode != 0
+            or attempt.retry_admitted is not False
+            or attempt.retry_reason is not None
+        ):
+            raise ValueError("passing shard requires a terminal zero-exit pass")
+
+
 def build_execution_coverage(
     selected: Mapping[str, StructuredPytestMember],
     report: ShardExecutionReport,
@@ -75,6 +110,9 @@ def build_execution_coverage(
     )
     # A resumed refinement restores the split. Only resumed leaves reused results.
     leaves = tuple(result for result in walked if not result.children)
+    for leaf in leaves:
+        if leaf.passed:
+            _require_passing_leaf(leaf)
     resumed = tuple(sorted({member for leaf in leaves if leaf.resumed for member in leaf.members}))
     completed_raw = tuple(member for leaf in leaves if leaf.passed for member in leaf.members)
     counts: dict[str, int] = {}

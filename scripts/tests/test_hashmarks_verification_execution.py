@@ -183,7 +183,12 @@ def retry_report() -> tuple[
             shard_timeout_seconds=90,
             suite_timeout_seconds=600,
             minimum_execution_window_seconds=0.05,
-            retry_policy=ShardRetryPolicy(),
+            retry_policy=ShardRetryPolicy(
+                max_attempts=2,
+                retry_timeouts=True,
+                reason="bounded retry",
+                delays_seconds=(0,),
+            ),
             timeout_refinement=True,
             resume=True,
         ),
@@ -256,6 +261,30 @@ def test_receipt_rejects_substituted_selection_or_execution_evidence(
     ):
         with pytest.raises(ValueError):
             build_verification_execution_receipt(selection, changed)
+
+
+def test_passing_leaf_requires_a_complete_retry_chain_for_its_own_work(
+    retry_report: tuple[VerifiedHashmarksVerificationSelection, ShardExecutionReport],
+) -> None:
+    selection, report = retry_report
+    assert build_verification_execution_receipt(selection, report).terminal_success
+    first, second = report.results
+    retry, passed = first.attempts
+    for changed in (
+        replace(first, attempts=()),
+        replace(first, resumed=True),
+        replace(first, attempts=(retry, replace(passed, attempt=3))),
+        replace(first, attempts=(replace(retry, retry_admitted=False), passed)),
+        replace(first, attempts=(replace(retry, status="PASS", returncode=0), passed)),
+        replace(first, attempts=(retry, replace(passed, status="FAIL", returncode=1))),
+        replace(first, attempts=(retry, replace(passed, returncode=1))),
+        replace(first, attempts=(retry, replace(passed, retry_admitted=True))),
+        replace(first, attempts=second.attempts),
+    ):
+        with pytest.raises(ValueError):
+            build_verification_execution_receipt(
+                selection, replace(report, results=(changed, second))
+            )
 
 
 def test_bisection_children_preserve_terminal_membership_without_duplicate_coverage() -> (
@@ -386,6 +415,10 @@ def test_incomplete_terminal_receipt_names_missing_member_and_never_claims_hashm
     assert receipt.missing == plan.shards[1].members
     with pytest.raises(ValueError):
         build_verification_execution_receipt(
+            selection, replace(report, results=(replace(passed, attempts=()), failed))
+        )
+    with pytest.raises(ValueError):
+        build_verification_execution_receipt(
             selection, replace(report, membership_complete=True)
         )
 
@@ -432,6 +465,14 @@ def test_resumed_terminal_member_is_completed_without_being_attempted() -> None:
     assert receipt.attempted == ()
     assert receipt.resumed == selection.selected_test_nodes
     assert receipt.completed == selection.selected_test_nodes
+    for changed in (
+        replace(resumed, resumed=False),
+        replace(resumed, attempts=(_attempt(shard.work_identity),)),
+    ):
+        with pytest.raises(ValueError):
+            build_verification_execution_receipt(
+                selection, replace(report, results=(changed,))
+            )
 
 
 def test_attempted_unselected_member_is_explicit_extra_even_when_not_completed() -> (
