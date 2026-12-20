@@ -76,7 +76,7 @@ uv run --offline --frozen --no-sync pytest \
   tests/unit/runtime/test_b12d2c3b5_atomic_restart_transfer.py
 ```
 
-The two Lean modules are test inputs outside the wheel, consumed only by the
+The Lean modules are test inputs outside the wheel, consumed only by the
 [opt-in runtime test](../../backend/tests/unit/runtime/test_worker_custody_proof.py).
 The proof has no runtime imports. The ordinary change check selects the test
 through its direct fixture references and records deferred native qualification.
@@ -275,6 +275,80 @@ test covers the revoked callback, and the optional test covers both faults.
 Neither change was equivalent. No unrelated failure occurred in these
 controls. The original runtime passed both scenarios.
 
+## Step permission pilot
+
+The [Lean model](../../backend/tests/fixtures/step_permissions/StepPermissions.lean)
+separates the frozen inventory from the permission of each admitted Run and
+Step occurrence. A resource carries its Run, kind and opaque identity. A
+request cannot change the policy. Direct use requires both need and permission.
+An admitted shell can receive fixed runtime tools. That rule cannot import
+a secret or authorize another shell.
+
+The [proof](../../backend/tests/fixtures/step_permissions/StepPermissionsProof.lean)
+establishes `StepPermissions.verified : StepPermissions.Contract` by induction
+on finite requests. Every recipient must have execution rights, the resource
+must belong to the same Run, and the request must be live at the time of use.
+Each forwarding hop requires an explicit binding at both ends for the same
+resource. Self-forwarding gives no additional rights. A shared resource can
+reach a third authorized recipient. Separate examples show that both Steps
+can use their private tools and inputs while sibling requests fail.
+
+The proof assumes the execution owner binds the Run, Step occurrence and role
+to the actual recipient. It also trusts admission, resource identity, policy,
+the fixed support list and lifecycle observations. The interval includes its
+start and excludes expiry and the instant of revocation. Forwarding and these
+time bounds describe the model's obligations. The native selectors have no
+per-tool expiry clock or general delegation API. The proof makes no claim
+about withdrawing a value already delivered to a running process.
+
+### Native Step checks
+
+[Tool requirements](../../backend/src/oh_goon/core/fleet_plan_tool_requirements.py)
+identify primary executables, children, typed companions and shell support.
+[Run preparation](../../backend/src/oh_goon/integrations/_fleet_plan_run_resources.py)
+binds each occurrence to its subset before
+[attempt creation](../../backend/src/oh_goon/integrations/fleet_plan_run.py).
+The [Step tests](../../backend/tests/unit/integrations/test_step_permissions.py)
+exercise the resulting execution identities and imported values.
+
+| Occurrence | Shell and child | Synthetic input | Sibling access checked |
+| --- | --- | --- | --- |
+| Left | `bash`, `printenv` | `STEP_LEFT` | `sh`, `awk`, `STEP_RIGHT` |
+| Right | `sh`, `awk` | `STEP_RIGHT` | `bash`, `printenv`, `STEP_LEFT` |
+
+Both children use fixed shell support. Environment values change on the host
+after preparation. Each child returns only the digest of its original synthetic
+value. Each checks that the sibling input is absent and its executables lack
+execute permission. The ordinary test separately checks the tool receipt
+against the frozen executable digest and requires rejection of the sibling
+tool and input before launch.
+
+Run from `backend/` with the [pinned Lean setup](#reproduce-the-pilot).
+The native case needs Linux Bubblewrap with FD binds and user namespaces.
+A skipped probe leaves that profile unverified.
+
+```sh
+uv run --offline --frozen --no-sync pytest -m 'not certification' \
+  tests/unit/integrations/test_step_permissions.py
+OH_GOON_LEAN_ROOT="$TOOLS/lean-4.37.1-linux" \
+  uv run --offline --frozen --no-sync pytest -m certification \
+  tests/unit/integrations/test_step_permission_proof.py \
+  tests/unit/integrations/test_step_permissions.py
+```
+
+In isolated copies, replacing the Step tool subset in `_bind_step` with
+the whole frozen inventory broke both native checks. Widening the imported
+map broke the ordinary check while environment projection still kept the
+sibling input out of the child. Removing the permission check in
+`explicitGrant` made the sibling tool request succeed and failed the proof.
+For model controls compile a disposable specification and proof together
+so the unchanged digest pin cannot mask a semantic failure.
+
+The subprocess result covers the prepared local Bubblewrap launch with
+pinned mount sources and sealed runtime descriptors. Cgroups, signed resource
+intent, other backends, physical isolation across hosts and information flow
+through outputs, timing or authorized disclosure require separate evidence.
+
 ## Work packages
 
 These dependencies describe the order of the proposed research. A focused regression test for an existing contract can land independently. Keep Lean, Hypothesis and TLA+ optional while evaluating which gaps they close and how much they cost to run.
@@ -425,9 +499,10 @@ before the first test runs. Treat a checkout you would not run under your
 own account as untrusted throughout that path. If the required boundary
 cannot be established, leave the workload unexecuted.
 
-This review uses [0764e608](https://github.com/oh-goon/oh-goon/commit/0764e6084af16e60b74d1534e991c6edd49d014b),
-including the [WP00 inventory](#wp00-source-and-evidence-inventory) and
-[worker traces](WORKER_CUSTODY_TRACES.md). It scopes claims under the
+This review uses [c2d5452c](https://github.com/oh-goon/oh-goon/commit/c2d5452c815c54f30c9472551cf95151dc4b3244),
+including the [WP00 inventory](#wp00-source-and-evidence-inventory),
+[worker traces](WORKER_CUSTODY_TRACES.md) and [Step permission pilot](#step-permission-pilot).
+It scopes claims under the
 [execution decision](../architecture/ADR_EXECUTION_FIRST_PROPORTIONAL_SECURITY.md).
 The same admission, worker, Step, Journal and recovery owners apply across
 local, scheduled, shared and Agent Runs. A schedule or successful past Run
@@ -561,7 +636,9 @@ These are existing contract obligations, not new runtime policy or established p
 | INFO-RECEIPT | [Enforcer receipts](ENFORCER_RECEIPTS.md): privacy-safe projection | Permitted variable names and identities retained; raw imported values and resolved addresses absent |
 | ARCH-RECEIPT | [Enforcer receipts](ENFORCER_RECEIPTS.md): Journal authority | Same frozen facts project deterministically; receipt cannot authorize execution or overwrite canonical outcome |
 
-Second pilot after exclusive custody: Step-specific capability isolation. Represent principals by admitted Run and Step occurrence (not merely display names), resources by scoped identity and kind, and permission by the existing admitted policy. Model run-wide capture separately from permission. Prove that a Step cannot receive a resource solely because a sibling is authorized or because it appears in the frozen inventory. Include fixed runtime support only where the existing contract permits it. Use a two-Step synthetic fixture with disjoint tools and secret canaries, positive access for each owner, negative cross-access, and observed subprocess environment/tool availability in the applicable native profile. Compare permitted observations under changes to a sibling's secret, explicitly excluding or separately qualifying timing and authorized disclosure. Test that removing the Step subset guard breaks the property. Do not equate name-only set membership with physical executable identity, path confinement or network enforcement.
+The [Step permission pilot](#step-permission-pilot) checks the per-occurrence
+grant boundary. WP07 separately compares permitted observations when a sibling's
+protected input changes. State the timing and disclosure assumptions explicitly.
 
 Use the [WP00 inventory](#wp00-source-and-evidence-inventory) to find implementation owners and baseline checks. This crosswalk does not establish exactly-once external effects.
 
