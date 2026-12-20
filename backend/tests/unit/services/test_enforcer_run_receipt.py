@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -320,12 +321,14 @@ def test_base_only_native_uv_requirement_remains_readable_in_retained_receipt(
 def test_enforcer_yaml_is_deterministic_and_excludes_sensitive_runtime_values(
     tmp_path: Path,
 ) -> None:
-    receipt = enforcer_run_receipt(_detail(tmp_path))
+    detail = _detail(tmp_path)
+    receipt = enforcer_run_receipt(detail)
     rendered = render_enforcer_yaml(receipt)
+    payload = yaml.safe_load(rendered)
 
-    assert rendered == render_enforcer_yaml(receipt)
+    assert rendered == render_enforcer_yaml(enforcer_run_receipt(detail))
     assert "receipt_format: oh-goon/enforcer-run/v19" in rendered
-    assert yaml.safe_load(rendered)["execution_reference"]["source"] == {
+    assert payload["execution_reference"]["source"] == {
         "kind": "plan_file",
         "sha256": "0" * 64,
     }
@@ -336,12 +339,12 @@ def test_enforcer_yaml_is_deterministic_and_excludes_sensitive_runtime_values(
     assert str(tmp_path) not in rendered
     assert "argv:" not in rendered
     assert "addresses:" not in rendered
-    assert "192.0.2.10" not in rendered
-    assert "192.0.2.20" not in rendered
-    payload = yaml.safe_load(rendered)
+    assert "192.0.2." not in rendered
     execution_input = payload["repositories"][0]["execution_input"]
-    assert execution_input["hostname_resolutions"][0]["hostname"] == "registry.example.com"
-    assert len(execution_input["hostname_resolutions"][0]["sha256"]) == 64
+    resolution = execution_input["hostname_resolutions"][0]
+    assert resolution["hostname"] == "registry.example.com"
+    assert len(resolution["sha256"]) == 64
+
     assert execution_input["managed_inputs"][0]["sha256"] == "f" * 64
     assert execution_input["content_inputs"][0] == {
         "kind": "tree",
@@ -361,6 +364,26 @@ def test_enforcer_yaml_is_deterministic_and_excludes_sensitive_runtime_values(
     assert repository["operation"]["outcome"]["state"] == "successful"
     for removed in ("operation_id", "operation_state", "verdict", "returncode", "reason_code"):
         assert removed not in repository
+
+    # A change in the second frozen answer must be visible without publishing it.
+    recorded = detail.model_dump(mode="json", exclude_computed_fields=True)
+    inputs = recorded["operations"][0]["evidence"]["plan"]["execution_inputs"]
+    inputs["hostname_resolutions"][0]["addresses"][1] = "192.0.2.21"
+    changed = render_enforcer_yaml(enforcer_run_receipt(FleetRunDetail.model_validate(recorded)))
+    assert "192.0.2." not in changed
+    changed_input = yaml.safe_load(changed)["repositories"][0]["execution_input"]
+    assert changed_input["hostname_resolutions"][0]["sha256"] != resolution["sha256"]
+
+
+@pytest.mark.parametrize("field", ["plan_id", "plan_name"])
+def test_execution_reference_must_match_the_resolved_plan(tmp_path: Path, field: str) -> None:
+    receipt = enforcer_run_receipt(_detail(tmp_path))
+    payload = yaml.safe_load(render_enforcer_yaml(receipt))
+    assert EnforcerRunReceipt.model_validate(payload) == receipt
+
+    payload["execution_reference"][field] += "-other"
+    with pytest.raises(ValidationError):
+        EnforcerRunReceipt.model_validate(payload)
 
 
 def test_enforcer_receipt_v19_records_structural_execution_facts_requirements_and_imports(
@@ -666,6 +689,33 @@ def test_enforcer_receipt_v17_reuses_safe_step_evidence_and_redacts_artifact_pat
     assert "secret-missing-artifact.txt" not in rendered
     for removed in ("teardown_status", "output_digests"):
         assert removed not in rendered_step
+
+
+def test_enforcer_preserves_output_identity_without_retained_stdout(tmp_path: Path) -> None:
+    recorded = _detail(tmp_path).model_dump(mode="json", exclude_computed_fields=True)
+    step = recorded["operations"][0]["evidence"]["plan"]["steps"][0]
+    text = "synthetic-private-diagnostic"
+    identity = {"sha256": hashlib.sha256(text.encode()).hexdigest(), "byte_count": len(text)}
+    source = dict(identity, line_count=1)
+    retained = dict(identity, text=text, source=source, physical_execution_id="original-process")
+    output = dict(
+        identity, name="diagnostic", producer_execution_identity="attempt-output-" + "7" * 64
+    )
+    step["outputs"] = [dict(output, retained_stream=retained)]
+    step["stdout_evidence"] = step["attempts"][0]["stdout_evidence"] = source
+    detail = FleetRunDetail.model_validate(recorded)
+
+    receipt = enforcer_run_receipt(detail)
+    rendered = render_enforcer_yaml(receipt)
+    assert text not in rendered
+    assert text in detail.model_dump_json()
+    payload = yaml.safe_load(rendered)
+    assert EnforcerRunReceipt.model_validate(payload) == receipt
+    published = payload["repositories"][0]["steps"][0]["outputs"]
+    assert published == [output]
+    published[0]["retained_stream"] = retained
+    with pytest.raises(ValidationError):
+        EnforcerRunReceipt.model_validate(payload)
 
 
 def test_enforcer_receipt_v17_rejects_flat_step_result_fields(tmp_path: Path) -> None:

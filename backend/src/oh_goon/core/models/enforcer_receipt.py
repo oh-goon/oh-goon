@@ -141,6 +141,12 @@ class EnforcerStepResultFact(ImmutableModel):
     artifact_digests: tuple[str, ...] = Field(default_factory=tuple)
     outputs: tuple[PublishedPlanOutputEvidence, ...] = Field(default_factory=tuple)
 
+    @model_validator(mode="after")
+    def exclude_retained_streams(self) -> EnforcerStepResultFact:
+        if any(output.retained_stream is not None for output in self.outputs):
+            raise ValueError("Enforcer receipts cannot contain retained stream payloads")
+        return self
+
 
 class EnforcerRequirementsAdmissionFact(ImmutableModel):
     validation_id: str = Field(min_length=1)

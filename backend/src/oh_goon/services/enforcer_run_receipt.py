@@ -188,7 +188,12 @@ def _step_result(step: Any) -> EnforcerStepResultFact:
         attempts=tuple(_attempt(item) for item in step.attempts),
         teardown=step.teardown,
         artifact_digests=artifacts,
-        outputs=step.outputs,
+        outputs=tuple(
+            output.model_copy(update={"retained_stream": None})
+            if output.retained_stream is not None
+            else output
+            for output in step.outputs
+        ),
     )
 
 
