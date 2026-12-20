@@ -538,7 +538,7 @@ flow. Missing evidence for a requested guarantee stays `INCOMPLETE`.
 Use [focused checks](#where-to-check-a-change) with synthetic data. The
 [bound selector](../../backend/tests/unit/integrations/test_fleet_plan_isolation_backends.py)
 checks profile compatibility and the
-[authenticated worker](../../backend/tests/unit/services/test_group_a_strict_cicd_ingress.py)
+[authenticated worker](../../backend/tests/unit/services/test_fleet_worker_authority.py)
 checks placement at the local effect boundary. The
 [provider transport tests](../../backend/tests/dependency_complete/test_agent_provider_http.py)
 distinguish intended delivery from diagnostics. Run live provider, privileged

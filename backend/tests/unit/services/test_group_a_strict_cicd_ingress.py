@@ -29,8 +29,6 @@ from oh_goon.core.models.run_admission import (
 from oh_goon.core.models.scheduling import SchedulingPriority
 from oh_goon.core.vocabulary import OperationAction
 from oh_goon.runtime._executor_configuration import configured_executor_pool
-from oh_goon.runtime.database import LocalDatabase
-from oh_goon.runtime.execution import ExecutionCoordinator
 from oh_goon.runtime.executor_pool import FleetExecutorPool
 from oh_goon.services import fleet_native_run_contract_compiler as native
 from oh_goon.services.fleet_strict_policy_enrollment import (
@@ -38,7 +36,6 @@ from oh_goon.services.fleet_strict_policy_enrollment import (
     StrictFleetPolicyEnrollment,
 )
 from tests.fixtures.db1b2_legacy_sqlite import SignerTrustEpochAuthority
-from tests.unit.runtime.test_execution_lease import FakeLeaseEnvironment
 from tests.unit.services.test_group_a_atomic_fleet_prework_ingress import facts
 from tests.unit.services.test_group_a_policy_only_fleet_provisioning import policy_only
 from tests.unit.services.test_group_a_precommit_native_issuer_migration import _native_owner_stubs
@@ -111,8 +108,7 @@ def strict_fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(scheduler, "preflight_executor_tool_feasibility", lambda *a, **k: None)
     monkeypatch.setattr(scheduler, "preflight_host_environment_feasibility", lambda *a, **k: None)
     monkeypatch.setattr(BubblewrapProcessIsolation, "require_available", lambda *a, **k: None)
-    database = args["journal"]._database
-    pool = FleetExecutorPool(database, configured_executor_pool())
+    pool = FleetExecutorPool(args["journal"]._database, configured_executor_pool())
     lifecycle._executor_pool = pool
     contract = AdmittedRunContract.freeze(
         {
@@ -156,7 +152,7 @@ def strict_fixture(tmp_path, monkeypatch):
             intent=intent,
             repository_scope=enrollment.repository_scope,
             targets=list(enrollment.targets),
-            expected_durable_revision=database.durable_revision(),
+            expected_durable_revision=args["journal"]._database.durable_revision(),
             repository_admissions=admissions,
             source=original.source,
             requested_priority=SchedulingPriority.NORMAL,
@@ -164,7 +160,7 @@ def strict_fixture(tmp_path, monkeypatch):
         kw.update(changes)
         return lifecycle.admit(**kw)
 
-    return dict(args, database=database), conn, lifecycle, pool, enrollment, admit, observed, calls
+    return args, conn, lifecycle, pool, enrollment, admit, observed, calls
 
 
 def assert_no_admission(args, conn, run_id="durable-run"):
@@ -197,37 +193,6 @@ def test_strict_placed_original_transaction_publishes_once(tmp_path, monkeypatch
         assert (
             conn.execute("SELECT count(*) FROM executor_capacity_reservations").fetchone()[0] == 1
         )
-    finally:
-        conn.close()
-
-
-def test_authenticated_local_lace_intent_refuses_a_remote_placement(tmp_path, monkeypatch):
-    args, conn, lifecycle, _, _, admit, _, _ = strict_fixture(tmp_path, monkeypatch)
-    try:
-        ticket, _ = admit()
-        database = LocalDatabase.open_worker(args["database"].capture_worker_context())
-        worker = ExecutionCoordinator(database, lease_environment=FakeLeaseEnvironment(pid=777))
-        session = worker.activate(worker.claim_fleet_worker(ticket))
-        authority = lifecycle.execution_authority(session)
-        assert isinstance(authority.execution, StrictFleetExecutionAdmission)
-        revision = database.durable_revision()
-        assert callable(lifecycle.local_lace_intent_for(session, authority))
-
-        # Keep the original configuration ID so a drift check cannot mask the
-        # distinction between remote VM placement and local effect authority.
-        payload = authority.execution.model_dump(mode="json", exclude_computed_fields=True)
-        placement = payload["placement"]
-        placement["isolation_backend"].update(
-            backend_id="opensandbox-kata",
-            kernel_boundary="virtual_machine",
-            remote_execution=True,
-            experimental=True,
-        )
-        placement["executor_capacity"]["source"] = "remote_operator_attested"
-        remote = replace(authority, execution=StrictFleetExecutionAdmission.model_validate(payload))
-        with pytest.raises(TrustProtocolError):
-            lifecycle.local_lace_intent_for(session, remote)
-        assert database.durable_revision() == revision
     finally:
         conn.close()
 
