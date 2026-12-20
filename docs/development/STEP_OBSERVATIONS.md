@@ -80,6 +80,10 @@ scheduling, other filesystem or cache contents, network traffic, model
 outputs, prompts, other providers and out-of-band copying. The proof does
 not establish end-to-end equivalence of the Python runtime or the OS.
 
+The [repair feedback comparison](FEEDBACK_OBSERVATIONS.md) separately checks
+how a conditional review summary reaches a later prompt and which differences
+are permitted in diagnostics and Game Tape.
+
 ## Replay
 
 From `backend/`, use the locked environment and the
