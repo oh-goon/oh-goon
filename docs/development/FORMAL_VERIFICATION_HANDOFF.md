@@ -6,11 +6,13 @@ Inspiration: [Alien verification](https://github.com/alienlang/alien/blob/main/d
 
 ## Authority and scope
 
-Read [contributor rules](../../AGENTS.md), [backend rules](../../backend/AGENTS.md), [canonical lifecycle](OH_GOON_CANONICAL_EXECUTION_LIFECYCLE_REQUIREMENTS.md), [Hashmarks SSOT](OH_GOON_HASHMARKS_MANDATORY_SSOT_API_REQUIREMENTS.md), [native authority](NATIVE_TOOL_AUTHORITY.md), [anti-drift](DOCUMENTATION_ANTI_DRIFT.md), [test quality](TEST_QUALITY.md), [privacy](../PRIVACY.md), [network authority](TEMPLATE_NETWORK_AUTHORITY.md), [supervisor](EXECUTION_SUPERVISOR.md), [Game Tape](GAME_TAPE.md) and [evidence-driven orchestration](EVIDENCE_DRIVEN_ORCHESTRATION_REQUIREMENTS.md). These remain normative owners; this plan routes qualification work and does not supersede them.
+Read [contributor rules](../../AGENTS.md), [backend rules](../../backend/AGENTS.md), [canonical lifecycle](OH_GOON_CANONICAL_EXECUTION_LIFECYCLE_REQUIREMENTS.md), [Hashmarks SSOT](OH_GOON_HASHMARKS_MANDATORY_SSOT_API_REQUIREMENTS.md), [native authority](NATIVE_TOOL_AUTHORITY.md), [anti-drift](DOCUMENTATION_ANTI_DRIFT.md), [test quality](TEST_QUALITY.md), [privacy](../PRIVACY.md), [network authority](TEMPLATE_NETWORK_AUTHORITY.md), [supervisor](EXECUTION_SUPERVISOR.md) and [Game Tape](GAME_TAPE.md). The canonical lifecycle and Hashmarks SSOT govern their respective requirements. This plan and the [evidence-driven orchestration proposal](EVIDENCE_DRIVEN_ORCHESTRATION_REQUIREMENTS.md) describe possible work under those contracts.
 
 Preserve resolve once, transport once, execute once, report once. No new executor, scheduler, permission authority, Journal, repository analyzer, runtime state machine, compatibility shim or proof substitute. Formal models are development-only specifications of OH-Goon obligations, never execution authority or substitutes for native Git, SQLite, OS or tool semantics. Hashmarks supplies repository facts; OH-Goon owns policy and execution; EvalShot owns independent comparative evaluation; agentsCookbook owns portable review methods. No new UI or APP certification prerequisite is implied.
 
 ## Work packages
+
+These dependencies describe the order of the proposed research. A focused regression test for an existing contract can land independently. Keep Lean, Hypothesis and TLA+ optional while evaluating which gaps they close and how much they cost to run.
 
 | ID | Deliverable and acceptance | Prerequisites |
 |---|---|---|
@@ -35,7 +37,7 @@ Preserve resolve once, transport once, execute once, report once. No new executo
 
 WP02 must crosswalk these topics to existing requirements rather than declare them new runtime semantics.
 
-- ARCH: single execution path, unique semantic owner, allowed dependencies/public APIs, read-only Game Tape and frontend, Hashmarks boundary.
+- ARCH: single execution path, unique semantic owner, allowed dependencies/public APIs, read-only Game Tape and frontend observation paths, Hashmarks boundary.
 - EXEC: immutable admission, exclusive ticket claim, stale/replayed ticket rejection, ordered Steps, cancellation, terminal truth, exact candidate identity.
 - CAP: resource-scoped permissions, attenuation, no self-granted authority, revocation, expiration, capacity conservation.
 - INFO: cross-Run, repository, agent, Step, credential and private/public isolation; authorized disclosure and observation policy.
@@ -67,7 +69,6 @@ Review each exact candidate for authority duplication, proof vacuity, model drif
 
 WP15 completion: all critical requirements within declared scope have owner and applicable evidence, required negative controls detected, no unresolved critical counterexamples, explicit trusted base and residual risks, no duplicate authority, and independent final candidate review. Unqualified scopes remain explicitly incomplete. WP00 is not yet complete; this document authorizes inventory and planning, not a claim that implementation gaps have been exhaustively established.
 
-
 ## Initial source inventory and pilot selection (WP00, partial)
 
 The following source/test references were retrieved at the reviewed baseline. Presence of a test is not a passing result. This is a targeted inventory, not an exhaustive audit.
@@ -75,6 +76,7 @@ The following source/test references were retrieved at the reviewed baseline. Pr
 | Invariant seed | Existing owner and evidence locator | Next qualification |
 |---|---|---|
 | EXEC-claim | [ExecutionCoordinator](../../backend/src/oh_goon/runtime/execution/coordinator.py) `claim_fleet_worker`, [SQLiteExecutionLeaseStore](../../backend/src/oh_goon/runtime/execution/sqlite_lease.py) `claim_fleet_worker` | Lean exclusive custody model; TLC competing claims; native transaction conformance |
+| EXEC-claim controls | [Worker claim tests](../../backend/tests/unit/runtime/test_execution_worker_claim.py) cover replay, cancellation, submission settlement and competing processes | Identify missing observations within the claim transaction before adding cases |
 | EXEC-replay | [Lease tests](../../backend/tests/unit/runtime/test_execution_lease.py) `test_fleet_admission_replay_never_adopts_another_runtime_session` | Generate stale token/session combinations without replacing existing regression |
 | EXEC-integrity | Same lease tests: `test_owner_critical_mutation_rejects_stale_token_before_write`, `test_finish_as_owner_persists_terminal_mutation_and_releases_lease_atomically` | Atomicity and negative control; real SQLite evidence |
 | REC-liveness | Same lease tests: `test_live_owner_is_never_expired_by_elapsed_time`, `test_reused_live_pid_with_different_birth_identity_reclaims_stale_lease` | Model process generation, not elapsed time alone; conditional progress |
@@ -89,7 +91,6 @@ First executable pilot after WP00–02: exclusive ticket custody. Freeze actual 
 Threat model must distinguish malicious workload, mistaken coding agent, unauthorized local API client and compromised trusted host/dependency; guarantees against the last category require separate assumptions. Include cross-principal object-ID binding, revocation races, unauthorized egress and evidence redaction. The frontend is not universally read-only: only observation paths are; authorized mutation requests still pass backend admission.
 
 Before claiming WP00 complete, inventory remaining source/test owners (including frontend, native isolation, agent harnesses, recovery, release and evidence tooling), verify existing formal tool presence and overlapping work, and run a scoped native baseline. No tests or proof tools were executed for this initial source inventory.
-
 
 ## Security authority crosswalk (WP01–02, partial)
 
@@ -112,7 +113,6 @@ Second pilot after exclusive custody: Step-specific capability isolation. Repres
 
 WP00 must still locate actual policy, effect-attempt, tool materialization, source capture and receipt implementation/test owners and execute baseline checks. The crosswalk above is contract-backed, not an assertion of source-level coverage. Do not claim exactly-once external effects.
 
-
 ## FORMAL001 — exact claim refinement obligations
 
 Source inspection at the reviewed baseline: coordinator blob a8a41058683f6fa9fa3d70d1f16e27c689a47c3d; SQLite lease blob 23ade9ca5d5665b41e01ace2b2ccef3f1db0905f (links in WP00 inventory).
@@ -128,7 +128,7 @@ The admission token remains stable on claim. Authority is the exact current leas
 | Cancellation before claim writer cut | Rejected |
 | Nonqueued Journal state or mismatched concurrency | Rejected |
 | Same PID or same database session as predecessor | Rejected |
-| Claimant birth/liveness changes before CAS | Rejected |
+| Final pre-CAS observation detects a changed PID, changed birth identity or failed liveness check | Rejected |
 | Missing/mismatched required concurrent resource witness | Rejected |
 | Worker envelope without concurrent admission | Rejected |
 | Two competing claims against same original admission | At most one succeeds |
@@ -138,10 +138,9 @@ Lean pilot: prove that a successful claim changes phase and exact custodian, tha
 
 The model must explicitly assume the native transaction semantics and trustworthy process/resource observations; it cannot prove the SQLite implementation or kernel from an abstract atomic transition. Recovery-only and finish-only submission settlement are distinct from executable worker custody. No exactly-once external effect guarantee. This is a source-derived pilot specification, not an executed proof.
 
-
 ## MODEL001 — recovery and settlement refinement
 
-Source: the pinned SQLite lease owner and coordinator listed above. Ordinary worker claim preserves token; recovery transfer instead creates a successor token and RECOVERY_OWNED custody. Do not reuse the claim theorem for recovery. The recovery transfer requires the original database, caller-owned writer transaction, exact Run/predecessor token, positive predecessor death (PID reuse or unknown liveness is insufficient here), fresh live replacement, no cancellation and successful CAS. The supplied predecessor epoch is validated as positive and returned in lineage; this method alone does not establish equality to an authoritative epoch. Locate and verify the caller's epoch binding before claiming replay protection across recovery generations.
+Source: the pinned SQLite lease owner and coordinator listed above. Ordinary worker claim preserves token; recovery transfer instead creates a successor token and RECOVERY_OWNED custody. Do not reuse the claim theorem for recovery. The recovery transfer requires the original database, caller-owned writer transaction, exact Run/predecessor token, positive predecessor death (PID reuse or unknown liveness is insufficient here), fresh live replacement, no cancellation and successful CAS. The supplied predecessor epoch is validated as positive and returned in lineage; this method alone does not establish equality to an authoritative epoch. The [restart transfer owner](../../backend/src/oh_goon/runtime/enforcer_lace_restart_transfer.py) checks the predecessor epoch and token against the causal Journal and advances the epoch in the same transaction. Start with the [existing atomic transfer cases](../../backend/tests/unit/runtime/test_b12d2c3b5_atomic_restart_transfer.py) for wrong epochs, stale predecessors and rollback.
 
 | Control | Required outcome |
 |---|---|
@@ -158,8 +157,7 @@ Source: the pinned SQLite lease owner and coordinator listed above. Ordinary wor
 | Recovery custody cancelled before recovery mutation | Reject |
 | Lost response after committed settlement | Reconcile durable facts; do not blindly repeat effect |
 
-TLC should distinguish execution, recovery and finish-only permissions from resource reservation, and model cancellation/claim/settlement interleavings. Lean should prove preservation of Run identity, revocation of predecessor authority, and non-executability of recovery custody in the declared abstraction. Native tests must cover actual writer transactions and verified closure. Investigate the epoch caller and the separate generic dead-lease reclamation path before unifying any liveness theorem: existing generic PID-generation regression and this conservative recovery transfer have different obligations. These are source-derived controls, not findings of exploitable defects or executed tests.
-
+TLC should distinguish execution, recovery and finish-only permissions from resource reservation, and model cancellation/claim/settlement interleavings. Lean should prove preservation of Run identity, revocation of predecessor authority, and non-executability of recovery custody in the declared abstraction. Native tests must cover actual writer transactions and verified closure. A reused PID can justify reclaiming a generic stale lease. Recovery transfer requires positive evidence that the predecessor died. Evaluate these cases separately. These are source-derived controls, not findings of exploitable defects or executed tests.
 
 ## PROOF-INTEGRITY001 — trusted specification and proof checking
 
@@ -174,10 +172,9 @@ Reference: [Lean proof validation](https://lean-lang.org/doc/reference/latest/Va
 
 No new tool is installed by this specification. Benchmark focused checking on two CPUs before adopting additional gates; no automatic APP certification prerequisite.
 
+## Reproduced experimental evidence
 
-## Reproduced experimental evidence (cycles 76–115)
-
-The five original standalone Python experiments are preserved as [historical source listings](formal-verification-experiments/README.md) and as original Git blobs at commit `6531052524760dd264f73e6e5137a90eab5d83a4`. They are historical research fixtures, not production authority or certification gates. Run each with Python 3 (assertions enabled, not -O); no third-party packages required. All five were rerun locally before archival on 2026-12-17.
+The [historical source listings](formal-verification-experiments/README.md) preserve five standalone Python experiments from commit `6531052524760dd264f73e6e5137a90eab5d83a4`. The table records the reported local results from 2026-12-17. These bounded experiments provide no native conformance or certification evidence.
 
 | File | Reproduced cases and negative results | SHA-256 |
 |---|---|---|
@@ -187,18 +184,26 @@ The five original standalone Python experiments are preserved as [historical sou
 | temporal_isolation_model.py | 21844 cases, 9309 noninterference pairs; disclosure 3226, expiry 176, read 15030, revocation 1232 mutant mismatches | 0bb410b6e0c9aef438a3531889056dfb1be55583f93b66e009b3f059687d29aa |
 | transitive_isolation_model.py | 78124 cases, 19531 noninterference pairs; direct/hop-only/strip-label mutants 6333/1744/1744 leaking pairs and 12666/3488/6976 oracle mismatches | bf926f2f06857710c99afc1dba27ec9cde44611e41fe709f25ad146c4b0968f8 |
 
-For historical reproduction only, extract the five original files from the pinned commit into a disposable directory outside the checkout and run them with Python 3 and assertions enabled. Do not register these listings as native verification tests. Use two available CPU cores for timed comparisons; no timings claimed here. The earlier 6912-case report has no recovered source and is unverified, not part of this evidence.
+### Reproduce the five experiments
 
-Limitations: Boolean oracle is equivalent to conjunction; typed custody omits journal/resource conditions and only models sequential orders, not real SQLite races. Static scope uses five synthetic resources. Temporal model assumes two-tick expiration and six-event bound; prior disclosure cannot be undone. Transitive model uses three Steps, synthetic labels and six-event bound; no implicit flows, derived data, arbitrary LLM transformations, cross-Run persistence, timing, filesystem or network channels. Mutations are abstract, not production vulnerabilities. Next: implicit/derived flow and provenance, recovery epoch caller, executable Lean/TLA+, native conformance and proof integrity. Do not combine counts into a security score.
+1. [Initialize the checkout](../DEVELOPMENT.md) with `make init` if needed.
+2. Copy each Python block from the [archive](formal-verification-experiments/README.md) into a disposable directory outside the checkout. Name each file after its heading. Keep the final newline and omit the Markdown fences.
+3. Compare each file's SHA-256 with the table above. Run only the matching files with assertions enabled. From the repository root, substitute each file's absolute path in the following command.
 
-### Archive integration correction
+```sh
+uv run --offline --frozen --no-sync --project backend python -I -S /absolute/path/to/custody_model.py
+```
 
-[Failed CI run 50088980294](https://github.com/oh-goon/oh-goon/actions/runs/50088980294) rejected all five unowned Python paths with NO_QUALIFIED_VERIFIER during plan admission. The files are now historical documentation listings, not executable repository modules. No verifier exclusion or gate change is introduced. This preserves research, not executable qualification. Future native conformance tests must be authored under their actual backend owner and selected through existing verification membership; moving abstract tests alone would not prove production behavior. Archive correction CI remains unverified until the exact candidate passes.
+Use two available CPU cores for timing comparisons. The earlier 6,912-case report has no recovered source and remains unverified.
 
+Limitations: Boolean oracle is equivalent to conjunction; typed custody omits journal/resource conditions and only models sequential orders, not real SQLite races. Static scope uses five synthetic resources. Temporal model assumes two-tick expiration and six-event bound; prior disclosure cannot be undone. Transitive model uses three Steps, synthetic labels and six-event bound; no implicit flows, derived data, arbitrary LLM transformations, cross-Run persistence, timing, filesystem or network channels. Mutations are abstract, not production vulnerabilities. Next: implicit/derived flow and provenance, executable Lean/TLA+, native conformance and proof integrity. Do not combine counts into a security score.
+
+### Archive ownership
+
+The [original admission failure](https://github.com/oh-goon/oh-goon/actions/runs/50088980294) identified five Python files under documentation with no qualified verifier. Keep the historical listings as documentation. Place native conformance tests under their backend owner and select them through existing verification membership.
 
 ## Separation review — implementation admission
 
-The archive correction at bee5774ec82650e11a4634c0b39a13e8f3a66a67 passed [workflow 50140378767](https://github.com/oh-goon/oh-goon/actions/runs/50140378767). This qualifies the documentation change only.
 
 | Responsibility | Existing owner | Explicit non-responsibility |
 |---|---|---|
@@ -215,7 +220,6 @@ Before opening implementation PRs, inspect the current owner and overlapping wor
 
 Dependency direction: normative requirement -> independently reviewed model and native test expectations; native implementation -> observed trace; comparison -> existing verification evidence admission. No feedback edge grants runtime authority to model, grader or repository evidence. No proof tool installation, CI gate change, new repository or new runtime dependency is authorized by this handoff alone. Archive PASS does not imply formal or native security PASS.
 
-
 ## FORMAL001 — observation-cut fidelity review
 
 The pinned claim implementation observes process identity before the transaction and again after the admitted-Journal callback, immediately before CAS. Preserve these as distinct observations in the abstract model. Do not equate an initial positive observation with a permanent process guarantee.
@@ -223,12 +227,12 @@ The pinned claim implementation observes process identity before the transaction
 | Proposed control | Required native observation |
 |---|---|
 | Initial valid claimant, PID changes during admitted callback | Claim rejected; no custody transition |
-| Initial valid claimant, birth identity changes during callback | Claim rejected; no custody transition |
-| Initial valid claimant, liveness becomes false or unknown | Claim rejected; no custody transition |
+| Initial valid claimant, final birth identity differs or is unavailable | Claim rejected; no custody transition |
+| Initial valid claimant, final liveness check returns false with unchanged PID and birth identity | Claim rejected; no custody transition |
 | Callback rejects admission | Transaction fails; no successful custody transition |
 | All observations stable and admission valid | Worker custody accepted; original token retained |
 | Original submission owner attempts settlement after claim | Rejected by exact custody check |
 
-These are proposed conformance controls, not confirmed coverage gaps. Inspect existing coordinator, lease and recovery tests before adding cases. Use the existing fake observation environment with real SQLite for deterministic observation changes, and distinguish that evidence from real OS process qualification. Compare durable custody and relevant transaction state after rejection, not merely exception text. The model assumes atomic CAS and does not prove that a process remains alive after the last observation. A callback is not a new execution authority; use the existing coordinator for Journal semantics and the lease owner for custody semantics.
+Check existing coordinator, lease and recovery tests before adding cases. Use the coordinator for Journal semantics and the lease store for custody. The [system lease environment](../../backend/src/oh_goon/runtime/execution/lease_environment.py) reports a Boolean liveness result. If it cannot read the process state, it falls back to the OS lookup and treats permission errors conservatively. An unavailable birth identity is a separate observation.
 
-The prior separation candidate a82fa8d98b8b393e6843ae2f069649f748a497f5 passed its observed workflow. This refinement is documentation only; no native test or Lean proof was executed for these controls.
+For deterministic tests, vary one fake process observation at a time against real SQLite. Check that the callback ran, rejected claims rolled back its writes and the original lease remained intact. Verify that a valid claim commits and revokes the submission owner's authority. These tests cover the transaction. Qualifying actual OS observations requires a separate native process test. The model assumes atomic CAS and makes no guarantee about liveness after the last observation.

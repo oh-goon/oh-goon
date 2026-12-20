@@ -1,6 +1,6 @@
 # Historical bounded-model research source
 
-These are archived source listings, not repository executable modules or qualified tests. Original executable blobs are retained at commit `6531052524760dd264f73e6e5137a90eab5d83a4`. Native conformance remains outstanding. Do not treat this archive as verification membership.
+Each Python block preserves the source of one historical experiment from commit `6531052524760dd264f73e6e5137a90eab5d83a4`. Use the [recorded digests and reproduction instructions](../FORMAL_VERIFICATION_HANDOFF.md#reproduced-experimental-evidence) to check these listings independently of branch history. Native conformance remains outstanding.
 
 ## custody_model.py
 
@@ -292,4 +292,3 @@ def run():
 if __name__ == '__main__':
     run()
 ```
-
