@@ -316,6 +316,25 @@ def test_bisection_children_preserve_terminal_membership_without_duplicate_cover
     assert receipt.missing == receipt.duplicates == receipt.extras == ()
     assert len(receipt.retry_bisection_lineage) == 3
 
+    # Resuming the split does not mean every child reused a completed result.
+    reused = replace(children[0], status="RESUMED_PASS", attempts=(), resumed=True)
+    mixed = replace(result, attempts=(), resumed=True, children=(reused, children[1]))
+    continuation = build_verification_execution_receipt(
+        selection, replace(report, results=(mixed,))
+    )
+    assert continuation.terminal_success
+    assert continuation.resumed == reused.members
+    assert continuation.attempted == children[1].members
+
+    # A complete leaf set cannot repair a contradictory parent.
+    changed = replace(
+        result, members=children[0].members, pytest_members=children[0].pytest_members
+    )
+    with pytest.raises(ValueError):
+        build_verification_execution_receipt(
+            selection, replace(report, results=(changed,))
+        )
+
 
 def test_incomplete_terminal_receipt_names_missing_member_and_never_claims_hashmarks_identity() -> (
     None

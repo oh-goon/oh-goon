@@ -73,15 +73,10 @@ def build_execution_coverage(
     attempted = tuple(
         sorted({member for result in walked if result.attempts for member in result.members})
     )
-    resumed = tuple(
-        sorted({member for result in walked if result.resumed for member in result.members})
-    )
-    completed_raw = tuple(
-        member
-        for result in walked
-        if not result.children and result.passed
-        for member in result.members
-    )
+    # A resumed refinement restores the split. Only resumed leaves reused results.
+    leaves = tuple(result for result in walked if not result.children)
+    resumed = tuple(sorted({member for leaf in leaves if leaf.resumed for member in leaf.members}))
+    completed_raw = tuple(member for leaf in leaves if leaf.passed for member in leaf.members)
     counts: dict[str, int] = {}
     for member in completed_raw:
         counts[member] = counts.get(member, 0) + 1
@@ -110,6 +105,10 @@ def build_execution_coverage(
     if success:
         # A selector string alone cannot establish the original producer member.
         for result in walked:
+            if result.children and result.members != tuple(
+                member for child in result.children for member in child.members
+            ):
+                raise ValueError("refined results disagree with their parent membership")
             if len(result.members) != len(result.pytest_members) or any(
                 selected.get(selector) != member
                 for selector, member in zip(result.members, result.pytest_members, strict=True)

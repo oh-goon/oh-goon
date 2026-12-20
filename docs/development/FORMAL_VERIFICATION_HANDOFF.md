@@ -380,11 +380,12 @@ corrections below. They are not coverage targets.
 [proof](#worker-custody-pilot) and [finite exploration](#bounded-custody-interleavings).
 The checked-in specification, model and configuration match the replay pins.
 The inventory environment had no selected Lean or TLC toolchain. Hypothesis
-was absent from the locked backend environment. No tool was installed for
-the inventory. The pilot results retain their original scope.
+was absent from the locked backend environment. The pilot results retain
+their original scope.
 
 The [stateful test](#stateful-lease-and-recovery-sequences) landed after
 the inventory in [#298](https://github.com/oh-goon/oh-goon/pull/298).
+The separate offline replay passed with Hypothesis 6.177.1 and seed 21704.
 It exercises the native lease store with simulated process identities.
 Campaign restart
 [#293](https://github.com/oh-goon/oh-goon/pull/293), handoff
@@ -394,26 +395,28 @@ Recheck those owners on the selected revision before extending a pilot.
 
 ### Gaps confirmed against the baseline
 
-- Reusing a Step ID with changed capabilities, host tool or environment imports
-  could select sibling inputs from the frozen Run. The attempt now checks
-  the prepared grants before allocating scratch. Binding an ordinary argument
-  to a published output remains valid.
+- The attempt checks the prepared host tool, capabilities and environment
+  imports before allocating scratch. Binding an ordinary argument to a
+  published output remains valid. The local and remote launch tests
+  check distinct imports and exclude sibling values.
 - With a valid terminal journal entry, the restart tests missed two separate
   faults. One accepted unknown worker liveness. The other ignored a cgroup
   that returned during the journal read. Both now have focused controls.
-- Enforcer forwarded retained stdout along with output identity. It now
-  leaves the text with the original Run. Independent controls cover Plan
-  ID and name mismatches and changes to a second DNS answer.
-- The verification receipt accepted reports for a different source or
-  producer contract and inconsistent completion summaries. It now checks
-  selection facts and terminal results before reporting coverage. An
-  accurate partial result remains reportable.
+- Enforcer keeps output identity and leaves retained text with the original
+  Run. Independent controls cover Plan ID and name mismatches and changes
+  to a second DNS answer.
+- Verification receipts check source, producer, member identity and
+  completion summaries. Refined children must partition the parent.
+  Only resumed leaves count as reused results. An accurate partial result
+  remains reportable.
 
-The inventory establishes where to look for evidence. Independent comparison
-of model traces with native events, repeated recovery generations and
-physical isolation across hosts remain open. The next Step isolation study
-should distinguish visible mount placeholders from executable tools and
-state which observations and disclosures it permits.
+Four local Bubblewrap 0.11.1 launches exercised two Steps with distinct
+child tools and synthetic imports. Changing only the second input left
+the first process's reported token and executable tool set unchanged.
+The shared mount layout included non-executable placeholders for sibling
+tools. This observation covers the local command and environment only.
+Independent model-to-native trace comparison, repeated recovery generations
+and physical isolation across hosts remain open.
 
 ## Security authority crosswalk (WP01–02, partial)
 

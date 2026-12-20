@@ -445,6 +445,9 @@ def test_attempt_exposes_only_the_current_steps_imported_host_environment(
     ) as context:
         with pytest.raises(FleetPlanInvalid):
             context.create_attempt(first.model_copy(update={"environment": second.environment}), 1)
+        renamed = first.environment[0].model_copy(update={"name": "OTHER_TOKEN"})
+        with pytest.raises(FleetPlanInvalid):
+            context.create_attempt(first.model_copy(update={"environment": (renamed,)}), 1)
         first_attempt = context.create_attempt(first, 1)
         second_attempt = context.create_attempt(second, 1)
 
