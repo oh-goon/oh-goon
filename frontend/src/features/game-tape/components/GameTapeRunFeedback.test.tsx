@@ -1,9 +1,42 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { GameTapeRunFeedback } from "@/features/game-tape/components/GameTapeRunFeedback";
+import { i18n } from "@/i18n/setup";
 import { fixtureRunFeedback } from "../../../../e2e/fixtures/runFeedback";
 
 describe("GameTapeRunFeedback", () => {
+  it("keeps provider evidence and cleanup distinct when switching languages", async () => {
+    const feedback = fixtureRunFeedback();
+    const step = feedback.steps![0]!;
+    step.step_id = "review";
+    step.diagnostic = { classification: "unknown_execution", owner: "fleet_step_settlement", reason: "CLEANUP_UNVERIFIED" };
+    step.settlement = { owner: "fleet_step_settlement", outcome: "INCOMPLETE", cleanup: "UNVERIFIED", reason: "CLEANUP_UNVERIFIED" };
+    step.attempts![0]!.provider_failure = {
+      origin: "provider", kind: "transient_refusal", stage: "response_headers", acceptance: "rejected",
+      http_status: 429, rejection_code: "rate_limit_exceeded", tool_effects: "reported",
+    };
+    step.cancellation = { provider_failure: {
+      origin: "broker", kind: "cancelled", stage: "unknown", acceptance: "unknown", multiple_requests: true,
+    } };
+    render(<GameTapeRunFeedback feedback={feedback} />);
+    fireEvent.click(screen.getByText("Goals, source evidence, budgets and continuation support"));
+    expect(screen.getByText("Settlement: INCOMPLETE · cleanup: UNVERIFIED")).toBeVisible();
+    expect(screen.getByText("Inference attempt 1").closest("p")).toHaveTextContent("provider · transient_refusal · HTTP 429 · rate_limit_exceeded");
+    expect(screen.getByText("Inference attempt 1").closest("p")).toHaveTextContent("Stage response_headers · acceptance rejected · tool effects reported");
+    expect(screen.getByText("Inference at cancellation").closest("p")).toHaveTextContent("acceptance unknown · tool effects unknown · Multiple requests");
+    expect(screen.queryByRole("button")).toBeNull();
+    try {
+      await act(async () => { await i18n.changeLanguage("sv"); });
+      expect(screen.getByText("Avslut: INCOMPLETE · städning: UNVERIFIED")).toBeVisible();
+      expect(screen.getByText("Inferensförsök 1").closest("p")).toHaveTextContent("provider · transient_refusal · HTTP 429 · rate_limit_exceeded");
+      expect(screen.getByText("Inferensförsök 1").closest("p")).toHaveTextContent("Fas response_headers · mottagning rejected · verktygseffekter reported");
+      expect(screen.getByText("Inferens vid avbrott").closest("p")).toHaveTextContent("mottagning unknown · verktygseffekter unknown · Flera förfrågningar");
+      expect(screen.queryByRole("button")).toBeNull();
+    } finally {
+      await act(async () => { await i18n.changeLanguage("en"); });
+    }
+  });
+
   it.each([
     ["native_finished", "Native Agent finished; verification is separate"],
     ["verified_success", "Verified success"],

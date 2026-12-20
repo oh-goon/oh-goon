@@ -840,6 +840,22 @@ def _feedback(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print(f"Fleet Run ID: {feedback.fleet_run_id or '[omitted; inspect recorded identity]'}")
         print(f"Status: {feedback.status} | Outcome: {feedback.outcome}")
         print(f"Diagnostic: {feedback.diagnostic.classification} ({feedback.diagnostic.reason})")
+        for step in feedback.steps:
+            for attempt in (*step.attempts, step.cancellation):
+                if attempt is None or attempt.provider_failure is None:
+                    continue
+                failure = attempt.provider_failure
+                label = (
+                    f"attempt {attempt.attempt}" if attempt.attempt is not None else "cancellation"
+                )
+                status = f" · HTTP {failure.http_status}" if failure.http_status is not None else ""
+                code = f" · {failure.rejection_code}" if failure.rejection_code else ""
+                multiple = " · multiple requests" if failure.multiple_requests else ""
+                print(
+                    f"  {step.step_id} {label} · {failure.origin} · {failure.kind}{status}{code}"
+                    f" · {failure.stage} · {failure.acceptance}{multiple}"
+                    f" · tool effects {failure.tool_effects} · cleanup {step.settlement.cleanup}"
+                )
         for control in feedback.controls.controls:
             print(f"  {control.action}: {control.state} | {control.reason}")
         print("Read-only context; fresh resolution and admission remain required.")

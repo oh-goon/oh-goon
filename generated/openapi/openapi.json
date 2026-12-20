@@ -25222,6 +25222,16 @@
             ],
             "title": "Physical Execution Id"
           },
+          "provider_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderFailureEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "release_effect": {
             "anyOf": [
               {
@@ -25463,6 +25473,16 @@
               }
             ],
             "title": "Physical Execution Id"
+          },
+          "provider_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderFailureEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "settlement": {
             "$ref": "#/components/schemas/PlanStepSettlementEvidence"
@@ -27001,6 +27021,111 @@
           "effects_allowed"
         ],
         "title": "ProvenRuntimeSafetyProof",
+        "type": "object"
+      },
+      "ProviderFailureEvidence": {
+        "additionalProperties": false,
+        "description": "One bounded transport observation attached to its physical Agent attempt.\n\nRequest disposition is separate from Step settlement and repository effects.\nA native tool report does not establish that an effect completed. Missing\nnative reports do not establish the absence of effects.",
+        "properties": {
+          "acceptance": {
+            "enum": [
+              "not_sent",
+              "rejected",
+              "response_started",
+              "unknown"
+            ],
+            "title": "Acceptance",
+            "type": "string"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "maximum": 599.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "kind": {
+            "enum": [
+              "transient_refusal",
+              "authentication",
+              "policy",
+              "pre_send_unavailable",
+              "timeout",
+              "lost_acknowledgement",
+              "partial_stream",
+              "cancelled",
+              "invalid_response",
+              "unknown"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "multiple_requests": {
+            "default": false,
+            "title": "Multiple Requests",
+            "type": "boolean"
+          },
+          "origin": {
+            "enum": [
+              "broker",
+              "client",
+              "transport",
+              "provider"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "rejection_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rate_limit_exceeded",
+                  "rate_limit_error",
+                  "overloaded_error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Code"
+          },
+          "stage": {
+            "enum": [
+              "before_send",
+              "awaiting_response",
+              "response_headers",
+              "response_body",
+              "unknown"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "tool_effects": {
+            "default": "unknown",
+            "enum": [
+              "unknown",
+              "reported",
+              "not_applicable"
+            ],
+            "title": "Tool Effects",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "kind",
+          "stage",
+          "acceptance"
+        ],
+        "title": "ProviderFailureEvidence",
         "type": "object"
       },
       "PublishedPlanOutputEvidence": {
@@ -32319,6 +32444,16 @@
               }
             ],
             "title": "Physical Execution Id"
+          },
+          "provider_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderFailureEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "RunFeedbackAttempt",

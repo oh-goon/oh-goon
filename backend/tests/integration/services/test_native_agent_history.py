@@ -335,6 +335,19 @@ def test_native_run_history_requires_selected_model_permission_and_provider_scop
                 native = steps[0].native_agent_observations[0]
                 assert native.authority == "UNTRUSTED_HARNESS_CLAIM"
                 assert native.failed is (phase in ("B", "D"))
+                failure = steps[0].attempts[0].provider_failure
+                assert detail.feedback.steps[0].attempts[0].provider_failure == failure
+                if phase == "B":
+                    # The local history refusal follows an accepted upstream request.
+                    # Never label the entire attempt as unsent.
+                    assert failure is not None and failure.origin == "broker"
+                    assert failure.multiple_requests and failure.acceptance == "unknown"
+                elif phase == "D":
+                    assert failure is not None and failure.origin == "provider"
+                    assert failure.http_status == 403 and not failure.multiple_requests
+                    assert failure.kind == "policy" and failure.acceptance == "unknown"
+                else:
+                    assert failure is None
                 for step in steps:
                     for attempt in step.attempts:
                         assert attempt.standard_isolation is not None

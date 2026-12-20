@@ -58,6 +58,7 @@ from oh_goon.integrations._fleet_plan_step_outcome import (
     StepOutcome,
     model_usage_from_error,
     process_boundary_settled,
+    provider_failure_from_error,
     settle_step_execution,
 )
 
@@ -184,6 +185,9 @@ def cancellation_evidence(
         physical_execution_id=outcome.physical_execution_id,
         duration_ms=outcome.duration_ms if outcome.physical_execution_id is not None else None,
         model_usage=outcome.model_usage or model_usage_from_error(error),
+        provider_failure=outcome.provider_failure or provider_failure_from_error(error)
+        if isinstance(step, ResolvedAgentStep)
+        else None,
     )
 
 
@@ -280,6 +284,7 @@ def attempt_evidence(
         execution_authority_economics=tuple(_economics_evidence(item) for item in economics),
         execution_authority=execution_authority,
         model_usage=outcome.model_usage,
+        provider_failure=outcome.provider_failure if isinstance(step, ResolvedAgentStep) else None,
         parallel_verifier=outcome.parallel_verifier,
     )
 

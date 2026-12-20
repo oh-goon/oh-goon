@@ -1799,6 +1799,36 @@ The current client performs one non-streaming text request and requests identity
 If the returned model identity contains a credential supplied in the request
 headers, `response_model` is `null`. The reply keeps its text and reported usage.
 
+## Inspect an inference failure
+
+Use `oh-goon runs feedback RUN_ID` for the failed Step or add `--json` for
+the recorded fields. Game Tape displays the same evidence in recorded attempt
+feedback. When available, `steps[].attempts[].provider_failure` or
+`steps[].cancellation.provider_failure` identifies where the request failed,
+how far it got and what the selected transport actually observed. Read it
+alongside the original Step settlement, cleanup and physical execution ID.
+
+| Observation | Interpretation |
+| --- | --- |
+| `transport` · `pre_send_unavailable` | A direct connection failed before dispatch with a confirmed refusal or unreachable network or host. |
+| `provider` · `transient_refusal` | The selected endpoint returned a complete error with a matching status and protocol-specific rate-limit or overload code. |
+| `broker` · `policy` | The local broker blocked a request. Even a local HTTP 503 can occur before any upstream call. |
+| `authentication` or `policy` from the provider | A 401 or 403 was observed. Request acceptance remains unknown. |
+| `lost_acknowledgement`, `partial_stream`, `timeout` or `cancelled` | Check the recorded stage and acceptance. A missing reply cannot prove that the request or its effects never occurred. |
+| `multiple_requests` | More than one request was observed in the attempt. The aggregate cannot establish a single refusal or non-submission. |
+
+The managed broker and direct review worker retain only fixed classifications
+and bounded metadata. Error inspection reads at most an 8 KiB envelope within
+the provider response bound. The receipt excludes raw response bodies,
+credentials, URLs, prompts and native histories. Tool activity marked
+`reported` is a native claim. Missing tool evidence stays `unknown`.
+Unconfirmed cleanup still requires the original recovery path.
+
+An absent field means no such observation is available. This includes
+historical receipts and transports that bypass the broker, such as signed-in
+and service Codex sessions. Native text and verifier exits cannot supply
+provider evidence. No observation authorizes a retry or a provider change.
+
 ## Observed model usage
 
 Usage is passive producer evidence, separate from the request token limit and

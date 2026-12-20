@@ -37,6 +37,19 @@ export function GameTapeRunFeedback({ feedback, runId, campaignId, journalRevisi
         <strong>{step.step_id} · {step.diagnostic.classification}</strong>
         <p>{step.diagnostic.reason}</p>
         <small>{t("gameTape.feedback.stepSettlement", { outcome: step.settlement.outcome ?? t("gameTape.feedback.unavailable"), cleanup: step.settlement.cleanup ?? t("gameTape.feedback.unavailable") })}</small>
+        {[...(step.attempts ?? []), step.cancellation].map((attempt) => {
+          const failure = attempt?.provider_failure;
+          if (!failure) return null;
+          const label = attempt.attempt == null ? t("gameTape.feedback.cancelledRequest") : t("gameTape.feedback.requestAttempt", { number: attempt.attempt });
+          return <p key={attempt.physical_execution_id ?? label}>
+            <strong>{label}</strong> · {failure.origin} · {failure.kind}
+            {failure.http_status != null ? ` · HTTP ${failure.http_status}` : null}
+            {failure.rejection_code ? ` · ${failure.rejection_code}` : null}
+            <br />
+            {t("gameTape.feedback.requestEvidence", { stage: failure.stage, acceptance: failure.acceptance, tools: failure.tool_effects ?? "unknown" })}
+            {failure.multiple_requests ? ` · ${t("gameTape.feedback.multipleRequests")}` : null}
+          </p>;
+        })}
       </li>)}</ul> : <p>{t("gameTape.feedback.noStepResult")}</p>}
       <section aria-label={t("gameTape.feedback.goals")}>
         <h4>{t("gameTape.feedback.goals")}</h4>

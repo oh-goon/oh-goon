@@ -22,8 +22,10 @@ from pydantic import SecretStr
 from oh_goon.core.agent_model_selection import ModelPromptJSON
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_providers import AgentConnection, AgentMessage, ResolvedAgentModel
+from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan import ResolvedProviderAgentWorkload
 from oh_goon.core.models.model_usage import MAX_MODEL_USAGE_RECEIPT_BYTES, ModelUsageReport
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 
 _HEADERS_ENV = "OH_GOON_AGENT_STEP_HEADERS"
 _USAGE_INVOCATION_ENV = "OH_GOON_AGENT_STEP_USAGE_ID"
@@ -36,23 +38,37 @@ def _usage_path(request_path: Path) -> Path:
     return request_path.with_suffix(".usage.json")
 
 
-def _write_provider_usage(
-    request_path: Path, invocation_id: object, usage: ModelUsageReport | None
+class _ProviderReceipt(ImmutableModel):
+    """Private, one-request telemetry. Historical usage-only receipts remain valid."""
+
+    invocation_id: str
+    usage: ModelUsageReport | None
+    provider_failure: ProviderFailureEvidence | None = None
+
+
+def _write_provider_receipt(
+    request_path: Path,
+    invocation_id: object,
+    usage: ModelUsageReport | None,
+    provider_failure: ProviderFailureEvidence | None = None,
 ) -> None:
     """Publish optional allowlisted telemetry, never the provider body or prompt."""
     if (
         not isinstance(invocation_id, str)
         or len(invocation_id) != 32
         or any(character not in "0123456789abcdef" for character in invocation_id)
-        or not isinstance(usage, ModelUsageReport)
+        or (usage is None and provider_failure is None)
         or not hasattr(os, "fchmod")
     ):
         return
     path = _usage_path(request_path)
     pending = path.with_suffix(".pending")
     try:
+        receipt = _ProviderReceipt(
+            invocation_id=invocation_id, usage=usage, provider_failure=provider_failure
+        )
         payload = json.dumps(
-            {"invocation_id": invocation_id, "usage": usage.model_dump(mode="json")},
+            receipt.model_dump(mode="json"),
             ensure_ascii=True,
             separators=(",", ":"),
             allow_nan=False,
@@ -78,8 +94,13 @@ def _unique_usage_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return fields
 
 
-def _read_provider_usage(request_path: Path, invocation_id: str) -> ModelUsageReport | None:
+def _read_provider_receipt(
+    request_path: Path, invocation_id: str, connection: AgentConnection
+) -> _ProviderReceipt | None:
     """Read one bounded original-invocation receipt without following a path alias."""
+    from oh_goon.integrations.agent_provider_client import provider_tool_effects
+    from oh_goon.integrations.agent_provider_failures import matches_provider_selection
+
     no_follow = getattr(os, "O_NOFOLLOW", None)
     nonblocking = getattr(os, "O_NONBLOCK", None)
     close_on_exec = getattr(os, "O_CLOEXEC", None)
@@ -101,13 +122,35 @@ def _read_provider_usage(request_path: Path, invocation_id: str) -> ModelUsageRe
         if len(data) > MAX_MODEL_USAGE_RECEIPT_BYTES:
             return None
         payload = json.loads(data, object_pairs_hook=_unique_usage_fields)
+        receipt = _ProviderReceipt.model_validate(payload)
+        if receipt.invocation_id != invocation_id:
+            return None
+        observed = receipt.provider_failure
+        if observed is None:
+            return receipt
         if (
-            not isinstance(payload, dict)
-            or set(payload) != {"invocation_id", "usage"}
-            or payload["invocation_id"] != invocation_id
+            observed.origin == "broker"
+            or observed.multiple_requests
+            or observed.tool_effects != provider_tool_effects(connection.selection.parameters)
+            or not matches_provider_selection(
+                observed,
+                api=connection.provider.api,
+                via_proxy=connection.provider.proxy_url is not None,
+            )
         ):
             return None
-        return ModelUsageReport.model_validate(payload["usage"])
+        # This one-shot client can observe usage before rejecting the reply
+        # shape, but only after decoding a complete successful HTTP response.
+        if receipt.usage is not None and not (
+            observed.origin == "client"
+            and observed.kind == "invalid_response"
+            and observed.stage == "response_body"
+            and observed.acceptance == "response_started"
+            and observed.http_status is not None
+            and 200 <= observed.http_status < 300
+        ):
+            return None
+        return receipt
     except (OSError, ValueError, UnicodeError, RecursionError):
         return None
 
@@ -332,7 +375,6 @@ def execute_provider_agent(
     )
     environment[_USAGE_INVOCATION_ENV] = invocation_id
     failure: BaseException | None = None
-    usage: ModelUsageReport | None = None
     cleanup_failures: tuple[str, ...] = ()
     try:
         result = process.command_runner(
@@ -351,16 +393,28 @@ def execute_provider_agent(
         failure = error
         raise
     finally:
-        usage = _read_provider_usage(request_file, invocation_id)
+        receipt = _read_provider_receipt(request_file, invocation_id, connection)
         cleanup_failures = _cleanup_provider_request(request_file)
         if failure is not None:
-            if usage is not None:
-                failure.__dict__["model_usage"] = usage
+            if receipt is not None and receipt.usage is not None:
+                failure.__dict__["model_usage"] = receipt.usage
+            if receipt is not None and receipt.provider_failure is not None:
+                failure.__dict__["provider_failure"] = receipt.provider_failure
             for diagnostic in cleanup_failures:
                 failure.add_note(diagnostic)
     # This private adapter owns exit 3 exclusively for the typed provider
     # truncation refusal. Neither model text nor ordinary command exits select it.
-    outcome = replace(from_command(result), model_usage=usage)
+    outcome = from_command(result)
+    if receipt is not None:
+        # A provider refusal is transported only by the private error path.
+        # Successful text, command status and stderr cannot manufacture it.
+        outcome = replace(
+            outcome,
+            model_usage=receipt.usage,
+            provider_failure=receipt.provider_failure
+            if result.returncode == 2 and not result.stdout
+            else None,
+        )
     if cleanup_failures:
         outcome = replace(
             outcome, stderr="\n".join((outcome.stderr.rstrip(), *cleanup_failures)).lstrip("\n")
@@ -458,7 +512,10 @@ def accept_agent_phase_output(
 
 def _worker(path: Path) -> int:
     from oh_goon.core.models.agent_providers import AgentProviderError, AgentResponseTruncated
-    from oh_goon.integrations.agent_provider_client import AgentProviderClient
+    from oh_goon.integrations.agent_provider_client import (
+        AgentProviderClient,
+        AgentProviderRequestError,
+    )
 
     # The original Step prepared this bounded private request and explicit headers.
     if path.stat().st_size > 16 * 1024 * 1024:
@@ -484,14 +541,19 @@ def _worker(path: Path) -> int:
             selected, tuple(AgentMessage(**item) for item in payload["messages"])
         )
     except AgentResponseTruncated as exc:
-        _write_provider_usage(path, invocation_id, exc.usage)
+        _write_provider_receipt(path, invocation_id, exc.usage)
         print(str(exc), file=sys.stderr)
         return 3
     except AgentProviderError as exc:
-        _write_provider_usage(path, invocation_id, exc.usage)
+        _write_provider_receipt(
+            path,
+            invocation_id,
+            exc.usage,
+            exc.provider_failure if isinstance(exc, AgentProviderRequestError) else None,
+        )
         print(str(exc), file=sys.stderr)
         return 2
-    _write_provider_usage(path, invocation_id, answer.usage)
+    _write_provider_receipt(path, invocation_id, answer.usage)
     if len(answer.text.encode("utf-8")) > 65536:
         print("Agent record exceeds its output budget", file=sys.stderr)
         return 2

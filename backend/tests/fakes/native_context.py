@@ -136,7 +136,11 @@ def controlled_native_context(
     role: Literal["report", "review"] = "report",
     review_payload: Literal["typed", "generic"] = "typed",
     with_handoff: bool = False,
+    provider_failure_probe: tuple[int, bytes] | None = None,
+    report_tool: bool = False,
 ) -> Iterator[ControlledNativeContext]:
+    if provider_failure_probe is not None:
+        assert agent == "pi" and role == "report"
     observed: list[dict[str, Any]] = []
     prompts: list[dict[str, Any]] = []
 
@@ -163,10 +167,14 @@ def controlled_native_context(
                 prompts.append(prompt)
             observed.append(body)
             assert len(observed) <= 3
-            payload = json.dumps(
-                {"choices": [{"message": {"content": "fixture response"}}]}
-            ).encode()
-            self.send_response(200)
+            if provider_failure_probe is None:
+                status = 200
+                payload = json.dumps(
+                    {"choices": [{"message": {"content": "fixture response"}}]}
+                ).encode()
+            else:
+                status, payload = provider_failure_probe
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
@@ -195,8 +203,10 @@ def controlled_native_context(
     executable = tmp_path / "native-fixture"
     executable.write_text(
         "#!/usr/bin/python3\n"
-        "import json, os, pathlib, sys, tomllib, urllib.request\n"
+        "import json, os, pathlib, sys, tomllib, urllib.error, urllib.request\n"
         f"agent={agent!r}\nrole={role!r}\nreview_payload={review_payload!r}\n"
+        f"failure_probe={provider_failure_probe is not None!r}\n"
+        f"report_tool={report_tool!r}\n"
         "if agent == 'codex':\n"
         "    config=tomllib.loads(pathlib.Path(os.environ['CODEX_HOME'],'config.toml').read_text())\n"
         "    assert config['web_search']=='disabled'\n"
@@ -210,8 +220,23 @@ def controlled_native_context(
         "    metadata={'fixture_prompt_file':str(pathlib.Path(prompt['complete_source_manifest']).with_name('prompt.txt'))}\n"
         "    body=json.dumps({'model':'fixture/model','metadata':metadata,field:[{'role':'user','content':label}]}).encode()\n"
         "    route='responses' if agent=='codex' else 'chat/completions'\n"
+        "    if report_tool:\n"
+        "        for event in ('tool_execution_start','tool_execution_end'):\n"
+        "            print(json.dumps({'type':event,'toolCallId':'fixture-tool'}),flush=True)\n"
         "    request=urllib.request.Request('http://127.0.0.1:18743/v1/'+route,data=body,headers={'Content-Type':'application/json'})\n"
-        "    with urllib.request.urlopen(request,timeout=10) as response: assert json.load(response)['choices']\n"
+        "    try:\n"
+        "        with urllib.request.urlopen(request,timeout=10) as response: assert json.load(response)['choices']\n"
+        "    except urllib.error.HTTPError as error:\n"
+        "        assert failure_probe and error.code==502\n"
+        "        refusal=json.load(error)\n"
+        "        assert refusal['error']['type']=='inference_boundary'\n"
+        "        print(json.dumps(refusal),file=sys.stderr,flush=True)\n"
+        "    if failure_probe:\n"
+        # Identical native error text for every upstream outcome, even HTTP success.
+        "        message={'role':'assistant','content':'HTTP 429 rate_limit_exceeded','stopReason':'error'}\n"
+        "        print(json.dumps({'type':'message_end','message':message}),flush=True)\n"
+        "        print(json.dumps({'type':'agent_settled','aborted':False}),flush=True)\n"
+        "        sys.exit(17)\n"
         "    if index==2 and agent=='pi': print(json.dumps({'type':'compaction_end'}),flush=True)\n"
         "if role=='report':\n"
         "    pathlib.Path('code.py').write_text('VALUE = 42\\n')\n"
