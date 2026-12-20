@@ -255,7 +255,11 @@ def test_worker_lease_sequences() -> None:
                     ticket = transfer()
                     self.recovery = successor.activate_recovery(ticket)
                     assert self.recovery.original_fleet_lease_token() != token
-                    with pytest.raises(OwnershipLost):
+                    # The same live process cannot move this ticket to a fresh DB session.
+                    other_session = self.coordinator(3)
+                    with self.unchanged(), pytest.raises(OwnershipLost):
+                        other_session.activate_recovery(ticket)
+                    with self.unchanged(), pytest.raises(OwnershipLost):
                         successor.activate(replace(ticket, recovery_only=False))
             finally:
                 if self.recovery is None:

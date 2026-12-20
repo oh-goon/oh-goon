@@ -206,7 +206,9 @@ database sessions. The real [coordinator](../../backend/src/oh_goon/runtime/exec
   retry cancellation with the same session. A second finish must be refused.
 - Exercise lease transfer after simulated death, with a live predecessor,
   with a stale token and with an aborted transaction. After transfer, only
-  the new session may perform recovery work. Neither session may execute.
+  the original recovery session may perform recovery work. A fresh database
+  session in the same simulated process cannot reuse the recovery ticket.
+  Neither the previous worker nor the recovery caller may execute.
 - Compare the retained lease, durable revision and Journal events across
   refusals and rollbacks. Observe callback entry separately from commit.
 
@@ -257,9 +259,20 @@ uv run --offline --frozen --no-sync pytest \
   tests/unit/runtime/test_execution_worker_claim.py::test_worker_claim_transfers_custody_once_without_changing_admitted_work
 ```
 
-The one injected fault was detected at callback entry in both tests. There
-were no equivalent mutations, surviving faults or unrelated failures in this
-experiment. The original runtime did not exhibit the injected behavior.
+### Minimized recovery session regression
+
+In a separate disposable copy, keep the persisted lease equality check and
+omit the session comparison only for recovery custody. The initial generated
+test missed this change. With the same seed, the revised test reduced the
+failure to `admit()` → `claim()` → `recover(outcome="transfer")`. After the
+successful transfer the test presents the valid recovery ticket from a fresh
+database session with the same live PID and birth identity. Activation must
+raise `OwnershipLost` and leave the lease, revision and Journal unchanged.
+
+The final suite detected both independently injected faults. The ordinary
+test covers the revoked callback, and the optional test covers both faults.
+Neither change was equivalent. No unrelated failure occurred in these
+controls. The original runtime passed both scenarios.
 
 ## Work packages
 
