@@ -160,8 +160,10 @@ and CLI Plan runs default to local execution and wait for completion, using the 
 Fleet/Step lifecycle. Configuration validation, deadlines, cancellation, durable outcomes
 and cleanup still apply. Independent signer custody, fs-verity and privileged enrollment
 belong to explicitly selected strict execution, for untrusted code or additional guarantees.
-An explicit deployment provisioner selects strict admission; `--strict` also selects that
-profile. Missing strict authority fails before workload and never falls back to local use.
+An explicit deployment provisioner selects strict admission. The internal
+`dev _run-plan --strict` switch cannot supply that authority. Public `run` refuses
+a CI/CD Plan under ordinary local admission. Missing [strict prerequisites](EXECUTION_SUPERVISOR.md#frozen-work-and-remaining-qualification)
+stop the workload without fallback.
 Provider/model setup is separate and uses the caller-selected JSON or TOML catalog.
 
 ### APP verification has no strict placement authority

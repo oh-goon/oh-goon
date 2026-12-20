@@ -57,8 +57,9 @@ before and after transfer. The model assumes those native checks, signature
 verification and intent reconciliation succeed before commit. It abstracts
 the recovery session prefix into session identity.
 Transfer does not resolve prior effects. The proof covers neither the Python
-implementation nor the OS. Independent model-to-native trace comparison,
-unbounded concurrency verification and hosted proof replay remain open.
+implementation nor the OS. A [separate comparison](WORKER_CUSTODY_TRACES.md)
+checks fixed predictions against selected SQLite traces. Unbounded
+concurrency verification and hosted proof replay remain open.
 The [WP00 inventory](#wp00-source-and-evidence-inventory) maps the native checks. Campaign continuation uses its existing owners and is outside
 this model.
 
@@ -281,7 +282,7 @@ These dependencies describe the order of the proposed research. A focused regres
 | ID | Deliverable and acceptance | Prerequisites |
 |---|---|---|
 | WP00 | Pin accessible revision; inventory actual owners, checks, tests, existing proofs, open work and gaps; record exact source references and baseline results | none |
-| WP01 | Threat model and scope; distinguish trusted local and selected strict isolation; enumerate trusted computing base, attacker powers and exclusions | WP00 |
+| [WP01](#wp01-threat-model-and-scope) | Threat model and scope for ordinary and strict execution, trusted components, attacker powers and exclusions | WP00 |
 | WP02 | Crosswalk existing normative requirements to invariant IDs, owner, evidence, negative control and qualification status; no duplicate normative registry | WP01 |
 | WP03 | Extend existing architecture checks for uncovered ownership and dependency violations; demonstrate allowed and forbidden cases | WP02 |
 | WP04 | Pilot Hypothesis properties and stateful tests against real owners; retain minimized failures and deterministic reproduction | WP02 |
@@ -310,14 +311,6 @@ WP02 must crosswalk these topics to existing requirements rather than declare th
 - VER: negative controls, independent oracle, candidate/policy/tool/environment identity, no stale evidence or gate bypass.
 - SUP: dependency provenance, artifact integrity, reproducibility, trusted toolchain.
 - PERF: bounded verification cost, no redundant reads or analyses, reproducible two-core comparisons.
-
-## Threat and leakage checklist
-
-Distinguish malicious workloads, coding-agent mistakes and unauthorized
-local API clients. A compromised trusted host or dependency requires
-separate assumptions and evidence.
-
-Model authorized principals, resource identities, sensitive sources, observable sinks, allowed disclosures, capability lifetime and enforcement. Distinguish logical access from physical enforcement. Include process memory, environment, descriptors, filesystem/symlinks and path races, temporary directories, caches, SQLite/Journal, logs/errors, prompts/responses, external providers, Git/patches, network/DNS, API/browser storage, verification artifacts, recovery/workspaces, timing/shared-resource side channels, subprocess arguments, cross-Run outputs, credential brokers and dependency/build hooks. Use synthetic secrets and isolated fixtures; never publish private data. Explicitly record unmodeled channels and residual risks. No blanket zero-leak claim.
 
 ## Tool selection and evidence
 
@@ -419,10 +412,132 @@ child tools and synthetic imports. Changing only the second input left
 the first process's reported token and executable tool set unchanged.
 The shared mount layout included non-executable placeholders for sibling
 tools. This observation covers the local command and environment only.
-Independent model-to-native trace comparison, repeated recovery generations
-and physical isolation across hosts remain open.
+The [later trace comparison](WORKER_CUSTODY_TRACES.md) covers four custody
+scenarios. Repeated recovery generations and physical isolation across
+hosts remain open.
 
-## Security authority crosswalk (WP01–02, partial)
+## WP01 threat model and scope
+
+Start with **whose code will run, what it can reach and who will see the
+result**. Include setup, dependency hooks, test collection and cleanup.
+For example, a familiar test command can execute code from a new checkout
+before the first test runs. Treat a checkout you would not run under your
+own account as untrusted throughout that path. If the required boundary
+cannot be established, leave the workload unexecuted.
+
+This review uses [97045ddf](https://github.com/oh-goon/oh-goon/commit/97045ddfa3bb00c53cf422bc74cfed6099e1732c),
+including the [WP00 inventory](#wp00-source-and-evidence-inventory) and
+[worker traces](WORKER_CUSTODY_TRACES.md). It scopes claims under the
+[execution decision](../architecture/ADR_EXECUTION_FIRST_PROPORTIONAL_SECURITY.md).
+The same admission, worker, Step, Journal and recovery owners apply across
+local, scheduled, shared and Agent Runs. A schedule or successful past Run
+cannot raise the next Run's trust level.
+
+### Execution boundary
+
+| Selection | What the operator must trust | What the selection can establish |
+| --- | --- | --- |
+| Ordinary verification, including omitted `execution` | Repository, commands, build hooks and native tools with the caller's OS permissions | Admission, a claimed worker, deadlines, cancellation and recorded outcomes. Direct host commands can reach host files and networks even with `egress.mode: none`. |
+| [Standard Bubblewrap](AGENT_RUNTIME_OWNERS.md#current-execution-path) for a selected native Agent or candidate command | Host kernel, launcher, mounted inputs, writable scope and any broker | Namespace, mount and network restrictions for that process. A managed model request can still leave via the host broker. Other host preparation and commands keep their own boundaries. |
+| Strict `purpose: cicd`, `trust_repository_code: true` or omitted | Repository and trusted host preparation, including native uv builds | Requires at least a shared host kernel boundary. Bubblewrap can match the capability demand. Actual effects also require deployment and kernel custody. |
+| Strict `purpose: cicd`, `trust_repository_code: false` | Keep repository and package code outside the trusted host. Trust the selected isolation implementation and deployment. | Requires at least an application kernel. Build hooks must run inside the isolated attempt. Shared-kernel Bubblewrap cannot satisfy this demand. |
+| Explicit `HOSTILE_GENERATED_CODE` in the [isolation model](../../backend/src/oh_goon/core/models/fleet_plan_isolation.py) | VM monitor, host and provider control plane | Requires a VM. Neither value of the Plan's trust boolean selects this distinct threat model. |
+
+Strict execution also requires private filesystem and process boundaries,
+enforced network policy, exact command arguments, identified runtime bytes,
+disposable attempts and fixed authority after start. Each requested resource
+cap needs matching enforcement. Omission leaves capacity to the executor.
+The separate [TL-1 host backend](../../backend/src/oh_goon/integrations/fleet_plan_trusted_local_isolation.py)
+requires original, scoped manual consent and unrestricted host networking.
+It is unregistered and supplies no sandbox guarantee.
+
+**Current strict limit.** Ordinary local admission refuses CI/CD. The
+[authenticated effect path](EXECUTION_SUPERVISOR.md#frozen-work-and-remaining-qualification)
+accepts only original local LACE authority with Bubblewrap. Its cgroup
+owner refuses native effects because independent kernel custody is missing.
+The experimental
+[OpenSandbox adapter](../../backend/src/oh_goon/integrations/fleet_plan_opensandbox_isolation.py)
+requires an identified CLI and image, signed endpoint, protocol, runtime and
+configuration evidence, Kata or Firecracker, and deny-all egress. It cannot
+enforce a requested PID cap or replace that local authority. A matching
+backend, successful transport check or refusal test leaves end-to-end strict
+execution **INCOMPLETE** under HUG-183. Never retry under a weaker profile.
+
+### Principals, assets and failure cases
+
+| Principal or event | Powers to account for | Property at risk and controlling decision |
+| --- | --- | --- |
+| Unauthenticated local client or stale browser tab | Can reach loopback, know identifiers and submit an old selection | Protect API reads and mutations. Health is public. Require the [local capability](../PRIVACY.md#local-access-and-network-boundaries) for domain requests. A holder can act as the local operator. Check the current parent Run, repository and object on each applicable action. |
+| Untrusted source, dependency or sibling Step | Can supply paths, symlinks, executable content, large output and changing inputs, and race filesystem use | Protect workspace, tools, credentials and other Runs. Bind the admitted source and [workspace identity](ARCHITECTURE_DECISIONS.md#git-is-optional-repository-native-metadata-not-source-authority), recheck at use and grant only the Step occurrence's inputs. Capturing a tool or content digest confers no right to use it. Physical confinement depends on the selected backend. |
+| Mistaken Agent, hostile instructions or misleading provider | Can influence prompts, propose commands and patches, omit failures or claim success | Protect current goals, grader truth and effect authority. Keep grader answers outside Agent evidence. Treat repository text, Skills, model output and prior observations as data. The [Step owner](AGENT_RUNTIME_OWNERS.md) enforces allowed actions and verifies results independently. |
+| Competing worker, cancellation, crash or lost response | Can race claim and finish, leave descendants, interrupt writes or obscure external effects | Protect exclusive custody, capacity and durable truth. Check the observed revision at admission and original ticket at claim. Reject stale owners. [Reconcile](../SAFETY.md) uncertain effects without blind replay. Terminal state alone cannot release a reservation that needs physical closure. |
+| Candidate change or stale verification evidence | Can change source, tests and proposed policy or present an earlier success | Protect membership, result accounting and publication. Use the reviewed base controls, admitted Hashmarks evidence and exact candidate. Require completed members and independent [release evidence](../CI_CD_CONTRACT.md) for the applicable decision. |
+
+### Disclosure and lifetime
+
+- **Before admission**, distinguish a public identifier from a grant. Protect
+  the browser origin, tab storage, launch URL, process memory and private
+  launch file while the server accepts the capability. Child launch strips
+  its environment name. Step imports, [model credentials](../../backend/src/oh_goon/core/models/agent_providers.py)
+  and [OpenSandbox executor credentials](../../backend/src/oh_goon/runtime/_executor_configuration.py)
+  share the [control-plane exclusions](../../backend/src/oh_goon/core/models/fleet_plan_values.py).
+  A copied value under another name or in a file is outside that protection.
+- **During an attempt**, review arguments, environment, inherited descriptors,
+  process output, scratch, symlinks, caches and Git metadata against the actual
+  recipient. Consider DNS, proxies, remotes, indexes, build hooks and brokers
+  separately from [Step egress](TEMPLATE_NETWORK_AUTHORITY.md). A permitted
+  destination can observe what is sent. Bounded output can still be sensitive.
+- **At inference**, the selected provider can receive task, source, Skill,
+  repository evidence, tool output and feedback. Keep the existing
+  [harness adapters](AGENT_HARNESS_COMPATIBILITY.md) and their separate
+  qualification scopes. A fresh handoff carries selected untrusted history
+  into a new Run. [Provider-held history](../AGENT_PROVIDERS.md#provider-held-history-authorization)
+  can span the credential's project when enabled. Saved Pi sessions and
+  signed-in Codex have separate state and recipients. Diagnostic redaction
+  leaves intentional prompt delivery and reply output intact.
+- **After completion or interruption**, check lease and owner evidence before
+  reuse or cleanup. Recovery authority permits only its scoped actions.
+  [Journal, content store and backups](../PRIVACY.md#durable-backend-state)
+  can outlive scratch and contain source or output. Inspect logs, errors,
+  patches, exports, Game Tape and CI artifacts independently. The
+  [Enforcer receipt](ENFORCER_RECEIPTS.md#explicitly-excluded) omits payloads
+  but fingerprints, names and timing can correlate activity across Runs.
+
+For example, vary one Step's synthetic credential while keeping the admitted
+tools and other Step inputs fixed. Its intended recipient may observe the
+change. A sibling without that import or a declared data dependency must
+receive the same inputs. Compare those inputs separately from Run identifiers,
+fingerprints and timing. A matching receipt alone cannot establish what a
+child process received.
+
+### Trusted computing base and limits
+
+For local integrity, assume the operator, OS account, browser origin, host
+kernel, filesystem and SQLite locking and durability work as specified.
+Trust the loaded Oh-Goon control plane, its dependencies and the native tools
+for their assigned decisions. Repository evidence relies on the loaded
+[Hashmarks implementation](HASHMARKS_RELEASE_CONSUMPTION.md). Hosted results
+also rely on the reviewed workflow, runner, toolchain and GitHub enforcement.
+A selected strict deployment adds its provisioner, signers, executor and
+isolation stack. External recipients control their own retention. Trust in
+them for confidentiality gives their responses no authority over local work.
+
+Compromised trust roots, hostile same-account peers, physical access, covert
+timing and shared-resource channels, guaranteed availability, secure erasure
+and rollback of external effects are outside these claims. The bounded
+models do not establish native process quiescence or general information
+flow. Missing evidence for a requested guarantee stays `INCOMPLETE`.
+
+Use [focused checks](#where-to-check-a-change) with synthetic data. The
+[bound selector](../../backend/tests/unit/integrations/test_fleet_plan_isolation_backends.py)
+checks profile compatibility and the
+[authenticated worker](../../backend/tests/unit/services/test_group_a_strict_cicd_ingress.py)
+checks placement at the local effect boundary. The
+[provider transport tests](../../backend/tests/dependency_complete/test_agent_provider_http.py)
+distinguish intended delivery from diagnostics. Run live provider, privileged
+host, model and release qualification only for the corresponding claim.
+
+## WP02 security authority crosswalk (partial)
 
 These are existing contract obligations, not new runtime policy or established proof results.
 

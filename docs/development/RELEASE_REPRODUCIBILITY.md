@@ -4,18 +4,22 @@ This is a dependency/reproducibility reference, **not a release entrypoint**. Th
 
 Python dependency intent is authored in `backend/pyproject.toml`; native uv is the sole resolver and `backend/uv.lock` is the exact committed resolution authority. `make sync` is the only normal dependency-authoring path: before it publishes new lock bytes it asks native uv to create an ephemeral venv and perform a dependency-free editable install of the backend with uv-only sources disabled. That proves the same Hatch editable-package metadata/hook mode consumed by normal project materialization without invoking the release-wheel lifecycle or mutating the canonical project environment. Native `uv lock` then authors the lock and native package managers materialize the authored locks.
 
-Consumption is strict. Wherever the full backend project metadata is present and uv may materialize or reconcile the project environment, Oh-Goon uses native `--locked`, not `--frozen`, so a stale `pyproject.toml`/`uv.lock` pair fails instead of silently consuming old resolution. Repeated execution after an already-proven `make init` may use `uv run --offline --frozen --no-sync` because that path is intentionally consumption-only and cannot repair the environment. `make backend-lock-check` is the non-authoring native freshness proof (`uv lock --check`) followed by the small Oh-Goon publication policy. If native uv needs unavailable registry or release-artifact transport to prove freshness, qualification is incomplete until that same native operation can run; Oh-Goon does not implement a second resolver or an offline imitation.
+For Oh-Goon's own backend, `make init` uses `uv sync --locked`. Repeated
+commands may use `uv run --offline --frozen --no-sync` to consume the prepared
+environment. `make backend-lock-check` checks publication policy and asks uv
+to verify freshness with `uv lock --check`. If uv cannot establish freshness,
+that qualification remains incomplete.
 
-Strict Fleet execution uses the same ownership model for a fresh isolated repository
-subject. Admission proves the Oh-Goon-owned structural prerequisites without asking uv to
-resolve the same environment against disposable state. Strict preparation is the first
-native dependency operation and acquires the locked environment through native
-`uv sync --locked --no-default-groups --group <selected>` into one retained run-owned cache outside canonical source. Each physical
-attempt performs only offline native materialization into an attempt-owned environment outside
-canonical source and then
-runs the project command with `uv run --frozen --no-default-groups --no-sync`. A live checkout `.venv` is
-never copied or inherited. The release package/store Goon uses this generic path with
-`project: backend`, `group: build`, and `uv run oh-goon-package-source`.
+Fleet Steps use the [selected lock mode](GOON_AUTHORING.md#target-project-python-goon).
+The default `frozen` consumes the lock without checking freshness. Explicit
+`locked` requires uv to verify it. Strict execution also separates
+[trusted and untrusted preparation](../CI_CD_CONTRACT.md#normal-trust-and-resources-are-resolved-machine-policy).
+Trusted projects can warm a Run-owned cache for offline installation.
+Untrusted projects defer installation and builds to the isolated attempt.
+Each attempt uses its own environment and launches the prepared command with
+[`uv run --no-sync --no-env-file`](NATIVE_TOOL_AUTHORITY.md#delegation-invariant).
+The [release package Goon](../../templates/goons/oh-goon/release-package-store/goon.yml)
+selects the backend project's build group.
 
 The Hashmarks release wheel is intentionally declared as a standards-based PEP 508 direct reference in `project.dependencies`. Do not move release dependency identity into `tool.uv.sources`: uv documents those sources as uv-only development metadata, while Oh-Goon release dependency metadata must remain visible to standards-compliant build/install tooling. Hatch is configured to admit the direct reference because it is deliberate published metadata, not a local development shortcut.
 
