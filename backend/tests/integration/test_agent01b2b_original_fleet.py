@@ -38,10 +38,17 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _case(tmp_path: Path, monkeypatch, *, task="search:needle", effects=""):
+def _case(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    task="search:needle",
+    effects="",
+    source="needle from real original Fleet\n",
+):
     repository = tmp_path / "repositories" / "team" / "app"
     repository.mkdir(parents=True)
-    (repository / "code.txt").write_text("token=needle from real original Fleet\n")
+    (repository / "code.txt").write_text(source)
     subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repository, check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=repository, check=True)
@@ -169,7 +176,12 @@ def _stopped_agent_process(
 
 
 def test_original_fleet_admits_real_read_only_agent_and_persists_tape(tmp_path, monkeypatch):
-    plan, repo, opts = _case(tmp_path, monkeypatch, task="search:token=needle")
+    plan, repo, opts = _case(
+        tmp_path,
+        monkeypatch,
+        task="search:token=needle",
+        source="token=needle from real original Fleet\n",
+    )
     frozen, handoff = _lock(plan, opts)
     assert len(frozen.steps) == 1 and frozen.steps[0].kind == "agent"
     assert frozen.steps[0].step_id.endswith("." + handoff.step_id)
