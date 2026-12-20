@@ -13,6 +13,8 @@ from oh_goon.repository_tooling._hashmarks_verification_execution_primitives imp
 )
 from oh_goon.runtime.execution.pytest_projection import project_pytest_argv
 from oh_goon.runtime.execution.shard_models import (
+    EXECUTION_CONTRACT_VERSION,
+    REPORT_SCHEMA,
     ShardExecutionPlan,
     ShardExecutionReport,
     ShardWork,
@@ -21,6 +23,7 @@ from oh_goon.runtime.execution.shard_models import (
 _Member = TypeVar("_Member")
 
 _RECEIPT_SCHEMA = "oh-goon.hashmarks-verification-execution-receipt.v4"
+_SOURCE_SCHEMA = "hashmarks.downstream-verification-contract.v2"
 _GROUPING_POLICY_SCHEMA = "oh-goon.verification-execution-grouping-policy.v1"
 
 
@@ -64,6 +67,15 @@ def _identity(payload: object) -> str:
         "utf-8"
     )
     return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def _generation_identity(selection: VerifiedHashmarksVerificationSelection) -> str:
+    return _identity(
+        {
+            "repository_identity": selection.repository_identity,
+            "source_identity": selection.source_identity,
+        }
+    )
 
 
 def build_verification_execution_plan(
@@ -120,14 +132,9 @@ def build_verification_execution_plan(
                 ],
             }
         ),
-        generation_identity=_identity(
-            {
-                "repository_identity": selection.repository_identity,
-                "source_identity": selection.source_identity,
-            }
-        ),
+        generation_identity=_generation_identity(selection),
         shards=shards,
-        source_schema="hashmarks.downstream-verification-contract.v2",
+        source_schema=_SOURCE_SCHEMA,
         producer_version=selection.producer_version,
         repository_evidence_identity=selection.repository_provenance_identity,
         repository_content_identity=selection.repository_identity,
@@ -179,7 +186,22 @@ def build_verification_execution_receipt(
 ) -> HashmarksVerificationExecutionReceipt:
     """Report terminal coverage against the original frozen Hashmarks selection."""
 
+    selected = selection.selected_test_nodes
     expected = (
+        (report.schema, REPORT_SCHEMA, "report schema"),
+        (report.execution_contract_version, EXECUTION_CONTRACT_VERSION, "execution contract"),
+        (report.source_schema, _SOURCE_SCHEMA, "source schema"),
+        (report.generation_identity, _generation_identity(selection), "generation identity"),
+        (report.repository_content_identity, selection.repository_identity, "repository"),
+        (report.verification_revision_identity, selection.source_identity, "source revision"),
+        (report.repository_evidence_identity, selection.repository_provenance_identity, "evidence"),
+        (report.producer_version, selection.producer_version, "producer version"),
+        (report.producer_contract_identity, selection.downstream_contract_identity, "contract"),
+        (report.producer_repository_generation, selection.codemap_generation, "CodeMap generation"),
+        (report.producer_identity_generation, selection.identity_generation, "identity generation"),
+        (report.producer_evidence_hashes, selection.evidence_hashes, "producer evidence"),
+        (report.selected_test_nodes, selected, "selected tests"),
+        (report.unproven_owner_members, selection.unproven_owner_members, "owner qualifications"),
         (report.selected_membership_identity, selection.membership_identity, "membership identity"),
         (
             report.verification_selection_evidence_identity,
@@ -198,13 +220,16 @@ def build_verification_execution_receipt(
         ),
     )
     for observed, admitted, label in expected:
-        if observed != admitted:
+        if type(observed) is not type(admitted) or observed != admitted:
             raise ValueError(
                 f"execution report {label} does not match admitted Hashmarks selection"
             )
 
-    coverage = build_execution_coverage(selection.selected_test_nodes, report)
+    admitted_members = dict(zip(selected, selection.members, strict=True))
+    coverage = build_execution_coverage(admitted_members, report)
     terminal_identity = selection.membership_identity if coverage.terminal_success else None
+    projections = tuple(member.projection_identity for member in selection.members)
+    terminal_projections = projections if coverage.terminal_success else ()
     payload = {
         "schema": _RECEIPT_SCHEMA,
         "repository_identity": selection.repository_identity,
@@ -214,10 +239,8 @@ def build_verification_execution_receipt(
         "producer_implementation_identity": selection.producer_implementation_identity,
         "repository_provenance_identity": selection.repository_provenance_identity,
         "selected_membership_identity": selection.membership_identity,
-        "selected": list(selection.selected_test_nodes),
-        "selected_projection_identities": [
-            member.projection_identity for member in selection.members
-        ],
+        "selected": list(selected),
+        "selected_projection_identities": projections,
         "attempted": list(coverage.attempted),
         "resumed": list(coverage.resumed),
         "completed": list(coverage.completed),
@@ -226,11 +249,7 @@ def build_verification_execution_receipt(
         "extras": list(coverage.extras),
         "retry_bisection_lineage": list(coverage.lineage),
         "terminal_membership_identity": terminal_identity,
-        "terminal_projection_identities": [
-            member.projection_identity for member in selection.members
-        ]
-        if coverage.terminal_success
-        else [],
+        "terminal_projection_identities": terminal_projections,
         "terminal_success": coverage.terminal_success,
     }
     return HashmarksVerificationExecutionReceipt(
@@ -242,10 +261,8 @@ def build_verification_execution_receipt(
         producer_implementation_identity=selection.producer_implementation_identity,
         repository_provenance_identity=selection.repository_provenance_identity,
         selected_membership_identity=selection.membership_identity,
-        selected=selection.selected_test_nodes,
-        selected_projection_identities=tuple(
-            member.projection_identity for member in selection.members
-        ),
+        selected=selected,
+        selected_projection_identities=projections,
         attempted=coverage.attempted,
         resumed=coverage.resumed,
         completed=coverage.completed,
@@ -254,11 +271,7 @@ def build_verification_execution_receipt(
         extras=coverage.extras,
         retry_bisection_lineage=coverage.lineage,
         terminal_membership_identity=terminal_identity,
-        terminal_projection_identities=tuple(
-            member.projection_identity for member in selection.members
-        )
-        if coverage.terminal_success
-        else (),
+        terminal_projection_identities=terminal_projections,
         terminal_success=coverage.terminal_success,
         receipt_identity=_identity(payload),
     )

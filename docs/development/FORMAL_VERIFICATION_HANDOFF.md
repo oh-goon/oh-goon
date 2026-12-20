@@ -58,8 +58,8 @@ verification and intent reconciliation succeed before commit. It abstracts
 the recovery session prefix into session identity.
 Transfer does not resolve prior effects. The proof covers neither the Python
 implementation nor the OS. Independent model-to-native trace comparison,
-unbounded concurrency verification, hosted proof replay and the wider WP00 inventory
-remain open. Campaign continuation uses its existing owners and is outside
+unbounded concurrency verification and hosted proof replay remain open.
+The [WP00 inventory](#wp00-source-and-evidence-inventory) maps the native checks. Campaign continuation uses its existing owners and is outside
 this model.
 
 ### Reproduce the pilot
@@ -313,11 +313,15 @@ WP02 must crosswalk these topics to existing requirements rather than declare th
 
 ## Threat and leakage checklist
 
+Distinguish malicious workloads, coding-agent mistakes and unauthorized
+local API clients. A compromised trusted host or dependency requires
+separate assumptions and evidence.
+
 Model authorized principals, resource identities, sensitive sources, observable sinks, allowed disclosures, capability lifetime and enforcement. Distinguish logical access from physical enforcement. Include process memory, environment, descriptors, filesystem/symlinks and path races, temporary directories, caches, SQLite/Journal, logs/errors, prompts/responses, external providers, Git/patches, network/DNS, API/browser storage, verification artifacts, recovery/workspaces, timing/shared-resource side channels, subprocess arguments, cross-Run outputs, credential brokers and dependency/build hooks. Use synthetic secrets and isolated fixtures; never publish private data. Explicitly record unmodeled channels and residual risks. No blanket zero-leak claim.
 
 ## Tool selection and evidence
 
-Existing Ruff, mypy, pytest and architecture checker (24 registered checks at earlier inspection) are first choice. Hypothesis, targeted mutations, Lean and TLA+ are priority pilots. Evaluate CrossHair, CodeQL, Semgrep, Atheris, Z3, Alloy, Import Linter, OSV/pip-audit, CycloneDX, Sigstore/in-toto and strace/eBPF only for demonstrated gaps. Avoid duplicate analysis and mandatory runtime dependencies. Use native uv lock and existing tool ownership; pin external proof tools with reviewed provenance. Do not silently install or broaden network authority.
+Start with Ruff, mypy, pytest and the existing architecture checks. Hypothesis, targeted mutations, Lean and TLA+ are priority pilots. Evaluate CrossHair, CodeQL, Semgrep, Atheris, Z3, Alloy, Import Linter, OSV/pip-audit, CycloneDX, Sigstore/in-toto and strace/eBPF only for demonstrated gaps. Avoid duplicate analysis and mandatory runtime dependencies. Use native uv lock and existing tool ownership; pin external proof tools with reviewed provenance. Do not silently install or broaden network authority.
 
 Lean: check required theorems with pinned kernel; reject sorry/admit and unauthorized axioms (audit transitive assumptions); document definitions, assumptions, observations and exclusions; show valid transitions reachable and deliberately broken models rejected. Noninterference compares permitted observations across executions differing in unauthorized secrets, subject to explicit disclosure and scheduling assumptions. Abstract proof is not Python or OS proof.
 TLC: report exact model/config, bounds, fairness, explored states and termination; bounded success is not unbounded proof. Hypothesis: report settings, seeds/reproduction and actual tested owner. Mutations: start from passing fixture, isolate one defect, retain surviving/equivalent mutations and distinguish unrelated failures.
@@ -331,30 +335,92 @@ Before substantial implementation inspect current source, overlapping PRs and ex
 
 Review each exact candidate for authority duplication, proof vacuity, model drift, dynamic Python behavior, legitimate workflow progress, information leakage in evidence, unauthorized axioms, test weakening, stale receipts and independent oracle integrity. Policy changes require explicit independent review; protect verification configuration from candidate self-authorization. Repeat correction and relevant native verification after changes. Merge only with applicable checks and review satisfied; record remaining blockers rather than invent evidence.
 
-WP15 completion: all critical requirements within declared scope have owner and applicable evidence, required negative controls detected, no unresolved critical counterexamples, explicit trusted base and residual risks, no duplicate authority, and independent final candidate review. Unqualified scopes remain explicitly incomplete. WP00 is not yet complete; this document authorizes inventory and planning, not a claim that implementation gaps have been exhaustively established.
+WP15 completion: all critical requirements within declared scope have owner and applicable evidence, required negative controls detected, no unresolved critical counterexamples, explicit trusted base and residual risks, no duplicate authority, and independent final candidate review. Unqualified scopes remain explicitly incomplete.
 
-## Initial source inventory and pilot selection (WP00, partial)
+## WP00 source and evidence inventory
 
-The following source/test references were retrieved at the reviewed baseline. Presence of a test is not a passing result. This is a targeted inventory, not an exhaustive audit.
+The inventory covers the boundaries below at
+[29aeb8ab](https://github.com/oh-goon/oh-goon/commit/29aeb8ab95c123aa0cb446ab6ca9aeff1eb5a02d).
+It records where to test a change and which observations the baseline supports.
+Use the [normal change checks](../CI_CD_CONTRACT.md) for affected behavior.
+The baseline groups overlap and do not form a required suite.
 
-| Invariant seed | Existing owner and evidence locator | Next qualification |
-|---|---|---|
-| EXEC-claim | [ExecutionCoordinator](../../backend/src/oh_goon/runtime/execution/coordinator.py) `claim_fleet_worker`, [SQLiteExecutionLeaseStore](../../backend/src/oh_goon/runtime/execution/sqlite_lease.py) `claim_fleet_worker` | Lean exclusive custody model; TLC competing claims; native transaction conformance |
-| EXEC-claim controls | [Worker claim tests](../../backend/tests/unit/runtime/test_execution_worker_claim.py) cover replay, cancellation, submission settlement and competing processes | Identify missing observations within the claim transaction before adding cases |
-| EXEC-replay | [Lease tests](../../backend/tests/unit/runtime/test_execution_lease.py) `test_fleet_admission_replay_never_adopts_another_runtime_session` | Generate stale token/session combinations without replacing existing regression |
-| EXEC-integrity | Same lease tests: `test_owner_critical_mutation_rejects_stale_token_before_write`, `test_finish_as_owner_persists_terminal_mutation_and_releases_lease_atomically` | Atomicity and negative control; real SQLite evidence |
-| REC-liveness | Same lease tests: `test_live_owner_is_never_expired_by_elapsed_time`, `test_reused_live_pid_with_different_birth_identity_reclaims_stale_lease` | Model process generation, not elapsed time alone; conditional progress |
-| EXEC-supervision | [Supervisor tests](../../backend/tests/unit/runtime/test_run_supervisor.py) `test_supervisor_runs_a_fresh_process_and_rejects_duplicate_or_second_active_run`, `test_two_native_workers_progress_independently_and_third_never_launches` | Model explicit capacity and distinguish per-runtime from shared-store limits |
-| INFO-diagnostics | Same supervisor tests: `test_diagnostics_never_publish_native_argv_or_captured_stderr`, `test_exit_observer_failure_never_publishes_protected_transport_material` | Synthetic secret noninterference and native output controls |
-| ARCH-single | [X0 contract](../../backend/src/oh_goon/repository_tooling/architecture/x0_single_execution_contract.py) `check_x0_single_execution_path` | Inventory direct/literal dynamic import checks and remaining indirect paths before adding tooling |
-| ARCH-observe | [Observability contract](../../backend/src/oh_goon/repository_tooling/architecture/observability_projection_contract.py) `check_observability_projection_contract` | Trace original facts; no new observation authority |
-| INFO-api | [Local access middleware](../../backend/src/oh_goon/api/local_access.py) `LocalAccessMiddleware` | Locate API authorization and child/parent binding tests; verify token not inherited by subprocesses |
+### Where to check a change
 
-The first scoped pilot covers exclusive ticket custody. Freeze actual admissible transitions and original transaction owner; exercise positive admission/claim/finish, duplicate/stale/replayed claim denial, cancellation and finish-only submission failure. Do not model all Runs as globally singular: the selected native capacity contract permits two independent Runs under specific conditions. Distinguish logical completion from physical reservation retirement. Do not treat worker exit as terminal success.
+| Boundary | Implementation | Existing checks and limits |
+| --- | --- | --- |
+| Policy and admission | [policy_snapshot](../../backend/src/oh_goon/engine/project.py) resolves values and sources. [PolicySnapshot](../../backend/src/oh_goon/core/models/policy.py) derives identity. [RuntimeSafetyService](../../backend/src/oh_goon/services/runtime_safety.py) and [FleetAdmissionPlanner](../../backend/src/oh_goon/services/fleet_admission.py) bind work to the observed state. | [Engine provenance](../../backend/tests/integration/engine/test_engine_policy_provenance.py), [policy identity](../../backend/tests/unit/core/test_policy_provenance.py) and [revision-bound admission](../../backend/tests/unit/runtime/test_revision_bound_admission.py) cover a valid cut and refusal after an intervening write. |
+| Worker custody and capacity | The [coordinator](../../backend/src/oh_goon/runtime/execution/coordinator.py) and [lease store](../../backend/src/oh_goon/runtime/execution/sqlite_lease.py) own the writer transaction. The [supervisor](../../backend/src/oh_goon/runtime/execution/run_supervisor.py) owns child lifetime. [Worker resources](../../backend/src/oh_goon/integrations/run_resource_envelope.py) establish closure. | The [native custody baseline](#contract-and-native-baseline) includes the real two-process race. [Supervisor cases](../../backend/tests/unit/runtime/test_run_supervisor.py) exercise two active workers, refusal of a third and diagnostic privacy. [Restart controls](../../backend/tests/unit/integrations/test_run_concurrency_resources.py) simulate manager and kernel observations. |
+| Effects and recovery | [RepositoryEffectExecution](../../backend/src/oh_goon/services/repository_effect_execution.py) uses the [attempt store](../../backend/src/oh_goon/runtime/effect_attempts.py). [RepositoryEffectRecovery](../../backend/src/oh_goon/services/effect_recovery.py) reconciles interrupted work. | [Effect boundaries](../../backend/tests/unit/runtime/test_effect_boundary.py), [atomic recovery](../../backend/tests/unit/runtime/test_m200_atomic_effect_recovery.py) and [worker exit scope](../../backend/tests/unit/runtime/test_worker_exit_recovery_scope.py) cover ambiguous effects, rollback and unrelated Runs. External effects can remain uncertain. |
+| Step permissions | [Tool requirements](../../backend/src/oh_goon/core/fleet_plan_tool_requirements.py) and [environment bindings](../../backend/src/oh_goon/integrations/fleet_plan_environment.py) define each Step's inputs. [Run preparation](../../backend/src/oh_goon/integrations/_fleet_plan_run_resources.py) freezes the inventory. [Materialization](../../backend/src/oh_goon/integrations/executable_materialization_authority.py) rechecks executable bytes. | [Attempt authority](../../backend/tests/unit/integrations/test_fleet_plan_attempt_authority.py), [snapshot evidence](../../backend/tests/unit/integrations/test_fleet_plan_execution_snapshots.py) and [executable checks](../../backend/tests/unit/integrations/test_executable_materialization_authority.py) distinguish capture, permission and what was launched. |
+| Native isolation | [Process requests](../../backend/src/oh_goon/integrations/fleet_plan_process_isolation.py) carry the attempt into [Bubblewrap](../../backend/src/oh_goon/integrations/fleet_plan_bubblewrap_isolation.py) or a separately selected backend. | [Local and remote launch checks](../../backend/tests/unit/integrations/test_fleet_plan_isolation_conformance.py) compare local arguments and staged provider payloads. [Standard Bubblewrap checks](../../backend/tests/unit/integrations/test_standard_bubblewrap_isolation.py) exercise a real namespace. Neither establishes remote VM or privileged teardown behavior. |
+| Agent inputs and handoff | [Source policy](../../backend/src/oh_goon/core/source_tree_policy.py), [capture_agent_sources](../../backend/src/oh_goon/services/agent_authoring_sources.py) and [capture verification](../../backend/src/oh_goon/core/models/agent_source.py) govern delivery. [Harness inputs](../../backend/src/oh_goon/core/agent_harness_contract.py) enter the [native Step](../../backend/src/oh_goon/integrations/fleet_plan_native_steps.py). | [Frozen inputs](../../backend/tests/unit/services/test_ag02_frozen_agent_source_capture.py), [dotenv selection](../../backend/tests/unit/services/test_agent_review_resolution.py), [capabilities](../../backend/tests/unit/core/test_agent_harness_contract.py) and [cross-harness handoff](../../backend/tests/integration/services/test_native_agent_run.py) cover refusal and fresh admission. The handoff baseline used scripted providers. |
+| API and child ownership | [Local access](../../backend/src/oh_goon/api/local_access.py) checks the request. [Schedule execution](../../backend/src/oh_goon/services/schedule_execution.py) checks child binding. [Run control](../../backend/src/oh_goon/services/fleet_run_control_plane.py) checks retained artifact ownership. | [API checks](../../backend/tests/integration/api/test_api_local_access.py), [child environment](../../backend/tests/unit/engine/test_commands.py), [Schedule binding](../../backend/tests/unit/services/test_schedule_runtime.py) and [artifact selection](../../backend/tests/unit/services/test_fleet_run_artifact_export.py) exercise different decisions. An authenticated request still requires the correct object. |
+| Game Tape and commands | [Run review state](../../frontend/src/app/pages/runReviewState.ts) binds the loaded Run. [Game Tape](../../frontend/src/features/game-tape/components/GameTape.tsx) navigates. [Run detail](../../frontend/src/features/history/components/RunDetail.tsx) sends explicit actions through [mutation transport](../../frontend/src/app/api/mutationTransport.ts). | [Review state](../../frontend/src/app/pages/runReviewState.test.ts), [Game Tape](../../frontend/src/features/game-tape/components/GameTape.test.tsx), [recovery](../../frontend/src/features/game-tape/runRecovery.test.ts), [Run detail](../../frontend/src/features/history/components/RunDetail.test.tsx), [handoff](../../frontend/src/app/fleetRun/runMutationHandoff.test.ts) and [mutation control](../../frontend/src/domain/concurrency/MutationController.test.ts) cover stale responses, navigation and writes at component level. |
+| Enforcer receipts | [enforcer_run_receipt](../../backend/src/oh_goon/services/enforcer_run_receipt.py) projects the Journal into the [v19 model](../../backend/src/oh_goon/core/models/enforcer_receipt.py). | [Round-trip and privacy checks](../../backend/tests/unit/services/test_enforcer_run_receipt.py) cover placement, source and public facts. [Receipt scope](ENFORCER_RECEIPTS.md) excludes payloads and grants no execution rights. |
+| Repository evidence and execution | [Hashmarks admission](../../backend/src/oh_goon/integrations/hashmarks/__init__.py) supplies membership and provenance. [Execution reports](../../backend/src/oh_goon/runtime/execution/shard_models.py) account for completed members. [Verification receipts](../../backend/src/oh_goon/repository_tooling/hashmarks_verification_execution.py) report coverage. | [Receipt tests](../../scripts/tests/test_hashmarks_verification_execution.py) cover retries, bisection, resume and incomplete membership. [Merge proof](../../backend/src/oh_goon/repository_tooling/verification_gate_control.py) has its own [candidate and policy controls](../../scripts/tests/test_verification_gate_control.py). A receipt unit test cannot qualify a hosted candidate. |
+| Release | [Version authoring](../../backend/src/oh_goon/repository_tooling/release/stamp_release_version.py), [exact Plan success](../../backend/src/oh_goon/services/plan_success_evidence.py) and [artifact validation](../../backend/src/oh_goon/repository_tooling/release/check_release_artifact.py) own separate decisions. | [Rollback](../../scripts/tests/test_m89_release_version_native_authority.py), [source binding](../../backend/tests/unit/services/test_m212_exact_run_app_success.py) and [archive checks](../../scripts/tests/test_release_artifact_archive.py) cover native version changes, wrong-source evidence and invalid payloads. Publication needs separate verification. |
+| Architecture | [Single execution path](../../backend/src/oh_goon/repository_tooling/architecture/x0_single_execution_contract.py) and [observation projections](../../backend/src/oh_goon/repository_tooling/architecture/observability_projection_contract.py) check structural ownership. | [Worker custody mutations](../../scripts/tests/test_run_worker_custody_architecture.py) distinguish qualified literal imports from shadowed calls. [Projection tests](../../scripts/tests/test_observability_projection_contract.py) check route semantics. Static checks do not prove arbitrary dynamic dispatch. |
 
-Threat model must distinguish malicious workload, mistaken coding agent, unauthorized local API client and compromised trusted host/dependency; guarantees against the last category require separate assumptions. Include cross-principal object-ID binding, revocation races, unauthorized egress and evidence redaction. The frontend is not universally read-only: only observation paths are; authorized mutation requests still pass backend admission.
+### Baseline and remaining limits
 
-Before claiming WP00 complete, inventory remaining source/test owners (including frontend, native isolation, agent harnesses, recovery, release and evidence tooling), verify existing formal tool presence and overlapping work, and run a scoped native baseline. The initial inventory preceded the [scoped baseline and proof](#worker-custody-pilot).
+On Linux x86-64, focused native pytest runs passed the following groups
+at the pinned revision. These counts describe the samples taken before the
+corrections below. They are not coverage targets.
+
+- 108 cases covered the 94-case custody baseline, worker supervision, API
+  access, child process credentials, Schedule binding and artifact ownership.
+- 44 cases covered policy provenance, frozen Step inputs, materialization,
+  source privacy and the scripted harness handoff.
+- 46 cases covered crash recovery, local isolation, restart evidence and
+  Enforcer receipts.
+- 35 cases covered version and archive checks, verification receipts and
+  trusted merge controls. Six additional cases checked exact APP success.
+- The six frontend files above passed 48 Vitest cases. Browser journeys and
+  live inference require their own environments.
+
+[Lean #295](https://github.com/oh-goon/oh-goon/pull/295) and
+[TLC #296](https://github.com/oh-goon/oh-goon/pull/296) recorded the
+[proof](#worker-custody-pilot) and [finite exploration](#bounded-custody-interleavings).
+The checked-in specification, model and configuration match the replay pins.
+The inventory environment had no selected Lean or TLC toolchain. Hypothesis
+was absent from the locked backend environment. The pilot results retain
+their original scope.
+
+The [stateful test](#stateful-lease-and-recovery-sequences) landed after
+the inventory in [#298](https://github.com/oh-goon/oh-goon/pull/298).
+The separate offline replay passed with Hypothesis 6.177.1 and seed 21704.
+It exercises the native lease store with simulated process identities.
+Campaign restart
+[#293](https://github.com/oh-goon/oh-goon/pull/293), handoff
+[#294](https://github.com/oh-goon/oh-goon/pull/294) and provider delivery
+[#297](https://github.com/oh-goon/oh-goon/pull/297) were outside this baseline.
+Recheck those owners on the selected revision before extending a pilot.
+
+### Gaps confirmed against the baseline
+
+- The attempt checks the prepared host tool, capabilities and environment
+  imports before allocating scratch. Binding an ordinary argument to a
+  published output remains valid. The local and remote launch tests
+  check distinct imports and exclude sibling values.
+- With a valid terminal journal entry, the restart tests missed two separate
+  faults. One accepted unknown worker liveness. The other ignored a cgroup
+  that returned during the journal read. Both now have focused controls.
+- Enforcer keeps output identity and leaves retained text with the original
+  Run. Independent controls cover Plan binding, DNS changes, the download
+  and comparison paths, and privacy of rejected inputs.
+- Verification receipts check source, producer, member identity and
+  completion summaries. Refined children must partition the parent.
+  Only resumed leaves count as reused results. Fresh passes require matching
+  attempt evidence. An accurate partial result remains reportable.
+
+Four local Bubblewrap 0.11.1 launches exercised two Steps with distinct
+child tools and synthetic imports. Changing only the second input left
+the first process's reported token and executable tool set unchanged.
+The shared mount layout included non-executable placeholders for sibling
+tools. This observation covers the local command and environment only.
+Independent model-to-native trace comparison, repeated recovery generations
+and physical isolation across hosts remain open.
 
 ## Security authority crosswalk (WP01–02, partial)
 
@@ -375,7 +441,7 @@ These are existing contract obligations, not new runtime policy or established p
 
 Second pilot after exclusive custody: Step-specific capability isolation. Represent principals by admitted Run and Step occurrence (not merely display names), resources by scoped identity and kind, and permission by the existing admitted policy. Model run-wide capture separately from permission. Prove that a Step cannot receive a resource solely because a sibling is authorized or because it appears in the frozen inventory. Include fixed runtime support only where the existing contract permits it. Use a two-Step synthetic fixture with disjoint tools and secret canaries, positive access for each owner, negative cross-access, and observed subprocess environment/tool availability in the applicable native profile. Compare permitted observations under changes to a sibling's secret, explicitly excluding or separately qualifying timing and authorized disclosure. Test that removing the Step subset guard breaks the property. Do not equate name-only set membership with physical executable identity, path confinement or network enforcement.
 
-WP00 must still locate actual policy, effect-attempt, tool materialization, source capture and receipt implementation/test owners and execute baseline checks. The crosswalk above is contract-backed, not an assertion of source-level coverage. Do not claim exactly-once external effects.
+Use the [WP00 inventory](#wp00-source-and-evidence-inventory) to find implementation owners and baseline checks. This crosswalk does not establish exactly-once external effects.
 
 ## FORMAL001 — exact claim refinement obligations
 

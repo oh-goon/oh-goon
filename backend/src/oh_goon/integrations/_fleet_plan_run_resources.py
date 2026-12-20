@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from oh_goon.core.errors import FleetPlanInvalid
-from oh_goon.core.fleet_plan_tool_requirements import step_runtime_tool_names
+from oh_goon.core.fleet_plan_tool_requirements import step_execution_tool, step_runtime_tool_names
 from oh_goon.core.models.fleet_plan import (
     ResolvedCommandStep,
     ResolvedExtensionStep,
@@ -68,6 +68,9 @@ from oh_goon.integrations.source_snapshot import snapshot_source_directory
 class StepInputBinding:
     """All immutable step-specific run inputs resolved once during strict preparation."""
 
+    admitted_step: ResolvedPlanStep = field(repr=False)
+    host_tools: tuple[host_resources.HostToolBinding, ...]
+    host_environment: Mapping[str, str] = field(repr=False)
     egress: PlanStepEgress
     hosts: tuple[tuple[str, str], ...]
     sandbox_bindings: tuple[SnapshotBinding, ...]
@@ -194,27 +197,24 @@ class _FleetPlanRunInputs:
 
         return tuple(self._host_tools.values())
 
-    def host_tools_for(self, step: ResolvedPlanStep) -> tuple[host_resources.HostToolBinding, ...]:
-        """Return only the host-tool authority declared/derived for this Step."""
-
-        self.step_binding(step)
-        return tuple(self._host_tools[name] for name in step_runtime_tool_names(step))
-
-    def host_environment_for(self, step: ResolvedPlanStep) -> Mapping[str, str]:
-        """Return only imported host environment values owned by this Step."""
-
-        self.step_binding(step)
-        return MappingProxyType(
-            {name: self.host_environment[name] for name in step_host_environment_names(step)}
-        )
-
     def step_binding(self, step: ResolvedPlanStep) -> StepInputBinding:
         try:
-            return self._step_bindings[step.step_id]
+            binding = self._step_bindings[step.step_id]
         except KeyError as exc:
             raise FleetPlanInvalid(
                 f"Fleet plan step {step.step_id} was not bound during strict run preparation"
             ) from exc
+        # Binding a predecessor's output can change arguments, never the host grants.
+        admitted = binding.admitted_step
+        if step is not admitted and (
+            type(step) is not type(admitted)
+            or step.capabilities != admitted.capabilities
+            or step_execution_tool(step) != step_execution_tool(admitted)
+            or step.environment != admitted.environment
+            or step_host_environment_names(step) != tuple(binding.host_environment)
+        ):
+            raise FleetPlanInvalid(f"Fleet plan step {step.step_id} changed prepared host inputs")
+        return binding
 
     def captured_project_source(self, step: ResolvedCommandStep) -> tuple[Path, SnapshotIdentity]:
         assert step.project_source is not None
@@ -237,6 +237,11 @@ class _FleetPlanRunInputs:
             else self.base_workspace
         )
         return StepInputBinding(
+            admitted_step=step,
+            host_tools=tuple(self._host_tools[name] for name in step_runtime_tool_names(step)),
+            host_environment=MappingProxyType(
+                {name: self.host_environment[name] for name in step_host_environment_names(step)}
+            ),
             egress=effective_egress_for(step, self._hostname_egress),
             hosts=hosts_for(step, self._hostname_egress),
             sandbox_bindings=managed,
