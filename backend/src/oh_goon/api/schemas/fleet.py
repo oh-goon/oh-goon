@@ -3,6 +3,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from oh_goon.core.capability_registry import capability_for
+from oh_goon.core.models.agent_campaign_control import AgentCampaignOperator
 from oh_goon.core.models.agent_repair import (
     AgentCampaignIntent,
     AgentCampaignRecord,
@@ -84,6 +85,9 @@ class AgentCampaignResult(BaseModel):
 
     schema_name: Literal["oh-goon.agent-campaign-result/v2"] = Field(alias="schema")
     campaign_id: str
+    operator: AgentCampaignOperator | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     feedback: RunFeedback | None = None
     journal_revision: int | None
     invocation_result: AgentCampaignInvocationResult | None = Field(

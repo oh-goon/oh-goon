@@ -67,6 +67,7 @@ export interface ApiClient {
   fleetRunHistory(beforeRevision?: number, limit?: number, outcome?: FleetRunHistoryOutcome, status?: FleetRunHistoryStatus, source?: FleetRunHistorySource, repositoryId?: string, fromAt?: string, toAt?: string, planQuery?: string, options?: ReadRequestOptions): ReadOperationResult<typeof op.fleet_run_history.operationId>;
   fleetRunDetail(runId: string, options?: ReadRequestOptions, observeArtifacts?: boolean): ReadOperationResult<typeof op.get_fleet_run.operationId>;
   agentCampaign(campaignId: string, options?: ReadRequestOptions): ReadOperationResult<typeof op.get_agent_campaign.operationId>;
+  controlAgentCampaign(campaignId: string, request: OperationBody<typeof op.control_agent_campaign.operationId>): WriteOperationResult<typeof op.control_agent_campaign.operationId>;
   inspectAgentContinuation(campaignId: string, implementation?: AgentContinuationQuery["implementation"], profile?: AgentContinuationQuery["profile"], options?: ReadRequestOptions): ReadOperationResult<typeof op.inspect_agent_continuation.operationId>;
   continueAgentCampaign(campaignId: string, request: OperationBody<typeof op.continue_agent_campaign.operationId>): WriteOperationResult<typeof op.continue_agent_campaign.operationId>;
   compareFleetRuns(runId: string, baselineRunId: string, options?: ReadRequestOptions): ReadOperationResult<typeof op.compare_fleet_runs.operationId>;

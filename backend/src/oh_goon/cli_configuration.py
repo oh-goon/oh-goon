@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -245,6 +246,47 @@ def register_prepared_configuration_target(
     )
 
 
+def _campaign_preview(args: argparse.Namespace) -> dict[str, Any] | None:
+    """Describe the caller's selection, without resolving providers or claiming admission."""
+    from oh_goon.core.agent_provider_routes import MAX_FAILOVER_CONNECTIONS
+
+    snapshot: RunConfigurationSnapshot = args._caller_input_file_snapshot
+    repair = snapshot.selection.repair
+    agent = snapshot.selection.agent
+    identities: list[str] = args.supervise_repair or []
+    alternatives: list[tuple[str, str]] = args.failover_provider or []
+    if len(identities) > 1 or (identities and repair is None):
+        raise FleetPlanInvalid("Supervision requires one campaign ID and an explicit repair")
+    primary = agent.model_profile if agent else None
+    if alternatives and (
+        not identities
+        or not primary
+        or len(alternatives) > MAX_FAILOVER_CONNECTIONS
+        or len({name.casefold() for name, _ in alternatives}) != len(alternatives)
+        or len({primary.casefold(), *(profile.casefold() for _, profile in alternatives)})
+        != len(alternatives) + 1
+    ):
+        raise FleetPlanInvalid(
+            "Failover requires supervised repair and distinct direct provider profiles"
+        )
+    if repair is None:
+        return None
+    objective = args._selected_inputs.get("goal") if repair.milestones is not None else None
+    return {
+        "campaign_id": identities[0] if identities else None,
+        "supervision_required": repair.milestones is not None or bool(alternatives),
+        "objective_sha256": hashlib.sha256(objective.encode("utf-8")).hexdigest()
+        if isinstance(objective, str)
+        else None,
+        "primary_model_profile": primary,
+        "failover_providers": [
+            {"provider": provider, "profile": profile} for provider, profile in alternatives
+        ],
+        "authorization_required": "--authorize-repair",
+        "execution_authorized": False,
+    }
+
+
 def run_config_command(args: argparse.Namespace) -> int:
     try:
         prepare_configuration(args)
@@ -256,6 +298,8 @@ def run_config_command(args: argparse.Namespace) -> int:
             review_source=bool(getattr(args, "review_source", False)),
             preview_targets=args.workflow_command == "preview",
         )
+        if args.workflow_command == "preview" and (campaign := _campaign_preview(args)):
+            report["campaign_preview"] = campaign
     except (FleetDomainError, OSError, UnicodeError, ValueError) as exc:
         print_safe_plan_diagnostic(exc, as_json=args.as_json)
         return 2
@@ -349,6 +393,18 @@ def _print_uv_dependency_selections(source: dict[str, Any], *, indent: str) -> N
 
 def _print_current_target_preview(report: dict[str, Any]) -> None:
     """Render original observation facts without deciding current Run admissibility."""
+    if campaign := report.get("campaign_preview"):
+        print("Repair requires fresh --authorize-repair at launch.")
+        if campaign["campaign_id"]:
+            print(f"  Supervised campaign: {campaign['campaign_id']}")
+        elif campaign["supervision_required"]:
+            print("  Requires --supervise-repair CAMPAIGN_ID")
+        if campaign["objective_sha256"]:
+            print(f"  Goal SHA-256: {campaign['objective_sha256']}")
+        for index, route in enumerate(campaign["failover_providers"], 1):
+            print(
+                f"  Alternate recipient {index}: {route['provider']}:{route['profile']} (unverified)"
+            )
     observation = report["current_target_preview"]
     print("Current target preview:")
     if observation["plan_id"] is not None:

@@ -265,6 +265,13 @@ def _require_goal_history(
         if choice is None:
             if target is not None:
                 raise FleetPlanInvalid("Goal phase lacks a committed advancement")
+            if now is not None:
+                if context.phase == "regression":
+                    progress = measured_progress(goal, progress, detail)
+                if now >= intent.deadline_at or (progress and goal_stalled(goal, progress, now)):
+                    raise FleetPlanInvalid(
+                        "Goal cannot resume after its deadline or no-progress limit"
+                    )
             return
         if (
             not isinstance(choice, AgentCampaignDecision)

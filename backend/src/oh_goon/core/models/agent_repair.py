@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from oh_goon.core.models.agent_campaign_control import AgentCampaignControlReceipt, CampaignAction
 from oh_goon.core.models.agent_goal import AgentGoalIntent, AgentGoalProgress, AgentGoalProposal
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan_execution_policy import FleetPlanRunLimits
@@ -54,6 +55,7 @@ class AgentRepairContext(ImmutableModel):
     campaign_revision: int | None = Field(
         default=None, ge=1, exclude_if=lambda value: value is None
     )
+    control_revision: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_attempt(self) -> AgentRepairContext:
@@ -196,6 +198,15 @@ class AgentCampaignIntent(ImmutableModel):
     initial_phase: str = Field(min_length=1)
     initial_step_ids: tuple[str, ...] = Field(min_length=1)
     goal: AgentGoalIntent | None = Field(default=None, exclude_if=lambda value: value is None)
+    goal_summary: str | None = Field(
+        default=None, max_length=256, exclude_if=lambda value: value is None
+    )
+    goal_sha256: ProviderRouteDigest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    provider_labels: tuple[Annotated[str, Field(max_length=144)], ...] = Field(
+        default=(), max_length=4, exclude_if=lambda value: not value
+    )
     provider_routes: tuple[ProviderRouteDigest, ...] = Field(
         default=(), max_length=4, exclude_if=lambda value: not value
     )
@@ -283,6 +294,7 @@ class AgentCampaignDecision(ImmutableModel):
     """Policy output with bounded references to the settled inputs it consumed."""
 
     kind: Literal["decision"] = "decision"
+    recorded_at: AwareDatetime | None = Field(default=None, exclude_if=lambda value: value is None)
     campaign_id: str = Field(min_length=1, max_length=160)
     expected_revision: int = Field(ge=1)
     decision_id: str = Field(min_length=1, max_length=160)
@@ -359,6 +371,51 @@ class AgentCampaignReadback(ImmutableModel):
     journal_revision: int = Field(ge=0)
     records: tuple[AgentCampaignRecord, ...]
     complete: bool = True
+    controller_revision: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
+    controls: tuple[AgentCampaignControlReceipt, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
+
+    @property
+    def operator_revision(self) -> int:
+        return max(
+            self.latest_revision,
+            self.controller_revision or 0,
+            self.controls[-1].revision if self.controls else 0,
+        )
+
+    @property
+    def control_actions(self) -> tuple[CampaignAction, ...]:
+        if (
+            not self.complete
+            or not self.intent
+            or not self.controller_revision
+            or self.terminal_decision
+        ):
+            return ()
+        last = self.controls[-1].action if self.controls else None
+        if last == "cancel":
+            return ()
+        if len(self.controls) >= 128:
+            return ("cancel",)
+        if last == "pause":
+            return ("resume", "cancel")
+        return ("pause", "cancel")
+
+    @property
+    def operator_token(self) -> str:
+        return stable_id(
+            "campaign-preview",
+            {
+                "campaign": self.campaign_id,
+                "intent": self.intent.model_dump(mode="json") if self.intent else None,
+                "controller": self.controller_revision,
+                "phase_or_decision": self.latest_revision,
+                "control": self.controls[-1].revision if self.controls else None,
+            },
+        ).removeprefix("campaign-preview-")
 
     @property
     def latest_revision(self) -> int:

@@ -167,6 +167,49 @@ def test_campaign_readback_preserves_original_result_and_interrupt_uncertainty(
     assert runs.calls == [("campaign", "linked-run")]
 
 
+def test_campaign_text_preserves_unknown_time_and_quotes_operator_question(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class Stopped(_OriginalRuns):
+        def agent_campaign(self, run_id: str) -> dict[str, Any]:
+            report = super().agent_campaign(run_id)
+            report["controller_result"] = {
+                "stop_reason": "decision_required",
+                "message": "Which path?\n\x1b[2J",
+            }
+            report["operator"] = {
+                "state": "stopped",
+                "revision": 50,
+                "cleanup": "verified",
+                "active_run_id": None,
+                "goal_summary": "Review imports\n\x1b[2J",
+                "last_milestone": "lint",
+                "last_gain_age_seconds": 4,
+                "elapsed_seconds": None,
+                "active_seconds": None,
+                "waiting_seconds": None,
+                "unknown_seconds": None,
+                "remaining_runs": 2,
+                "remaining_seconds": 90,
+                "current_provider": "second",
+                "switch_reason": "transient_refusal",
+                "final_candidate": None,
+                "allowed_actions": [],
+                "next_safe_action": "review_operator_question",
+            }
+            return report
+
+    runs = Stopped()
+    assert _invoke(runs, "campaign", "linked-run") == 0
+    text = capsys.readouterr().out
+    assert "Next action: review operator question" in text
+    assert "Last measured gain: 4.0s ago" in text and "unknown active" in text
+    assert "Switch reason:" in text and "transient_refusal" in text
+    assert "Stop reason: decision_required" in text and "Available controls:" not in text
+    assert "Which path?" in text and "\x1b" not in text
+    assert runs.calls == [("campaign", "linked-run")]
+
+
 def test_campaign_readback_rejects_a_run_without_campaign_authority(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

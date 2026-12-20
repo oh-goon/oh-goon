@@ -210,6 +210,114 @@
         "title": "AgentAdjudicationRecord",
         "type": "object"
       },
+      "AgentCampaignControlReceipt": {
+        "additionalProperties": false,
+        "description": "Confirmation of the durable request, independent of physical cleanup.",
+        "properties": {
+          "action": {
+            "enum": [
+              "pause",
+              "resume",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "active_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Run Id"
+          },
+          "authority_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Authority Token",
+            "type": "string"
+          },
+          "campaign_id": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "request_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "expected_revision",
+          "authority_token",
+          "request_id",
+          "campaign_id",
+          "revision",
+          "recorded_at"
+        ],
+        "title": "AgentCampaignControlReceipt",
+        "type": "object"
+      },
+      "AgentCampaignControlRequest": {
+        "additionalProperties": false,
+        "description": "The preview token binds observations. It never authenticates the caller.",
+        "properties": {
+          "action": {
+            "enum": [
+              "pause",
+              "resume",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "authority_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Authority Token",
+            "type": "string"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "request_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "expected_revision",
+          "authority_token",
+          "request_id"
+        ],
+        "title": "AgentCampaignControlRequest",
+        "type": "object"
+      },
       "AgentCampaignDecision": {
         "additionalProperties": false,
         "description": "Policy output with bounded references to the settled inputs it consumed.",
@@ -329,6 +437,18 @@
               }
             ]
           },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          },
           "regression_recovery": {
             "anyOf": [
               {
@@ -440,6 +560,30 @@
               }
             ]
           },
+          "goal_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Sha256"
+          },
+          "goal_summary": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Summary"
+          },
           "initial_phase": {
             "minLength": 1,
             "title": "Initial Phase",
@@ -469,6 +613,16 @@
             "minLength": 1,
             "title": "Original Execution Digest",
             "type": "string"
+          },
+          "provider_labels": {
+            "default": [],
+            "items": {
+              "maxLength": 144,
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Provider Labels",
+            "type": "array"
           },
           "provider_routes": {
             "default": [],
@@ -546,6 +700,246 @@
         "title": "AgentCampaignInvocationResult",
         "type": "object"
       },
+      "AgentCampaignOperator": {
+        "additionalProperties": false,
+        "description": "One read-only projection of the retained campaign and original Run feedback.",
+        "properties": {
+          "active_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Run Id"
+          },
+          "active_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Seconds"
+          },
+          "allowed_actions": {
+            "items": {
+              "enum": [
+                "pause",
+                "resume",
+                "cancel"
+              ],
+              "type": "string"
+            },
+            "title": "Allowed Actions",
+            "type": "array"
+          },
+          "authority_token": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authority Token"
+          },
+          "cleanup": {
+            "enum": [
+              "pending",
+              "verified",
+              "unresolved",
+              "not_applicable"
+            ],
+            "title": "Cleanup",
+            "type": "string"
+          },
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCampaignControlReceipt"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
+          "current_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Provider"
+          },
+          "elapsed_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Seconds"
+          },
+          "final_candidate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Candidate"
+          },
+          "goal_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Sha256"
+          },
+          "goal_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Summary"
+          },
+          "last_gain_age_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Gain Age Seconds"
+          },
+          "last_milestone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Milestone"
+          },
+          "next_safe_action": {
+            "title": "Next Safe Action",
+            "type": "string"
+          },
+          "remaining_runs": {
+            "minimum": 0.0,
+            "title": "Remaining Runs",
+            "type": "integer"
+          },
+          "remaining_seconds": {
+            "minimum": 0.0,
+            "title": "Remaining Seconds",
+            "type": "number"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "paused",
+              "cancel_requested",
+              "stopped",
+              "unavailable"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "switch_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Reason"
+          },
+          "unknown_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unknown Seconds"
+          },
+          "waiting_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Seconds"
+          }
+        },
+        "required": [
+          "revision",
+          "authority_token",
+          "state",
+          "allowed_actions",
+          "next_safe_action",
+          "goal_summary",
+          "goal_sha256",
+          "active_run_id",
+          "last_milestone",
+          "last_gain_age_seconds",
+          "remaining_runs",
+          "remaining_seconds",
+          "current_provider",
+          "switch_reason",
+          "final_candidate",
+          "elapsed_seconds",
+          "active_seconds",
+          "waiting_seconds",
+          "unknown_seconds",
+          "cleanup",
+          "controls"
+        ],
+        "title": "AgentCampaignOperator",
+        "type": "object"
+      },
       "AgentCampaignPhase": {
         "additionalProperties": false,
         "description": "Exact selected membership, appended in the Run admission transaction.",
@@ -612,6 +1006,26 @@
             "default": true,
             "title": "Complete",
             "type": "boolean"
+          },
+          "controller_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controller Revision"
+          },
+          "controls": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AgentCampaignControlReceipt"
+            },
+            "title": "Controls",
+            "type": "array"
           },
           "journal_revision": {
             "minimum": 0.0,
@@ -805,6 +1219,16 @@
               }
             ],
             "title": "Last Admitted Candidate"
+          },
+          "operator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentCampaignOperator"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "original_execution_digest": {
             "anyOf": [
@@ -2526,6 +2950,18 @@
               }
             ],
             "title": "Candidate Identity"
+          },
+          "control_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Control Revision"
           },
           "limits": {
             "$ref": "#/components/schemas/FleetPlanRunLimits"
@@ -43688,6 +44124,99 @@
           }
         },
         "summary": "Continue Agent Campaign",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/fleet/runs/campaigns/{campaign_id}/controls": {
+      "post": {
+        "description": "Record a revision-bound request. No control launches or replaces a Run.",
+        "operationId": "control_agent_campaign",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentCampaignControlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCampaignControlReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Current state conflicts with the request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal domain failure"
+          }
+        },
+        "summary": "Control Agent Campaign",
         "tags": [
           "fleet"
         ]

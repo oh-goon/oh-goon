@@ -22,10 +22,12 @@ from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import (
     FleetPlanInvalid,
     InvalidRunTransition,
+    RuntimeSafetyStale,
     ScheduleNotFound,
     StateConflict,
 )
 from oh_goon.core.execution_lock_identity import build_execution_lock, verify_execution_lock
+from oh_goon.core.models.agent_campaign_control import AgentCampaignControlReceipt
 from oh_goon.core.models.agent_goal import AgentGoalPolicy
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
@@ -1971,6 +1973,16 @@ class FleetPlanService:
         current_selection: AgentCampaignUnstartedSelection | None = None
         redaction_steps: tuple[ResolvedPlanStep, ...] = ()
         passed_test_step_id: str | None = None
+        from oh_goon.runtime.journal import CampaignControlConflict
+
+        def latest_control() -> AgentCampaignControlReceipt | None:
+            if not automatic_recovery or campaign_revision is None:
+                return None
+            return self._runs.agent_campaign_control(repair_id)
+
+        def operator_cancelled() -> bool:
+            receipt = latest_control()
+            return receipt is not None and receipt.action == "cancel"
 
         def stop_requested() -> RepairStop | None:
             if cancel_requested is not None and cancel_requested():
@@ -2013,6 +2025,7 @@ class FleetPlanService:
 
             decision = AgentCampaignDecision(
                 campaign_id=repair_id,
+                recorded_at=utc_now() if automatic_recovery else None,
                 expected_revision=campaign_revision,
                 decision_id=hashlib.sha256(
                     f"{repair_id}:{campaign_revision}:{reason or next_phase}".encode()
@@ -2057,8 +2070,15 @@ class FleetPlanService:
                     message = "No remaining repair cycle. Review the unmet checks before admitting more work."
             if campaign_revision is not None:
                 if reason in {RepairStop.CONVERGED, RepairStop.TEST_PASSED}:
-                    reason = stop_requested() or reason
-                commit_policy(reason, message)
+                    reason = stop_requested() or (
+                        RepairStop.CANCELLED if operator_cancelled() else reason
+                    )
+                try:
+                    commit_policy(reason, message)
+                except CampaignControlConflict:
+                    if not operator_cancelled():
+                        raise
+                    commit_policy(RepairStop.CANCELLED)
                 return self._runs.agent_campaign_result(repair_id)
             return AgentRepairResult(
                 repair_id,
@@ -2068,9 +2088,8 @@ class FleetPlanService:
                 redact_diagnostic_text(message),
             )
 
-        def discard_unadmitted_source(
-            target: FleetPlanTarget, reason: RepairStop, message: str = ""
-        ) -> AgentRepairResult:
+        def release_unadmitted(target: FleetPlanTarget) -> str:
+            message = ""
             for delivery in target.agent_deliveries:
                 try:
                     content_store.release_reference(
@@ -2079,7 +2098,12 @@ class FleetPlanService:
                     )
                 except Exception as cleanup_error:
                     message = f"{message}; unadmitted source cleanup failed: {cleanup_error}"
-            return result(reason, message)
+            return message
+
+        def discard_unadmitted_source(
+            target: FleetPlanTarget, reason: RepairStop, message: str = ""
+        ) -> AgentRepairResult:
+            return result(reason, message + release_unadmitted(target))
 
         if (stop := stop_requested()) is not None:
             return result(stop)
@@ -2265,6 +2289,8 @@ class FleetPlanService:
         def advance_phase(detail: FleetRunDetail) -> AgentRepairResult | None:
             nonlocal pending_switch
             assert campaign is not None
+            if operator_cancelled():
+                return result(RepairStop.CANCELLED)
             try:
                 require_same_subject()
                 if campaign.goal is not None:
@@ -2286,6 +2312,10 @@ class FleetPlanService:
                 if campaign.goal is not None:
                     require_goal_files(campaign.goal, repository)
                 require_same_subject()
+            except CampaignControlConflict:
+                if operator_cancelled():
+                    return result(RepairStop.CANCELLED)
+                raise
             except OperationCancelledError:
                 return result(stop_requested() or RepairStop.CANCELLED)
             except (OSError, FleetPlanInvalid, ValueError) as exc:
@@ -2298,7 +2328,12 @@ class FleetPlanService:
                 campaign.phase
             ):
                 return result(RepairStop.ATTEMPTS_EXHAUSTED)
-            commit_policy(None, next_phase=campaign.phase)
+            try:
+                commit_policy(None, next_phase=campaign.phase)
+            except CampaignControlConflict:
+                if operator_cancelled():
+                    return result(RepairStop.CANCELLED)
+                raise
             return None
 
         with RepositoryWorkspaceAuthority.pin_repository_subject(
@@ -2352,6 +2387,13 @@ class FleetPlanService:
                     plan = campaign.plan
                 if automatic_recovery:
                     require_same_subject()
+                goal_summary = goal_sha = None
+                provider_labels: tuple[str, ...] = ()
+                if automatic_recovery:
+                    from oh_goon.services.fleet_plan_recovery import supervised_preview
+
+                    assert campaign is not None
+                    goal_summary, goal_sha, provider_labels = supervised_preview(campaign)
                 initial = AgentCampaignIntent(
                     campaign_id=repair_id,
                     repository_id=repository_id,
@@ -2361,6 +2403,9 @@ class FleetPlanService:
                     deadline_at=deadline_at,
                     initial_phase=campaign.phase if campaign is not None else "repair",
                     initial_step_ids=tuple(step.step_id for step in plan.steps),
+                    goal_summary=goal_summary,
+                    goal_sha256=goal_sha,
+                    provider_labels=provider_labels,
                     goal=campaign.goal if campaign is not None else None,
                     provider_routes=campaign.provider_routes if campaign is not None else (),
                     candidate_identity=campaign.candidate_identity
@@ -2375,21 +2420,50 @@ class FleetPlanService:
                     else self._runs.begin_agent_campaign(initial)
                 )
                 campaign_revision = retained_intent.latest_revision
-            for ordinal in range(len(attempts) + 1, maximum_runs + 1):
+            validated_control: int | None = None
+            while len(attempts) < maximum_runs:
+                ordinal = len(attempts) + 1
                 if (stop := stop_requested()) is not None:
                     return result(stop)
-                if pending_switch is not None:
-                    assert campaign is not None
+                if automatic_recovery:
+                    assert campaign is not None and binding is not None
                     try:
-                        while (
-                            delay := (pending_switch.not_before - utc_now()).total_seconds()
-                        ) > 0:
+                        while True:
+                            receipt = latest_control()
+                            if receipt and receipt.action == "cancel":
+                                return result(RepairStop.CANCELLED)
+                            delay = (
+                                (pending_switch.not_before - utc_now()).total_seconds()
+                                if pending_switch
+                                else 0
+                            )
+                            if (not receipt or receipt.action != "pause") and delay <= 0:
+                                break
                             if (stop := stop_requested()) is not None:
                                 return result(stop)
-                            time.sleep(min(delay, 0.05))
-                        require_same_subject()
-                        campaign.revalidate_successor()
-                        target_handoff = campaign.handoffs
+                            time.sleep(min(delay, 0.1) if delay > 0 else 0.1)
+                        resumed = receipt is not None and receipt.revision != validated_control
+                        if pending_switch is not None or resumed:
+                            require_same_subject()
+                            campaign.revalidate_successor()
+                            target_handoff = campaign.handoffs
+                        if resumed:
+                            assert receipt is not None
+                            current_lock = load_execution_lock(
+                                lock_path or (plan_path.parent / LOCK_FILE_NAME)
+                            )
+                            if binding != recovery_digest(
+                                campaign,
+                                repository=repository,
+                                lock=current_lock,
+                                caller=caller_input_file,
+                                priority=requested_priority,
+                                repository_goon=repository_goon,
+                            ):
+                                raise FleetPlanInvalid(
+                                    "Resume changed the original campaign authority"
+                                )
+                            validated_control = receipt.revision
                     except (KeyboardInterrupt, OperationCancelledError):
                         return result(stop_requested() or RepairStop.CANCELLED)
                     except (OSError, FleetPlanInvalid, ValueError) as exc:
@@ -2402,6 +2476,7 @@ class FleetPlanService:
                     {
                         "repair_id": repair_id,
                         "campaign_revision": campaign_revision,
+                        "control_revision": validated_control,
                         "attempt": ordinal,
                         "max_attempts": maximum_runs,
                         **(
@@ -2518,6 +2593,19 @@ class FleetPlanService:
                         None,
                     )
                     if linked is None:
+                        if (
+                            automatic_recovery
+                            and isinstance(exc, (CampaignControlConflict, RuntimeSafetyStale))
+                            and retained.controls
+                            and retained.controls[-1].revision != validated_control
+                        ):
+                            # The writer rejected this selection before admission. Rebuild
+                            # under the new control revision without charging another Run.
+                            cleanup = release_unadmitted(target)
+                            if cleanup:
+                                return result(RepairStop.EXECUTION_UNRESOLVED, cleanup)
+                            current_selection = None
+                            continue
                         return discard_unadmitted_source(
                             target, RepairStop.EXECUTION_UNRESOLVED, str(exc)
                         )
@@ -2575,9 +2663,12 @@ class FleetPlanService:
                 forced_stop: RepairStop | None = None
                 try:
                     while True:
-                        if forced_stop is None and (stop := stop_requested()) is not None:
-                            forced_stop = stop
-                            cancel_current()
+                        if forced_stop is None:
+                            forced_stop = stop_requested() or (
+                                RepairStop.CANCELLED if operator_cancelled() else None
+                            )
+                            if forced_stop is not None:
+                                cancel_current()
                         try:
                             detail = self._runs.wait_for_terminal(started.fleet_run_id, timeout=0.1)
                             if (

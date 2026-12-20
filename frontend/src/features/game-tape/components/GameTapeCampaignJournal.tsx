@@ -24,6 +24,7 @@ export function GameTapeCampaignJournal({ campaign }: { campaign?: AgentCampaign
     {!campaign.complete ? <p role="status">{t("gameTape.campaign.incomplete")}</p> : null}
     {!terminal ? <p>{t("gameTape.campaign.noInference")}</p> : null}
     {terminal?.message ? <p>{terminal.message}</p> : null}
+    <MeasuredChecks campaign={campaign} />
     <details className="advanced-disclosure">
       <summary>{t("gameTape.campaign.records")}</summary>
       <ol start={start + 1}>{campaign.records.slice(start, start + PAGE_SIZE).map((record) => {
@@ -39,6 +40,11 @@ export function GameTapeCampaignJournal({ campaign }: { campaign?: AgentCampaign
             <div><dt>{t("gameTape.campaign.deadline")}</dt><dd>{fact.deadline_at}</dd></div>
             <div><dt>{t("gameTape.campaign.candidate")}</dt><dd><code>{fact.candidate_identity ?? "—"}</code></dd></div>
             <div><dt>{t("gameTape.campaign.scope")}</dt><dd><code>{fact.scope_identity ?? "—"}</code></dd></div>
+            {fact.goal ? <>
+              <CampaignStepMembership label={t("campaignOperator.regression")} ids={fact.goal.regression.map((check) => check.step_id)} />
+              <CampaignStepMembership label={t("campaignOperator.verification")} ids={fact.goal.verification.map((check) => check.step_id)} />
+              <div><dt>{t("campaignOperator.protected")}</dt><dd>{fact.goal.files.map((file) => <p key={file.path}><code>{file.path} · {file.sha256}</code></p>)}</dd></div>
+            </> : null}
           </dl> : fact.kind === "phase" ? <dl className="game-tape-receipt">
             <div><dt>{t("gameTape.campaign.phase")}</dt><dd>{fact.context.phase ?? "—"} · {fact.context.attempt}</dd></div>
             <div><dt>{t("gameTape.campaign.run")}</dt><dd><code>{fact.fleet_run_id}</code></dd></div>
@@ -53,6 +59,16 @@ export function GameTapeCampaignJournal({ campaign }: { campaign?: AgentCampaign
               {fact.next_phase || (fact.next_step_ids?.length ?? 0) > 0 ? <CampaignStepMembership label={t("gameTape.campaign.nextSteps")} ids={fact.next_step_ids ?? []} /> : null}
               <div><dt>{t("gameTape.campaign.remainingRuns")}</dt><dd>{fact.remaining_runs}</dd></div>
               <div><dt>{t("gameTape.campaign.unresolved")}</dt><dd>{fact.unresolved_run_ids?.join(", ") || "—"}</dd></div>
+              {fact.provider_switch ? <>
+                <div><dt>{t("campaignOperator.switch")}</dt><dd>{fact.provider_switch.failure.kind} · {fact.provider_switch.failure.acceptance}</dd></div>
+                <div><dt>{t("campaignOperator.successor")}</dt><dd><code>{fact.provider_switch.successor_run_id}</code></dd></div>
+                <div><dt>{t("campaignOperator.earliest")}</dt><dd>{fact.provider_switch.not_before}</dd></div>
+              </> : null}
+              {fact.goal_proposal ? <div>
+                <dt>{t("campaignOperator.proposed")}</dt>
+                <dd>{fact.goal_proposal.milestone}</dd>
+                {fact.goal_proposal.question ? <dd>{fact.goal_proposal.question}</dd> : null}
+              </div> : null}
             </dl>
             {fact.unstarted_selection ? <section className="game-tape-provenance" aria-label={t("gameTape.campaign.unstarted")}>
               <strong>{t("gameTape.campaign.unstarted")}</strong>
@@ -75,6 +91,25 @@ export function GameTapeCampaignJournal({ campaign }: { campaign?: AgentCampaign
         <button className="button button--secondary button--compact" type="button" disabled={currentPage + 1 === pageCount} onClick={() => setPage(currentPage + 1)}>{t("common.next")}</button>
       </nav> : null}
     </details>
+  </section>;
+}
+
+function MeasuredChecks({ campaign }: { campaign: AgentCampaignReadback }) {
+  const { t } = useTranslation();
+  const measured = campaign.records.findLast(({ fact }) => fact.kind === "decision" && fact.goal_progress)?.fact;
+  if (measured?.kind !== "decision" || !measured.goal_progress) return null;
+  const progress = measured.goal_progress;
+  return <section aria-label={t("campaignOperator.measured")}>
+    <h4>{t("campaignOperator.measured")}</h4>
+    <dl className="game-tape-receipt">
+      <div><dt>{t("gameTape.campaign.run")}</dt><dd><code>{progress.fleet_run_id}</code></dd></div>
+      <div><dt>{t("gameTape.campaign.candidate")}</dt><dd><code>{progress.candidate_identity}</code></dd></div>
+      <div><dt>{t("campaignOperator.lastGain")}</dt><dd>{progress.last_gain_at}</dd></div>
+      <div><dt>{t("campaignOperator.stalled")}</dt><dd>{progress.stalled_attempts}</dd></div>
+      {(["baseline_passed", "passed", "best_passed", "unmet", "gained", "regressed"] as const).map((kind) =>
+        <div key={kind}><dt>{t(`campaignOperator.checks.${kind}`)}</dt><dd>{progress[kind].join(", ") || "—"}</dd></div>
+      )}
+    </dl>
   </section>;
 }
 

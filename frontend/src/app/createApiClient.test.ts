@@ -52,6 +52,19 @@ describe("createApiClient write fence transport", () => {
     expect(write).toHaveBeenNthCalledWith(2, mutations, "fleet-run", op.export_run_artifact.operationId, { path: { fleet_run_id: "original-catalog-run" }, body: artifact });
   });
 
+  it("observes a campaign passively and posts one reviewed control through fleet mutations", () => {
+    const mutations = new MutationController();
+    const client = createApiClient(mutations);
+    const options = { signal: new AbortController().signal };
+    const path = { campaign_id: "campaign-scope" };
+    const body = { action: "pause" as const, expected_revision: 71, authority_token: "e".repeat(64), request_id: "request-1" };
+    void client.agentCampaign(path.campaign_id, options);
+    expect(read).toHaveBeenCalledWith(op.get_agent_campaign.operationId, { path }, options);
+    expect(write).not.toHaveBeenCalled();
+    void client.controlAgentCampaign(path.campaign_id, body);
+    expect(write).toHaveBeenCalledWith(mutations, "fleet-run", op.control_agent_campaign.operationId, { path, body });
+  });
+
   it("uses generated continuation operations for exact current inspection and a separate fresh Run request", () => {
     const mutations = new MutationController();
     const client = createApiClient(mutations);

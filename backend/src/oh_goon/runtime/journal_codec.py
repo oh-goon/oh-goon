@@ -17,6 +17,8 @@ from oh_goon.core.models.reconciliation import (
 from oh_goon.core.models.run_events import FleetRunEvent, PiSessionWriterReservedEvent
 from oh_goon.runtime.journal_facts import (
     AgentCampaignCommitted,
+    CampaignControl,
+    CampaignControlCommitted,
     CampaignController,
     CampaignControllerCommitted,
     EffectAcknowledgementCommitted,
@@ -30,8 +32,8 @@ from oh_goon.runtime.journal_facts import (
 GENESIS_HASH = "0" * 64
 _FLEET_RUN_EVENT_ADAPTER: TypeAdapter[FleetRunEvent] = TypeAdapter(FleetRunEvent)
 _EFFECT_RECONCILIATION_ADAPTER = TypeAdapter(RepositoryEffectReconciliationEvidence)
-_CAMPAIGN_ADAPTER: TypeAdapter[AgentCampaignFact | CampaignController] = TypeAdapter(
-    AgentCampaignFact | CampaignController
+_CAMPAIGN_ADAPTER: TypeAdapter[AgentCampaignFact | CampaignController | CampaignControl] = (
+    TypeAdapter(AgentCampaignFact | CampaignController | CampaignControl)
 )
 _EFFECT_ACKNOWLEDGEMENT_ADAPTER = TypeAdapter(RepositoryEffectAcknowledgementEvidence)
 
@@ -106,7 +108,9 @@ class JournalFactCodec:
         )
 
     @staticmethod
-    def encode_campaign(fact: AgentCampaignFact | CampaignController) -> EncodedJournalFact:
+    def encode_campaign(
+        fact: AgentCampaignFact | CampaignController | CampaignControl,
+    ) -> EncodedJournalFact:
         return EncodedJournalFact(
             kind=JournalFactKind.CAMPAIGN,
             report_json=None,
@@ -217,6 +221,8 @@ class JournalFactCodec:
                 fact = _CAMPAIGN_ADAPTER.validate_json(effect_json)
                 if isinstance(fact, CampaignController):
                     return CampaignControllerCommitted(revision, session_id, fact)
+                if isinstance(fact, CampaignControl):
+                    return CampaignControlCommitted(revision, session_id, fact)
                 return AgentCampaignCommitted(revision, session_id, fact)
             report = (
                 OperationReport.model_validate_json(report_json)

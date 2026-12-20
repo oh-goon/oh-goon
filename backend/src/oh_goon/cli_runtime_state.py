@@ -5,21 +5,37 @@ import json
 import os
 import sqlite3
 import sys
+from pathlib import Path
 from typing import TypedDict
 
 from oh_goon import __version__
 from oh_goon.application import ApplicationRuntime
-from oh_goon.core.errors import DatabaseSchemaMismatch, FleetDomainError
+from oh_goon.core.errors import DatabaseSchemaMismatch, FleetDomainError, StateConflict
 from oh_goon.core.path_layouts import ApplicationStatePathLayout
 from oh_goon.core.vocabulary import SystemHealthStatus, ToolStatus
 from oh_goon.runtime.agent_providers import agent_providers_path
-from oh_goon.runtime.database import DatabasePathIdentityLost, database_path_for_environment
+from oh_goon.runtime.database import (
+    DatabasePathIdentityLost,
+    database_path_for_environment,
+    default_database_path,
+)
 from oh_goon.runtime.league_folders import league_preferences_path_for_environment
 
 _PRESERVE_STATE_ACTION = (
     "Preserve existing state and its SQLite sidecars. Use the matching original runtime "
     "to inspect and settle retained work; doctor does not initialize, repair or recover state."
 )
+
+
+def existing_run_database_path() -> Path:
+    """Check the selected local state without booting or recovering an application."""
+    from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
+
+    require_loaded_hashmarks_runtime()
+    path = default_database_path()
+    if not path.is_file():
+        raise StateConflict("This operation requires existing selected runtime state")
+    return path
 
 
 class _DoctorContext(TypedDict):

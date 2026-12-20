@@ -49,7 +49,7 @@ def _campaign_id(value: str) -> str:
 
 def _provider_pair(value: str) -> tuple[str, str]:
     provider, _, profile = value.partition(":")
-    if not provider or not profile or ":" in profile or max(len(provider), len(profile)) > 64:
+    if not all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", item) for item in (provider, profile)):
         raise argparse.ArgumentTypeError("select an exact PROVIDER:PROFILE pair")
     return provider, profile
 
@@ -82,11 +82,26 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
             )
     preview = commands.add_parser(
         "preview",
+        allow_abbrev=False,
         help="Observe selected sources against the current target without authorizing execution",
         description="Observe the existing selected source graph and current explicit repository targets without acquiring sources, writing a lock, registering targets or starting execution. Native capabilities not established by the original preview remain unverified.",
     )
     preview.add_argument("configuration", type=Path)
     preview.add_argument("--json", action="store_true", dest="as_json")
+    preview.add_argument(
+        "--supervise-repair",
+        metavar="CAMPAIGN_ID",
+        type=_campaign_id,
+        action="append",
+        help="Preview local supervision for this ID without authorizing or recovering work",
+    )
+    preview.add_argument(
+        "--failover-provider",
+        metavar="PROVIDER:PROFILE",
+        type=_provider_pair,
+        action="append",
+        help="Preview ordered alternate recipients without opening the provider catalog",
+    )
     prepare = commands.add_parser(
         "prepare",
         help="Acquire selected sources and write the lock; registration only with --register-target",
@@ -145,7 +160,7 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
         "Repeat in order for up to three alternatives.",
     )
     runs = subparsers.add_parser(
-        "runs", help="Read Run evidence or request cancellation from its original live owner"
+        "runs", help="Read Run evidence, control a supervised campaign or request cancellation"
     )
     _add_run_readback_commands(runs.add_subparsers(dest="runs_command", required=True))
 
@@ -324,6 +339,27 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
     )
     recovery.add_argument("fleet_run_id", metavar="CAMPAIGN_ID", type=_campaign_id)
     recovery.add_argument("--json", action="store_true", dest="as_json")
+    control = plan_subparsers.add_parser(
+        "campaign-control",
+        allow_abbrev=False,
+        help="Record a supervised campaign request against the reviewed revision",
+        description="Inspect runs campaign CAMPAIGN_ID --operator-only --json first. Use its operator revision "
+        "and authority token for the exact campaign. The receipt confirms a recorded request. "
+        "Inspect the campaign again for progress and cleanup.",
+    )
+    control.add_argument("campaign_id", metavar="CAMPAIGN_ID", type=_campaign_id)
+    control.add_argument("action", choices=("pause", "resume", "cancel"))
+    control.add_argument(
+        "--expected-revision", type=_admission_revision, action="append", required=True
+    )
+    control.add_argument("--authority-token", action="append", required=True)
+    control.add_argument(
+        "--request-id",
+        action="append",
+        required=True,
+        help="Use a fresh ID for each decision. Reuse it only for an identical retry.",
+    )
+    control.add_argument("--json", action="store_true", dest="as_json")
     investigate = plan_subparsers.add_parser(
         "investigate", help="Inspect a stopped campaign and its current candidate for a fresh Run"
     )
@@ -413,6 +449,11 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
         viewer = plan_subparsers.add_parser(command, help=help_text)
         if command == "campaign":
             viewer.add_argument("fleet_run_id", metavar="CAMPAIGN_OR_RUN_ID")
+            viewer.add_argument(
+                "--operator-only",
+                action="store_true",
+                help="Show the original scope, limits and controls without the full Run history",
+            )
         else:
             _add_run_selector(viewer)
         viewer.add_argument("--json", action="store_true", dest="as_json")
