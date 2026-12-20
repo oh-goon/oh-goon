@@ -85,6 +85,6 @@ uses the existing historical SQLite schema and a test signer. The direct
 reservation scenario does not establish physical closure. Keep the
 [real worker race](../../backend/tests/unit/runtime/test_execution_worker_claim.py)
 and [native restart qualification](../../backend/tests/integration/services/test_native_two_run_restart.py)
-separate. Information-flow comparisons require the reviewed observation
-policy from task 07. These samples do not establish full refinement or grant
-execution authority.
+separate. The [sibling observation comparison](STEP_OBSERVATIONS.md)
+checks information flow with its own four predictions and paired subprocesses.
+These samples do not establish full refinement or grant execution authority.
