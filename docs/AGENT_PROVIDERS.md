@@ -614,7 +614,9 @@ untrusted model claim alone does not disable the runtime.
    Review that scope independently. Never silently remove required checks
    from the approved workflow.
 3. Investigate the original incident, verify the fix and inspect the policy
-   again. Reopen supervision only after the active supervised Runs settle.
+   again. Reopen supervision only after the active supervised Runs settle
+   and you verify cleanup. The enable command checks for active Runs.
+   A terminal Run alone cannot prove that every process has stopped.
 
 ```sh
 oh-goon runs supervision enable --expected-revision "$NEW_POLICY_REVISION" \

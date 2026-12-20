@@ -25,11 +25,14 @@ function reviewedScheduleRequest(): SharedPlanScheduleCreateRequest {
 }
 
 describe("BrowserFixtureApiClient canonical fixture contracts", () => {
-  it("retains a cancellation receipt separately from cleanup in the generated campaign contract", async () => {
-    const client = new BrowserFixtureApiClient("agent-supervision");
+  it.each(["agent-supervision", "agent-supervision-disabled"] as const)("retains cancellation separately from cleanup for %s", async (scenario) => {
+    const client = new BrowserFixtureApiClient(scenario);
     const detail = decodeResponse(operations.get_fleet_run.operationId, await client.fleetRunDetail(DEFAULT_RUN_ID));
     const id = detail.game_tape.campaign_journal!.campaign_id;
     const before = decodeResponse(operations.get_agent_campaign.operationId, await client.agentCampaign(id));
+    if (scenario === "agent-supervision-disabled") {
+      expect(before.operator).toMatchObject({ state: "disabled", allowed_actions: ["cancel"], next_safe_action: "await_current_run" });
+    }
     const request = {
       action: "cancel" as const, expected_revision: before.operator!.revision,
       authority_token: before.operator!.authority_token!, request_id: "control-fixture",
