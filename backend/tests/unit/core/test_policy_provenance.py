@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -14,9 +15,20 @@ from tests.factories.policy import make_policy_snapshot
 
 
 def test_policy_snapshot_id_is_deterministic() -> None:
-    first = make_policy_snapshot()
-    second = make_policy_snapshot()
-    assert first.policy_id == second.policy_id
+    policy = make_policy_snapshot()
+    later = make_policy_snapshot().model_copy(
+        update={"captured_at": policy.captured_at + timedelta(seconds=1)}
+    )
+    assert later.policy_id == policy.policy_id
+
+    changed_value = policy.values.model_copy(
+        update={"require_remote": not policy.values.require_remote}
+    )
+    changed_source = policy.sources.model_copy(
+        update={"require_remote": PolicySource.BUILTIN_DEFAULT}
+    )
+    assert policy.model_copy(update={"values": changed_value}).policy_id != policy.policy_id
+    assert policy.model_copy(update={"sources": changed_source}).policy_id != policy.policy_id
 
 
 def test_policy_snapshot_rejects_explicit_derived_id() -> None:

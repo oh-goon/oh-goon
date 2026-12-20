@@ -26,8 +26,11 @@ from oh_goon.core.vocabulary import (
 from oh_goon.runtime.database import LocalDatabase, WorkerDatabaseContext
 from oh_goon.runtime.execution import ExecutionCoordinator, ExecutionTicket
 from oh_goon.runtime.execution.lease_environment import SystemLeaseEnvironment
+from oh_goon.runtime.execution.sqlite_lease import SQLiteExecutionLeaseStore
 from oh_goon.runtime.journal import Journal
 from tests.factories.capabilities import capability_snapshot
+from tests.factories.run_concurrency import run_concurrency_admission
+from tests.factories.run_resources import run_resource_envelope
 
 
 class _ProcessEnvironment:
@@ -118,6 +121,41 @@ def test_worker_claim_transfers_custody_once_without_changing_admitted_work(tmp_
     with pytest.raises(OwnershipLost):
         parent.require_claimed_fleet_worker(claimed)
     assert database.durable_revision() == revision + 1
+
+
+def test_serial_admission_refuses_a_worker_resource_envelope_without_spending_ticket(
+    tmp_path: Path,
+) -> None:
+    database, _parent, ticket, worker_database, _worker = _owners(tmp_path)
+    envelope = run_resource_envelope(ticket.require_fleet_run_id()).model_copy(
+        update={"subject": "worker"}
+    )
+    birth = envelope.process_birth
+    process = _ProcessEnvironment(birth.pid)
+    process.birth = f"{birth.provider}:{birth.boot_id}:{birth.start_ticks}"
+    worker = ExecutionCoordinator(worker_database, lease_environment=process)
+    revision = database.durable_revision()
+
+    with pytest.raises(OwnershipLost):
+        worker.claim_fleet_worker(ticket, resource_envelope=envelope)
+    assert database.durable_revision() == revision
+    worker.activate(worker.claim_fleet_worker(ticket)).assert_owner()
+
+
+def test_worker_claim_requires_agreement_between_reservation_and_queued_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database, _parent, ticket, _worker_database, worker = _owners(tmp_path)
+    revision = database.durable_revision()
+    # Keep the ticket, Journal and native identity fixed. Only the reservation
+    # observation in the claim transaction disagrees with the serial Run.
+    reservation = run_concurrency_admission(ticket.require_fleet_run_id())
+    with monkeypatch.context() as observed:
+        observed.setattr(SQLiteExecutionLeaseStore, "concurrency_in", lambda *_: reservation)
+        with pytest.raises(OwnershipLost):
+            worker.claim_fleet_worker(ticket)
+    assert database.durable_revision() == revision
+    worker.activate(worker.claim_fleet_worker(ticket)).assert_owner()
 
 
 @pytest.mark.parametrize(
