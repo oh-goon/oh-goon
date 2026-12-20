@@ -98,9 +98,8 @@ def nominate_changed_verification(
 ) -> dict[str, Any]:
     """Transport native changed-set packets without reconstructing ownership.
 
-    Each member uses the producer's two-target operation bound within one native
-    root/lifetime. Workspace context and remaining scope uncertainty stay with
-    the producer; the consumer retains explicit execution-policy obligations.
+    Keep the two-target relationship bound. A changed verifier can also need
+    its own explicit nomination in the same native read scope.
     """
     from hashmarks.operation_contract import validate_operation_response
     from hashmarks.verification_nomination_validation import validate_verification_nomination
@@ -133,16 +132,21 @@ def nominate_changed_verification(
             # A native reconciliation retries this complete composition; partial
             # observations from a previous generation are never accumulated.
             observations: list[dict[str, Any]] = []
-            checks: list[dict[str, Any]] = []
+            direct: dict[str, dict[str, Any]] = {}
+
+            def explicit_check(member: str) -> dict[str, Any]:
+                if member not in direct:
+                    nomination = native.verification.nomination(member)
+                    if validate_verification_nomination(nomination).get("valid") is not True:
+                        raise ValueError("Hashmarks rejected a required verification nomination")
+                    direct[member] = {"nomination": nomination, "workspace_prefix": ""}
+                return direct[member]
+
             dependencies: dict[str, Any] | None = None
             assets = native.verification.changed_set(asset_paths) if asset_paths else None
             if assets is not None:
                 validate_operation_response("changed_set_verification", assets)
-            for member in required:
-                nomination = native.verification.nomination(member)
-                if validate_verification_nomination(nomination).get("valid") is not True:
-                    raise ValueError("Hashmarks rejected a required policy proof")
-                checks.append({"nomination": nomination, "workspace_prefix": ""})
+            checks = [explicit_check(member) for member in required]
             for member in paths:
                 if dependency_base and member == dependency_base["lock_path"]:
                     try:
@@ -159,6 +163,25 @@ def nominate_changed_verification(
                 else:
                     changed, nominations = _changed_verification(native, member)
                     change = changed["changes"][0]
+                    # Consumers can occupy both target slots. Keep their evidence intact
+                    # and ask the producer only for the omitted changed verifier itself.
+                    if (
+                        change["classification"]["kind"] == "verifier"
+                        and changed["bounds"]["omitted_targets"]
+                        and not any(item["path"] == member for item in changed["targets"])
+                    ):
+                        own = explicit_check(member)
+                        nomination = own["nomination"]
+                        if (
+                            nomination.get("available") is not True
+                            or nomination["scope"] != "test-file"
+                            or nomination["verification_target"].get("test_symbol") is not None
+                            or nomination["verification_target"]["path"] != member
+                            or nomination["source_member_revision"]
+                            != change["source"]["member"]["member_revision"]
+                        ):
+                            raise ValueError("Missing or inconsistent changed verifier nomination")
+                        nominations.append(own)
                     observation = {
                         "changed_path": member,
                         "state": "CHANGED_TEST"

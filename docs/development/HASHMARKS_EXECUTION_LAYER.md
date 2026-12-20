@@ -446,9 +446,17 @@ Each observation retains its complete native changed-set packet. The ordinary
 executable projection omits duplicate contexts and relationships; support and
 dependency admission retain their consumed relationship views. Canonical packet
 facts and exact membership remain unchanged.
-Required policy proofs and changed-test nominations remain explicit. One native
-map/read session serves the supplied paths; producer bounds and source-member
-provenance remain in the bounded selection artifact. Oh-Goon applies accepted
+Two consumers can fill both target slots when a changed verifier also
+provides a fixture. If Hashmarks classifies the change as a verifier and
+reports omitted targets without returning the verifier itself, request
+its file nomination within the same native read. Reuse an existing explicit
+policy nomination for that file when available. Require the exact path and
+member revision. Keep both consumers and the intact bounded packet, including
+its omissions. No other change expands the search to recover omitted targets.
+The [regression](../../backend/tests/unit/integrations/test_hashmarks_development_verification.py)
+also checks that a nomination from before an edit cannot qualify the new file.
+
+Required policy proofs and changed-test nominations remain explicit. Oh-Goon applies accepted
 fast/daily cadence and native result admission; it does not infer another impact
 graph. Missing consumer proof stays SELECTION_UNVERIFIED or uses a specifically
 justified bounded execution-policy fallback. That policy cannot supply missing

@@ -4,13 +4,12 @@ from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from shutil import copytree
 from typing import Any, cast
+from unittest.mock import Mock
 
 import pytest
 from hashmarks import CodeMap
 
-from oh_goon.integrations.hashmarks.development_verification import (
-    nominate_changed_verification,
-)
+from oh_goon.integrations.hashmarks import nominate_changed_verification
 
 
 @pytest.fixture
@@ -247,6 +246,51 @@ def test_public_nominations_keep_native_bounded_verifiers_and_residual_qualifica
     assert all(
         row["nomination"]["execution_authority"] == "external" for row in linked["nominations"]
     )
+
+
+def test_changed_verifier_keeps_its_own_nomination_when_consumers_fill_the_packet(
+    nested_repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shared = "backend/tests/test_shared.py"
+    consumers = ("backend/tests/test_alpha.py", "backend/tests/test_bravo.py")
+    (nested_repository / shared).write_text(
+        "def shared_value():\n    return 17\ndef test_shared():\n    assert shared_value() == 17\n"
+    )
+    for consumer in consumers:
+        (nested_repository / consumer).write_text(
+            "from backend.tests.test_shared import shared_value\n"
+            "def test_user():\n    assert shared_value() == 17\n"
+        )
+
+    evidence = nominate_changed_verification(nested_repository, (shared,))
+    (row,) = evidence["observations"]
+    packet = row["changed_set"]
+    assert {item["path"] for item in packet["targets"]} == set(consumers)
+    assert packet["bounds"]["omitted_targets"] == 1
+    assert evidence["owner_coverage"] == "not-claimed"
+    assert row["qualification"] == packet["changes"][0]["consumer_scope"]
+    assert row["qualification"]["negative_evidence_admissible"] is False
+    assert row["state"] == "CHANGED_TEST"
+    nominations = [item["nomination"] for item in row["nominations"]]
+    assert sorted(n["verification_target"]["path"] for n in nominations) == sorted(
+        (*consumers, shared)
+    )
+    own = next(n for n in nominations if n["verification_target"]["path"] == shared)
+    assert own["available"] and own["runner_evidence"] == "pytest"
+    assert (
+        own["source_member_revision"] == packet["changes"][0]["source"]["member"]["member_revision"]
+    )
+
+    # A valid nomination from before an edit cannot qualify the new source.
+    member = nested_repository / shared
+    member.write_text(member.read_text().replace("17", "18"))
+    with CodeMap(nested_repository) as native:
+        observed = Mock(wraps=native, workspace=native.workspace)
+        observed.verification.nomination.return_value = own
+        monkeypatch.setattr("hashmarks.CodeMap", lambda *_args, **_kwargs: nullcontext(observed))
+        with pytest.raises(ValueError, match="changed verifier nomination"):
+            nominate_changed_verification(nested_repository, (shared,))
 
 
 def test_verification_support_keeps_its_needed_relationship_view_and_intact_packet(
