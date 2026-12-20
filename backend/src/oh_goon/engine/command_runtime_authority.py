@@ -10,10 +10,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from oh_goon.core import local_access_protocol
+from oh_goon.core.control_plane_environment import control_plane_environment_names
 from oh_goon.core.file_digest import sha256_file_with_size
-from oh_goon.core.sqlite_journal_vocabulary import SQLITE_JOURNAL_MODE_ENV
-from oh_goon.core.strict_executor_authority import STRICT_EXECUTOR_AUTHORITY_ENVIRONMENT
 from oh_goon.engine.atomic_execution_bytes import (
     SealedExecutionBytes,
     atomic_execution_bytes_supported,
@@ -24,26 +22,13 @@ from oh_goon.engine.atomic_execution_bytes import (
 from oh_goon.runtime import exec_guard_protocol
 
 
-def _non_exportable_process_environment() -> frozenset[str]:
-    return frozenset(
-        {
-            "OH_GOON_DB",
-            "OH_GOON_LEAGUE_FILE",
-            local_access_protocol.LOCAL_ACCESS_ENV,
-            "OH_GOON_PROGRESS_FD",
-            *exec_guard_protocol.ENVIRONMENT,
-            SQLITE_JOURNAL_MODE_ENV,
-            *STRICT_EXECUTOR_AUTHORITY_ENVIRONMENT,
-        }
-    )
-
-
 def sanitized_child_environment(
     argv: Sequence[str], env: Mapping[str, str] | None
 ) -> dict[str, str]:
     """Remove control-plane authority before process birth and preserve explicit lookup authority."""
     child = dict(os.environ if env is None else env)
-    blocked = {name.casefold() for name in _non_exportable_process_environment()}
+    reserved = (*control_plane_environment_names(), *exec_guard_protocol.ENVIRONMENT)
+    blocked = {name.casefold() for name in reserved}
     child = {name: value for name, value in child.items() if name.casefold() not in blocked}
     if env is not None and argv and _requires_path_lookup(argv[0]) and "PATH" not in child:
         raise ValueError(

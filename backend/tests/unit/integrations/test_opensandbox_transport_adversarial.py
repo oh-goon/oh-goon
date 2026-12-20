@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import tarfile
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -53,7 +54,7 @@ class _Response:
 
     def raise_for_status(self) -> None:
         if self.raise_error:
-            raise RuntimeError("http failure")
+            raise RuntimeError("private-probe-detail")
 
     def json(self) -> object:
         return self._payload
@@ -114,8 +115,9 @@ def test_probe_server_success_and_failure(monkeypatch: pytest.MonkeyPatch) -> No
     subject._probe_server(settings)
     assert http.calls[0][0] == "get"
     http.get_response = _Response(500, raise_error=True)
-    with pytest.raises(FleetPlanInvalid, match="not reachable"):
+    with pytest.raises(FleetPlanInvalid, match="not reachable") as refused:
         subject._probe_server(settings)
+    assert "private-probe-detail" not in "".join(traceback.format_exception(refused.value))
 
 
 def test_create_sandbox_binds_deny_all_resources_timeout_and_identity(
@@ -161,13 +163,14 @@ def test_create_sandbox_rejects_bad_provider_responses(
 def test_create_sandbox_wraps_transport_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     class Broken:
         def post(self, *args: object, **kwargs: object) -> object:
-            raise OSError("offline")
+            raise OSError("private-create-detail")
 
     monkeypatch.setattr(subject, "_httpx2", lambda: Broken())
-    with pytest.raises(FleetPlanInvalid, match="creation failed"):
+    with pytest.raises(FleetPlanInvalid, match="creation failed") as refused:
         subject._create_sandbox(
             _settings(), resources=CicdResourcePolicy(max_processes=None), timeout=None
         )
+    assert "private-create-detail" not in "".join(traceback.format_exception(refused.value))
 
 
 def test_destroy_sandbox_uses_api_and_falls_back_to_cli(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,10 +197,13 @@ def test_destroy_sandbox_reports_api_and_cleanup_failure(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(subject, "_httpx2", lambda: Broken())
     monkeypatch.setattr(
-        subject, "_run_osb", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("cli"))
+        subject,
+        "_run_osb",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("private-kill-detail")),
     )
-    with pytest.raises(FleetPlanInvalid, match="cleanup could not be established"):
+    with pytest.raises(FleetPlanInvalid, match="cleanup could not be established") as refused:
         subject._destroy_sandbox(_settings(), "sandbox")
+    assert "private-kill-detail" not in "".join(traceback.format_exception(refused.value))
 
 
 def test_destroy_sandbox_rejects_nonzero_provider_kill(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,9 +282,10 @@ def test_provider_cleanup_failure_preserves_result_and_cancellation(
 def test_cli_success_and_returned_output_contracts() -> None:
     good = CommandResult(returncode=0, stdout="", stderr="", argv=("osb",), duration_ms=1)
     subject._require_cli_success(good, "probe")
-    bad = CommandResult(returncode=4, stdout="", stderr="x" * 600, argv=("osb",), duration_ms=1)
-    with pytest.raises(FleetPlanInvalid, match="exit=4"):
+    bad = CommandResult(returncode=4, stdout="private-cli-output", stderr="private-cli-error")
+    with pytest.raises(FleetPlanInvalid, match="probe.*exit=4") as refused:
         subject._require_cli_success(bad, "probe")
+    assert "private-cli-" not in str(refused.value)
     events: list[tuple[str, str]] = []
     subject._observe_returned_output(None, "out", "err")
     subject._observe_returned_output(lambda stream, text: events.append((stream, text)), "", "")

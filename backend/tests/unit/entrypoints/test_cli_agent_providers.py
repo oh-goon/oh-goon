@@ -10,6 +10,7 @@ from typing import Any, Never
 import pytest
 
 from oh_goon.cli import main
+from oh_goon.core import local_access_protocol
 from oh_goon.core.models.agent_providers import (
     AgentMessage,
     AgentProviderError,
@@ -306,13 +307,22 @@ def test_setup_creates_an_offline_schema_backed_catalog_and_keeps_existing_setti
     assert path.read_bytes() == raw
 
 
+@pytest.mark.parametrize(
+    "invalid_option",
+    [
+        ("--base-url", "https://user:PRIVATE_SECRET@example.com/v1"),
+        ("--api-key-env", local_access_protocol.LOCAL_ACCESS_ENV),
+    ],
+)
 def test_invalid_setup_cannot_create_files_or_print_accidental_credentials(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     no_runtime: None,
+    invalid_option: tuple[str, str],
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv(local_access_protocol.LOCAL_ACCESS_ENV, "PRIVATE_SECRET")
     assert (
         main(
             [
@@ -323,8 +333,7 @@ def test_invalid_setup_cannot_create_files_or_print_accidental_credentials(
                 "litellm",
                 "--model",
                 "model",
-                "--base-url",
-                "https://user:PRIVATE_SECRET@example.com/v1",
+                *invalid_option,
             ]
         )
         == 2

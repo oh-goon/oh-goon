@@ -111,16 +111,16 @@ class _OpenSandboxTransport:
 
 
 def _plan(
-    threat_model: IsolationThreatModel,
     *,
+    trust_repository_code: bool,
     capabilities: PlanStepCapabilities | None = None,
 ) -> ResolvedFleetPlan:
     return ResolvedFleetPlan.create(
         name="isolation-contract",
         description="",
         execution=CicdExecutionPolicy(
-            trust_repository_code=(threat_model is IsolationThreatModel.TRUSTED_REPOSITORY),
-            resources=CicdResourcePolicy(cpu_millis=2000, memory_mib=4096, max_processes=256),
+            trust_repository_code=trust_repository_code,
+            resources=CicdResourcePolicy(cpu_millis=2000, memory_mib=4096),
         ),
         requirements=(),
         steps=(
@@ -174,15 +174,19 @@ def _settings(runtime: str) -> OpenSandboxSettings:
     )
 
 
-def test_trust_repository_code_compiles_to_backend_requirements() -> None:
-    assert (
-        isolation_requirements(True).minimum_kernel_boundary
-        is IsolationKernelBoundary.SHARED_HOST_KERNEL
-    )
-    assert (
-        isolation_requirements(False).minimum_kernel_boundary
-        is IsolationKernelBoundary.APPLICATION_KERNEL
-    )
+def test_bound_backend_must_meet_the_selected_repository_trust_boundary() -> None:
+    shared = _AvailableBackend(_capabilities("shared", IsolationKernelBoundary.SHARED_HOST_KERNEL))
+    isolated = _AvailableBackend(_capabilities("app", IsolationKernelBoundary.APPLICATION_KERNEL))
+    backends = (shared, isolated)
+    trusted = _plan(trust_repository_code=True)
+    untrusted = _plan(trust_repository_code=False)
+
+    shared_evidence = isolation_backend_evidence(shared)
+    assert select_bound_process_isolation_backend(trusted, shared_evidence, backends) is shared
+    with pytest.raises(FleetPlanInvalid):
+        select_bound_process_isolation_backend(untrusted, shared_evidence, backends)
+    app_evidence = isolation_backend_evidence(isolated)
+    assert select_bound_process_isolation_backend(untrusted, app_evidence, backends) is isolated
 
 
 def test_bubblewrap_is_reference_backend_for_trusted_repository_only() -> None:
@@ -193,7 +197,7 @@ def test_bubblewrap_is_reference_backend_for_trusted_repository_only() -> None:
 
 
 def test_bound_backend_selection_never_falls_back_after_run_admission() -> None:
-    plan = _plan(IsolationThreatModel.TRUSTED_REPOSITORY)
+    plan = _plan(trust_repository_code=True)
     admitted = _AvailableBackend(
         _capabilities("shared", IsolationKernelBoundary.SHARED_HOST_KERNEL),
         configuration="admitted",
@@ -212,7 +216,7 @@ def test_bound_backend_selection_never_falls_back_after_run_admission() -> None:
 
 
 def test_bound_backend_selection_rechecks_availability_without_reselection() -> None:
-    plan = _plan(IsolationThreatModel.TRUSTED_REPOSITORY)
+    plan = _plan(trust_repository_code=True)
     admitted = _AvailableBackend(
         _capabilities("shared", IsolationKernelBoundary.SHARED_HOST_KERNEL),
         configuration="stable",
@@ -245,19 +249,25 @@ def test_opensandbox_backend_is_vm_only_and_rejects_gvisor_for_deny_all_egress()
 
 
 def test_experimental_opensandbox_backend_accepts_only_deny_all_egress() -> None:
+    transport = _OpenSandboxTransport()
     backend = OpenSandboxProcessIsolation(
-        _settings(OpenSandboxRuntimeKind.KATA), transport=_OpenSandboxTransport()
+        _settings(OpenSandboxRuntimeKind.KATA), transport=transport
     )
+    admitted = isolation_backend_evidence(backend)
     restricted = PlanStepCapabilities(
         egress=CidrAllowlistPlanEgress(
             rules=(CidrPlanEgressRule(cidr="203.0.113.7/32", protocol="tcp", ports=(443,)),)
         ),
     )
-
+    plan = _plan(trust_repository_code=False, capabilities=restricted)
     with pytest.raises(FleetPlanInvalid, match="egress.mode=none only"):
-        backend.require_available(
-            _plan(IsolationThreatModel.HOSTILE_GENERATED_CODE, capabilities=restricted)
-        )
+        select_bound_process_isolation_backend(plan, admitted, (backend,))
+    assert transport.availability_checks == 0
+
+    deny_all = _plan(trust_repository_code=False)
+    assert select_bound_process_isolation_backend(deny_all, admitted, (backend,)) is backend
+    assert transport.availability_checks == 1
+    assert not transport.requests
 
 
 def test_opensandbox_runner_image_must_be_content_pinned() -> None:
@@ -343,7 +353,7 @@ def test_opensandbox_rechecks_server_before_each_attempt(tmp_path: Path) -> None
     backend = OpenSandboxProcessIsolation(
         _settings(OpenSandboxRuntimeKind.KATA), transport=transport
     )
-    plan = _plan(IsolationThreatModel.HOSTILE_GENERATED_CODE)
+    plan = _plan(trust_repository_code=False)
     step = plan.steps[0]
     with prepare_physical_test_run(
         RepositoryIdentity(path=repository),
@@ -374,7 +384,7 @@ def test_opensandbox_loss_after_admission_maps_to_executor_placement_lost(tmp_pa
         _settings(OpenSandboxRuntimeKind.KATA), transport=LostTransport()
     )
     seed_cicd_repository(tmp_path / "repo")
-    plan = _plan(IsolationThreatModel.HOSTILE_GENERATED_CODE)
+    plan = _plan(trust_repository_code=False)
     step = plan.steps[0]
     with prepare_physical_test_run(
         RepositoryIdentity(path=tmp_path / "repo"),
@@ -398,7 +408,7 @@ def test_backend_configuration_drift_after_admission_is_placement_loss(tmp_path:
         _settings(OpenSandboxRuntimeKind.KATA), transport=_OpenSandboxTransport()
     )
     seed_cicd_repository(tmp_path / "repo")
-    plan = _plan(IsolationThreatModel.HOSTILE_GENERATED_CODE)
+    plan = _plan(trust_repository_code=False)
     step = plan.steps[0]
     admitted = isolation_backend_evidence(backend)
     drifted = admitted.model_copy(update={"configuration_id": "changed-config"})
@@ -596,7 +606,7 @@ def test_opensandbox_plain_runc_is_rejected_even_with_attestation(tmp_path: Path
 
 
 def test_strict_cicd_run_admission_persists_exact_backend_evidence(tmp_path: Path) -> None:
-    plan = _plan(IsolationThreatModel.TRUSTED_REPOSITORY)
+    plan = _plan(trust_repository_code=True)
     target = structural_fleet_plan_target(plan)
     intent = resolve_capability_intent(OperationAction.EXECUTE_PLAN, target)
     repository = RepositoryIdentity(path=tmp_path / "repo")

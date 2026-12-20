@@ -10,15 +10,17 @@ Hashmarks standalone CLI/MCP installation is an external host concern and must n
 
 Evidence compatibility remains strict: evidence producer implementation identity is compared with the identity reported by the actually loaded Hashmarks runtime. Oh-Goon source code does not copy the current Hashmarks release/version/commit/tree/artifact identity as a parallel authority.
 
-Independent merge validation runs the reviewed base controller. It uses native uv
-to materialize the candidate's committed lock in a disposable dependency-only
-environment, then inspects that Hashmarks package as data through the base's
-supported public artifact-identity API. The candidate project, interpreter and
-package initializers do not execute. The resulting identity must exactly match
-the candidate evidence, including for changes to bytes under the same version.
-The base controller's own older installed Hashmarks is not the candidate's
-dependency selection authority. See the [trusted merge contract](../CI_CD_CONTRACT.md)
-for source, native-lock and package-confinement checks.
+The [reviewed base controller](../../backend/src/oh_goon/repository_tooling/verification_gate_control.py)
+first uses native uv to materialize the candidate's locked dependencies in a
+disposable environment without building or installing the candidate project.
+It inspects the selected Hashmarks package as data through the base's public
+artifact-identity API. The observed identity must match the candidate evidence,
+including when bytes change under the same version.
+
+When ordinary Python collection is required, uv then prepares the candidate
+project and its development environment. Native pytest collection can import
+candidate code in child processes. The base controller rechecks producer and
+source identity and retains the [merge decision](../CI_CD_CONTRACT.md).
 
 Changes to this independent admission control must be reviewed and merged before
 an upgrade can rely on them. Producer adoption still requires the selected
