@@ -25,7 +25,7 @@ from oh_goon.core.models.agent_providers import AgentConnection, AgentMessage, R
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan import ResolvedProviderAgentWorkload
 from oh_goon.core.models.model_usage import MAX_MODEL_USAGE_RECEIPT_BYTES, ModelUsageReport
-from oh_goon.core.models.provider_failure import ProviderFailureEvidence
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence, matches_provider_selection
 
 _HEADERS_ENV = "OH_GOON_AGENT_STEP_HEADERS"
 _USAGE_INVOCATION_ENV = "OH_GOON_AGENT_STEP_USAGE_ID"
@@ -99,7 +99,6 @@ def _read_provider_receipt(
 ) -> _ProviderReceipt | None:
     """Read one bounded original-invocation receipt without following a path alias."""
     from oh_goon.integrations.agent_provider_client import provider_tool_effects
-    from oh_goon.integrations.agent_provider_failures import matches_provider_selection
 
     no_follow = getattr(os, "O_NOFOLLOW", None)
     nonblocking = getattr(os, "O_NONBLOCK", None)
@@ -417,7 +416,9 @@ def execute_provider_agent(
         )
     if cleanup_failures:
         outcome = replace(
-            outcome, stderr="\n".join((outcome.stderr.rstrip(), *cleanup_failures)).lstrip("\n")
+            outcome,
+            resource_cleanup="unverified",
+            stderr="\n".join((outcome.stderr.rstrip(), *cleanup_failures)).lstrip("\n"),
         )
     if result.returncode == 3:
         outcome = replace(outcome, failure_kind="model_output_truncated")
@@ -515,6 +516,7 @@ def _worker(path: Path) -> int:
     from oh_goon.integrations.agent_provider_client import (
         AgentProviderClient,
         AgentProviderRequestError,
+        contains_provider_credential,
     )
 
     # The original Step prepared this bounded private request and explicit headers.
@@ -556,6 +558,12 @@ def _worker(path: Path) -> int:
     _write_provider_receipt(path, invocation_id, answer.usage)
     if len(answer.text.encode("utf-8")) > 65536:
         print("Agent record exceeds its output budget", file=sys.stderr)
+        return 2
+    private_headers = {
+        name: value for name, value in headers.items() if name not in connection.provider.headers
+    }
+    if contains_provider_credential(answer.text, private_headers):
+        print("Cannot safely publish the provider record", file=sys.stderr)
         return 2
     print(answer.text)
     return 0

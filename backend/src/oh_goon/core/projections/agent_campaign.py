@@ -122,6 +122,15 @@ def project_agent_campaign(
                                 "argv": list(attempt.argv),
                                 "exit_code": attempt.returncode,
                                 "observed_returncode": attempt.observed_returncode,
+                                **(
+                                    {
+                                        "provider_failure": attempt.provider_failure.model_dump(
+                                            mode="json"
+                                        )
+                                    }
+                                    if attempt.provider_failure is not None
+                                    else {}
+                                ),
                                 "supervisor": attempt.supervisor.model_dump(mode="json")
                                 if attempt.supervisor is not None
                                 else None,

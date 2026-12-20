@@ -4,6 +4,7 @@ import hashlib
 import json
 import multiprocessing
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -13,7 +14,9 @@ from unittest.mock import patch
 import pytest
 
 from oh_goon.core.agent_campaign_settlement import regression_feedback_context, regression_recovery
+from oh_goon.core.agent_provider_failover import provider_switch_for
 from oh_goon.core.errors import JournalConflict, JournalCorruption
+from oh_goon.core.models.agent_providers import AgentConnection, AgentProvidersConfig
 from oh_goon.core.models.agent_repair import (
     MAX_AGENT_CAMPAIGN_MESSAGE_CHARS,
     TRUNCATED_AGENT_CAMPAIGN_MESSAGE,
@@ -25,6 +28,7 @@ from oh_goon.core.models.agent_repair import (
     AgentRepairBudget,
     AgentRepairContext,
     AgentRepairStopReason,
+    provider_connection_digest,
 )
 from oh_goon.core.models.agent_review import AgentAdjudicationRecord, AgentReviewRecord
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
@@ -48,6 +52,7 @@ from oh_goon.core.models.fleet_plan_execution_policy import (
 )
 from oh_goon.core.models.goon_plan_source import PlanFileSource
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.core.models.run_admission import (
     DirectFleetExecutionAdmission,
@@ -56,6 +61,7 @@ from oh_goon.core.models.run_admission import (
 )
 from oh_goon.core.models.target import AgentStepDeliveryReference, FleetPlanTarget
 from oh_goon.core.product_identity import repository_id
+from oh_goon.core.projections.agent_campaign import project_agent_campaign
 from oh_goon.core.time import utc_now
 from oh_goon.core.vocabulary import (
     EffectBoundaryKind,
@@ -92,6 +98,7 @@ def campaign(
     maximum_runs: int = 2,
     write_roots: tuple[str, ...] = ("code.py",),
     recovery_digest: str | None = None,
+    provider_routes: tuple[str, ...] = (),
 ) -> tuple[Journal, RepositoryIdentity, AgentCampaignIntent]:
     journal = Journal(LocalDatabase(tmp_path / "state.db"))
     repository = RepositoryIdentity(
@@ -106,6 +113,7 @@ def campaign(
         original_execution_digest="original",
         budget=budget,
         maximum_runs=maximum_runs,
+        provider_routes=provider_routes,
         initial_phase="repair" if failure_driven else initial_phase,
         initial_step_ids=(initial_phase, "agent") if failure_driven else (initial_phase,),
         deadline_at=utc_now() + timedelta(seconds=60),
@@ -217,7 +225,7 @@ def phase_target(
             ),
         )
     base = structural_fleet_plan_target(plan)
-    return FleetPlanTarget(**{**base.model_dump(), "agent_repair": context})
+    return FleetPlanTarget.model_validate({**base.model_dump(), "agent_repair": context})
 
 
 def admit_phase(
@@ -268,12 +276,13 @@ def settle(
     exit_code: int = 0,
     settlement: PlanStepSettlementEvidence | None = None,
     attempts: bool = True,
+    provider_failure: ProviderFailureEvidence | None = None,
     record: AgentReviewRecord | AgentAdjudicationRecord | None = None,
     worktree_files_after: tuple[str, ...] = (),
 ) -> None:
     assert target.agent_repair is not None
     selected = target.plan.steps[0]
-    assert isinstance(selected, ResolvedCommandStep)
+    assert isinstance(selected, (ResolvedCommandStep, ResolvedAgentStep))
     start_run(journal, run_id)
     operation_id = start_repository(journal, run_id, repository)
     for event_type in (
@@ -302,7 +311,7 @@ def settle(
                 step_id="agent",
                 step_order=2,
             )
-    retained = selected.regression_failure is not None
+    retained = isinstance(selected, ResolvedCommandStep) and selected.regression_failure is not None
     diagnostic = b"regression failed\n"
     output = (
         PlanOutputEvidence(
@@ -327,7 +336,7 @@ def settle(
                 steps=(
                     step_type(
                         step_id=target.plan.steps[0].step_id,
-                        kind="command",
+                        kind=selected.kind,
                         argv=("check",),
                         stdout_evidence=output,
                         stderr_evidence=output,
@@ -367,7 +376,12 @@ def settle(
                                 attempt=1,
                                 returncode=exit_code,
                                 observed_returncode=exit_code,
-                                physical_execution_id="physical-regression" if retained else None,
+                                physical_execution_id="physical-regression"
+                                if retained
+                                else (
+                                    f"physical-{run_id}" if provider_failure is not None else None
+                                ),
+                                provider_failure=provider_failure,
                                 stdout_evidence=output,
                                 stderr_evidence=output,
                                 repository_state_before="before",
@@ -889,6 +903,253 @@ def _recovery_review(
             ),
         }
     )
+
+
+def _route(name: str, port: int) -> AgentConnection:
+    return AgentConnection.select(
+        AgentProvidersConfig.model_validate(
+            {
+                "providers": {
+                    name: {
+                        "api": "openai-chat-completions",
+                        "base_url": f"http://127.0.0.1:{port}/v1",
+                    }
+                },
+                "models": {name: {"provider": name, "model": "fixture"}},
+            }
+        ),
+        name,
+    )
+
+
+_PRIMARY = _route("primary", 8001)
+_BACKUP = _route("backup", 8002)
+_LAST = _route("last", 8003)
+_ROUTES = tuple(provider_connection_digest(item) for item in (_PRIMARY, _BACKUP, _LAST))
+_REFUSAL = ProviderFailureEvidence(
+    origin="provider",
+    kind="transient_refusal",
+    stage="response_headers",
+    acceptance="rejected",
+    http_status=429,
+    rejection_code="rate_limit_exceeded",
+    tool_effects="not_applicable",
+)
+
+
+def _admit_review(
+    journal: Journal,
+    repository: RepositoryIdentity,
+    route: AgentConnection,
+    run_id: str = "campaign",
+    *,
+    changed: bool = False,
+) -> FleetPlanTarget:
+    ordinal = len(journal.agent_campaign("campaign").phases) + 1
+    context = phase_target(journal, ordinal=ordinal).agent_repair
+    assert context is not None
+    phase = json.dumps(
+        {
+            "campaign": {
+                "run_ordinal": ordinal,
+                "remaining_runs_after_admission": context.max_attempts - ordinal,
+            },
+            "reviews": ["foreign"] if changed else [],
+        },
+        separators=(",", ":"),
+    )
+    step = ResolvedAgentStep.model_validate(
+        {
+            "step_id": "review",
+            "timeout_seconds": 10,
+            "workload": {"harness": "provider-review", "connection": route},
+            "delivery_sha256": "a" * 64,
+            "handoff_identity": "frozen",
+            "source_step_id": "review",
+            "review_context": phase,
+        }
+    )
+    plan = ResolvedFleetPlan.create(
+        name="review",
+        description="Provider review",
+        execution=MaintenanceExecutionPolicy(),
+        steps=(step,),
+    )
+    target = FleetPlanTarget(
+        kind="fleet_plan",
+        plan=plan,
+        source=PlanFileSource(sha256="0" * 64),
+        identity=structural_execution_identity(plan),
+        agent_repair=context,
+        agent_deliveries=(
+            AgentStepDeliveryReference(
+                step_id="review",
+                handoff_identity="frozen",
+                delivery_sha256="a" * 64,
+                reference_id=f"delivery-{run_id}",
+            ),
+        ),
+    )
+    intent = FleetRunAdmissionIntent(
+        target=target,
+        capability=capability_snapshot(OperationAction.EXECUTE_PLAN, target),
+        execution=DirectFleetExecutionAdmission(),
+        repository_admissions=repository_admissions_for(target, (repository,)),
+    )
+    admit_run(
+        journal, run_id, intent, fleet_repository_scope({repository.repository_id}), [repository]
+    )
+    return target
+
+
+def test_provider_switch_binds_failure_successor_and_convergence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    journal, repo, _ = campaign(
+        tmp_path, maximum_runs=4, provider_routes=_ROUTES, recovery_digest=_RECOVERY_DIGEST
+    )
+    with pytest.raises(JournalConflict, match="provider route"):
+        _admit_review(journal, repo, _BACKUP)
+    target = _admit_review(journal, repo, _PRIMARY)
+    settle(journal, repo, "campaign", target, exit_code=2, provider_failure=_REFUSAL)
+    view = journal.read_view()
+    failed = view.required_run_detail("campaign")
+    switch = provider_switch_for(view.campaign("campaign"), failed, successor_run_id="new")
+    assert switch is not None
+    assert switch.from_digest == _ROUTES[0] and switch.to_digest == _ROUTES[1]
+    choice = decision(journal, next_phase="review").model_copy(update={"provider_switch": switch})
+    for forged in (
+        switch.model_copy(update={"physical_execution_id": "unrelated"}),
+        switch.model_copy(update={"to_digest": _ROUTES[2]}),
+        switch.model_copy(update={"not_before": switch.not_before - timedelta(seconds=1)}),
+    ):
+        with pytest.raises(JournalConflict, match="settled provider failure"):
+            journal.commit_agent_campaign_decision(
+                choice.model_copy(update={"provider_switch": forged})
+            )
+    committed = journal.commit_agent_campaign_decision(choice)
+    assert journal.commit_agent_campaign_decision(choice) == committed
+    with pytest.raises(JournalConflict, match="predecessor"):
+        journal.commit_agent_campaign_decision(choice.model_copy(update={"decision_id": "other"}))
+    with monkeypatch.context() as clock:
+        clock.setattr(
+            "oh_goon.runtime.journal.utc_now", lambda: switch.not_before - timedelta(microseconds=1)
+        )
+        with pytest.raises(JournalConflict, match="time bounds"):
+            _admit_review(journal, repo, _BACKUP, "new")
+    time.sleep(max(0.0, (switch.not_before - utc_now()).total_seconds()))
+    with pytest.raises(JournalConflict, match="provider route"):
+        _admit_review(journal, repo, _LAST, "new")
+    with pytest.raises(JournalConflict, match="authorized Run"):
+        _admit_review(journal, repo, _BACKUP, "other")
+    with pytest.raises(JournalConflict, match="original review"):
+        _admit_review(journal, repo, _BACKUP, "new", changed=True)
+    assert journal.agent_campaign("campaign") == committed
+    replacement = _admit_review(journal, repo, _BACKUP, "new")
+    settle(journal, repo, "new", replacement, record=_recovery_review("candidate", clean=True))
+    journal.commit_agent_campaign_decision(decision(journal, decision_id="verify"))
+    run_id, target = admit_phase(journal, repo, ordinal=3, phase="verification")
+    settle(journal, repo, run_id, target)
+    journal.commit_agent_campaign_decision(
+        decision(journal, decision_id="complete", stop=AgentRepairStopReason.CONVERGED)
+    )
+    reopened = Journal(LocalDatabase(tmp_path / "state.db")).agent_campaign_result("campaign")
+    assert reopened.converged and reopened.campaign_journal is not None
+    assert reopened.admitted_run_ids == ("campaign", "new", "phase-3")
+    assert reopened.attempts[0].operations == failed.operations
+    assert provider_switch_for(reopened.campaign_journal, failed, successor_run_id="new") == switch
+    report = project_agent_campaign(
+        "campaign", reopened.attempts, campaign=reopened.campaign_journal
+    )
+    assert report["result"] == "converged"
+    assert report["runs"][0]["outcome"] == "ATTENTION_REQUIRED"
+    assert report["runs"][0]["recorded_steps"][0]["attempts"][0][
+        "provider_failure"
+    ] == _REFUSAL.model_dump(mode="json")
+    # A projection must independently reconcile the switch against the exact
+    # original attempt, even if the terminal decision claims convergence.
+    forged_decision = choice.model_copy(
+        update={"provider_switch": switch.model_copy(update={"operation_id": "unrelated"})}
+    )
+    forged_readback = reopened.campaign_journal.model_copy(
+        update={
+            "records": tuple(
+                row.model_copy(update={"fact": forged_decision}) if row.fact == choice else row
+                for row in reopened.campaign_journal.records
+            )
+        }
+    )
+    assert (
+        project_agent_campaign("campaign", reopened.attempts, campaign=forged_readback)["result"]
+        == "incomplete"
+    )
+
+
+@pytest.mark.parametrize("reason", ["ambiguous", "tools", "exhausted", "unapproved", "foreign-api"])
+def test_provider_refusal_is_not_implicit_permission(tmp_path: Path, reason: str) -> None:
+    journal, repo, _ = campaign(
+        tmp_path,
+        maximum_runs=2 if reason == "exhausted" else 4,
+        recovery_digest=_RECOVERY_DIGEST,
+        provider_routes=() if reason == "unapproved" else _ROUTES,
+    )
+    target = _admit_review(journal, repo, _PRIMARY)
+    failure = _REFUSAL
+    if reason == "ambiguous":
+        failure = ProviderFailureEvidence(
+            origin="provider",
+            kind="unknown",
+            stage="response_headers",
+            acceptance="unknown",
+            http_status=503,
+            tool_effects="not_applicable",
+        )
+    elif reason == "tools":
+        failure = _REFUSAL.model_copy(update={"tool_effects": "reported"})
+    elif reason == "foreign-api":
+        failure = _REFUSAL.model_copy(update={"rejection_code": "rate_limit_error"})
+    settle(journal, repo, "campaign", target, exit_code=2, provider_failure=failure)
+    view = journal.read_view()
+    assert (
+        provider_switch_for(
+            view.campaign("campaign"), view.required_run_detail("campaign"), successor_run_id="new"
+        )
+        is None
+    )
+    with pytest.raises(JournalConflict):
+        journal.commit_agent_campaign_decision(decision(journal, next_phase="review"))
+    assert journal.read_view().revision == view.revision
+
+
+def test_provider_stop_before_replacement_prevents_admission(tmp_path: Path) -> None:
+    journal, repo, _ = campaign(
+        tmp_path, maximum_runs=4, provider_routes=_ROUTES, recovery_digest=_RECOVERY_DIGEST
+    )
+    target = _admit_review(journal, repo, _PRIMARY)
+    unavailable = ProviderFailureEvidence(
+        origin="transport",
+        kind="pre_send_unavailable",
+        stage="before_send",
+        acceptance="not_sent",
+        tool_effects="not_applicable",
+    )
+    settle(journal, repo, "campaign", target, exit_code=2, provider_failure=unavailable)
+    view = journal.read_view()
+    switch = provider_switch_for(
+        view.campaign("campaign"), view.required_run_detail("campaign"), successor_run_id="new"
+    )
+    assert switch is not None
+    journal.commit_agent_campaign_decision(
+        decision(journal, next_phase="review").model_copy(update={"provider_switch": switch})
+    )
+    journal.commit_agent_campaign_decision(
+        decision(journal, decision_id="stop", stop=AgentRepairStopReason.CANCELLED)
+    )
+    with pytest.raises(JournalConflict, match="terminal decision"):
+        _admit_review(journal, repo, _BACKUP, "new")
+    assert journal.read_view().run_detail("new") is None
+    assert journal.agent_campaign_result("campaign").admitted_run_ids == ("campaign",)
 
 
 def _recovery_adjudication() -> AgentAdjudicationRecord:

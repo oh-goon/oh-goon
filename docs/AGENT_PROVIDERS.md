@@ -491,10 +491,59 @@ existing recovery controls. The runtime checks controller
 ownership, repository effects and current source again before advancing.
 Ordinary `--authorize-repair` campaigns cannot acquire recovery permission
 after a crash. Starting the app, reading history and inspecting recovery
-never launch another repair phase. Recovery preserves the selected provider
-and starts no replacement native session for an unsettled Run. Supervised
+never launch another repair phase. Recovery preserves the approved provider
+selection and starts no replacement native session for an unsettled Run. Supervised
 campaigns record a new Journal fact. Keep this version or a later compatible
 version for that state. Existing campaign history remains readable.
+
+### Approve alternate providers for a supervised repair
+
+By default a provider failure stops the campaign. To allow failover, set
+`agent.model_profile` explicitly in the local workflow. Prepare its original
+lock with that primary profile. For example, if the provider catalog maps
+the `review-secondary` profile to provider `reserve`, opt in at launch.
+
+```sh
+oh-goon run run.yml --authorize-repair --supervise-repair cleanup-43 \
+  --failover-provider reserve:review-secondary
+```
+
+**Each alternate is an approved disclosure recipient.** It may receive the
+task, selected Skill, captured repository evidence and applicable prior review
+or regression feedback. List up to three distinct `PROVIDER:PROFILE` pairs in
+order. Use the same command, order and catalog entries on restart. The
+controller freezes these profiles at admission. A changed or missing route
+blocks recovery. There is no implicit default or return to an earlier provider.
+
+- Use direct `provider-review`, `provider-adjudicate` and `provider-proposal`
+  Steps with the `configured_model` recipient, no pinned Step model and no
+  tools. Native harnesses, shared Runs and scheduled work cannot opt in.
+- Use distinct endpoints with the same API, request and response limits,
+  timeout, output token limit and token parameter. Remote endpoints require
+  HTTPS. A loopback route stays local and HTTPS cannot downgrade to HTTP.
+  Supply separate environment credentials if needed. File-backed settings,
+  proxies, custom headers, extra model parameters and provider history are
+  ineligible.
+- The first Step must have one settled attempt, verified cleanup and either a
+  [confirmed pre-send outage or explicit transient refusal](#inspect-an-inference-failure).
+  Every later Step, including any apply command, must be unstarted. Ambiguous
+  delivery, partial work, tool effects, authentication failures and failing
+  checks cannot trigger a switch.
+
+The Journal records the failed Run, physical attempt, route digests, earliest
+start time and one successor Run ID before dispatch. Inspect `decision_history`
+with `oh-goon runs campaign cleanup-43 --json`. A restart honors the same ID
+and remaining wait. Delays are one, two and four seconds for successive
+switches. Cancellation or deadline expiry stops the wait. The new Run repeats
+the same phase and review pass after source and authority checks. Later Agent
+phases stay with that provider unless another eligible failure occurs.
+
+Each failed Run consumes a slot under the original deadline. For example,
+two review passes allow six Runs. After a refusal and a replacement review,
+four remain. A clean candidate can still proceed to verification, but a new
+finding would require five more Runs through verification, so the campaign
+stops before adjudication. Check the original and replacement Runs separately
+for usage. Missing usage remains unknown. The campaign has no monetary cap.
 
 ### Investigate and continue stopped campaigns
 
@@ -1827,7 +1876,8 @@ Unconfirmed cleanup still requires the original recovery path.
 An absent field means no such observation is available. This includes
 historical receipts and transports that bypass the broker, such as signed-in
 and service Codex sessions. Native text and verifier exits cannot supply
-provider evidence. No observation authorizes a retry or a provider change.
+provider evidence. Switching additionally requires [prior approval and a
+settled campaign decision](#approve-alternate-providers-for-a-supervised-repair).
 
 ## Observed model usage
 
