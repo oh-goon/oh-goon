@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from oh_goon.core.errors import FleetDomainError, FleetPlanInvalid, RunNotFound, StateConflict
 from oh_goon.core.models.agent_continuation import (
@@ -23,9 +23,11 @@ from oh_goon.core.models.fleet_plan import ResolvedCommandStep
 from oh_goon.core.models.fleet_plan_evidence import FailedPlanStepTeardownEvidence
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.run import FleetRunDetail
+from oh_goon.core.models.run_feedback import MAX_RUN_FEEDBACK_STEPS
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.product_identity import repository_subject_instance_id, stable_id
 from oh_goon.core.projections.agent_controls import native_agent_control_mode
+from oh_goon.core.projections.run_handoff import handoff_feedback
 from oh_goon.integrations.fleet_plan_native_steps import require_native_agent_compatibility
 from oh_goon.runtime.agent_providers import (
     agent_providers_path,
@@ -47,7 +49,10 @@ def _stopped_campaign(
         raise StateConflict("Continuation requires a committed stopped campaign and admitted Run")
     if decision.stop_reason is AgentRepairStopReason.CANCELLED or decision.unresolved_run_ids:
         raise StateConflict("Cancelled or unresolved campaign work cannot authorize continuation")
-    for detail in details:
+    phases = campaign.phases
+    if len(phases) != len(details):
+        raise StateConflict("Campaign phase membership is incomplete")
+    for phase, detail in zip(phases, details, strict=True):
         if not detail.run.status.terminal or detail.outcome.value == "CANCELLED":
             raise StateConflict("Every campaign Run must be terminal and uncancelled")
         target = detail.run.target
@@ -55,6 +60,12 @@ def _stopped_campaign(
             not isinstance(target, FleetPlanTarget)
             or target.agent_repair is None
             or target.agent_repair.repair_id != campaign.campaign_id
+            or detail.journal_revision != campaign.journal_revision
+            or phase.campaign_id != campaign.campaign_id
+            or phase.fleet_run_id != detail.run.fleet_run_id
+            or phase.context != target.agent_repair
+            or phase.execution_digest != target.execution_digest
+            or phase.selected_step_ids != tuple(step.step_id for step in target.plan.steps)
             or len(detail.run.targets) != 1
             or detail.run.targets[0].repository_id != campaign.intent.repository_id
             or len(detail.operations) != 1
@@ -95,6 +106,84 @@ def _stopped_campaign(
             ):
                 raise StateConflict("Campaign process cleanup is not verified")
     return campaign, details
+
+
+def campaign_handoff(campaign: AgentCampaignReadback, details: tuple[FleetRunDetail, ...]) -> str:
+    """Carry observations from the stopped campaign cut, never fresh task or command authority."""
+    decision = campaign.terminal_decision
+    assert decision is not None and decision.stop_reason is not None
+    phases = campaign.phases
+    latest = details[-1].feedback
+    first = details[0].feedback if len(details) > 1 else latest
+    initial = phases[0]
+    goals = [
+        {
+            "fleet_run_id": initial.fleet_run_id,
+            "candidate_identity": initial.context.candidate_identity,
+            "scope_identity": initial.context.scope_identity,
+            **goal.model_dump(mode="json"),
+        }
+        for goal in first.goals
+    ]
+
+    # A final CLEAN review has no check Steps. Preserve the actual regression
+    # and verification results for the stopped candidate, with failures first.
+    checks: list[dict[str, Any]] = []
+    recorded: set[str] = set()
+    omitted = 0
+    for phase, detail in zip(reversed(phases), reversed(details), strict=True):
+        context = phase.context
+        if context.phase not in {"regression", "verification"}:
+            continue
+        if (
+            context.phase in recorded
+            or context.candidate_identity != decision.candidate_identity
+            or context.scope_identity != decision.scope_identity
+        ):
+            omitted += len(phase.selected_step_ids)
+            continue
+        recorded.add(context.phase)
+        feedback = latest if detail is details[-1] else detail.feedback
+        omitted += feedback.omissions.steps
+        for step in feedback.steps:
+            checks.append(
+                {
+                    "phase": context.phase,
+                    "fleet_run_id": phase.fleet_run_id,
+                    "candidate_identity": context.candidate_identity,
+                    "scope_identity": context.scope_identity,
+                    "step_id": step.step_id,
+                    "step_execution_id": step.step_execution_id,
+                    "status": step.status,
+                    "classification": step.diagnostic.classification,
+                    "settlement": step.settlement.model_dump(mode="json"),
+                }
+            )
+    checks.sort(key=lambda row: row["settlement"]["outcome"] == "SUCCESS")
+    return json.dumps(
+        {
+            "feedback": handoff_feedback(latest),
+            "campaign_context": {
+                "authority": "observation_only",
+                "campaign_id": campaign.campaign_id,
+                "campaign_revision": campaign.latest_revision,
+                "decision_id": decision.decision_id,
+                "stop_reason": decision.stop_reason.value,
+                "candidate_identity": decision.candidate_identity,
+                "scope_identity": decision.scope_identity,
+                "candidate_freshness": "recorded_not_live",
+                "original_goals": goals,
+                "checks": checks[:MAX_RUN_FEEDBACK_STEPS],
+                "unrecorded_phases": sorted({"regression", "verification"} - recorded),
+                "omissions": {
+                    "original_goals": first.omissions.goals,
+                    "checks": omitted + max(0, len(checks) - MAX_RUN_FEEDBACK_STEPS),
+                },
+            },
+        },
+        ensure_ascii=True,
+        separators=(",", ":"),
+    )
 
 
 def _verification(
@@ -342,6 +431,31 @@ def _existing(
     )
 
 
+def reviewed_campaign(
+    service: FleetPlanService, review: AgentContinuationReview
+) -> tuple[AgentCampaignReadback, tuple[FleetRunDetail, ...]]:
+    """Require the same reviewed parent and verification set at both boundaries."""
+    campaign, details = _stopped_campaign(service, review.campaign_id)
+    decision = campaign.terminal_decision
+    assert campaign.intent is not None and decision is not None
+    previous = details[-1]
+    target = previous.run.target
+    assert isinstance(target, FleetPlanTarget)
+    verification, timeouts, _ = _verification(details)
+    if (
+        campaign.campaign_id != review.campaign_id
+        or campaign.latest_revision != review.campaign_revision
+        or decision.decision_id != review.decision_id
+        or previous.run.fleet_run_id != review.previous_run_id
+        or target.execution_digest != review.previous_execution_digest
+        or campaign.intent.repository_id != review.repository_id
+        or verification != review.verification
+        or timeouts != review.verification_timeouts
+    ):
+        raise StateConflict("Campaign authority changed since continuation inspection")
+    return campaign, details
+
+
 def continue_agent_campaign(
     service: FleetPlanService, campaign_or_run_id: str, request: AgentContinuationRequest
 ) -> AgentContinuationResult:
@@ -360,24 +474,7 @@ def continue_agent_campaign(
     try:
         if service._repositories is None:
             raise FleetPlanInvalid("Continuation requires the registered repository owner")
-        campaign, details = _stopped_campaign(service, campaign_or_run_id)
-        decision = campaign.terminal_decision
-        assert campaign.intent is not None and decision is not None
-        previous = details[-1]
-        target = previous.run.target
-        assert isinstance(target, FleetPlanTarget)
-        verification, timeouts, _ = _verification(details)
-        if (
-            campaign.campaign_id != review.campaign_id
-            or campaign.latest_revision != review.campaign_revision
-            or decision.decision_id != review.decision_id
-            or previous.run.fleet_run_id != review.previous_run_id
-            or target.execution_digest != review.previous_execution_digest
-            or campaign.intent.repository_id != review.repository_id
-            or verification != review.verification
-            or timeouts != review.verification_timeouts
-        ):
-            raise StateConflict("Campaign authority changed since continuation inspection")
+        campaign, details = reviewed_campaign(service, review)
         repository = service._repositories.require_included(review.repository_id)
         if (
             repository_subject_instance_id(repository.path) != review.repository_instance_id
@@ -396,15 +493,7 @@ def continue_agent_campaign(
         refusals = _selection_refusals(service, selected)
         if refusals:
             raise FleetPlanInvalid(" ".join(refusals))
-        context = json.dumps(
-            {
-                "feedback": previous.model_copy(
-                    update={"campaign_journal": campaign}
-                ).feedback.model_dump(mode="json", by_alias=True)
-            },
-            ensure_ascii=True,
-            separators=(",", ":"),
-        )
+        context = campaign_handoff(campaign, details)
         started = service.run_native_agent(
             selected=selected,
             workspace=repository.path,

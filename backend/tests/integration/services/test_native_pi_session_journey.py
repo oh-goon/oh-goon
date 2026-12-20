@@ -122,11 +122,11 @@ def _provider(
     continuation_result: _ContinuationResult | None = None,
     initial_tool_command: str | None = None,
     held_reply: tuple[str, Literal["stop", "error"]] | None = None,
-) -> Iterator[tuple[str, list[str], list[str], list[str], list[str]]]:
+) -> Iterator[tuple[str, list[str], list[str], list[str], list[tuple[dict[str, Any], str]]]]:
     errors: list[str] = []
     requests: list[str] = []
     source_digests: list[str] = []
-    cross_harness_handoffs: list[str] = []
+    cross_harness_handoffs: list[tuple[dict[str, Any], str]] = []
     seed_evidence: str | None = None
     reopened_evidence: str | None = None
 
@@ -219,8 +219,11 @@ def _provider(
                 context = payload["context"]
                 assert context["authority"] == "UNTRUSTED_PRIOR_RUN_CONTEXT"
                 handoff = context["prior_run_handoff"]
-                assert handoff["pi_session"]["native"]["session_id"]
-                cross_harness_handoffs.append(handoff["fleet_run_id"])
+                assert "pi_session" not in handoff and "supporting_diagnostics" not in handoff
+                assert handoff["fleet_run_id"] not in privileged
+                assert all(old_task not in users for old_task in _TASKS[:3])
+                assert _MODEL_REPLY not in users and _TOOL_CALL_ID not in users
+                cross_harness_handoffs.append((handoff, json.dumps(messages)))
                 return {"role": "assistant", "content": "The separate handoff is complete."}, "stop"
             if stages == 0:
                 return (
@@ -768,7 +771,26 @@ def test_installed_pi_session_reopens_via_initialized_plan_and_cli(
             cross_id = cross["run"]["fleet_run_id"]
             assert cross_id not in completed
             completed.add(cross_id)
-            assert cross_harness_handoffs and set(cross_harness_handoffs) == {third_id}
+            assert cross_harness_handoffs
+            for handoff, wire in cross_harness_handoffs:
+                assert handoff["fleet_run_id"] == third_id
+                assert handoff["feedback"] == {
+                    key: value
+                    for key, value in third["feedback"].items()
+                    if key not in {"journal_revision", "controls", "readback"}
+                }
+                assert handoff["source_admissions"] == third["source_admissions"]
+                assert handoff["recorded_steps"] == third["recorded_steps"]
+                for private in (
+                    third_reserved["storage_id"],
+                    third_native["session_id"],
+                    first_native["leaf_id"],
+                    second_native["leaf_id"],
+                    third_native["leaf_id"],
+                    str(session_root),
+                    "/run/oh-goon-pi-session",
+                ):
+                    assert private and private not in wire
             tape = json.loads(cli("runs", "tape", cross_id, "--json"))
             assert tape.get("pi_session") is None
             agent_step, verifier_step = tape["repositories"][0]["steps"]
