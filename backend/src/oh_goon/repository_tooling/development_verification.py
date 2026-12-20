@@ -88,6 +88,17 @@ from oh_goon.repository_tooling.verification_gate_control import (
 ROOT = Path(__file__).resolve().parents[4]
 _SCHEMA: Literal["oh-goon.development-verification/v1"] = "oh-goon.development-verification/v1"
 _MERGE_MARKER = "not certification and not slow and not daily"
+# These campaigns launch multiple real workers per case. A shared batch of
+# 64 exhausted the hosted window in serial timeout recovery. Give each
+# admitted case its own ordinary batch without selecting any extra work.
+_CAMPAIGN_PROCESS_SUITES = frozenset(
+    {
+        "backend/tests/integration/services/test_agent_provider_failover.py",
+        "backend/tests/integration/services/test_agent_regression_recovery.py",
+        "backend/tests/integration/services/test_cli_workflow_lifecycle.py",
+    }
+)
+_PYTEST_BATCH_SECONDS = 180
 _STATIC = Literal["python", "frontend", "architecture", "generated", "package"]
 
 
@@ -1498,6 +1509,12 @@ def execute_change(
     if phase != "static" and plan.pytest:
         with tempfile.TemporaryDirectory(prefix="oh-goon-change-result-") as directory:
             report = Path(directory) / "pytest.json"
+            isolated = {
+                row["selector"]
+                for key in ("pytest_admission", "dependency_admission")
+                for row in plan.evidence.get(key, {}).get("collection", {}).get("selected", [])
+                if row["file"] in _CAMPAIGN_PROCESS_SUITES
+            }
             result = run_command(
                 sys.executable,
                 "-m",
@@ -1516,7 +1533,11 @@ def execute_change(
                 "--batch-size",
                 "64",
                 "--batch-timeout",
-                "180",
+                str(_PYTEST_BATCH_SECONDS),
+                *(
+                    f"--member-timeout={member}={_PYTEST_BATCH_SECONDS}"
+                    for member in sorted(isolated)
+                ),
                 "--marker",
                 _MERGE_MARKER,
                 "--report-path",
