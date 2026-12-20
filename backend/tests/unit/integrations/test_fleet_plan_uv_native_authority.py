@@ -1398,6 +1398,8 @@ def test_physical_attempt_consumes_prepared_uv_cache_and_binds_result_identity(
 
     step_binding = SimpleNamespace(
         managed_runtime=runtime,
+        host_tools=(),
+        host_environment={},
         sandbox_bindings=(binding,),
         hosts=(),
         execution_authority=object(),
@@ -1405,8 +1407,6 @@ def test_physical_attempt_consumes_prepared_uv_cache_and_binds_result_identity(
     )
     inputs = SimpleNamespace(
         step_binding=lambda _step: step_binding,
-        host_tools_for=lambda _step: (),
-        host_environment_for=lambda _step: {},
         runtime_root=None,
         isolation_backend=None,
         resources=None,

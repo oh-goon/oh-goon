@@ -622,7 +622,7 @@ class IsolatedProcessRequest:
     attempt: FleetPlanStepAttempt
     argv: tuple[str, ...]
     cwd: Path
-    env: dict[str, str]
+    env: dict[str, str] = field(repr=False)
     read_only_workspace: SourceSnapshotBinding | None = None
     # Only the original journal may project this from the signed source stage.
     # Native execution remains refused until original physical LACE custody qualifies.

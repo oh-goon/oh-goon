@@ -10,14 +10,17 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from oh_goon.core.fleet_plan_tool_requirements import shell_runtime_support_tool_names
-from oh_goon.core.models.fleet_plan import ResolvedCommandStep
+from oh_goon.core.models.fleet_plan import PlanPublishedOutput, ResolvedCommandStep
 from oh_goon.core.models.fleet_plan_step_contract import PlanStepCapabilities
+from oh_goon.core.models.fleet_plan_values import HostEnvironmentPart, ResolvedEnvironmentBinding
 from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.integrations._fleet_plan_opensandbox_transport import _request_payload
 from oh_goon.integrations._fleet_plan_sandbox_launch import sandbox_process_launch
+from oh_goon.integrations._fleet_plan_step_dataflow import bind_step_outputs
 from oh_goon.integrations.content_snapshot import SnapshotBinding, snapshot_identity
 from oh_goon.integrations.fleet_plan_atomic_runtime_authority import bind_atomic_runtime_authority
 from oh_goon.integrations.fleet_plan_bubblewrap_isolation import BubblewrapProcessIsolation
+from oh_goon.integrations.fleet_plan_environment import strict_plan_environment
 from oh_goon.integrations.fleet_plan_process_isolation import (
     IsolatedProcessRequest,
 )
@@ -105,20 +108,33 @@ def _prepare_remote_root(
 
 
 def test_step_tool_authority_is_consistent_across_local_and_remote_isolation(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repository = tmp_path / "repo"
     seed_cicd_repository(repository)
+    monkeypatch.setenv("SHELL_INPUT", "shell-only")
+    monkeypatch.setenv("PLAIN_INPUT", "plain-only")
     shell_step = ResolvedCommandStep(
         timeout_seconds=3600,
         step_id="shell-owner",
         argv=("true",),
         capabilities=PlanStepCapabilities(tools=("sh",)),
+        environment=(
+            ResolvedEnvironmentBinding(
+                name="TOKEN", parts=(HostEnvironmentPart(name="SHELL_INPUT"),)
+            ),
+        ),
+        outputs=(PlanPublishedOutput(name="value", path="result.txt"),),
     )
     plain_step = ResolvedCommandStep(
         timeout_seconds=3600,
         step_id="plain",
-        argv=("true",),
+        argv=("true", "${{ steps.shell-owner.outputs.value }}"),
+        environment=(
+            ResolvedEnvironmentBinding(
+                name="TOKEN", parts=(HostEnvironmentPart(name="PLAIN_INPUT"),)
+            ),
+        ),
     )
     bubblewrap = BubblewrapProcessIsolation(executable="/usr/bin/true")
 
@@ -128,28 +144,38 @@ def test_step_tool_authority_is_consistent_across_local_and_remote_isolation(
         isolation_backend=TEST_ISOLATION_BACKEND,
         path_authority=TEST_PATH_AUTHORITY,
     ) as run:
+        monkeypatch.setenv("SHELL_INPUT", "late")
+        monkeypatch.setenv("PLAIN_INPUT", "late")
         shell_attempt = run.create_attempt(shell_step, 1)
-        plain_attempt = run.create_attempt(plain_step, 1)
+        bound = bind_step_outputs(plain_step, {"shell-owner": {"value": "argument"}})
+        assert isinstance(bound, ResolvedCommandStep)
+        plain_attempt = run.create_attempt(bound, 1)
         shell_request = IsolatedProcessRequest(
             attempt=shell_attempt,
             argv=shell_step.argv,
             cwd=shell_attempt.paths.workspace,
-            env={},
+            env=strict_plan_environment(
+                shell_step.environment, host_environment=shell_attempt.host_environment
+            ),
         )
         plain_request = IsolatedProcessRequest(
             attempt=plain_attempt,
-            argv=plain_step.argv,
+            argv=bound.argv,
             cwd=plain_attempt.paths.workspace,
-            env={},
+            env=strict_plan_environment(
+                bound.environment, host_environment=plain_attempt.host_environment
+            ),
         )
         shell_launch = sandbox_process_launch(shell_request)
         plain_launch = sandbox_process_launch(plain_request)
+        for transport in (shell_attempt, shell_request, shell_launch):
+            assert "shell-only" not in repr(transport)
         with bind_atomic_runtime_authority(shell_request, shell_launch) as shell_atomic:
-            shell_argv, _ = bubblewrap._command(
+            shell_argv, shell_env = bubblewrap._command(
                 shell_request, launch=shell_launch, atomic_authority=shell_atomic, network_prefix=()
             )
         with bind_atomic_runtime_authority(plain_request, plain_launch) as plain_atomic:
-            plain_argv, _ = bubblewrap._command(
+            plain_argv, plain_env = bubblewrap._command(
                 plain_request, launch=plain_launch, atomic_authority=plain_atomic, network_prefix=()
             )
         shell_payload = _request_payload(
@@ -161,6 +187,12 @@ def test_step_tool_authority_is_consistent_across_local_and_remote_isolation(
 
     assert "/bin/sh" in shell_argv
     assert "/bin/sh" not in plain_argv
+    assert plain_argv[-1] == "argument"
+    assert shell_payload["env"] == shell_env
+    assert plain_payload["env"] == plain_env
+    assert shell_env["TOKEN"] == "shell-only" and "plain-only" not in shell_env.values()
+    assert plain_env["TOKEN"] == "plain-only" and "shell-only" not in plain_env.values()
+    assert {"SHELL_INPUT", "PLAIN_INPUT"}.isdisjoint(shell_env.keys() | plain_env.keys())
     _assert_toolchain_payloads(shell_payload, plain_payload)
 
     # Runner file references are relative to root.parent, mirroring /fleet/rootfs

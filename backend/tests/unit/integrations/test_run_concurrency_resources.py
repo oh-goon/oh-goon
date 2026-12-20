@@ -223,6 +223,8 @@ def test_restart_native_witness_requires_joined_manager_record_and_gc(recovered_
         "duplicate",
         "retained-unit",
         "present-cgroup",
+        "reappeared-cgroup",
+        "unknown-worker",
         "manager-changed",
     ],
 )
@@ -250,16 +252,22 @@ def test_incomplete_restart_metadata_never_issues_resource_closure(
         properties["LoadState"] = "loaded"
     elif negative == "present-cgroup":
         original.mkdir()
-    else:
+    elif negative == "unknown-worker":
+        monkeypatch.setattr(resources, "observe_process_liveness", lambda pid: None)
+    elif negative == "manager-changed":
 
         def changed(*args, **kwargs):
             raise FleetPlanInvalid("Original manager changed")
 
         monkeypatch.setattr(resources, "require_native_runtime_budget_current", changed)
-    monkeypatch.setattr(
-        resources,
-        "run_command",
-        lambda *args, **kwargs: CommandResult(0, output, "", stdout_truncated=truncated),
-    )
+
+    def read_journal(*args, **kwargs):
+        if negative == "reappeared-cgroup":
+            original.mkdir()
+        return CommandResult(0, output, "", stdout_truncated=truncated)
+
+    monkeypatch.setattr(resources, "run_command", read_journal)
     with pytest.raises(FleetPlanInvalid):
         resources.recover_worker_resource_scope(deferred, envelope)
+    if negative == "reappeared-cgroup":
+        assert original.is_dir()

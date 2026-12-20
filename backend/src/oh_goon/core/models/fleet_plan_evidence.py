@@ -71,13 +71,18 @@ class PlanRetainedStreamOutputEvidence(ImmutableModel):
         return self
 
 
-class PublishedPlanOutputEvidence(ImmutableModel):
+class PublishedPlanOutputIdentity(ImmutableModel):
+    """Portable identity of a published output, independent of its retained content."""
+
     name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     byte_count: int = Field(ge=0)
     producer_execution_identity: str | None = Field(
         default=None, pattern=r"^attempt-output-[0-9a-f]{64}$"
     )
+
+
+class PublishedPlanOutputEvidence(PublishedPlanOutputIdentity):
     retained_stream: PlanRetainedStreamOutputEvidence | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

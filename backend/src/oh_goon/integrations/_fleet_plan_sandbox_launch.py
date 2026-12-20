@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from oh_goon.core.errors import FleetPlanInvalid
@@ -17,7 +17,7 @@ from oh_goon.integrations.fleet_plan_process_isolation import IsolatedProcessReq
 class SandboxProcessLaunch:
     argv: tuple[str, ...]
     cwd: PurePosixPath
-    env: dict[str, str]
+    env: dict[str, str] = field(repr=False)
 
 
 def sandbox_process_launch(request: IsolatedProcessRequest) -> SandboxProcessLaunch:
