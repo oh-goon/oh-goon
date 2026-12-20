@@ -5,11 +5,13 @@ import os
 import shutil
 import subprocess
 import sys
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
+from typing import Any
 
 import pytest
 import yaml
@@ -29,13 +31,15 @@ from oh_goon.core.models.agent_providers import (
     NativeAgentProfile,
     ResolvedNativeAgent,
 )
-from oh_goon.core.models.agent_repair import AgentRepairBudget
+from oh_goon.core.models.agent_repair import AgentCampaignDecision, AgentRepairBudget
 from oh_goon.core.models.agent_review import MAX_REVIEW_BYTES, AgentReviewRecord
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
 from oh_goon.core.models.fleet_plan_evidence import CompletedPlanStepExecution
 from oh_goon.core.models.git_sources import LockedExecutionSource
 from oh_goon.core.models.goon_plan_source import SharedPlanSource
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
+from oh_goon.core.models.run import FleetRunDetail
+from oh_goon.core.models.run_events import ProcessStartedEvent
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.product_identity import repository_id
 from oh_goon.engine.git import GitService
@@ -43,8 +47,10 @@ from oh_goon.integrations.agent_native_execution import native_executable_sha256
 from oh_goon.integrations.fleet_plan_bubblewrap_isolation import BubblewrapProcessIsolation
 from oh_goon.integrations.fleet_plan_process_isolation import native_profile_command_runner
 from oh_goon.integrations.git_source_preparation import prepare_git_source
+from oh_goon.runtime.journal import Journal
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
 from oh_goon.services.execution_lock_persistence import write_execution_lock
+from oh_goon.services.fleet_plans import FleetPlanService
 from tests.factories.agent_review import agent_review_case
 from tests.factories.python_goon_projects import write_isolated_build_project
 from tests.integration.api.client import authenticated_api_client
@@ -1332,7 +1338,6 @@ from pathlib import Path
 from oh_goon.application import ApplicationRuntime
 from oh_goon.core.models.agent_providers import AgentConnection
 from oh_goon.core.models.agent_repair import AgentRepairBudget, AgentRepairStopReason
-from oh_goon.core.product_identity import repository_id
 
 selected = json.loads(sys.argv[1])
 
@@ -1407,10 +1412,11 @@ runpy.run_module('oh_goon._application_worker', run_name='__main__', alter_sys=T
     submit = RunExecutionSupervisor.submit
 
     def submit_with_crash_cut(self, run_id, launch):
+        worker_selection = {"cut": selected["cut"], "repository": selected["repository"]}
         return submit(self, run_id, replace(
             launch,
             argv=(launch.argv[0], '-I', '-c', worker_cut, launch.argv[-1],
-                  str(ready_write), str(release_read), json.dumps(selected)),
+                  str(ready_write), str(release_read), json.dumps(worker_selection)),
             pass_fds=(*launch.pass_fds, ready_write, release_read),
         ))
 
@@ -1426,10 +1432,13 @@ runpy.run_module('oh_goon._application_worker', run_name='__main__', alter_sys=T
     Thread(target=exit_at_worker_cut, daemon=True).start()
 
 runtime = ApplicationRuntime.build(standard_local=True)
-runtime.locations.add(Path(selected["repository_root"]))
+runtime.locations.add(Path(selected["repair"]["agent_repository_root"]))
 commit = runtime.runs.commit_agent_campaign_decision
 
 def crash_at_publication(decision):
+    if decision.next_phase == selected["cut"]:
+        commit(decision)
+        os._exit(87)  # Durable selection, before admission of its next child.
     if decision.stop_reason is AgentRepairStopReason.CONVERGED:
         if selected["cut"] == "after":
             commit(decision)
@@ -1437,24 +1446,130 @@ def crash_at_publication(decision):
     return commit(decision)
 
 runtime.runs.commit_agent_campaign_decision = crash_at_publication
-result = runtime.plans.repair(
-    Path(selected["plan"]), repository_id=repository_id(Path(selected["repository"])),
-    budget=AgentRepairBudget(max_attempts=2, timeout_seconds=45, step_timeout_seconds=10),
-    inputs=selected["inputs"], agent_repository_root=Path(selected["repository_root"]),
-    agent_skill_root=Path(selected["skill_root"]), allowed_agent_acceptance=("agentic-review",),
-    agent_connection=AgentConnection.model_validate(selected["connection"]),
-    review_write_roots=tuple(selected.get("write_roots", ("code.txt",))), fleet_run_id="crash-campaign",
-)
-print(result.stop_reason.value, file=sys.stderr, flush=True)
+repair = selected["repair"]
+for key in ("plan_path", "agent_repository_root", "agent_skill_root"):
+    repair[key] = Path(repair[key])
+for key in ("review_write_roots", "allowed_agent_acceptance"):
+    repair[key] = tuple(repair[key])
+repair["budget"] = AgentRepairBudget.model_validate(repair["budget"])
+repair["agent_connection"] = AgentConnection.model_validate(repair["agent_connection"])
+result = runtime.plans.repair(**repair)
+print(result.stop_reason.value, result.message, file=sys.stderr, flush=True)
 os._exit(83)
 """
+
+
+def _crash_campaign_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    server: ThreadingHTTPServer,
+    *,
+    clean: bool = False,
+    single_review: bool = False,
+) -> tuple[Path, Path, dict[str, Any], Path]:
+    from oh_goon.runtime.goon_templates import GoonTemplateStore
+
+    resolver, path, repo, options = agent_review_case(
+        tmp_path, endpoint=f"http://127.0.0.1:{server.server_port}"
+    )
+    if clean:
+        (repo / "code.txt").write_text("repaired\n")
+    if single_review:
+        # Keep new crash cuts small. The full four-reviewer Plan is exercised
+        # on both sides of final publication and on interrupted apply.
+        authored = yaml.safe_load(
+            GoonTemplateStore().source("agents/agentic-review-repair-loop").content
+        )
+        authored.pop("inputs")
+        authored["execution"] = {"purpose": "verification"}
+        authored["goons"] = [
+            edge for i, edge in enumerate(authored["goons"]) if i == 0 or edge["phase"] != "review"
+        ]
+        path.write_text(yaml.safe_dump(authored, sort_keys=False))
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    plan, _, _ = resolver.resolve_frozen_agents(path, **options)
+    write_execution_lock(tmp_path / "goon.lock", build_execution_lock(plan))
+    database_path = tmp_path / "state/database.sqlite"
+    monkeypatch.setenv("OH_GOON_DB", str(database_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    return path, repo, options, database_path
+
+
+def _crash_campaign_controller(
+    path: Path,
+    repo: Path,
+    options: dict[str, Any],
+    cut: str,
+    exit_code: int,
+    *,
+    automatic_recovery: bool = False,
+    write_roots: tuple[str, ...] = ("code.txt",),
+    request_started: Event | None = None,
+) -> dict[str, Any]:
+    # Restart with exactly the same caller inputs. Do not send prior runtime
+    # objects, handoffs or stdout across the process boundary.
+    # Keep the original admission, process, apply and publication fault limits.
+    # Restart scenarios also perform a second full service bootstrap.
+    legacy_cut = cut in {"before", "after", "admission", "process", "apply"}
+    repair = dict(
+        plan_path=path,
+        repository_id=repository_id(repo),
+        budget=AgentRepairBudget(
+            max_attempts=2,
+            timeout_seconds=45 if legacy_cut else 180,
+            step_timeout_seconds=10 if legacy_cut else 30,
+        ),
+        inputs=options["inputs"],
+        agent_repository_root=options["repository_root"],
+        agent_skill_root=options["skill_root"],
+        allowed_agent_acceptance=options["allowed_acceptance"],
+        agent_connection=options["connection"],
+        review_write_roots=write_roots,
+        fleet_run_id="crash-campaign",
+    )
+    if automatic_recovery:
+        repair["automatic_recovery"] = True
+    selected = dict(
+        cut=cut,
+        repository=str(repo),
+        repair={
+            **repair,
+            "budget": repair["budget"].model_dump(mode="json"),
+            "agent_connection": options["connection"].model_dump(mode="json"),
+        },
+    )
+    argv = [sys.executable, "-c", _CRASHING_CAMPAIGN_CONTROLLER, json.dumps(selected, default=str)]
+    if request_started is not None:
+        # Kill only the controller. Its original claimed worker is waiting for
+        # the HTTP response and must retain exclusive custody of this Run.
+        with subprocess.Popen(
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL
+        ) as controller:
+            try:
+                assert request_started.wait(60), "Review did not reach the provider"
+            finally:
+                controller.kill()
+                controller.wait(timeout=10)
+            assert controller.returncode == exit_code
+        return repair
+    child = subprocess.run(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        timeout=60 if legacy_cut else 200,
+        check=False,
+    )
+    assert child.returncode == exit_code, child.stderr.decode()
+    return repair
 
 
 @pytest.mark.process
 @pytest.mark.parametrize("cut", ["before", "after"])
 def test_controller_death_around_final_publication_reopens_original_result(
-    tmp_path, monkeypatch, cut
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
     """Detect inferring convergence from verification or losing a committed decision.
 
     The child executes original Fleet admission, real provider subprocesses and
@@ -1463,68 +1578,24 @@ def test_controller_death_around_final_publication_reopens_original_result(
     from oh_goon.core.errors import JournalConflict, StateConflict
     from oh_goon.core.projections.agent_campaign import project_agent_campaign
     from oh_goon.runtime.database import LocalDatabase
-    from oh_goon.runtime.journal import Journal
     from oh_goon.runtime.local_state_maintenance import reset_local_state
 
-    requests = []
+    requests: list[str] = []
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            source = json.loads(payload["messages"][1]["content"])
-            requests.append(source["identity"]["reviewer"])
-            record = dict(
-                schema="oh-goon.agent-review/v1",
-                **source["identity"],
-                verdict="CLEAN",
-                summary="Complete current-candidate review",
-                reviewed_paths=[member["path"] for member in source["repository"]],
-                findings=[],
-            )
-            response = json.dumps(
-                {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(record)}}]}
-            ).encode()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(response)))
-            self.end_headers()
-            self.wfile.write(response)
-
-        def log_message(self, *_args):
-            pass
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    handler = _crash_campaign_provider(cut, requests, Event())
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         worker = Thread(target=partial(server.serve_forever, poll_interval=0.01))
         worker.start()
         try:
-            resolver, path, repo, options = agent_review_case(
-                tmp_path, endpoint=f"http://127.0.0.1:{server.server_port}"
+            path, repo, options, database_path = _crash_campaign_case(
+                tmp_path, monkeypatch, server, clean=True
             )
-            (repo / "code.txt").write_text("repaired\n")
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
-            plan, _, _ = resolver.resolve_frozen_agents(path, **options)
-            write_execution_lock(path.parent / "goon.lock", build_execution_lock(plan))
-            database_path = tmp_path / "state/database.sqlite"
-            monkeypatch.setenv("OH_GOON_DB", str(database_path))
-            monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-            monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-            selected = dict(
-                cut=cut,
-                plan=str(path),
-                repository=str(repo),
-                repository_root=str(options["repository_root"]),
-                skill_root=str(options["skill_root"]),
-                inputs=options["inputs"],
-                connection=options["connection"].model_dump(mode="json"),
+            # Keep original publication/readback coverage on hosts without
+            # Linux process identity. Takeover itself needs that evidence.
+            approved = sys.platform == "linux" and cut == "before"
+            repair = _crash_campaign_controller(
+                path, repo, options, cut, 81 if cut == "before" else 82, automatic_recovery=approved
             )
-            child = subprocess.run(
-                [sys.executable, "-c", _CRASHING_CAMPAIGN_CONTROLLER, json.dumps(selected)],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                timeout=60,
-                check=False,
-            )
-            assert child.returncode == (81 if cut == "before" else 82), child.stderr.decode()
             assert len(requests) == 4
             database = LocalDatabase(database_path)
             journal = Journal(database)
@@ -1557,18 +1628,33 @@ def test_controller_death_around_final_publication_reopens_original_result(
                 assert report["controller_result"]["decision_id"] == receipt.committed_decision_id
             assert journal.read_view().revision == view.revision
             assert len(requests) == 4  # Reading did not resume or rerun native work.
+            reopened = ApplicationRuntime.build(standard_local=True)
+            try:
+                status = reopened.plans.inspect_repair_recovery("crash-campaign")
+                assert journal.agent_campaign("crash-campaign").records == campaign.records
+                if approved:
+                    assert status.action == "decide"
+                    receipt = reopened.plans.repair(**repair)
+                    assert receipt.converged and receipt.committed_decision_id
+                    assert journal.agent_campaign("crash-campaign").phases == campaign.phases
+                    assert len(requests) == 4
+                else:
+                    assert status.action == ("terminal" if cut == "after" else "blocked")
+            finally:
+                reopened.shutdown(wait_for_runs=True)
         finally:
             server.shutdown()
             worker.join(timeout=5)
         assert not worker.is_alive()
 
 
-def _assert_started_crash_processes_exited(details):
+def _assert_started_crash_processes_exited(
+    details: list[FleetRunDetail],
+) -> list[ProcessStartedEvent]:
     """Use bound native process identities; never turn observation into cleanup truth."""
     import select
     import signal
 
-    from oh_goon.core.models.run_events import ProcessStartedEvent
     from oh_goon.core.process_birth import observe_process_birth
 
     started = [
@@ -1604,57 +1690,35 @@ def _assert_started_crash_processes_exited(details):
     return started
 
 
-@pytest.mark.process
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux parent-death and pidfd evidence")
-@pytest.mark.parametrize("cut,exit_code", [("admission", 84), ("process", 85), ("apply", 86)])
-def test_controller_death_during_admission_process_and_applied_effect(
-    tmp_path,
-    monkeypatch,
-    installed_cli,
-    cut,
-    exit_code,
-):
-    """Lose admission control or both worker/control at a published execution cut.
-
-    Native barriers reach the actual fresh worker; source effects and unresolved
-    campaign lineage survive without replay or invented success.
-    """
-    from oh_goon.core.errors import (
-        JournalConflict,
-        RepositoryEffectQuarantined,
-        RuntimeSafetyBlocked,
-        StateConflict,
-    )
-    from oh_goon.core.models.run_events import DescendantsQuiescentEvent
-    from oh_goon.core.projections.agent_campaign import project_agent_campaign
-    from oh_goon.runtime.database import LocalDatabase
-    from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
-    from oh_goon.runtime.journal import Journal
-    from oh_goon.runtime.local_state_maintenance import reset_local_state
-
-    observed = []
-    controller_dead = Event()
-
+def _crash_campaign_provider(
+    cut: str, observed: list[str], release: Event, *, request_started: Event | None = None
+) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
+        def do_POST(self) -> None:
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             source = json.loads(request["messages"][1]["content"])
             identity = source["identity"]
             observed.append(identity["reviewer"])
-            if cut != "apply":
+            if request_started is not None:
+                request_started.set()
+                assert release.wait(20), "Replacement did not observe the original worker"
+            if cut in ("admission", "process"):
                 # Admission/process death must not depend on a fast model reply.
                 # The HTTP fixture releases only after the actual child exits.
-                assert controller_dead.wait(15)
+                assert release.wait(15)
             member = next(item for item in source["repository"] if item["path"] == "repo/code.txt")
             system = request["messages"][0]["content"]
             if 'schema="oh-goon.agent-review/v1"' in system:
+                clean = member["content"] == "repaired\n"
                 record = dict(
                     schema="oh-goon.agent-review/v1",
                     **identity,
-                    verdict="FINDING",
-                    summary="Exact original source requires the scoped repair",
+                    verdict="CLEAN" if clean else "FINDING",
+                    summary="Scoped review of the captured source",
                     reviewed_paths=[item["path"] for item in source["repository"]],
-                    findings=[
+                    findings=[]
+                    if clean
+                    else [
                         dict(
                             finding_id="original-defect",
                             explanation="Broken original source",
@@ -1727,48 +1791,354 @@ def test_controller_death_during_admission_process_and_applied_effect(
             try:
                 self.wfile.write(response)
             except (BrokenPipeError, ConnectionResetError):
-                assert cut != "apply"
+                assert cut in ("admission", "process")
 
-        def log_message(self, *_args):
+        def log_message(self, *_args: object) -> None:
             pass
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    return Handler
+
+
+@pytest.mark.process
+@pytest.mark.skipif(
+    sys.platform != "linux" or not hasattr(os, "pidfd_open"),
+    reason="Observation of a surviving Run worker requires Linux pidfds",
+)
+def test_recovery_waits_for_original_review_worker_before_admitting_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import select
+    import signal
+
+    from oh_goon.runtime.database import LocalDatabase
+    from oh_goon.runtime.execution import ExecutionCoordinator
+    from oh_goon.runtime.execution.sqlite_lease import ExecutionCustody
+
+    calls: list[str] = []
+    entered, release = Event(), Event()
+    handler = _crash_campaign_provider("survivor", calls, release, request_started=entered)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=partial(server.serve_forever, poll_interval=0.01))
+        thread.start()
+        try:
+            path, repo, options, database_path = _crash_campaign_case(
+                tmp_path, monkeypatch, server, clean=True, single_review=True
+            )
+            repair = _crash_campaign_controller(
+                path,
+                repo,
+                options,
+                "survivor",
+                -signal.SIGKILL,
+                automatic_recovery=True,
+                request_started=entered,
+            )
+            database = LocalDatabase(database_path)
+            journal = Journal(database)
+            coordinator = ExecutionCoordinator(database)
+            lease = coordinator.active_lease()
+            assert lease is not None and lease.custody is not None
+            assert lease.fleet_run_id == "crash-campaign" and lease.custody.phase == "WORKER_OWNED"
+            original = journal.agent_campaign("crash-campaign")
+            assert [p.context.phase for p in original.phases] == ["review"]
+            worker = os.pidfd_open(lease.custody.owner_pid)
+            try:
+                runtime = ApplicationRuntime.build(standard_local=True)
+                try:
+                    assert coordinator.active_lease() == lease
+                    assert (
+                        runtime.plans.inspect_repair_recovery("crash-campaign").action == "observe"
+                    )
+                    observe = Journal.observe_campaign_worker
+
+                    def release_review(
+                        self: Journal, *args: Any, **kwargs: Any
+                    ) -> ExecutionCustody | None:
+                        custody = observe(self, *args, **kwargs)
+                        if not release.is_set():
+                            assert custody == lease.custody
+                            assert not select.select([worker], [], [], 0)[0]
+                            release.set()
+                        return custody
+
+                    monkeypatch.setattr(Journal, "observe_campaign_worker", release_review)
+                    receipt = runtime.plans.repair(**repair)
+                    assert release.is_set() and receipt.converged, receipt.message
+                    assert len(calls) == 1
+                    final = journal.agent_campaign("crash-campaign")
+                    assert final.phases[:1] == original.phases
+                    assert [p.context.phase for p in final.phases] == ["review", "verification"]
+                    details = journal.read_view().run_details()
+                    assert tuple(d.run.fleet_run_id for d in details) == receipt.admitted_run_ids
+                    assert len(details) == 2 and all(d.outcome.value == "SUCCESS" for d in details)
+                    assert coordinator.active_lease() is None
+                finally:
+                    release.set()
+                    runtime.shutdown(wait_for_runs=True)
+            finally:
+                release.set()
+                try:
+                    assert select.select([worker], [], [], 15)[0], "Original worker did not exit"
+                finally:
+                    os.close(worker)
+        finally:
+            release.set()
+            server.shutdown()
+            thread.join(timeout=5)
+        assert not thread.is_alive()
+
+
+@contextmanager
+def _interrupted_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, *, approved: bool = True
+) -> Iterator[tuple[FleetPlanService, dict[str, Any], Journal, Path, list[str]]]:
+    """Crash after one decision and reopen only the durable state in this process."""
+    from oh_goon.runtime.database import LocalDatabase
+
+    calls: list[str] = []
+    handler = _crash_campaign_provider(phase, calls, Event())
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         worker = Thread(target=partial(server.serve_forever, poll_interval=0.01))
         worker.start()
         try:
-            resolver, path, repo, options = agent_review_case(
-                tmp_path, endpoint=f"http://127.0.0.1:{server.server_port}"
+            path, repo, options, database_path = _crash_campaign_case(
+                tmp_path, monkeypatch, server, single_review=True
             )
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
-            plan, _, _ = resolver.resolve_frozen_agents(path, **options)
-            write_execution_lock(path.parent / "goon.lock", build_execution_lock(plan))
-            lock_before = (path.parent / "goon.lock").read_bytes()
-            database_path = tmp_path / "state/database.sqlite"
-            monkeypatch.setenv("OH_GOON_DB", str(database_path))
-            monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-            monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-            selected = dict(
-                cut=cut,
-                plan=str(path),
-                repository=str(repo),
-                repository_root=str(options["repository_root"]),
-                skill_root=str(options["skill_root"]),
-                inputs=options["inputs"],
-                connection=options["connection"].model_dump(mode="json"),
+            lock = (tmp_path / "goon.lock").read_bytes()
+            repair = _crash_campaign_controller(
+                path,
+                repo,
+                options,
+                phase,
+                87,
+                automatic_recovery=approved,
                 write_roots=("code.txt", "regression.txt"),
             )
+            journal = Journal(LocalDatabase(database_path))
+            original = journal.agent_campaign("crash-campaign")
+            selected = original.records[-1].fact
+            assert isinstance(selected, AgentCampaignDecision) and selected.next_phase == phase
+            runtime = ApplicationRuntime.build(standard_local=True)
             try:
-                child = subprocess.run(
-                    [sys.executable, "-c", _CRASHING_CAMPAIGN_CONTROLLER, json.dumps(selected)],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
-                    timeout=60,
-                    check=False,
+                assert journal.agent_campaign("crash-campaign").records == original.records
+                yield runtime.plans, repair, journal, repo, calls
+                assert (tmp_path / "goon.lock").read_bytes() == lock
+            finally:
+                runtime.shutdown(wait_for_runs=True)
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+        assert not worker.is_alive()
+
+
+@pytest.mark.process
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux campaign controller identity")
+def test_recovery_refuses_checkout_replaced_while_restoring_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed_cli: None
+) -> None:
+    from shutil import copytree
+
+    from oh_goon.core.errors import FleetPlanInvalid
+    from oh_goon.services.fleet_plan_repair import AgentReviewRepairCampaign
+
+    with _interrupted_selection(tmp_path, monkeypatch, "adjudicate") as case:
+        plans, repair, journal, repo, calls = case
+        original = journal.agent_campaign("crash-campaign")
+        restore = AgentReviewRepairCampaign.restore
+
+        def replace_checkout(self: AgentReviewRepairCampaign, *args: Any) -> None:
+            restore(self, *args)
+            previous = repo.rename(tmp_path / "old-checkout")
+            copytree(previous, repo)
+
+        monkeypatch.setattr(AgentReviewRepairCampaign, "restore", replace_checkout)
+        with pytest.raises(FleetPlanInvalid, match="replaced"):
+            plans.repair(**repair)
+        assert journal.agent_campaign("crash-campaign") == original
+        assert len(calls) == 1
+        assert not (repo / "regression.txt").exists()
+
+
+@pytest.mark.process
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux campaign controller identity")
+def test_cancellation_after_takeover_fences_successor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed_cli: None
+) -> None:
+    from oh_goon.core.models.agent_repair import AgentCampaignReadback
+
+    with _interrupted_selection(tmp_path, monkeypatch, "adjudicate") as case:
+        plans, repair, journal, _, calls = case
+        claim = Journal.claim_agent_campaign
+        cancelled = Event()
+
+        def request_stop(self: Journal, *args: Any, **kwargs: Any) -> AgentCampaignReadback:
+            claimed = claim(self, *args, **kwargs)
+            cancelled.set()
+            return claimed
+
+        monkeypatch.setattr(Journal, "claim_agent_campaign", request_stop)
+        result = plans.repair(**repair, cancel_requested=cancelled.is_set)
+        assert result.stop_reason.value == "cancelled"
+        assert result.committed_decision_id
+        assert plans.repair(**repair).committed_decision_id == result.committed_decision_id
+        assert len(journal.read_view().run_details()) == len(calls) == 1
+
+
+@pytest.mark.process
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="Controller takeover needs Linux process identity"
+)
+def test_recovery_after_committed_apply_uses_original_deadline_and_new_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed_cli: None
+) -> None:
+    from oh_goon.core.errors import FleetPlanInvalid
+
+    with _interrupted_selection(tmp_path, monkeypatch, "regression") as case:
+        plans, repair, journal, repo, calls = case
+        view = journal.read_view()
+        original = view.campaign("crash-campaign")
+        selected = original.records[-1].fact
+        assert isinstance(selected, AgentCampaignDecision)
+        assert original.intent is not None
+        assert [p.context.phase for p in original.phases] == ["review", "adjudicate", "repair"]
+        assert selected.candidate_identity != original.intent.candidate_identity
+        assert (repo / "code.txt").read_text() == "repaired\n"
+        assert (repo / "regression.txt").is_file()
+        status = plans.inspect_repair_recovery("crash-campaign")
+        assert (status.action, status.next_phase, status.remaining_runs) == (
+            "admit",
+            "regression",
+            3,
+        )
+        assert journal.read_view().revision == view.revision
+        assert len(calls) == 3
+
+        longer = repair["budget"].model_copy(update={"timeout_seconds": 360.0})
+        with pytest.raises(FleetPlanInvalid, match="limits"):
+            plans.repair(**{**repair, "budget": longer})
+        with pytest.raises(FleetPlanInvalid, match="write"):
+            plans.repair(
+                **{**repair, "review_write_roots": (*repair["review_write_roots"], "check")}
+            )
+        assert journal.read_view().revision == view.revision
+        receipt = plans.repair(**repair)
+        assert receipt.converged, receipt.message
+        final = journal.agent_campaign("crash-campaign")
+        assert final.records[: len(original.records)] == original.records
+        assert final.terminal_decision is not None
+        assert final.terminal_decision.decision_id == receipt.committed_decision_id
+        assert final.terminal_decision.remaining_runs == 0
+        assert [p.context.phase for p in final.phases[3:]] == [
+            "regression",
+            "review",
+            "verification",
+        ]
+        assert all(
+            p.context.candidate_identity == selected.candidate_identity for p in final.phases[3:]
+        )
+        assert all(
+            p.context.limits.deadline_at == original.intent.deadline_at for p in final.phases
+        )
+        assert tuple(p.fleet_run_id for p in final.phases) == receipt.admitted_run_ids
+        assert plans.inspect_repair_recovery("crash-campaign").action == "terminal"
+        # A lost response must replay the receipt, never the successful effects.
+        repeated = plans.repair(**repair)
+        assert repeated.committed_decision_id == receipt.committed_decision_id
+        assert journal.agent_campaign("crash-campaign").records == final.records
+        assert len(journal.read_view().run_details()) == 6
+        assert len(calls) == 4  # One fresh review. Never propose or apply a second time.
+
+
+@pytest.mark.process
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="Controller takeover needs Linux process identity"
+)
+@pytest.mark.parametrize("reason", ["default", "source", "expired"])
+def test_recovery_refuses_unapproved_stale_or_expired_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed_cli: None, reason: str
+) -> None:
+    from oh_goon.core.errors import FleetPlanInvalid
+    from oh_goon.services import fleet_plans
+
+    with _interrupted_selection(
+        tmp_path, monkeypatch, "adjudicate", approved=reason != "default"
+    ) as case:
+        plans, repair, journal, repo, calls = case
+        original = journal.agent_campaign("crash-campaign")
+        status = plans.inspect_repair_recovery("crash-campaign")
+        if reason == "default":
+            assert status.action == "blocked" and "approved" in status.reason
+            repair["automatic_recovery"] = True  # A restart cannot retroactively grant consent.
+        else:
+            assert (status.action, status.next_phase) == ("admit", "adjudicate")
+            if reason == "source":
+                (repo / "code.txt").write_text("outside edit\n")
+            else:
+                assert original.intent is not None
+                deadline = original.intent.deadline_at
+                monkeypatch.setattr(fleet_plans, "utc_now", lambda: deadline)
+                assert plans.inspect_repair_recovery("crash-campaign").action == "blocked"
+        expected = {"default": "approved", "source": "candidate|source", "expired": "deadline"}
+        with pytest.raises(FleetPlanInvalid, match=expected[reason]):
+            plans.repair(**repair)
+        assert journal.agent_campaign("crash-campaign").records == original.records
+        assert len(journal.read_view().run_details()) == len(calls) == 1
+        assert not (repo / "regression.txt").exists()
+        assert (repo / "code.txt").read_text() == (
+            "outside edit\n" if reason == "source" else "broken\n"
+        )
+
+
+@pytest.mark.process
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux parent-death and pidfd evidence")
+@pytest.mark.parametrize("cut,exit_code", [("admission", 84), ("process", 85), ("apply", 86)])
+def test_controller_death_during_admission_process_and_applied_effect(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    installed_cli: None,
+    cut: str,
+    exit_code: int,
+) -> None:
+    """Lose admission control or both worker/control at a published execution cut.
+
+    Native barriers reach the actual fresh worker; source effects and unresolved
+    campaign lineage survive without replay or invented success.
+    """
+    from oh_goon.core.errors import (
+        FleetPlanInvalid,
+        JournalConflict,
+        RepositoryEffectQuarantined,
+        RuntimeSafetyBlocked,
+        StateConflict,
+    )
+    from oh_goon.core.models.run_events import DescendantsQuiescentEvent
+    from oh_goon.core.projections.agent_campaign import project_agent_campaign
+    from oh_goon.runtime.database import LocalDatabase
+    from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
+    from oh_goon.runtime.local_state_maintenance import reset_local_state
+
+    observed: list[str] = []
+    controller_dead = Event()
+
+    handler = _crash_campaign_provider(cut, observed, controller_dead)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        worker = Thread(target=partial(server.serve_forever, poll_interval=0.01))
+        worker.start()
+        try:
+            path, repo, options, database_path = _crash_campaign_case(tmp_path, monkeypatch, server)
+            lock_before = (path.parent / "goon.lock").read_bytes()
+            try:
+                repair = _crash_campaign_controller(
+                    path,
+                    repo,
+                    options,
+                    cut,
+                    exit_code,
+                    automatic_recovery=cut == "apply",
+                    write_roots=("code.txt", "regression.txt"),
                 )
             finally:
                 controller_dead.set()
-            assert child.returncode == exit_code, child.stderr.decode()
             database = LocalDatabase(database_path)
             journal = Journal(database)
             view = journal.read_view()
@@ -1854,6 +2224,10 @@ def test_controller_death_during_admission_process_and_applied_effect(
                 # explicit original reconciliation/acknowledgement before mutation.
                 reopened = ApplicationRuntime.build(standard_local=True)
                 try:
+                    status = reopened.plans.inspect_repair_recovery("crash-campaign")
+                    assert status.action in {"blocked", "observe"}
+                    with pytest.raises(FleetPlanInvalid):
+                        reopened.plans.repair(**repair)
                     for run_id in admitted_ids:
                         transient = reopened.runs.game_tape_live_output(run_id)
                         assert transient.state == "UNAVAILABLE"

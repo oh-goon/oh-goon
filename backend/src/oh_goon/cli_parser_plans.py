@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 from oh_goon.core.models.game_tape import (
@@ -38,6 +39,12 @@ def _artifact_seconds(value: str) -> float:
     if not 0 < parsed <= MAX_ARTIFACT_OBSERVATION_SECONDS:
         raise argparse.ArgumentTypeError("artifact time budget is outside the supported bounds")
     return parsed
+
+
+def _campaign_id(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}", value):
+        raise argparse.ArgumentTypeError("select one exact campaign identity")
+    return value
 
 
 def add_workflow_commands[_Parser: argparse.ArgumentParser](
@@ -93,7 +100,9 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
         choices=("goons", "applications", "skills"),
         help="Explicitly refresh only the selected source pin kind; repeat to combine",
     )
-    run = subparsers.add_parser("run", help="Execute one locked run.yml through Fleet")
+    run = subparsers.add_parser(
+        "run", help="Execute one locked run.yml through Fleet", allow_abbrev=False
+    )
     run.add_argument("configuration", type=Path)
     run.add_argument("--json", action="store_true", dest="as_json")
     run.add_argument("--no-input", action="store_true")
@@ -103,9 +112,17 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
         help="Accept presentation only; grants no execution or repair authority",
     )
     run.add_argument("--_resource-handoff", help=argparse.SUPPRESS)
-    run.add_argument(
+    identity = run.add_mutually_exclusive_group()
+    identity.add_argument(
         "--fleet-run-id",
         help="Exact fresh Run identity enrolled by the original in-process deployment owner",
+    )
+    identity.add_argument(
+        "--supervise-repair",
+        metavar="CAMPAIGN_ID",
+        type=_campaign_id,
+        action="append",
+        help="With --authorize-repair, start or recover one bounded campaign using the same ID",
     )
     run.add_argument(
         "--authorize-repair",
@@ -287,6 +304,11 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
     retire_pi.add_argument("fleet_run_id", help="Exact latest writer Run ID")
     retire_pi.add_argument("--authorize", action="store_true", required=True)
     retire_pi.add_argument("--json", action="store_true", dest="as_json")
+    recovery = plan_subparsers.add_parser(
+        "repair-recovery", help="Inspect a campaign's recovery state without starting work"
+    )
+    recovery.add_argument("fleet_run_id", metavar="CAMPAIGN_ID", type=_campaign_id)
+    recovery.add_argument("--json", action="store_true", dest="as_json")
     investigate = plan_subparsers.add_parser(
         "investigate", help="Inspect a stopped campaign and its current candidate for a fresh Run"
     )

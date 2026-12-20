@@ -1202,8 +1202,60 @@ class FleetRunControlPlane:
             cleanup_failure=cleanup_failure,
         )
 
-    def begin_agent_campaign(self, intent: AgentCampaignIntent) -> AgentCampaignReadback:
-        return self._journal.begin_agent_campaign(intent)
+    def begin_agent_campaign(
+        self, intent: AgentCampaignIntent, *, recovery_digest: str | None = None
+    ) -> AgentCampaignReadback:
+        return self._journal.begin_agent_campaign(intent, recovery_digest=recovery_digest)
+
+    def campaign_recovery_digest(self, campaign_id: str) -> str | None:
+        return self._journal.campaign_recovery_digest(campaign_id)
+
+    def repair_recovery_evidence(
+        self, campaign_id: str
+    ) -> tuple[AgentCampaignReadback, tuple[FleetRunDetail, ...], str | None]:
+        """Read only the exact campaign, its admitted children and its original opt-in."""
+        view = self._journal.read_view()
+        campaign = view.campaign(campaign_id)
+        if campaign.intent is None and view.run_detail(campaign_id) is not None:
+            raise FleetPlanInvalid("Selected Run ID is not a repair campaign ID")
+        owner = view.campaign_controller(campaign_id)
+        return (
+            campaign,
+            tuple(view.required_run_detail(phase.fleet_run_id) for phase in campaign.phases),
+            owner.fact.recovery_digest if owner else None,
+        )
+
+    def observe_campaign_worker(
+        self,
+        campaign_id: str,
+        *,
+        expected_revision: int,
+        deadline: float,
+        cancelled: Callable[[], bool] | None,
+    ) -> None:
+        """Observe an orphaned worker without redispatch, cancellation or promotion."""
+        from oh_goon.runtime.execution.lease_environment import SystemLeaseEnvironment
+
+        custody = self._journal.observe_campaign_worker(
+            campaign_id, expected_revision=expected_revision
+        )
+        if custody is not None and custody.owner_identity is not None:
+            try:
+                SystemLeaseEnvironment().observe_worker_exit(
+                    custody.owner_pid,
+                    custody.owner_identity,
+                    deadline=deadline,
+                    cancelled=cancelled,
+                )
+            except (OSError, AttributeError) as exc:
+                raise FleetPlanInvalid("Cannot observe the original repair worker safely") from exc
+
+    def claim_agent_campaign(
+        self, campaign_id: str, *, expected_revision: int, recovery_digest: str
+    ) -> AgentCampaignReadback:
+        return self._journal.claim_agent_campaign(
+            campaign_id, expected_revision=expected_revision, recovery_digest=recovery_digest
+        )
 
     def campaign_journal(self, campaign_id: str) -> AgentCampaignReadback:
         return self._journal.agent_campaign(campaign_id)

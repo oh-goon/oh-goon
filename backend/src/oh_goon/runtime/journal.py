@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import os
 import sqlite3
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -12,12 +13,14 @@ from pydantic import Field
 
 from oh_goon.core.agent_campaign_settlement import (
     campaign_convergence_error,
+    completed_phase_steps,
     regression_phase_context_error,
     regression_recovery,
 )
 from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.effect_attempts import LIVE_OWNED_EFFECT_STATUSES
 from oh_goon.core.errors import (
+    FleetPlanInvalid,
     InvalidRunTransition,
     JournalConflict,
     OwnershipLost,
@@ -100,8 +103,10 @@ from oh_goon.core.models.run_resources import (
 from oh_goon.core.models.storage_maintenance import FleetContentMaintenanceReceipt
 from oh_goon.core.models.target import FleetPlanTarget, OperationTarget
 from oh_goon.core.path_layouts import ApplicationStatePathLayout
+from oh_goon.core.process_birth import ProcessBirthIdentity, observe_process_birth
 from oh_goon.core.product_identity import pi_session_storage_id, stable_id
 from oh_goon.core.run_projection import project_fleet_run_detail
+from oh_goon.core.time import utc_now
 from oh_goon.core.vocabulary import (
     FleetRunEventType,
     FleetRunSource,
@@ -124,6 +129,8 @@ from oh_goon.runtime.journal_execution_lifecycle import (
     reconciliation_lifecycle_event,
 )
 from oh_goon.runtime.journal_facts import (
+    CampaignController,
+    CampaignControllerCommitted,
     FleetOperationCommitted,
     OperationCommitted,
     RunEventCommitted,
@@ -140,6 +147,7 @@ if TYPE_CHECKING:
     from oh_goon.integrations.fleet_plan_step_execution import StepLifecycleObserver
     from oh_goon.integrations.run_resource_envelope import VerifiedWorkerResourceClosure
     from oh_goon.runtime.execution import ExecutionSession
+    from oh_goon.runtime.execution.sqlite_lease import ExecutionCustody
 
 
 class RunResourceObservationContext(ImmutableModel):
@@ -207,6 +215,20 @@ def _terminal_event(
     )
 
 
+def _campaign_controller_identity() -> tuple[ProcessBirthIdentity, tuple[int, int]]:
+    birth = observe_process_birth()
+    if birth is None:
+        raise JournalConflict("Campaign controller process identity is unproven")
+    try:
+        # A mounted procfs from an ancestor namespace can number our PID differently.
+        if os.readlink("/proc/self") != str(birth.pid):
+            raise JournalConflict("Campaign controller PID differs from its procfs view")
+        namespace = os.stat("/proc/self/ns/pid")
+    except OSError as exc:
+        raise JournalConflict("Campaign controller PID namespace is unproven") from exc
+    return birth, (namespace.st_dev, namespace.st_ino)
+
+
 class Journal:
     """Append-only SQLite writer for canonical operation and FleetRun facts."""
 
@@ -226,16 +248,159 @@ class Journal:
 
         return AgentNotesStore(self._database, self).tape(work_id)
 
-    def begin_agent_campaign(self, intent: AgentCampaignIntent) -> AgentCampaignReadback:
+    def begin_agent_campaign(
+        self, intent: AgentCampaignIntent, *, recovery_digest: str | None = None
+    ) -> AgentCampaignReadback:
         """Retain original intent; this does not admit any child or resume work."""
         with self._database.transaction(write=True) as connection:
-            current = self._facts.read_view(connection).campaign(intent.campaign_id)
+            view = self._facts.read_view(connection)
+            current = view.campaign(intent.campaign_id)
             if current.records:
-                if current.intent == intent:
+                owner = view.campaign_controller(intent.campaign_id)
+                if current.intent == intent and recovery_digest == (
+                    owner.fact.recovery_digest if owner else None
+                ):
                     return current
                 raise JournalConflict("Campaign identity is already bound to another intent")
             self._facts.append_campaign(connection, intent)
+            if recovery_digest is not None:
+                birth, namespace = _campaign_controller_identity()
+                self._facts.append_campaign(
+                    connection,
+                    CampaignController(
+                        campaign_id=intent.campaign_id,
+                        expected_revision=self._facts.current_revision(connection),
+                        previous_controller_revision=0,
+                        recovery_digest=recovery_digest,
+                        birth=birth,
+                        pid_namespace=namespace,
+                    ),
+                )
             return self._facts.read_view(connection).campaign(intent.campaign_id)
+
+    def campaign_recovery_digest(self, campaign_id: str) -> str | None:
+        owner = self.read_view().campaign_controller(campaign_id)
+        return owner.fact.recovery_digest if owner else None
+
+    def observe_campaign_worker(
+        self, campaign_id: str, *, expected_revision: int
+    ) -> ExecutionCustody | None:
+        """Identify a surviving child without acquiring its lease or holding a DB lock."""
+        from oh_goon.runtime.execution.sqlite_lease import SQLiteExecutionLeaseStore
+
+        with self._database.transaction() as connection:
+            view = self._facts.read_view(connection)
+            current = view.campaign(campaign_id)
+            owner = view.campaign_controller(campaign_id)
+            if owner is None or current.latest_revision != expected_revision:
+                raise FleetPlanInvalid("Campaign controller or selected phase changed")
+            phase = current.records[-1].fact
+            if not isinstance(phase, AgentCampaignPhase):
+                raise FleetPlanInvalid("Campaign has no active phase to observe")
+            if view.required_run_detail(phase.fleet_run_id).run.status.terminal:
+                return None
+            self._require_departed_controller(owner)
+            lease = SQLiteExecutionLeaseStore(self._database).retained_fleet_lease_in(
+                connection, phase.fleet_run_id
+            )
+            if lease is None or lease.custody is None or lease.custody.phase != "WORKER_OWNED":
+                raise FleetPlanInvalid("Original Run has no confirmed worker to observe")
+            return lease.custody
+
+    def _require_departed_controller(
+        self, owner: CampaignControllerCommitted
+    ) -> tuple[ProcessBirthIdentity, tuple[int, int]]:
+        from oh_goon.runtime.execution.lease_environment import SystemLeaseEnvironment
+
+        birth, namespace = _campaign_controller_identity()
+        if (
+            owner.session_id == self._database.session_id
+            or owner.fact.birth.boot_id != birth.boot_id
+            or owner.fact.pid_namespace != namespace
+            or SystemLeaseEnvironment().process_alive(owner.fact.birth.pid) is not False
+        ):
+            raise JournalConflict("Campaign controller is live or death is unproven")
+        return birth, namespace
+
+    def claim_agent_campaign(
+        self, campaign_id: str, *, expected_revision: int, recovery_digest: str
+    ) -> AgentCampaignReadback:
+        """Transfer control under the same writer lock as phase/decision publication."""
+        with self._database.transaction(write=True) as connection:
+            view = self._facts.read_view(connection)
+            current = view.campaign(campaign_id)
+            owner = view.campaign_controller(campaign_id)
+            if owner is None or recovery_digest != owner.fact.recovery_digest:
+                raise JournalConflict("Campaign recovery was not authorized for this selection")
+            if current.latest_revision != expected_revision or current.terminal_decision:
+                raise JournalConflict("Campaign predecessor changed or is already terminal")
+            last = current.records[-1].fact
+            if isinstance(last, AgentCampaignPhase) and last.context.phase == "repair":
+                raise JournalConflict(
+                    "Applied repair lacks a committed post-edit candidate identity"
+                )
+            birth, namespace = self._require_departed_controller(owner)
+            self._require_campaign_recovery_cut(connection, view, current)
+            self._facts.append_campaign(
+                connection,
+                CampaignController(
+                    campaign_id=campaign_id,
+                    expected_revision=expected_revision,
+                    previous_controller_revision=owner.revision,
+                    recovery_digest=recovery_digest,
+                    birth=birth,
+                    pid_namespace=namespace,
+                ),
+            )
+            return self._facts.read_view(connection).campaign(campaign_id)
+
+    def _require_campaign_recovery_cut(
+        self, connection: sqlite3.Connection, view: JournalReadView, current: AgentCampaignReadback
+    ) -> None:
+        """Prior work must be fully settled before transferring or using recovered control."""
+        from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
+        from oh_goon.runtime.execution.sqlite_lease import SQLiteExecutionLeaseStore
+
+        intent = current.intent
+        if intent is None or not current.complete or utc_now() >= intent.deadline_at:
+            raise JournalConflict("Campaign intent is incomplete or its original deadline expired")
+        if not current.phases and view.run_detail(current.campaign_id) is not None:
+            raise JournalConflict("Initial campaign Run already exists without exact phase linkage")
+        if view.campaign_results_invalidated(current):
+            raise JournalConflict(
+                "Campaign evidence was invalidated by a later operation or effect"
+            )
+        if any(
+            effect.repository.repository_id == intent.repository_id
+            for effect in RepositoryEffectAttemptStore(self._database).all_in(connection)
+        ):
+            raise JournalConflict("Campaign repository effects are unresolved")
+        leases = SQLiteExecutionLeaseStore(self._database)
+        for phase in current.phases:
+            run_id = phase.fleet_run_id
+            detail = view.required_run_detail(run_id)
+            target = detail.run.target
+            if (
+                detail.run.status is not FleetRunStatus.COMPLETED
+                or not isinstance(target, FleetPlanTarget)
+                or target.agent_repair != phase.context
+                or len(detail.operations) != 1
+                or detail.operations[0].resource_settlement != "SETTLED"
+                or run_id in view.pending_reconciliation_run_ids()
+                or leases.retained_fleet_lease_in(connection, run_id) is not None
+                or any(
+                    event.event_type is FleetRunEventType.RUN_CANCEL_REQUESTED
+                    for event in view.run_events(run_id).events
+                )
+            ):
+                raise JournalConflict("Campaign Run is cancelled, active or unresolved")
+            if regression_recovery(detail) is None:
+                try:
+                    completed_phase_steps(detail, target.plan)
+                except FleetPlanInvalid as exc:
+                    raise JournalConflict(
+                        "Campaign phase lacks settled successful evidence"
+                    ) from exc
 
     def agent_campaign(self, campaign_id: str) -> AgentCampaignReadback:
         return self.read_view().campaign(campaign_id)
@@ -313,7 +478,14 @@ class Journal:
                 if fact == decision:
                     return current
                 raise JournalConflict("Campaign decision identity has conflicting content")
-        self._require_campaign_writer(current, decision.expected_revision)
+        self._require_campaign_writer(
+            connection,
+            view,
+            current,
+            decision.expected_revision,
+            advancing=decision.stop_reason
+            in {None, AgentRepairStopReason.CONVERGED, AgentRepairStopReason.TEST_PASSED},
+        )
         intent = current.intent
         assert intent is not None
         phases = current.phases
@@ -493,14 +665,27 @@ class Journal:
         return self._facts.read_view(connection).campaign(decision.campaign_id)
 
     def _require_campaign_writer(
-        self, current: AgentCampaignReadback, expected_revision: int
+        self,
+        connection: sqlite3.Connection,
+        view: JournalReadView,
+        current: AgentCampaignReadback,
+        expected_revision: int,
+        *,
+        advancing: bool,
     ) -> None:
         if current.intent is None or current.latest_revision != expected_revision:
             raise JournalConflict("Campaign predecessor revision changed or intent is missing")
         if current.terminal_decision is not None:
             raise JournalConflict("Campaign already has a committed terminal decision")
-        if current.records[0].session_id != self._database.session_id:
+        owner = view.campaign_controller(current.campaign_id)
+        session_id = owner.session_id if owner else current.records[0].session_id
+        if session_id != self._database.session_id:
             raise JournalConflict("Campaign observation cannot resume a prior controller session")
+        if owner is not None:
+            if (owner.fact.birth, owner.fact.pid_namespace) != _campaign_controller_identity():
+                raise JournalConflict("Campaign controller process identity changed")
+            if advancing and owner.fact.previous_controller_revision:
+                self._require_campaign_recovery_cut(connection, view, current)
 
     def _bind_agent_campaign_phase_in(
         self,
@@ -517,7 +702,9 @@ class Journal:
             )
         view = self._facts.read_view(connection)
         current = view.campaign(context.repair_id)
-        self._require_campaign_writer(current, context.campaign_revision)
+        self._require_campaign_writer(
+            connection, view, current, context.campaign_revision, advancing=True
+        )
         intent = current.intent
         assert intent is not None
         phases = current.phases

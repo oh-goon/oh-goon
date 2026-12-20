@@ -17,7 +17,12 @@ from oh_goon.core.models.agent_providers import (
     PiSessionSettlementUncertain,
     PiSessionUnavailable,
 )
-from oh_goon.core.models.agent_repair import AgentCampaignRecord
+from oh_goon.core.models.agent_repair import (
+    AgentCampaignDecision,
+    AgentCampaignIntent,
+    AgentCampaignReadback,
+    AgentCampaignRecord,
+)
 from oh_goon.core.models.fleet import OperationState
 from oh_goon.core.models.operation import OperationReport
 from oh_goon.core.models.run import FleetRunDetail
@@ -42,6 +47,7 @@ from oh_goon.core.run_projection import project_fleet_run_detail
 from oh_goon.core.vocabulary import FleetRunEventType, OperationAction, ResultFreshness
 from oh_goon.runtime.journal_facts import (
     AgentCampaignCommitted,
+    CampaignControllerCommitted,
     EffectAcknowledgementCommitted,
     EffectReconciliationCommitted,
     FleetOperationCommitted,
@@ -300,6 +306,40 @@ def _index_pi_session_writer(
     writer_heads[event.storage_id] = event
 
 
+def _index_campaign_controller(
+    entry: CampaignControllerCommitted,
+    campaigns: Mapping[str, list[AgentCampaignRecord]],
+    controllers: dict[str, CampaignControllerCommitted],
+) -> None:
+    binding = entry.fact
+    history = campaigns.get(binding.campaign_id)
+    if not history or history[-1].revision != binding.expected_revision:
+        raise InvalidRunTransition("Campaign controller predecessor mismatch")
+    latest = history[-1].fact
+    if isinstance(latest, AgentCampaignDecision) and latest.stop_reason is not None:
+        raise InvalidRunTransition("Campaign controller follows terminal decision")
+    predecessor = controllers.get(binding.campaign_id)
+    if predecessor is None:
+        if (
+            binding.previous_controller_revision != 0
+            or len(history) != 1
+            or not isinstance(latest, AgentCampaignIntent)
+            or history[0].session_id != entry.session_id
+            or history[0].revision + 1 != entry.revision
+        ):
+            raise InvalidRunTransition("Campaign recovery lacks original controller binding")
+    elif (
+        predecessor.revision != binding.previous_controller_revision
+        or predecessor.fact.recovery_digest != binding.recovery_digest
+        or predecessor.session_id == entry.session_id
+        or predecessor.fact.birth == binding.birth
+        or predecessor.fact.birth.boot_id != binding.birth.boot_id
+        or predecessor.fact.pid_namespace != binding.pid_namespace
+    ):
+        raise InvalidRunTransition("Campaign controller transfer changed its original authority")
+    controllers[binding.campaign_id] = entry
+
+
 @dataclass(frozen=True, slots=True)
 class CurrentFleetPlanOperation:
     revision: int
@@ -312,6 +352,7 @@ class JournalIndex:
     """Private disposable indexes for one already-verified Journal read cut."""
 
     campaigns: Mapping[str, tuple[AgentCampaignRecord, ...]]
+    campaign_controllers: Mapping[str, CampaignControllerCommitted]
     operation_facts: tuple[OperationFact, ...]
     operations_by_id: Mapping[str, OperationReport]
     timelines_by_repository: Mapping[str, tuple[OperationFact, ...]]
@@ -354,10 +395,19 @@ class JournalIndex:
             tuple[str, tuple[str, str]], CurrentFleetPlanOperation
         ] = {}
         campaigns: dict[str, list[AgentCampaignRecord]] = {}
+        controllers: dict[str, CampaignControllerCommitted] = {}
         for entry in entries:
+            if isinstance(entry, CampaignControllerCommitted):
+                _index_campaign_controller(entry, campaigns, controllers)
+                continue
             if isinstance(entry, AgentCampaignCommitted):
                 history = campaigns.setdefault(entry.fact.campaign_id, [])
                 previous_revision = history[-1].revision if history else 0
+                controller = controllers.get(entry.fact.campaign_id)
+                if history and entry.session_id != (
+                    controller.session_id if controller is not None else history[0].session_id
+                ):
+                    raise InvalidRunTransition("Campaign controller session mismatch")
                 if entry.fact.expected_revision != previous_revision:
                     raise InvalidRunTransition(
                         "Journal invariant violated: campaign predecessor mismatch"
@@ -478,6 +528,7 @@ class JournalIndex:
 
         return cls(
             campaigns=MappingProxyType({key: tuple(value) for key, value in campaigns.items()}),
+            campaign_controllers=MappingProxyType(controllers),
             operation_facts=operation_facts,
             operations_by_id=MappingProxyType(operations_by_id),
             timelines_by_repository=repository_indexes.timelines,
@@ -542,13 +593,7 @@ class JournalIndex:
         if index is None:
             return None
         entry = timeline[index]
-        later_invalidators = [item.report.capability for item in timeline[index + 1 :]]
-        later_invalidators.extend(
-            item.evidence.effect.capability
-            for item in self.reconciliations_by_repository.get(repo_id, ())
-            if item.revision > entry.revision and item.evidence.invalidates_prior_results
-        )
-        freshness = result_freshness(entry.report, later_invalidators)
+        freshness = self._result_freshness(repo_id, timeline, index)
         if (
             entry.session_id != session_id
             and self.admitting_sessions_by_operation.get(entry.report.provenance.operation_id)
@@ -556,6 +601,38 @@ class JournalIndex:
         ):
             freshness = ResultFreshness.STALE
         return OperationState(report=entry.report, freshness=freshness)
+
+    def campaign_results_invalidated(self, campaign: AgentCampaignReadback) -> bool:
+        """Check later independent effects without upgrading old-session freshness."""
+        assert campaign.intent is not None
+        repo_id = campaign.intent.repository_id
+        timeline = self.timelines_by_repository.get(repo_id, ())
+        linked = frozenset(phase.fleet_run_id for phase in campaign.phases)
+        return any(
+            self._result_freshness(repo_id, timeline, index, linked) is ResultFreshness.STALE
+            for index, entry in enumerate(timeline)
+            if entry.report.provenance.fleet_run_id in linked
+        )
+
+    def _result_freshness(
+        self,
+        repo_id: str,
+        timeline: tuple[OperationFact, ...],
+        index: int,
+        exclude_runs: frozenset[str] = frozenset(),
+    ) -> ResultFreshness:
+        entry = timeline[index]
+        later_invalidators = [
+            item.report.capability
+            for item in timeline[index + 1 :]
+            if item.report.provenance.fleet_run_id not in exclude_runs
+        ]
+        later_invalidators.extend(
+            item.evidence.effect.capability
+            for item in self.reconciliations_by_repository.get(repo_id, ())
+            if item.revision > entry.revision and item.evidence.invalidates_prior_results
+        )
+        return result_freshness(entry.report, later_invalidators)
 
     def run_detail(self, fleet_run_id: str) -> FleetRunDetail | None:
         return self.run_details_by_id.get(fleet_run_id)
