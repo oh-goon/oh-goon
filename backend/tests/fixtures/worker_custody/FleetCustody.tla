@@ -11,7 +11,8 @@ VARIABLE runs
 
 Initial(r) ==
     [phase |-> "queued", claims |-> {}, cancelledAt |-> "never",
-     epoch |-> 1, recoveries |-> {}, commits |-> 0, reply |-> "none",
+     epoch |-> 1, recoveries |-> {}, deathObserved |-> FALSE,
+     commits |-> 0, reply |-> "none",
      accepted |-> FALSE, slot |-> r \in Direct, closed |-> FALSE]
 
 Init == \E cohort \in {Direct, Strict} : runs = [r \in cohort |-> Initial(r)]
@@ -39,7 +40,8 @@ Cancel(r) ==
 \* Generation 2 denotes the fresh recovery token and incremented Journal epoch.
 Death(r) ==
     /\ r \in Strict /\ runs[r].phase = "worker"
-    /\ runs' = [runs EXCEPT ![r].phase = "dead"]
+    \* Retain the observation after takeover overwrites the predecessor phase.
+    /\ runs' = [runs EXCEPT ![r].phase = "dead", ![r].deathObserved = TRUE]
 
 Recoverable(s) == s.phase = "dead" /\ s.epoch = 1
 Recover(r, w) ==
@@ -113,7 +115,8 @@ RecoveryOnly ==
     \A r \in DOMAIN runs : LET s == runs[r] IN
         /\ (s.epoch = 1) <=> (s.recoveries = {})
         /\ s.recoveries # {} =>
-            (r \in Strict /\ s.epoch = 2 /\ s.phase = "cleanup" /\ s.commits = 0)
+            (r \in Strict /\ s.deathObserved /\ s.epoch = 2 /\
+             s.phase = "cleanup" /\ s.commits = 0)
 
 SingleSettlement ==
     \A r \in DOMAIN runs : LET s == runs[r] IN
@@ -137,6 +140,7 @@ NoReadback ==
 \* TLC operator overrides used only by the negative-control configurations.
 IgnoreCancel(s) == TRUE
 StaleClaim(s) == s.phase \in {"queued", "worker"}
+LiveRecovery(s) == s.phase \in {"worker", "dead"} /\ s.epoch = 1
 StaleRecovery(s) == s.phase \in {"dead", "cleanup"}
 EarlyRelease(s) == s.closed \/ s.claims # {}
 BlindReplay(s, observation) ==

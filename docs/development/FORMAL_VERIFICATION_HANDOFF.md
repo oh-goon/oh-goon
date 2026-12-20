@@ -121,8 +121,9 @@ and [TLC configuration](../../backend/tests/fixtures/worker_custody/FleetCustody
 cover two initial states at [the custody baseline](https://github.com/oh-goon/oh-goon/commit/2101faaf2ef676e10dd0f5dd7a83f674ce7271b0).
 Each action is one serialized decision or external event. Both contenders
 have observed the same original ticket. Each distinct contender can win once.
-The model records winners even after a transfer so a later winner cannot hide
-an earlier one.
+The model retains the winners and the observation of worker death across
+transfers. This lets TLC detect both competing winners and a takeover that
+bypasses the [native death check](../../backend/src/oh_goon/runtime/execution/sqlite_lease.py).
 
 | Starting state | Permitted behavior | Native boundary |
 | --- | --- | --- |
@@ -138,9 +139,9 @@ refusal. Neither path commits a second time. See the [native response-loss
 cases](../../backend/tests/unit/runtime/test_fleet_worker_settlement.py).
 
 **Fairness and bounds.** TLC checks five safety invariants, deadlock and
-`Progress`. Weak fairness applies to the combined internal action. A
-continuously enabled internal decision eventually runs. There is no fairness
-assumption for cancellation, process death or arrival of closure evidence.
+`Progress`. Weak fairness applies to the combined internal action. If internal
+work stays enabled, some internal action must eventually run. There is no
+fairness assumption for cancellation, process death or arrival of closure evidence.
 The model eventually stays quiescent under these assumptions. Quiescence
 includes a retained slot awaiting evidence, a cancelled dead predecessor
 awaiting reconciliation, or transfer to cleanup-only custody. It does not
@@ -176,7 +177,7 @@ only to the specified finite model. A skipped or interrupted run is incomplete.
 
 Three separate reachability checks produced traces showing both workers
 active together, a successful strict takeover and a lost reply reconciled
-for A while B cancelled after claim and refused a mismatched reply. Five
+for A while B cancelled after claim and refused a mismatched reply. Six
 deliberately faulty overrides each produced the expected invariant violation.
 The table retains the shortest observed traces, omitting unchanged fields.
 
@@ -184,6 +185,7 @@ The table retains the shortest observed traces, omitting unchanged fields.
 | --- | --- | --- |
 | `StaleClaim` | S queued → worker 1 claims → worker 2 also wins | `Exclusive` |
 | `IgnoreCancel` | S queued → cancellation recorded → worker 1 claims | `CancellationFence` |
+| `LiveRecovery` | S queued → worker 1 claims → recoverer 1 takes custody at epoch 2 without observing worker death | `RecoveryOnly` |
 | `StaleRecovery` | S claimed by worker 1 → death → recoverer 1 wins → recoverer 2 also wins | `Exclusive` |
 | `EarlyRelease` | A queued → worker 1 claims → terminal commit retains the slot → slot released while closure is false. B remains queued. | `RetainUntilClosed` |
 | `BlindReplay` | S queued → failed submission settles once, reply lost → exact readback increments the commit count to two | `SingleSettlement` |

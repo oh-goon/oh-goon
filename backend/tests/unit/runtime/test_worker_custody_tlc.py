@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 TLC_SHA256 = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
-MODEL_SHA256 = "a8a7e19efcc02f149a9fc6ff1776c19781daecace5e1c9ed3dad30fdabe60622"
+MODEL_SHA256 = "c12bf0666a447cc9075323a39385c988a30245438cb0f9d4fc467dabb3cb0587"
 CONFIG_SHA256 = "1db6167fe8988faa8475e4c546f2fb2e27f4a347405aabbc5e20dac25a3e8459"
 
 
@@ -99,6 +99,7 @@ def test_worker_custody_interleavings(tmp_path: Path) -> None:
         # Each substitution must violate the intended safety property.
         ("CONSTANT Claimable <- StaleClaim", "Exclusive"),
         ("CONSTANT Uncancelled <- IgnoreCancel", "CancellationFence"),
+        ("CONSTANT Recoverable <- LiveRecovery", "RecoveryOnly"),
         ("CONSTANT Recoverable <- StaleRecovery", "Exclusive"),
         ("CONSTANT CanRelease <- EarlyRelease", "RetainUntilClosed"),
         ("CONSTANT Resolve <- BlindReplay", "SingleSettlement"),
