@@ -11,6 +11,7 @@ from oh_goon.engine.command import CommandOutputLimitExceeded
 from oh_goon.integrations._fleet_plan_step_outcome import (
     StepOutcome,
     model_usage_from_error,
+    provider_failure_from_error,
     timeout_outcome,
 )
 
@@ -45,4 +46,5 @@ def _output_limit_outcome(step: ResolvedPlanStep, error: CommandOutputLimitExcee
         physical_execution_id=getattr(error, "physical_execution_id", None),
         stdout_evidence=getattr(error, "stdout_evidence", None),
         model_usage=model_usage_from_error(error),
+        provider_failure=provider_failure_from_error(error),
     )

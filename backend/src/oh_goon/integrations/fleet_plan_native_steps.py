@@ -55,6 +55,7 @@ from oh_goon.core.models.pi_session_storage import (
     PiSessionSaveObservation,
     PiSessionWriterObservation,
 )
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 from oh_goon.core.ports.pi_session_writer import ReservedPiSessionWriter
 from oh_goon.engine.command import (
     MAX_COMMAND_INPUT_BYTES,
@@ -70,7 +71,11 @@ from oh_goon.integrations._fleet_plan_step_outcome import (
     output_contract_failure,
     process_boundary_settled,
 )
-from oh_goon.integrations.agent_inference_broker import NativePhaseInput, approved_model_broker
+from oh_goon.integrations.agent_inference_broker import (
+    ApprovedModelBroker,
+    NativePhaseInput,
+    approved_model_broker,
+)
 from oh_goon.integrations.agent_inference_relay import model_inference_relay
 from oh_goon.integrations.agent_native_execution import (
     NativeAgentCommand,
@@ -697,10 +702,17 @@ def execute_native_agent_step(
     )
     parser_error: str | None = None
     service_outcome: StepOutcome | None = None
+    broker: ApprovedModelBroker | None = None
     service_protocol: NativeAgentEvents | None = None
     service_execution: NativeServiceExecutionEvidence | None = None
     service_execution_failed = False
     quiescent_pi_process: str | None = None
+
+    def provider_failure() -> ProviderFailureEvidence | None:
+        failure = broker.failure if broker is not None else None
+        if failure is not None and parser is not None and parser.reported_tool_activity:
+            return failure.model_copy(update={"tool_effects": "reported"})
+        return failure
 
     def observe_pi_process(event: CommandProcessLifecycleEvent) -> None:
         nonlocal quiescent_pi_process
@@ -998,8 +1010,12 @@ def execute_native_agent_step(
                 if private_output:
                     error.stdout = ""
                     error.stderr = ""
+                # Finalize the one original broker before observing its history.
+                # A concurrent submission can make an apparent refusal ambiguous.
+                stack.close()
+                if (failure := provider_failure()) is not None:
+                    error.__dict__["provider_failure"] = failure
                 if writer is not None and error.supervisor.final_process_group_quiescent:
-                    stack.close()
                     _settle_pi_session_writer(runtime, writer, quiescent_pi_process, None)
                 raise
             if writer is not None and result.supervisor.final_process_group_quiescent:
@@ -1187,4 +1203,4 @@ def execute_native_agent_step(
         )
     if outcome.returncode == 0:
         _remaining(deadline)
-    return replace(outcome, stderr=initial + outcome.stderr)
+    return replace(outcome, stderr=initial + outcome.stderr, provider_failure=provider_failure())

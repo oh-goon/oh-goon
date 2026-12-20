@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from pydantic import SecretStr
 
@@ -35,7 +35,49 @@ from oh_goon.core.models.model_usage import (
     ModelUsageReport,
     reported_token_values,
 )
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence, ProviderRequestStage
 from oh_goon.core.product_identity import stable_id
+from oh_goon.integrations.agent_provider_failures import (
+    rejection_body_limit,
+    transport_failure,
+    upstream_failure,
+)
+
+if TYPE_CHECKING:
+    import httpx2
+
+
+def provider_tool_effects(parameters: Mapping[str, object]) -> Literal["unknown", "not_applicable"]:
+    """Only plain text requests exclude opaque provider-side tools, actions and history."""
+    return "unknown" if parameters else "not_applicable"
+
+
+class AgentProviderRequestError(AgentProviderError):
+    """Transport observations from the one-shot text client, never a retry instruction."""
+
+    def __init__(
+        self,
+        message: str,
+        failure: ProviderFailureEvidence,
+        *,
+        tool_effects: Literal["unknown", "not_applicable"],
+        usage: ModelUsageReport | None = None,
+    ) -> None:
+        super().__init__(message, usage=usage)
+        self.provider_failure = failure.model_copy(update={"tool_effects": tool_effects})
+
+
+def _rejection_body(response: httpx2.Response, limit: int) -> bytes:
+    """Only a complete, uncompressed error envelope can supply a typed rejection code."""
+    length = response.headers.get("Content-Length")
+    data = bytearray()
+    for chunk in response.iter_bytes(chunk_size=limit + 1):
+        if len(data) + len(chunk) > limit:
+            return b""
+        data.extend(chunk)
+    if length is not None and len(data) != int(length):
+        return b""
+    return bytes(data)
 
 
 def _provider_key_path(reference: str) -> Path:
@@ -119,7 +161,7 @@ class AgentProviderClient:
         self, selected: ResolvedAgentModel, messages: Sequence[AgentMessage]
     ) -> AgentReply:
         """Use the selected snapshot once; no discovery, retries or fallback."""
-        endpoint, body = _request(selected, messages)
+        endpoint, body, tool_effects = _request(selected, messages)
         try:
             content = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
         except (ValueError, UnicodeError):
@@ -141,6 +183,26 @@ class AgentProviderClient:
         # Keep the required general HTTP dependency at this effect boundary.
         import httpx2
 
+        stage: ProviderRequestStage = "before_send"
+        status: int | None = None
+        via_proxy = selected.provider.proxy_url is not None
+
+        def invalid_response(
+            message: str, usage: ModelUsageReport | None = None
+        ) -> AgentProviderRequestError:
+            return AgentProviderRequestError(
+                message,
+                ProviderFailureEvidence(
+                    origin="client",
+                    kind="invalid_response",
+                    stage=stage,
+                    acceptance="response_started",
+                    http_status=status,
+                ),
+                tool_effects=tool_effects,
+                usage=usage,
+            )
+
         try:
             verify = (
                 ssl.create_default_context(cafile=selected.provider.ca_file)
@@ -155,17 +217,31 @@ class AgentProviderClient:
                 verify=verify,
                 transport=self._transport,
             ) as client:
+                stage = "awaiting_response"
                 with client.stream("POST", endpoint, headers=headers, content=content) as response:
-                    if response.status_code < 200 or response.status_code >= 300:
-                        raise AgentProviderError(
-                            f"Selected provider returned HTTP {response.status_code}; "
-                            "check endpoint, credentials and provider availability"
+                    status = response.status_code
+                    stage = "response_headers"
+                    if status < 200 or status >= 300:
+                        limit = rejection_body_limit(
+                            status, response.headers, selected.provider.max_response_bytes
+                        )
+                        body_bytes = b""
+                        if limit and not via_proxy:
+                            stage = "response_body"
+                            body_bytes = _rejection_body(response, limit)
+                        raise AgentProviderRequestError(
+                            f"Selected provider returned HTTP {status}; "
+                            "check endpoint, credentials and provider availability",
+                            upstream_failure(
+                                status, body_bytes, api=selected.provider.api, via_proxy=via_proxy
+                            ),
+                            tool_effects=tool_effects,
                         )
                     if response.headers.get("Content-Encoding", "identity").lower() not in {
                         "",
                         "identity",
                     }:
-                        raise AgentProviderError(
+                        raise invalid_response(
                             "Provider must honor the requested identity content encoding"
                         )
                     declared_size = response.headers.get("Content-Length", "")
@@ -173,30 +249,37 @@ class AgentProviderClient:
                         declared_size.isdecimal()
                         and int(declared_size) > selected.provider.max_response_bytes
                     ):
-                        raise AgentProviderError("Model response exceeds the configured byte limit")
+                        raise invalid_response("Model response exceeds the configured byte limit")
                     data = bytearray()
+                    stage = "response_body"
                     for chunk in response.iter_bytes(chunk_size=65_536):
                         if len(data) + len(chunk) > selected.provider.max_response_bytes:
-                            raise AgentProviderError(
+                            raise invalid_response(
                                 "Model response exceeds the configured byte limit"
                             )
                         data.extend(chunk)
-        except httpx2.TimeoutException:
-            raise AgentProviderError("Selected provider request timed out") from None
-        except (httpx2.HTTPError, OSError, ValueError):
-            raise AgentProviderError("Cannot communicate with the selected provider") from None
+        except (httpx2.HTTPError, OSError, ValueError) as error:
+            raise AgentProviderRequestError(
+                "Selected provider request timed out"
+                if isinstance(error, httpx2.TimeoutException)
+                else "Cannot communicate with the selected provider",
+                transport_failure(error, stage=stage, via_proxy=via_proxy, http_status=status),
+                tool_effects=tool_effects,
+            ) from None
         try:
             payload = json.loads(data, object_pairs_hook=_unique_pairs, parse_constant=_nonfinite)
         except (ValueError, UnicodeError, RecursionError):
-            raise AgentProviderError("Provider returned invalid JSON") from None
+            raise invalid_response("Provider returned invalid JSON") from None
         usage = _usage(
             selected, payload, request_identity=request_identity, protected_values=protected_values
         )
         try:
             reply = _reply(selected, payload)
-        except AgentProviderError as exc:
+        except AgentResponseTruncated as exc:
             exc.usage = usage
             raise
+        except AgentProviderError as exc:
+            raise invalid_response(str(exc), usage) from None
         return replace(
             reply,
             response_model=_without_credential_echo(reply.response_model, protected_values),
@@ -324,7 +407,7 @@ def _usage(
 
 def _request(
     selected: ResolvedAgentModel, messages: Sequence[AgentMessage]
-) -> tuple[str, dict[str, object]]:
+) -> tuple[str, dict[str, object], Literal["unknown", "not_applicable"]]:
     if (
         not messages
         or len(messages) > 256
@@ -340,6 +423,7 @@ def _request(
     if sum(len(message.content) for message in messages) > selected.provider.max_request_bytes:
         raise AgentProviderError("Model request exceeds the configured byte limit")
     body = json.loads(selected.parameters_json)
+    tool_effects = provider_tool_effects(body)
     body["model"] = selected.model
     body["stream"] = False
     wire_messages = [{"role": message.role, "content": message.content} for message in messages]
@@ -390,7 +474,7 @@ def _request(
         )
     except ProviderHistoryAuthorizationRequired:
         raise AgentProviderError(PROVIDER_HISTORY_AUTHORIZATION_MESSAGE) from None
-    return selected.provider.base_url + path, body
+    return selected.provider.base_url + path, body, tool_effects
 
 
 def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:

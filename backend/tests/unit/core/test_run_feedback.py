@@ -35,6 +35,7 @@ from oh_goon.core.models.fleet_plan_execution_policy import (
 )
 from oh_goon.core.models.goon_plan_source import PlanFileSource
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.core.models.run import (
     CompletedFleetRun,
@@ -72,6 +73,7 @@ def _detail(
     physical_id: str = "original-physical-execution",
     failure_kind: str | None = None,
     agent_metadata: bool = False,
+    provider_failure: ProviderFailureEvidence | None = None,
     failed_exit: int = 1,
 ) -> FleetRunDetail:
     declared = tuple(
@@ -210,6 +212,7 @@ def _detail(
                         PlanStepAttemptEvidence(
                             attempt=1,
                             physical_execution_id=physical_id,
+                            provider_failure=provider_failure if failed else None,
                             returncode=failed_exit if failed else 0,
                             observed_returncode=accepted.observed_returncode,
                             stdout_evidence=output,
@@ -400,6 +403,40 @@ def test_unsettled_or_wrong_run_report_cannot_supply_code_failure_or_recovery():
     assert feedback.steps[0].diagnostic.classification == "unknown_execution"
     assert feedback.steps[0].retained_diagnostics == ()
     assert feedback.recovery_action == "open-recovery"
+
+
+def test_unverified_cleanup_and_unbound_attempts_cannot_gain_provider_authority() -> None:
+    observation = ProviderFailureEvidence(
+        origin="provider",
+        kind="transient_refusal",
+        stage="response_headers",
+        acceptance="rejected",
+        http_status=429,
+        rejection_code="rate_limit_exceeded",
+    )
+    detail = _detail(
+        agent_metadata=True,
+        provider_failure=observation,
+        settlement=PlanStepSettlementEvidence(
+            outcome="INCOMPLETE", cleanup="UNVERIFIED", reason="CLEANUP_UNVERIFIED"
+        ),
+    )
+    feedback = detail.feedback
+    assert feedback.steps[0].attempts[0].provider_failure == observation
+    assert feedback.steps[0].settlement.cleanup == "UNVERIFIED"
+    assert feedback.diagnostic.classification == "unknown_execution"
+    assert feedback.recovery_action == "open-recovery"
+    # The general Run-history capability is unchanged. The current action
+    # must stay with recovery while cleanup is unresolved.
+    assert detail.rerun_supported == _detail(agent_metadata=True).rerun_supported
+    operation = detail.operations[0]
+    wrong = operation.model_copy(
+        update={"provenance": operation.provenance.model_copy(update={"fleet_run_id": "other"})}
+    )
+    foreign = detail.model_copy(update={"operations": (wrong,)}).feedback
+    assert "provider_failure" not in foreign.model_dump_json()
+    with pytest.raises(ValueError, match="requires an Agent attempt"):
+        _detail(provider_failure=observation)
 
 
 def test_typed_model_truncation_does_not_reclassify_plain_exit_three():

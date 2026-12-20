@@ -150,6 +150,9 @@ def _step(
                 cleanup_reason=attempt.supervisor.cleanup_reason
                 if attempt.supervisor is not None
                 else None,
+                provider_failure=attempt.provider_failure
+                if accepted_step and step.kind == "agent"
+                else None,
             )
             for attempt in step.attempts
         ),
@@ -164,6 +167,9 @@ def _step(
             else None,
             cleanup_reason=cancellation_supervisor.cleanup_reason
             if cancellation_supervisor is not None
+            else None,
+            provider_failure=cancellation.provider_failure
+            if accepted_step and step.kind == "agent"
             else None,
         )
         if cancellation is not None

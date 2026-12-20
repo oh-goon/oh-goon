@@ -404,6 +404,15 @@ def test_pi_nonconflicting_native_options_and_opaque_values_are_not_rewritten(
     assert command.input_file == prompt
 
 
+def test_native_tool_activity_remains_reported_beyond_the_retained_event_limit() -> None:
+    parser = NativeAgentEventParser("pi")
+    parser.feed(events({"type": "agent_start"}) * 256)
+    assert not parser.reported_tool_activity
+    parser.feed(events({"type": "tool_execution_start", "toolCallId": "late-tool"}))
+    assert parser.reported_tool_activity
+    assert parser.finish(returncode=1).omitted_observations > 0
+
+
 def test_pi_settled_is_required_after_agent_end_and_tool_errors_can_recover() -> None:
     prefix = events(
         {"type": "agent_start"},

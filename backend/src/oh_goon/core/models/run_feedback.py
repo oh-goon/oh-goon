@@ -14,6 +14,7 @@ from oh_goon.core.models.game_tape import (
     GameTapeShardLineage,
     GameTapeVerificationExecutionBoundary,
 )
+from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 
 MAX_RUN_FEEDBACK_BYTES = 64 * 1024
 MAX_RUN_FEEDBACK_STEPS = 16
@@ -100,6 +101,9 @@ class RunFeedbackAttempt(ImmutableModel):
     final_process_group_quiescent: bool | None = None
     forced_termination: bool | None = None
     cleanup_reason: str | None = None
+    provider_failure: ProviderFailureEvidence | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class RunFeedbackOutput(ImmutableModel):
