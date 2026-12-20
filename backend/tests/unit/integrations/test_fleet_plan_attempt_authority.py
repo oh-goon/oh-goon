@@ -388,6 +388,14 @@ def test_attempt_does_not_inherit_unrelated_steps_host_tools(tmp_path: Path) -> 
         isolation_backend=TEST_ISOLATION_BACKEND,
         path_authority=TEST_PATH_AUTHORITY,
     ) as context:
+        # A known step ID cannot borrow a sibling's executable or child permissions.
+        with pytest.raises(FleetPlanInvalid):
+            context.create_attempt(shell_step.model_copy(update={"argv": git_step.argv}), 1)
+        with pytest.raises(FleetPlanInvalid):
+            context.create_attempt(
+                git_step.model_copy(update={"capabilities": shell_step.capabilities}), 1
+            )
+        # Neither refusal can consume the attempt number or leave its scratch behind.
         shell_attempt = context.create_attempt(shell_step, 1)
         git_attempt = context.create_attempt(git_step, 1)
 
@@ -435,6 +443,8 @@ def test_attempt_exposes_only_the_current_steps_imported_host_environment(
         isolation_backend=TEST_ISOLATION_BACKEND,
         path_authority=TEST_PATH_AUTHORITY,
     ) as context:
+        with pytest.raises(FleetPlanInvalid):
+            context.create_attempt(first.model_copy(update={"environment": second.environment}), 1)
         first_attempt = context.create_attempt(first, 1)
         second_attempt = context.create_attempt(second, 1)
 

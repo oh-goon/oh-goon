@@ -705,6 +705,7 @@ class PreparedPlanRun:
     def _create_physical_attempt(
         self, step: ResolvedPlanStep, attempt_number: int
     ) -> FleetPlanStepAttempt:
+        binding = self._inputs.step_binding(step)
         source, source_identity = self._lineage.source(step)
         attempt_root = self._layout.attempt_root(step.step_id, attempt_number)
         if attempt_root.exists() or attempt_root.is_symlink():
@@ -748,7 +749,6 @@ class PreparedPlanRun:
             config=config,
             etc=etc,
         )
-        binding = self._inputs.step_binding(step)
         cache_identity = self._lineage.seed_cache(step, cache)
         if isinstance(binding.managed_runtime, UvProjectManagedRuntime):
             managed = binding.managed_runtime
@@ -788,21 +788,20 @@ class PreparedPlanRun:
         )
         _write_minimal_etc(etc, hosts=binding.hosts)
         _clear_declared_publish_channels(workspace, step)
-        host_tools = self._inputs.host_tools_for(step)
         executable_materialization = bind_step_executable_materialization(
             workspace,
             step,
             binding.execution_authority,
-            allowed_host_tools=tuple(item.name for item in host_tools),
+            allowed_host_tools=tuple(item.name for item in binding.host_tools),
         )
         return FleetPlanStepAttempt(
             paths=attempt_layout,
             cache_identity=cache_identity,
             egress=binding.egress,
-            host_tools=host_tools,
+            host_tools=binding.host_tools,
             sandbox_bindings=sandbox_bindings,
             managed_runtime=binding.managed_runtime,
-            host_environment=self._inputs.host_environment_for(step),
+            host_environment=binding.host_environment,
             runtime_root=self._inputs.runtime_root,
             isolation_backend=self._inputs.isolation_backend,
             resources=self._inputs.resources,
