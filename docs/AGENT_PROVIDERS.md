@@ -477,7 +477,7 @@ oh-goon runs campaign cleanup-42 --json
 | Recovery action | Meaning |
 | --- | --- |
 | `observe` | A Run lacks a terminal receipt. On restart, the supervisor waits for a verified surviving worker within the original deadline. A missing or ambiguous result blocks further work. |
-| `decide` | A settled phase awaits its campaign decision. Recovery evaluates the recorded result. |
+| `decide` | Recovery evaluates a settled phase or records the stop when a goal's progress limit has expired. |
 | `admit` | A selected phase awaits admission. The controller must revalidate the workflow, candidate and remaining authority. |
 | `blocked` | Inspect the reason. For example, an applied edit without a committed candidate identity cannot be replayed safely. |
 | `terminal` | The campaign already stopped. Repeating the approved command returns its recorded result. |
@@ -495,6 +495,83 @@ never launch another repair phase. Recovery preserves the approved provider
 selection and starts no replacement native session for an unsettled Run. Supervised
 campaigns record a new Journal fact. Keep this version or a later compatible
 version for that state. Existing campaign history remains readable.
+
+### Let the agent choose milestones from measured failures
+
+For a local phased review and repair workflow, set an explicit `inputs.goal`
+and add `repair.milestones`. The same goal must reach every review,
+adjudication and proposal Step as its task. The first reviewer chooses the
+next milestone. Both supported native phases and direct providers use the
+same typed record. Without the milestone policy the original review-first
+workflow stays in effect.
+
+For example, adapt the following sections of a workflow that uses
+`agents/agentic-review-repair-loop`. Keep your existing source, target,
+repository, Skill and Agent selections.
+
+```yaml
+inputs:
+  repo: local:example
+  goal: Preserve both fields when converting records to CSV.
+  regression_command: ci/check-fields
+  verification_command: ci/verify-export
+repair:
+  review_passes: 3
+  write_roots: [src, tests/agent]
+  timeout_seconds: 1800
+  step_timeout_seconds: 180
+  milestones:
+    max_stalled_attempts: 2
+    max_seconds_without_progress: 600
+    protected_paths: [ci/expected.csv]
+```
+
+Prepare the workflow and launch it with a fresh ID. Restart only with the
+same command, source, permissions, policy and original lock.
+
+```sh
+oh-goon workflow prepare run.yml
+oh-goon run run.yml --authorize-repair --supervise-repair export-42
+oh-goon runs campaign export-42 --json
+```
+
+**Choose independent checks before launch.** Each regression or final
+verification Step runs one distinct, executable `./path` script from the
+captured repository. Only exit zero passes. For the shipped regression Goon,
+exit 1 must print a diagnostic of 1–2,048 bytes to stdout. Other exit codes
+cannot earn another repair. For multiple regression checks, declare retained
+stdout feedback and `on_failure: continue` on each so every result is
+observed. Each check phase supports up to 16 Steps.
+
+Keep the scripts and their fixtures outside all write roots. Use
+`protected_paths` for additional files such as expected outputs. The
+controller checks captured bytes, file identity and mode on admission,
+restart and around phase execution. A replaced file stops the campaign.
+The operator must review what the checks execute. Oh-Goon does not discover
+transitive script dependencies or isolate a script from its host. Avoid
+delegating acceptance to tests the agent can rewrite.
+
+The first Run establishes a regression baseline. If it passes completely,
+the independent final verification runs immediately without model inference.
+Otherwise the first reviewer returns a `goal_proposal` with a short
+`milestone` and one action.
+
+| Action | Required evidence and effect |
+| --- | --- |
+| `repair` | A current finding and a nonempty `check_ids` subset of unmet checks. Ordinary adjudication, scoped proposal and apply still govern the edit. |
+| `verify` | No unmet checks and every reviewer CLEAN. The final verification must independently pass on that same candidate. |
+| `ask` | An incomplete review and a concrete `question`. The campaign stops with `decision_required` and no further edits. |
+
+Review `decision_history` for each recorded proposal and `goal_progress`.
+After an edit the entire regression set runs again. `gained` and
+`regressed` compare consecutive measurements. Only passing a strict
+superset of the best verified set without losing a previously passing check
+resets the stall counter and clock. Repeated candidates, repeated findings,
+alternating failures or unverified activity cannot keep the campaign alive.
+The no-gain clock starts with baseline admission and includes downtime.
+The original deadline and review limit still apply. Three review passes
+allow up to eleven linked Runs including the baseline. A provider switch
+uses the same budget.
 
 ### Approve alternate providers for a supervised repair
 

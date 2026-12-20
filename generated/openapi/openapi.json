@@ -250,6 +250,26 @@
             "title": "Expected Revision",
             "type": "integer"
           },
+          "goal_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentGoalProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentGoalProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "const": "decision",
             "default": "decision",
@@ -409,6 +429,16 @@
             "default": 0,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentGoalIntent"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "initial_phase": {
             "minLength": 1,
@@ -1572,6 +1602,341 @@
         "title": "AgentControlSelection",
         "type": "object"
       },
+      "AgentGoalCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "step_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Step Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_id",
+          "digest"
+        ],
+        "title": "AgentGoalCheck",
+        "type": "object"
+      },
+      "AgentGoalFile": {
+        "additionalProperties": false,
+        "properties": {
+          "identity_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Identity Digest",
+            "type": "string"
+          },
+          "mode": {
+            "maximum": 4095.0,
+            "minimum": 0.0,
+            "title": "Mode",
+            "type": "integer"
+          },
+          "path": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "mode",
+          "identity_digest"
+        ],
+        "title": "AgentGoalFile",
+        "type": "object"
+      },
+      "AgentGoalIntent": {
+        "additionalProperties": false,
+        "description": "The original task is delivered by the locked Goon. Retain only its digest here.",
+        "properties": {
+          "adjudicate_step_ids": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 1,
+            "minItems": 1,
+            "title": "Adjudicate Step Ids",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/AgentGoalFile"
+            },
+            "maxItems": 96,
+            "minItems": 2,
+            "title": "Files",
+            "type": "array"
+          },
+          "objective_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Objective Sha256",
+            "type": "string"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/AgentGoalPolicy"
+          },
+          "regression": {
+            "items": {
+              "$ref": "#/components/schemas/AgentGoalCheck"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Regression",
+            "type": "array"
+          },
+          "repair_step_ids": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Repair Step Ids",
+            "type": "array"
+          },
+          "review_step_ids": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Review Step Ids",
+            "type": "array"
+          },
+          "verification": {
+            "items": {
+              "$ref": "#/components/schemas/AgentGoalCheck"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Verification",
+            "type": "array"
+          }
+        },
+        "required": [
+          "policy",
+          "objective_sha256",
+          "files",
+          "regression",
+          "verification",
+          "review_step_ids",
+          "adjudicate_step_ids",
+          "repair_step_ids"
+        ],
+        "title": "AgentGoalIntent",
+        "type": "object"
+      },
+      "AgentGoalPolicy": {
+        "additionalProperties": false,
+        "description": "Explicit stop conditions supplement the original Run and Step limits.",
+        "properties": {
+          "max_seconds_without_progress": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 86400.0,
+            "title": "Max Seconds Without Progress",
+            "type": "number"
+          },
+          "max_stalled_attempts": {
+            "maximum": 31.0,
+            "minimum": 1.0,
+            "title": "Max Stalled Attempts",
+            "type": "integer"
+          },
+          "protected_paths": {
+            "default": [],
+            "items": {
+              "maxLength": 240,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Protected Paths",
+            "type": "array"
+          }
+        },
+        "required": [
+          "max_stalled_attempts",
+          "max_seconds_without_progress"
+        ],
+        "title": "AgentGoalPolicy",
+        "type": "object"
+      },
+      "AgentGoalProgress": {
+        "additionalProperties": false,
+        "description": "Complete measured check sets for one admitted candidate, in original order.",
+        "properties": {
+          "baseline_passed": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Baseline Passed",
+            "type": "array"
+          },
+          "best_passed": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Best Passed",
+            "type": "array"
+          },
+          "candidate_identity": {
+            "minLength": 1,
+            "title": "Candidate Identity",
+            "type": "string"
+          },
+          "fleet_run_id": {
+            "minLength": 1,
+            "title": "Fleet Run Id",
+            "type": "string"
+          },
+          "gained": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Gained",
+            "type": "array"
+          },
+          "last_gain_at": {
+            "format": "date-time",
+            "title": "Last Gain At",
+            "type": "string"
+          },
+          "passed": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Passed",
+            "type": "array"
+          },
+          "regressed": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Regressed",
+            "type": "array"
+          },
+          "scope_identity": {
+            "minLength": 1,
+            "title": "Scope Identity",
+            "type": "string"
+          },
+          "stalled_attempts": {
+            "maximum": 32.0,
+            "minimum": 0.0,
+            "title": "Stalled Attempts",
+            "type": "integer"
+          },
+          "unmet": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Unmet",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fleet_run_id",
+          "candidate_identity",
+          "scope_identity",
+          "baseline_passed",
+          "passed",
+          "unmet",
+          "gained",
+          "regressed",
+          "best_passed",
+          "last_gain_at",
+          "stalled_attempts"
+        ],
+        "title": "AgentGoalProgress",
+        "type": "object"
+      },
+      "AgentGoalProposal": {
+        "additionalProperties": false,
+        "description": "The action vocabulary carries no command, permission, or verification result.",
+        "properties": {
+          "action": {
+            "enum": [
+              "repair",
+              "verify",
+              "ask"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "check_ids": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Check Ids",
+            "type": "array"
+          },
+          "milestone": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Milestone",
+            "type": "string"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          }
+        },
+        "required": [
+          "action",
+          "milestone",
+          "check_ids"
+        ],
+        "title": "AgentGoalProposal",
+        "type": "object"
+      },
       "AgentHarnessObservation": {
         "additionalProperties": false,
         "description": "Bounded native-agent claim, distinct from supervisor and producer facts.",
@@ -2268,6 +2633,7 @@
           "regression_failed",
           "verification_failed",
           "no_progress",
+          "decision_required",
           "test_passed",
           "attempts_exhausted",
           "cancelled",
@@ -2323,6 +2689,16 @@
             "maxItems": 64,
             "title": "Findings",
             "type": "array"
+          },
+          "goal_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentGoalProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reviewed_paths": {
             "items": {

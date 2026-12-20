@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 import yaml
 
+from oh_goon.core.agent_goal_progress import goal_stalled
 from oh_goon.core.agent_provider_failover import minimum_phase_runs, provider_switch_for
 from oh_goon.core.agent_provider_routes import validate_failover_connections
 from oh_goon.core.agent_review_plan import agent_phase_role
@@ -25,6 +26,7 @@ from oh_goon.core.errors import (
     StateConflict,
 )
 from oh_goon.core.execution_lock_identity import build_execution_lock, verify_execution_lock
+from oh_goon.core.models.agent_goal import AgentGoalPolicy
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
     AgentProvidersConfig,
@@ -117,6 +119,7 @@ from oh_goon.services.execution_lock_persistence import (
     write_execution_lock,
 )
 from oh_goon.services.fleet_caller_file_freshness import require_caller_file_fresh
+from oh_goon.services.fleet_plan_goal import freeze_goal, require_goal_files
 from oh_goon.services.fleet_plan_input_inspection import InputInspection, InputInterfaceInspection
 from oh_goon.services.fleet_plan_input_routing import CallerFileRoutingOrigin
 from oh_goon.services.fleet_plan_preparation import prepare_declared_plan_runtimes
@@ -1765,6 +1768,7 @@ class FleetPlanService:
         budget: AgentRepairBudget,
         automatic_recovery: bool = False,
         failover_connections: tuple[AgentConnection, ...] = (),
+        milestones: AgentGoalPolicy | None = None,
         repository_id: str,
         inputs: dict[str, PlanInputValue],
         agent_repository_root: Path,
@@ -1810,6 +1814,10 @@ class FleetPlanService:
                 "Automatic recovery requires an explicitly named local review–repair campaign"
             )
         routes: tuple[AgentConnection, ...] = ()
+        if milestones is not None:
+            if not automatic_recovery or type(milestones) is not AgentGoalPolicy:
+                raise FleetPlanInvalid("Milestones require a supervised local repair campaign")
+            milestones = AgentGoalPolicy.model_validate(milestones.model_dump())
         if failover_connections:
             if not automatic_recovery or agent_connection is None or native_agent is not None:
                 raise FleetPlanInvalid(
@@ -1953,7 +1961,7 @@ class FleetPlanService:
                 inspection = inspect_recovery(prior, children, approved=True, now=utc_now())
             if inspection.action in {"observe", "blocked"}:
                 raise FleetPlanInvalid(inspection.reason)
-            pending_decision = inspection.action == "decide"
+            pending_decision = inspection.action == "decide" and inspection.next_phase is not None
             last_fact = prior.records[-1].fact
             if isinstance(last_fact, AgentCampaignDecision):
                 pending_switch = last_fact.provider_switch
@@ -1969,6 +1977,13 @@ class FleetPlanService:
                 return RepairStop.CANCELLED
             if time.monotonic() >= deadline or (automatic_recovery and utc_now() >= deadline_at):
                 return RepairStop.TIMED_OUT
+            if (
+                campaign is not None
+                and campaign.goal
+                and campaign.progress
+                and goal_stalled(campaign.goal, campaign.progress, utc_now())
+            ):
+                return RepairStop.NO_PROGRESS
             return None
 
         def commit_policy(
@@ -1981,6 +1996,11 @@ class FleetPlanService:
             nonlocal campaign_revision
             assert campaign_revision is not None
             retained, consumed, unresolved = self._runs.campaign_decision_inputs(repair_id)
+            last_child = (
+                retained.phases[-1].fleet_run_id
+                if retained.phases and retained.records[-1].fact == retained.phases[-1]
+                else None
+            )
             from oh_goon.integrations.fleet_plan_secret_redaction import redact_host_secret_text
 
             for step in redaction_steps:
@@ -2011,6 +2031,12 @@ class FleetPlanService:
                 else (),
                 unstarted_selection=current_selection if reason is not None else None,
                 stop_reason=reason,
+                goal_progress=campaign.progress
+                if campaign and campaign.progress and campaign.progress.fleet_run_id == last_child
+                else None,
+                goal_proposal=campaign.proposal
+                if campaign and last_child and campaign.proposal_run_id == last_child
+                else None,
                 provider_switch=provider_switch,
                 regression_recovery=campaign.regression_recovery
                 if reason is None and campaign is not None and provider_switch is None
@@ -2024,6 +2050,11 @@ class FleetPlanService:
             campaign_revision = committed.latest_revision
 
         def result(reason: RepairStop, message: str = "") -> AgentRepairResult:
+            if campaign and campaign.goal and not message:
+                if reason is RepairStop.NO_PROGRESS:
+                    message = "No verified gain. Reconsider the unmet checks or write scope."
+                elif reason is RepairStop.ATTEMPTS_EXHAUSTED:
+                    message = "No remaining repair cycle. Review the unmet checks before admitting more work."
             if campaign_revision is not None:
                 if reason in {RepairStop.CONVERGED, RepairStop.TEST_PASSED}:
                     reason = stop_requested() or reason
@@ -2211,6 +2242,22 @@ class FleetPlanService:
         maximum_runs = (
             budget.max_attempts if campaign is None else 4 * (budget.max_attempts - 1) + 2
         )
+        if milestones is not None:
+            assert campaign is not None
+            objective = selected_inputs.get("goal")
+            if not isinstance(objective, str) or not objective.strip():
+                raise FleetPlanInvalid("Milestones require an explicit goal input")
+            campaign.start_goal(
+                freeze_goal(
+                    plan,
+                    campaign.handoffs,
+                    policy=milestones,
+                    objective=objective,
+                    write_roots=campaign.write_roots,
+                    repository=repository,
+                )
+            )
+            maximum_runs += 1  # The initial measurement has no write or review pass.
         redaction_steps = plan.steps
         original_digest = lock.digest
         from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
@@ -2220,6 +2267,8 @@ class FleetPlanService:
             assert campaign is not None
             try:
                 require_same_subject()
+                if campaign.goal is not None:
+                    require_goal_files(campaign.goal, repository)
                 if routes and detail.outcome.value == "ATTENTION_REQUIRED":
                     switch = provider_switch_for(
                         self._runs.campaign_journal(repair_id),
@@ -2234,6 +2283,8 @@ class FleetPlanService:
                         pending_switch = switch
                         return None
                 decision = campaign.advance(detail)
+                if campaign.goal is not None:
+                    require_goal_files(campaign.goal, repository)
                 require_same_subject()
             except OperationCancelledError:
                 return result(stop_requested() or RepairStop.CANCELLED)
@@ -2243,7 +2294,9 @@ class FleetPlanService:
                 return result(decision, campaign.message)
             if automatic_recovery and (stop := stop_requested()) is not None:
                 return result(stop)
-            if routes and maximum_runs - len(attempts) < minimum_phase_runs(campaign.phase):
+            if (routes or campaign.goal) and maximum_runs - len(attempts) < minimum_phase_runs(
+                campaign.phase
+            ):
                 return result(RepairStop.ATTEMPTS_EXHAUSTED)
             commit_policy(None, next_phase=campaign.phase)
             return None
@@ -2282,12 +2335,14 @@ class FleetPlanService:
                 campaign.restore(prior, tuple(attempts))
                 require_same_subject()
                 plan = campaign.plan
-                if (stop := stop_requested()) is not None:
+                if (stop := stop_requested()) is not None and stop is not RepairStop.NO_PROGRESS:
                     return result(stop)
                 claimed = self._runs.claim_agent_campaign(
                     repair_id, expected_revision=prior.latest_revision, recovery_digest=binding
                 )
                 campaign_revision = claimed.latest_revision
+                if stop is RepairStop.NO_PROGRESS:
+                    return result(stop)
                 if pending_decision:
                     if (finished := advance_phase(attempts[-1])) is not None:
                         return finished
@@ -2306,6 +2361,7 @@ class FleetPlanService:
                     deadline_at=deadline_at,
                     initial_phase=campaign.phase if campaign is not None else "repair",
                     initial_step_ids=tuple(step.step_id for step in plan.steps),
+                    goal=campaign.goal if campaign is not None else None,
                     provider_routes=campaign.provider_routes if campaign is not None else (),
                     candidate_identity=campaign.candidate_identity
                     if campaign is not None
@@ -2371,6 +2427,8 @@ class FleetPlanService:
                     if caller_input_file is not None:
                         require_caller_file_fresh(caller_input_file)
                     if campaign is not None:
+                        if campaign.goal is not None:
+                            require_goal_files(campaign.goal, repository)
                         plan = campaign.bind_admission(repair_context)
                         # The phase projects one shared bounded context for all its Agents.
                         if routes and isinstance(plan.steps[0], ResolvedAgentStep):
@@ -2404,6 +2462,8 @@ class FleetPlanService:
                     )
                 try:
                     require_same_subject()
+                    if campaign is not None and campaign.goal is not None:
+                        require_goal_files(campaign.goal, repository)
                 except (OSError, FleetPlanInvalid) as exc:
                     return discard_unadmitted_source(target, RepairStop.SOURCE_CHANGED, str(exc))
                 if (stop := stop_requested()) is not None:

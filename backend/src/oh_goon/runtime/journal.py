@@ -17,6 +17,7 @@ from oh_goon.core.agent_campaign_settlement import (
     regression_phase_context_error,
     regression_recovery,
 )
+from oh_goon.core.agent_goal_settlement import goal_history_error
 from oh_goon.core.agent_provider_failover import (
     minimum_phase_runs,
     provider_failure_can_resume,
@@ -261,6 +262,10 @@ class Journal:
         """Retain original intent; this does not admit any child or resume work."""
         if intent.provider_routes and recovery_digest is None:
             raise JournalConflict("Provider failover requires supervised campaign recovery")
+        if intent.goal is not None:
+            if recovery_digest is None:
+                raise JournalConflict("Goals require supervised campaign recovery")
+            intent = AgentCampaignIntent.model_validate(intent.model_dump())
         with self._database.transaction(write=True) as connection:
             view = self._facts.read_view(connection)
             current = view.campaign(intent.campaign_id)
@@ -356,6 +361,12 @@ class Journal:
                 )
             birth, namespace = self._require_departed_controller(owner)
             self._require_campaign_recovery_cut(connection, view, current)
+            if current.intent is not None and current.intent.goal is not None:
+                details = tuple(view.required_run_detail(p.fleet_run_id) for p in current.phases)
+                # Claiming the controller can only restore ownership. An expired
+                # progress clock still permits recording the stop, never another Run.
+                if error := goal_history_error(current, details):
+                    raise JournalConflict(error)
             self._facts.append_campaign(
                 connection,
                 CampaignController(
@@ -705,6 +716,20 @@ class Journal:
             )
             if error is not None:
                 raise JournalConflict(error)
+        elif (
+            intent.goal is not None
+            or decision.goal_progress is not None
+            or decision.goal_proposal is not None
+            or decision.stop_reason is AgentRepairStopReason.DECISION_REQUIRED
+        ):
+            error = goal_history_error(
+                current,
+                tuple(view.required_run_detail(phase.fleet_run_id) for phase in phases),
+                decision=decision,
+                now=utc_now() if decision.stop_reason is None else None,
+            )
+            if error is not None:
+                raise JournalConflict(error)
         self._facts.append_campaign(connection, decision)
         return self._facts.read_view(connection).campaign(decision.campaign_id)
 
@@ -724,6 +749,8 @@ class Journal:
         owner = view.campaign_controller(current.campaign_id)
         if current.intent.provider_routes and owner is None:
             raise JournalConflict("Provider failover lacks original campaign supervision")
+        if current.intent.goal is not None and owner is None:
+            raise JournalConflict("Goal lacks original campaign supervision")
         session_id = owner.session_id if owner else current.records[0].session_id
         if session_id != self._database.session_id:
             raise JournalConflict("Campaign observation cannot resume a prior controller session")
@@ -731,7 +758,9 @@ class Journal:
             if (owner.fact.birth, owner.fact.pid_namespace) != _campaign_controller_identity():
                 raise JournalConflict("Campaign controller process identity changed")
             if advancing and (
-                owner.fact.previous_controller_revision or current.intent.provider_routes
+                owner.fact.previous_controller_revision
+                or current.intent.provider_routes
+                or current.intent.goal is not None
             ):
                 self._require_campaign_recovery_cut(connection, view, current)
 
@@ -807,6 +836,9 @@ class Journal:
         error = regression_phase_context_error(current, details, target)
         if error is not None:
             raise JournalConflict(error)
+        if intent.goal is not None:
+            if error := goal_history_error(current, details, target=target, now=utc_now()):
+                raise JournalConflict(error)
         self._facts.append_campaign(
             connection,
             AgentCampaignPhase(

@@ -45,9 +45,10 @@ for index,argument in enumerate(sys.argv):
         assert pathlib.Path(json.loads(sys.argv[index+1].split('=',1)[1])).read_bytes()==prompt
 identity=data['identity']; context=data['context']; contract=data['output_contract']
 campaign=context['campaign']
+goal=context.get('goal')
 assert campaign['authority']=='observation_only'
 assert campaign['maximum_review_passes']==3 and campaign['review_pass'] in (1,2,3)
-assert campaign['remaining_runs_after_admission']==10-campaign['run_ordinal']
+assert campaign['remaining_runs_after_admission']==10+bool(goal)-campaign['run_ordinal']
 assert campaign['limits']['step_timeout_seconds']==20 and campaign['limits']['deadline_at']
 assert campaign['regression_after_edit'] and campaign['required_final_verification']
 assert context['candidate_identity']==identity['candidate_identity']
@@ -67,8 +68,9 @@ stage=code.strip()
 manifest=json.loads(pathlib.Path(data['complete_source_manifest']).read_text())
 members={item['path']:item for item in manifest['repository']}
 member=members['repo/src/code.txt']
-if stage=='introduced-regression':
-    assert campaign['review_pass']==2 and campaign['run_ordinal'] in (5,6,7)
+if stage=='introduced-regression' or (goal and stage=='broken'):
+    if stage=='introduced-regression':
+        assert campaign['review_pass']==2 and campaign['run_ordinal']-bool(goal) in (5,6,7)
     feedback=context['regression_feedback']
     assert feedback['candidate_identity']==identity['candidate_identity']
     assert feedback['scope_identity']==identity['scope_identity']
@@ -77,7 +79,7 @@ if stage=='introduced-regression':
     assert entry['observed_returncode']==1 and entry['attempt']==1
     assert entry['physical_execution_id']
     assert 'Regression assertion failed' in entry['text']
-    assert 'introduced-regression' in entry['text']
+    assert stage in entry['text']
 else:
     assert 'regression_feedback' not in context
 if 'oh-goon.agent-review/v1' in contract:
@@ -88,6 +90,16 @@ if 'oh-goon.agent-review/v1' in contract:
         findings=[] if clean else [dict(finding_id='original' if stage=='broken' else 'introduced',
             explanation='Original defect' if stage=='broken' else 'Introduced regression',
             evidence=[dict(path=member['path'],sha256=member['sha256'],line=1)])])
+    if goal:
+        assert data['task']=='Repair the single-line value.'
+        assert 'goal_proposal' in contract and goal['candidate_identity']==identity['candidate_identity']
+        assert goal['stalled_attempts']==int(stage=='introduced-regression')
+        assert bool(goal['unmet'])==bool(not clean)
+        if stage=='introduced-regression':
+            assert goal['prior_proposal']['milestone']=='Correct broken value'
+        record['goal_proposal']=dict(action='verify' if clean else 'repair',
+            milestone='Verify exact value' if clean else 'Correct '+stage+' value',
+            check_ids=goal['unmet'],question=None)
 elif 'oh-goon.agent-adjudication/v1' in contract:
     refs=[dict(reviewer=r['reviewer'],finding_id=f['finding_id'])
         for r in context['reviews'] for f in r['findings']]
@@ -117,8 +129,9 @@ print(json.dumps(dict(type='turn.completed')))
 """
 
 
+@pytest.mark.parametrize("milestones", [False, True], ids=["ordinary", "goal"])
 def test_native_harness_recovers_failed_regression_through_fresh_protected_phases(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, milestones: bool
 ) -> None:
     public = tmp_path / "public-native"
     public.mkdir()
@@ -156,10 +169,15 @@ def test_native_harness_recovers_failed_regression_through_fresh_protected_phase
         backend_configuration_id=backend.configuration_identity(),
     )
     report = exercise_regression_recovery(
-        tmp_path, monkeypatch, native_agent=selected, process_isolation=backend
+        tmp_path,
+        monkeypatch,
+        native_agent=selected,
+        process_isolation=backend,
+        milestones=milestones,
     )
     assert report["stop_reason"] == report["projection"]["result"] == "converged"
     assert report["phases"] == [
+        *(["regression"] if milestones else []),
         "review",
         "adjudicate",
         "repair",
@@ -171,17 +189,17 @@ def test_native_harness_recovers_failed_regression_through_fresh_protected_phase
         "review",
         "verification",
     ]
-    assert len(set(report["run_ids"])) == 10
+    assert len(set(report["run_ids"])) == 10 + milestones
     assert report["failed_step"]["status"] == "FAILED"
     assert report["failed_step"]["settlement"]["observed_returncode"] == 1
     assert report["candidate"] == "repaired\n" and report["fresh_process_readback"]
     assert report["fresh_process_campaign_agreement"]
     attempts = report["native_attempts"]
-    assert len(attempts) == 12
+    assert len(attempts) == 12 + milestones
     agents = [attempt for attempt in attempts if attempt["kind"] == "agent"]
     assert len(agents) == 7
     assert all(attempt["physical_execution_id"] for attempt in attempts)
-    assert len({attempt["physical_execution_id"] for attempt in attempts}) == 12
+    assert len({attempt["physical_execution_id"] for attempt in attempts}) == 12 + milestones
     assert report["requests"] == []
     print(
         "NATIVE_AGENT_REGRESSION_RECOVERY="

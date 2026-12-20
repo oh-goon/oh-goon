@@ -27,6 +27,25 @@ SQLite claim; HUG-181/HUG-183 retain broader qualification.
 The historical installed observations below do not qualify the worker cutover
 or create a CLI/service compatibility route around its required atomic claim.
 
+## Goal milestones · HUG-217 package 06
+
+**Retain** native process isolation, the original task delivery, Hashmarks
+evidence, typed phase acceptance and independent verification. An
+[opted-in goal](../AGENT_PROVIDERS.md#let-the-agent-choose-milestones-from-measured-failures)
+adds a proposal only to the designated review occurrence. The prompt and
+structured native response schema agree on the allowed actions. Earlier
+proposals remain untrusted context. Progress comes from settled command
+attempts against the captured candidate.
+
+The [protected native protocol fixture](../../backend/tests/integration/services/test_native_agent_regression_recovery.py)
+exercises a failed repair, revised milestone, scoped apply and fresh verification.
+The [direct provider cases](../../backend/tests/integration/services/test_agent_goal_milestones.py)
+exercise restart, partial gains, regressed checks, a decision request and
+false success. The [supervised CLI case](../../backend/tests/integration/services/test_cli_goal_milestones.py)
+requires a passing baseline to run the independent final check without model
+disclosure. These tests use synthetic responses and do not establish installed
+model performance or sustained productivity.
+
 ## Direct provider failover · HUG-217 package 05
 
 **Retain** native session ownership and the direct Step transport. Only the

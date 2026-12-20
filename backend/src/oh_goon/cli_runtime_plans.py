@@ -26,6 +26,7 @@ from oh_goon.cli_plan_run_readback import (
 from oh_goon.cli_plan_summary import captured_workflow_summary
 from oh_goon.cli_result import CliTermination
 from oh_goon.core.errors import FleetDomainError, FleetPlanInvalid, StateConflict
+from oh_goon.core.models.agent_goal import AgentGoalPolicy
 from oh_goon.core.models.agent_providers import AgentConnection, ResolvedNativeAgent
 from oh_goon.core.models.agent_repair import AgentRepairBudget, AgentRepairResult
 from oh_goon.core.models.caller_input_file import CallerInputFileIdentity
@@ -52,6 +53,7 @@ PlanHandler = Callable[[ApplicationRuntime, argparse.Namespace], int]
 
 class _AgentReviewRepairOptions(TypedDict, total=False):
     automatic_recovery: bool
+    milestones: AgentGoalPolicy
     review_write_roots: tuple[str, ...]
     agent_connection: AgentConnection
     failover_connections: tuple[AgentConnection, ...]
@@ -292,6 +294,9 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 review_options = dict(review_write_roots=tuple(args.repair_write_root))
                 if getattr(args, "supervise_repair", None) is not None:
                     review_options["automatic_recovery"] = True
+                    policy = args._run_configuration.snapshot.selection.repair.milestones
+                    if policy is not None:
+                        review_options["milestones"] = policy
                 if native is not None:
                     review_options["native_agent"] = native
                     review_options["native_workspace"] = args.native_workspace
@@ -569,6 +574,9 @@ def _print_agent_repair_result(
         if campaign_projection is not None:
             print(f"Campaign result: {campaign_projection['result']}")
             if result.campaign_journal is not None and result.campaign_journal.intent is not None:
+                if result.campaign_journal.intent.goal is not None and result.message:
+                    # Preserve the question as quoted data, including any terminal controls.
+                    print(f"Campaign message {json.dumps(result.message)}")
                 print(f"Inspect retained evidence: oh-goon runs campaign {result.repair_id} --json")
             else:
                 print(

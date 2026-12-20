@@ -60,6 +60,15 @@ def prepare_configuration(
     """Capture the selected file once, then transport its existing invocation facts."""
     snapshot = snapshot or load_run_configuration(args.configuration)
     repair = snapshot.selection.repair
+    if (
+        repair is not None
+        and repair.milestones is not None
+        and args.command not in {"workflow", "lock"}
+    ):
+        if args.command != "run" or not getattr(args, "supervise_repair", None):
+            raise FleetPlanInvalid(
+                "Milestones require a local run with --authorize-repair and --supervise-repair"
+            )
     if args.command == "run":
         require_run_repair_authorization(snapshot, authorized=args.authorize_repair)
         if getattr(args, "failover_provider", None):
