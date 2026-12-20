@@ -83,6 +83,7 @@ def _owners(
 def test_worker_claim_transfers_custody_once_without_changing_admitted_work(tmp_path: Path) -> None:
     database, parent, ticket, worker_database, worker = _owners(tmp_path)
     admitted = Journal(database).read_view().required_run_detail("worker-run")
+    submission = parent.activate_submission_failure(ticket)
     revision = database.durable_revision()
     claimed = worker.claim_fleet_worker(ticket)
 
@@ -99,6 +100,11 @@ def test_worker_claim_transfers_custody_once_without_changing_admitted_work(tmp_
     ] == [FleetRunEventType.RUN_ADMITTED]
     worker.require_claimed_fleet_worker(claimed)
     worker.activate(claimed).assert_owner()
+
+    # A previously issued session must be refused before its callback, even though
+    # the token is unchanged and a later rollback could hide the attempted write.
+    with pytest.raises(OwnershipLost):
+        submission.finish(lambda _conn: pytest.fail("revoked submission entered callback"))
 
     for coordinator in (parent, worker):
         with pytest.raises(OwnershipLost):
