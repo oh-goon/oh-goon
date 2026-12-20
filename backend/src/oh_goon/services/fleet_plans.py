@@ -45,6 +45,7 @@ from oh_goon.core.models.agent_repair import (
 from oh_goon.core.models.agent_repair import (
     AgentRepairStopReason as RepairStop,
 )
+from oh_goon.core.models.agent_review import MAX_REVIEW_BYTES, decode_agent_record
 from oh_goon.core.models.branch_advance import is_branch_round_run_id
 from oh_goon.core.models.caller_input_file import (
     CallerInputFileIdentity,
@@ -159,30 +160,34 @@ def require_native_task(task: str) -> None:
         raise FleetPlanInvalid("Native task must be valid UTF-8") from None
 
 
-def _native_prior_context(value: str | None) -> str | None:
+def _native_prior_context(
+    value: str | None, *, read_only: bool, timeout_seconds: float, verification_count: int
+) -> str | None:
     """Explicit prior memory is untrusted data, never admission or permission."""
     if value is None:
         return None
     if type(value) is not str:
         raise FleetPlanInvalid("Prior Run handoff must be UTF-8 JSON text")
     try:
-        if len(value.encode("utf-8")) > 65536:
-            raise ValueError("oversize")
-        prior = json.loads(value)
-        if not isinstance(prior, dict):
-            raise ValueError("not an object")
+        prior = decode_agent_record(value)
         context = json.dumps(
             {
                 "authority": "UNTRUSTED_PRIOR_RUN_CONTEXT",
                 "permission_authority": "NONE; fresh source capture and phase admission required",
+                "current_run": {
+                    "repository_access": "read_only" if read_only else "write",
+                    "agent_step_timeout_seconds": timeout_seconds,
+                    "pending_verification_count": verification_count,
+                },
                 "prior_run_handoff": prior,
             },
             ensure_ascii=True,
             separators=(",", ":"),
+            allow_nan=False,
         )
-        if len(context.encode("utf-8")) > 65536:
+        if len(context.encode("utf-8")) > MAX_REVIEW_BYTES:
             raise ValueError("oversize")
-    except (TypeError, ValueError, UnicodeError, RecursionError):
+    except (TypeError, ValueError, UnicodeError, RecursionError, FleetPlanInvalid):
         raise FleetPlanInvalid(
             "Prior Run handoff must be a complete UTF-8 JSON object within 65536 bytes"
         ) from None
@@ -397,6 +402,54 @@ class FleetPlanService:
             )
         self._prepare_native_agent(selected, workspace, read_only_workspace=True)
 
+    def _checked_prior_context(
+        self,
+        value: str | None,
+        repository_id: str,
+        receipt: AgentContinuationReceipt | None,
+        *,
+        read_only: bool,
+        timeout_seconds: float,
+        verification_count: int,
+    ) -> str | None:
+        """Check the selected historical bytes against the Journal before new effects."""
+        from oh_goon.core.projections.run_handoff import native_handoff
+
+        context = _native_prior_context(
+            value,
+            read_only=read_only,
+            timeout_seconds=timeout_seconds,
+            verification_count=verification_count,
+        )
+        if context is None:
+            if receipt is not None:
+                raise FleetPlanInvalid("Campaign continuation requires original Run feedback")
+            return None
+        prior = json.loads(context)["prior_run_handoff"]
+        if receipt is None:
+            run_id = prior.get("fleet_run_id")
+            if (
+                not isinstance(run_id, str)
+                or not run_id
+                or prior.get("schema") != "oh-goon.native-handoff/v1"
+            ):
+                raise FleetPlanInvalid("Prior Run handoff must identify an original Run")
+            expected = native_handoff(
+                self._runs.get(run_id), run_id=run_id, repository_id=repository_id
+            )
+        else:
+            from oh_goon.services.fleet_plan_continuation import campaign_handoff, reviewed_campaign
+
+            review = receipt.review
+            if review.repository_id != repository_id:
+                raise FleetPlanInvalid("Continuation handoff differs from the inspected campaign")
+            campaign, children = reviewed_campaign(self, review)
+            expected = json.loads(campaign_handoff(campaign, children))
+        # JSON booleans and numbers must not compare equal through Python coercion.
+        if json.dumps(prior, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise FleetPlanInvalid("Prior Run handoff is stale or differs from Journal evidence")
+        return context
+
     def run_native_agent(
         self,
         *,
@@ -508,7 +561,17 @@ class FleetPlanService:
             )
         if not self._standard_local_fleet or self._content_store is None:
             raise FleetPlanInvalid("Native Agent hosting requires ordinary Fleet execution")
-        context = _native_prior_context(prior_context)
+        from oh_goon.core.product_identity import repository_id
+
+        logical_repository_id = repository_id(workspace)
+        context = self._checked_prior_context(
+            prior_context,
+            logical_repository_id,
+            continuation_receipt,
+            read_only=read_only_agent,
+            timeout_seconds=selected.profile.timeout_seconds,
+            verification_count=len(verification),
+        )
         if verification_timeouts and len(verification_timeouts) != len(verification):
             raise FleetPlanInvalid("Native verification timeouts must match selected commands")
         if any(timeout != DEFAULT_COMMAND_TIMEOUT_SECONDS for timeout in verification_timeouts):
@@ -526,9 +589,6 @@ class FleetPlanService:
             raise FleetPlanInvalid(
                 "Protected native coding requires the read-only proposal and separately admitted scoped apply workflow"
             )
-        from oh_goon.core.product_identity import repository_id
-
-        logical_repository_id = repository_id(workspace)
         candidate_admission: CandidateWorkspaceAdmission | None = None
         capture_git = self._native_git_service
         try:
@@ -2253,6 +2313,8 @@ class FleetPlanService:
                 try:
                     if caller_input_file is not None:
                         require_caller_file_fresh(caller_input_file)
+                    if campaign is not None:
+                        plan = campaign.bind_admission(repair_context)
                     target = self._agent_target(
                         plan,
                         target_handoff,

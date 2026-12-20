@@ -24,7 +24,7 @@ from oh_goon.core.game_tape_pi_session import fleet_run_event_readback, private_
 from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
 from oh_goon.core.models.fleet_plan_evidence import CompletedPlanStepExecution
-from oh_goon.core.models.game_tape import GameTape, GameTapeStepExecution
+from oh_goon.core.models.game_tape import GameTape
 from oh_goon.core.models.game_tape_live_output import GameTapeLiveOutputBatch
 from oh_goon.core.models.game_tape_pi_session import GameTapePiSessionEvidence
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
@@ -36,6 +36,7 @@ from oh_goon.core.models.run_admission import (
     fleet_rerun_parent,
 )
 from oh_goon.core.models.target import FleetPlanTarget
+from oh_goon.core.projections.run_handoff import handoff_evidence
 from oh_goon.core.vocabulary import GameTapeStatus
 
 
@@ -707,89 +708,6 @@ def _readback_references(fleet_run_id: str) -> dict[str, dict[str, object]]:
     return views
 
 
-_MAX_HANDOFF_STEPS = 32
-
-
-def _handoff_claim_excerpt(summary: str) -> dict[str, object]:
-    """Preserve visible leading context and trailing cause within one display bound."""
-    if len(summary) <= 512:
-        return {"summary": summary, "omitted_summary_characters": 0}
-    marker = "\n[... summary characters omitted ...]\n"
-    retained = 512 - len(marker)
-    head = (retained + 1) // 2
-    tail = retained // 2
-    return {
-        "summary": summary[:head] + marker + summary[-tail:],
-        "omitted_summary_characters": len(summary) - retained,
-    }
-
-
-def _handoff_step(step: GameTapeStepExecution, repository_execution_id: str) -> dict[str, Any]:
-    observations = step.native_agent_observations
-    return {
-        "repository_execution_id": repository_execution_id,
-        "step_execution_id": step.step_execution_id,
-        "step_id": step.step_id,
-        "kind": step.kind,
-        "status": step.status.value,
-        "exit_code": step.exit_code,
-        "settlement": step.settlement.model_dump(mode="json"),
-        "project_source": step.project_source.model_dump(mode="json")
-        if step.project_source is not None
-        else None,
-        "uv": step.uv.model_dump(mode="json") if step.uv is not None else None,
-        "reason": step.reason,
-        "native_claims": [
-            {
-                "authority": item.authority,
-                "agent": item.agent,
-                "profile": item.profile,
-                "input_identity": item.input_identity,
-                "source_identity": item.source_identity,
-                "occurrence": item.occurrence,
-                "role": item.role,
-                "settled_claim": item.settled,
-                "failed_claim": item.failed,
-                "events": [
-                    {
-                        "kind": event.kind,
-                        **_handoff_claim_excerpt(event.summary),
-                        **(
-                            {"final_advisory": event.final_advisory.model_dump(mode="json")}
-                            if event.final_advisory is not None
-                            and item.settled
-                            and not item.failed
-                            and step.status.value == "PASSED"
-                            else {}
-                        ),
-                    }
-                    for event in item.events[-2:]
-                ],
-                "omitted_events": max(0, len(item.events) - 2) + item.omitted_observations,
-            }
-            for item in observations[-1:]
-        ],
-        "omitted_native_observations": max(0, len(observations) - 1),
-        "native_claim_availability": "recorded" if observations else "unavailable",
-        "verification_authority": "Canonical Step status/exit only; native claims do not establish verification success",
-    }
-
-
-def _handoff_steps(tape: GameTape) -> dict[str, Any]:
-    count = sum(len(repository.steps) for repository in tape.repositories)
-    rows: list[dict[str, Any]] = []
-    for repository in tape.repositories:
-        for step in repository.steps:
-            if len(rows) == _MAX_HANDOFF_STEPS:
-                break
-            rows.append(_handoff_step(step, repository.repository_execution_id))
-    return {
-        "steps": rows,
-        "omitted_steps": max(0, count - len(rows)),
-        "scope": "bounded original projection; omissions and absent claims do not establish completion",
-    }
-
-
 def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
     """Project ONE supplied canonical read cut; retain uncertainty and omission facts."""
     tape = detail.game_tape
@@ -825,21 +743,7 @@ def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
         # permission.  The Fleet Run ID remains one argv element even if the
         # caller chooses a shell-sensitive literal ID.
         "readback": _readback_references(detail.run.fleet_run_id),
-        "source_admissions": [
-            {
-                "repository_id": item.repository_id,
-                "admission_id": item.admission_id,
-                "source_authority_id": item.source_authority.authority_id,
-                "source_subject_instance_id": item.source_authority.subject_instance_id,
-                "source_snapshot": item.source_authority.source_snapshot.model_dump(mode="json"),
-            }
-            for item in detail.repository_admissions[:8]
-        ],
-        "omitted_source_admissions": max(0, len(detail.repository_admissions) - 8),
-        "source_admission_availability": "recorded"
-        if detail.repository_admissions
-        else "unavailable",
-        "recorded_steps": _handoff_steps(tape),
+        **handoff_evidence(detail),
         "supporting_diagnostics": {
             "path_readback_argv": ["oh-goon", "local-state", "diagnostics-path"],
             "correlate_fleet_run_id": detail.run.fleet_run_id,

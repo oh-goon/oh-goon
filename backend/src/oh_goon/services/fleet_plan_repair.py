@@ -25,6 +25,7 @@ from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
     AgentCampaignReadback,
     AgentRegressionRecovery,
+    AgentRepairContext,
 )
 from oh_goon.core.models.agent_repair import AgentRepairStopReason as Stop
 from oh_goon.core.models.agent_review import (
@@ -381,7 +382,21 @@ class AgentReviewRepairCampaign:
                 "Agent phases require the admitted repository workspace and empty cache"
             )
 
-    def _select_phase(self) -> ResolvedFleetPlan:
+    def bind_admission(self, admission: AgentRepairContext) -> ResolvedFleetPlan:
+        """Bind the current Run's limits and check membership before locking its phase."""
+        if (
+            admission.phase != self.phase
+            or admission.review_pass != self.review_pass
+            or admission.original_execution_digest != self.original_digest
+            or admission.candidate_identity != self.candidate_identity
+            or admission.scope_identity != self.scope_identity
+            or admission.write_roots != self.write_roots
+        ):
+            raise FleetPlanInvalid("Campaign context differs from its selected phase")
+        self.plan = self._select_phase(admission)
+        return self.plan
+
+    def _select_phase(self, admission: AgentRepairContext | None = None) -> ResolvedFleetPlan:
         members = set(self.phases[self.phase])
         reviews = []
         # Command-only phases consume no Agent context. After apply their
@@ -403,6 +418,18 @@ class AgentReviewRepairCampaign:
         }
         if self.regression_feedback is not None:
             context_data["regression_feedback"] = self.regression_feedback
+        if admission is not None and self.phase in {"review", "adjudicate", "repair"}:
+            context_data["campaign"] = {
+                "authority": "observation_only",
+                "phase": admission.phase,
+                "review_pass": admission.review_pass,
+                "maximum_review_passes": self.passes,
+                "run_ordinal": admission.attempt,
+                "remaining_runs_after_admission": admission.max_attempts - admission.attempt,
+                "limits": admission.limits.model_dump(mode="json"),
+                "regression_after_edit": self.phases["regression"],
+                "required_final_verification": self.phases["verification"],
+            }
         context = json.dumps(
             context_data,
             separators=(",", ":"),
@@ -610,6 +637,15 @@ class AgentReviewRepairCampaign:
         self.plan = self._select_phase()
         if tuple(step.step_id for step in self.plan.steps) != selected:
             raise FleetPlanInvalid("Recovered selection differs from the committed Steps")
+        if len(decisions) < len(details):
+            # A settled child still awaiting its decision must match its actual
+            # admission. Earlier Runs can have the original context without limits.
+            pending = details[-1].run.target
+            assert isinstance(pending, FleetPlanTarget) and pending.agent_repair is not None
+            if self.plan.plan_id != pending.plan.plan_id:
+                self.bind_admission(pending.agent_repair)
+                if self.plan.plan_id != pending.plan.plan_id:
+                    raise FleetPlanInvalid("Recovered phase differs from the original admission")
 
     def advance(self, detail: FleetRunDetail) -> Stop | None:
         self.regression_recovery = None
