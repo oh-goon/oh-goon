@@ -651,7 +651,8 @@ def _run_selected(
     expected_branch: str | None = None,
     expected_head: str | None = None,
 ) -> tuple[int, FleetRunDetail]:
-    from oh_goon.cli_plan_run_readback import run_handoff_projection
+    from oh_goon.core.product_identity import repository_id
+    from oh_goon.core.projections.run_handoff import native_handoff
     from oh_goon.services.fleet_plans import _native_prior_context
 
     admitted = None
@@ -670,11 +671,21 @@ def _run_selected(
         prior_context = None
         if handoff_from is not None:
             prior_context = json.dumps(
-                run_handoff_projection(runtime.runs.get(handoff_from)),
+                native_handoff(
+                    runtime.runs.get(handoff_from),
+                    run_id=handoff_from,
+                    repository_id=repository_id(workspace),
+                ),
                 ensure_ascii=True,
                 separators=(",", ":"),
             )
-            _native_prior_context(prior_context)  # reject oversize before any new Run effect
+            # Include the receiving limits in the byte check before catalog mutation.
+            _native_prior_context(
+                prior_context,
+                read_only=role != "report" or selected.continues_pi_session,
+                timeout_seconds=selected.profile.timeout_seconds,
+                verification_count=len(verification),
+            )
         if any(
             Path(entry["path"]).resolve() == workspace
             for entry in runtime.repositories.exclusions()

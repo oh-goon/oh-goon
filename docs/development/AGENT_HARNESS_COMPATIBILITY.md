@@ -27,6 +27,30 @@ SQLite claim; HUG-181/HUG-183 retain broader qualification.
 The historical installed observations below do not qualify the worker cutover
 or create a CLI/service compatibility route around its required atomic claim.
 
+## Goal and failed-check continuity · HUG-217 package 03
+
+**Retain** native compaction, the existing CLI and RPC adapters, scoped
+session handling and independent Step settlement. On each managed request,
+restore the frozen task, Skill, Hashmarks evidence, Step identity and output
+contract. Deliver bounded phase feedback and prior observations in a separate
+user message. The [broker tests][broker-tests] cover missing input, request byte
+limits and history that falsely claims success. Historical Run data cannot
+select a provider, restore a native session or authorize a check.
+
+The following installed observations used Linux x86-64, Bubblewrap and
+controlled loopback endpoints on 20 December 2026.
+
+| Selected implementation and transport | Observed boundary |
+| --- | --- |
+| [Pi 1.3.0 CLI and RPC, OpenCode 2.1.2 CLI][cli-compaction-tests] · Chat Completions | Native overflow, lossy summary and continued review retained the original failure and fresh task evidence. Pi RPC reopen also retained the distinction between an accepted review and an independent verifier failure. |
+| [Codex 0.172.0 protected managed CLI][codex-context-tests] · Responses with Code Mode | Tool follow-up and native summarization preserved current identity, typed requirements and earlier failed verification. |
+| [Pi 1.3.0 to OpenCode 2.1.2](../../backend/tests/integration/services/test_native_pi_session_journey.py) · fresh CLI Run | Selected historical feedback arrived without the Pi session, leaf and storage identifiers or private conversation. |
+
+These observations qualify request delivery for the selected modes. Token
+window size, live inference quality, billing and sustained productivity remain
+unmeasured. Signed-in and service transports retain their separate native
+instruction paths and need their own qualification for these cases.
+
 Frozen-source diagnostic correlation uses the same private-query-file Hashmarks
 command already available to native Agent prompts. Disposition: **retain** the
 existing context, protocol, settlement and filesystem adaptations; the command

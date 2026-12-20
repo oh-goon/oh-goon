@@ -32,6 +32,8 @@ from oh_goon.core.models.agent_providers import (
     ResolvedNativeAgent,
 )
 from oh_goon.core.models.run import FleetRunDetail
+from oh_goon.core.product_identity import repository_id
+from oh_goon.core.projections.run_handoff import native_handoff
 from oh_goon.engine.git import GitService
 from oh_goon.integrations.agent_native_execution import (
     native_executable_sha256,
@@ -39,6 +41,77 @@ from oh_goon.integrations.agent_native_execution import (
 from oh_goon.integrations.fleet_plan_bubblewrap_isolation import BubblewrapProcessIsolation
 from oh_goon.integrations.fleet_plan_process_isolation import native_profile_command_runner
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
+
+_FAILED_RUN = "failed-verifier-context-fixture"
+
+
+def failed_verification_handoff(runtime: ApplicationRuntime, root: Path, repository: Path) -> str:
+    """Keep the original failed verifier as a real, independent Journal fact."""
+    plan = root / "earlier-check" / "goon.yml"
+    plan.parent.mkdir()
+    plan.write_text(
+        "execution: {purpose: verification}\nsteps:\n- id: pending-check\n  run: /usr/bin/false\n"
+    )
+    runtime.plans.lock(plan)
+    target = runtime.plans.prepare_execution_target(plan)
+    repo_id = repository_id(repository)
+    started = runtime.runs.start_prepared_plan(
+        target, repository_ids={repo_id}, fleet_run_id=_FAILED_RUN
+    )
+    detail = runtime.runs.wait_for_terminal(started.fleet_run_id, timeout=45)
+    assert detail.outcome.value == "ATTENTION_REQUIRED"
+    return json.dumps(native_handoff(detail, run_id=_FAILED_RUN, repository_id=repo_id))
+
+
+def assert_frozen_phase_context(
+    messages: list[dict[str, Any]], prompt: dict[str, Any], *, with_handoff: bool
+) -> None:
+    """Observe the independent wire components, never credit an echoed prompt or summary."""
+    contracts = []
+    handoffs = []
+    for message in messages:
+        role = message.get("role")
+        if role not in {"system", "developer", "user"}:
+            continue
+        content = message.get("content", [])
+        texts = (
+            [content]
+            if isinstance(content, str)
+            else [item["text"] for item in content if isinstance(item, dict) and "text" in item]
+        )
+        for text in texts:
+            if role in {"system", "developer"}:
+                assert _FAILED_RUN not in text
+            for line in text.splitlines():
+                if not line.startswith("{"):
+                    continue
+                try:
+                    value = json.loads(line)
+                except ValueError:
+                    continue
+                if set(value) == {"identity", "output_contract"}:
+                    assert role in {"system", "developer"}
+                    contracts.append(value)
+                if set(value) == {"context"}:
+                    assert role == "user"
+                    handoffs.append(value["context"])
+    assert contracts == [
+        {"identity": prompt["identity"], "output_contract": prompt["output_contract"]}
+    ]
+    if with_handoff:
+        assert prompt["context"]["authority"] == "UNTRUSTED_PRIOR_RUN_CONTEXT"
+        current = prompt["context"]["current_run"]
+        assert current["pending_verification_count"] == 1
+        assert current["agent_step_timeout_seconds"] > 0
+        assert current["repository_access"] == prompt["working_workspace"]["repository_access"]
+        prior = prompt["context"]["prior_run_handoff"]
+        assert prior["fleet_run_id"] == prior["feedback"]["fleet_run_id"] == _FAILED_RUN
+        assert prior["outcome"] == "ATTENTION_REQUIRED"
+        (verifier,) = prior["recorded_steps"]["steps"]
+        assert verifier["status"] == "FAILED" and verifier["exit_code"] == 1
+        assert handoffs == [prompt["context"]]
+    else:
+        assert prompt["context"] == {} and not handoffs
 
 
 @dataclass(frozen=True)
@@ -62,6 +135,7 @@ def controlled_native_context(
     verification_value: int,
     role: Literal["report", "review"] = "report",
     review_payload: Literal["typed", "generic"] = "typed",
+    with_handoff: bool = False,
 ) -> Iterator[ControlledNativeContext]:
     observed: list[dict[str, Any]] = []
     prompts: list[dict[str, Any]] = []
@@ -219,6 +293,9 @@ def controlled_native_context(
                     skill=skill,
                     task=task,
                     role=role,
+                    prior_context=failed_verification_handoff(runtime, tmp_path, repo)
+                    if with_handoff
+                    else None,
                     verification=((sys.executable, "verify.py"),),
                 )
                 detail = runtime.runs.wait_for_terminal(admitted.fleet_run_id, timeout=45)

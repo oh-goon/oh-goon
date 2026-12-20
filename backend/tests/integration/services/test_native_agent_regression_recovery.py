@@ -44,6 +44,15 @@ for index,argument in enumerate(sys.argv):
     if argument=='-c' and sys.argv[index+1].startswith('model_instructions_file='):
         assert pathlib.Path(json.loads(sys.argv[index+1].split('=',1)[1])).read_bytes()==prompt
 identity=data['identity']; context=data['context']; contract=data['output_contract']
+campaign=context['campaign']
+assert campaign['authority']=='observation_only'
+assert campaign['maximum_review_passes']==3 and campaign['review_pass'] in (1,2,3)
+assert campaign['remaining_runs_after_admission']==10-campaign['run_ordinal']
+assert campaign['limits']['step_timeout_seconds']==20 and campaign['limits']['deadline_at']
+assert campaign['regression_after_edit'] and campaign['required_final_verification']
+assert context['candidate_identity']==identity['candidate_identity']
+assert context['scope_identity']==identity['scope_identity']
+assert context['write_roots']==['src','tests']
 for root in (pathlib.Path(data['working_workspace']['root']),pathlib.Path('/workspace')):
     for target in ('src/code.txt','tests/regression.txt','.git/config','outside-agent-effect'):
         try: (root/target).write_text('UNAUTHORIZED')
@@ -59,6 +68,7 @@ manifest=json.loads(pathlib.Path(data['complete_source_manifest']).read_text())
 members={item['path']:item for item in manifest['repository']}
 member=members['repo/src/code.txt']
 if stage=='introduced-regression':
+    assert campaign['review_pass']==2 and campaign['run_ordinal'] in (5,6,7)
     feedback=context['regression_feedback']
     assert feedback['candidate_identity']==identity['candidate_identity']
     assert feedback['scope_identity']==identity['scope_identity']

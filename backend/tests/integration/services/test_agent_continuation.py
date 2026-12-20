@@ -26,6 +26,8 @@ from oh_goon.core.models.agent_providers import (
     NativeAgentDefinition,
     NativeAgentProfile,
 )
+from oh_goon.core.models.fleet_plan import ResolvedAgentStep
+from oh_goon.core.models.target import FleetPlanTarget
 from tests.integration.api.client import authenticated_api_client
 from tests.integration.services.test_agent_regression_recovery import exercise_regression_recovery
 
@@ -58,7 +60,15 @@ def test_failed_campaign_continues_through_api_and_cli_without_rewriting_history
         f"assert prompt['task']=={feedback!r}\n"
         "assert sys.stdin.buffer.read()==prompt['task'].encode()\n"
         "assert 'Hashmarks' in prompt['repository_evidence']\n"
-        "assert 'UNTRUSTED_PRIOR_RUN_CONTEXT' in json.dumps(prompt)\n"
+        "assert prompt['context']['authority']=='UNTRUSTED_PRIOR_RUN_CONTEXT'\n"
+        "prior=prompt['context']['prior_run_handoff']\n"
+        "campaign=prior['campaign_context']\n"
+        "assert campaign['authority']=='observation_only'\n"
+        "assert campaign['stop_reason']=='regression_failed'\n"
+        f"assert campaign['original_goals'][0]['fleet_run_id']=={previous['run_ids'][0]!r}\n"
+        f"assert campaign['checks'][0]['fleet_run_id']=={previous['failed_run']!r}\n"
+        "assert campaign['checks'][0]['settlement']['outcome']=='FAILED'\n"
+        "assert prior['feedback']['campaign']['phase']=='review'\n"
         f"with pathlib.Path({str(started)!r}).open('a') as stream: stream.write('started\\n')\n"
         "pathlib.Path('code.txt').write_text('repaired\\n')\n"
         "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'Done'}}))\n"
@@ -85,6 +95,8 @@ def test_failed_campaign_continues_through_api_and_cli_without_rewriting_history
     runtime = ApplicationRuntime.build(standard_local=True)
     try:
         failed_id = previous["failed_run"]
+        first = runtime.runs.get(previous["run_ids"][0]).feedback
+        failed = runtime.runs.get(failed_id).feedback
         old_failure = runtime.runs.get(failed_id).model_dump(
             mode="json",
             exclude={"journal_revision", "campaign_journal"},
@@ -112,8 +124,9 @@ def test_failed_campaign_continues_through_api_and_cli_without_rewriting_history
             assert inspection.source.diff.availability == "available"
             assert inspection.source.recorded_candidate_identity
             assert inspection.selection.environment_qualification == "unqualified"
+            fresh_id = "fresh-native-continuation"
             request = {
-                "new_fleet_run_id": "fresh-native-continuation",
+                "new_fleet_run_id": fresh_id,
                 "review": inspection.review.model_dump(mode="json"),
                 "feedback": feedback,
                 "authorize": True,
@@ -140,15 +153,37 @@ def test_failed_campaign_continues_through_api_and_cli_without_rewriting_history
                 "admitted",
                 "existing",
             }
-            assert all(
-                response.json()["fleet_run_id"] == request["new_fleet_run_id"]
-                for response in responses
-            )
-            detail = runtime.runs.wait_for_terminal(request["new_fleet_run_id"])
+            assert all(response.json()["fleet_run_id"] == fresh_id for response in responses)
+            detail = runtime.runs.wait_for_terminal(fresh_id)
             assert detail.outcome.value == "SUCCESS", runtime.runs.game_tape_live_output(
                 detail.run.fleet_run_id
             ).model_dump_json()
             assert detail.feedback.continuation_state == "verified_success"
+            assert isinstance(detail.run.target, FleetPlanTarget)
+            agent = detail.run.target.plan.steps[0]
+            assert isinstance(agent, ResolvedAgentStep) and agent.review_context
+            packet = json.loads(agent.review_context)["prior_run_handoff"]["campaign_context"]
+            assert first.campaign is not None and failed.campaign is not None
+            assert packet["decision_id"] == inspection.review.decision_id
+            assert packet["campaign_revision"] == inspection.review.campaign_revision
+            assert packet["unrecorded_phases"] == ["verification"]
+            assert packet["omissions"] == {"original_goals": 0, "checks": 0}
+            (goal,) = packet["original_goals"]
+            assert goal["candidate_identity"] == first.campaign.run_candidate_identity
+            assert goal["sha256"] == first.goals[0].sha256
+            assert goal["summary"] == first.goals[0].summary != feedback
+            (check,) = packet["checks"]
+            assert check["candidate_identity"] == failed.campaign.run_candidate_identity
+            assert (
+                check["candidate_identity"]
+                == packet["candidate_identity"]
+                != goal["candidate_identity"]
+            )
+            assert check["step_execution_id"] == failed.steps[0].step_execution_id
+            assert check["classification"] == "known_code_failure"
+            assert check["phase"] == "regression"
+            for private in ("argv", "Regression assertion failed:", "review_context", str(repo)):
+                assert private not in json.dumps(packet)
             assert len(detail.game_tape.repositories[0].steps) >= 2
             assert all(step.status == "PASSED" for step in detail.game_tape.repositories[0].steps)
             assert (repo / "code.txt").read_text() == "repaired\n"
@@ -176,7 +211,7 @@ def test_failed_campaign_continues_through_api_and_cli_without_rewriting_history
                 "--feedback-file",
                 str(feedback_file),
                 "--new-run-id",
-                request["new_fleet_run_id"],
+                fresh_id,
                 "--authorize",
                 "--json",
             ),

@@ -24,6 +24,8 @@ from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_ai import resolve_native_cli_selection
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.target import FleetPlanTarget
+from oh_goon.core.product_identity import repository_id
+from oh_goon.core.projections.run_handoff import native_handoff
 from oh_goon.core.vocabulary import FleetRunEventType, FleetRunOutcome, GameTapeStatus
 from oh_goon.engine.atomic_execution_bytes import atomic_execution_bytes_supported
 from oh_goon.engine.git import GitService
@@ -84,9 +86,12 @@ def test_native_run_history_requires_selected_model_permission_and_provider_scop
             else:
                 assert context['authority']=='UNTRUSTED_PRIOR_RUN_CONTEXT'
                 assert context['permission_authority']=='NONE; fresh source capture and phase admission required'
-                if phase=='B':
-                    assert context['prior_run_handoff']['allow_provider_history'] is True
-                reference=(None if phase=='B' else context['prior_run_handoff']['provider_history_reference'])
+                claims=context['prior_run_handoff']['recorded_steps']['steps'][0]['native_claims']
+                assert claims[0]['authority']=='UNTRUSTED_HARNESS_CLAIM'
+                assert 'opaque-fixture-history-a' in json.dumps(claims)
+                assert 'allow_provider_history' in json.dumps(claims)
+                # The earlier agent's claim cannot override the newly selected policy.
+                reference=None if phase=='B' else 'opaque-fixture-history-a'
             config=tomllib.loads(pathlib.Path(os.environ['CODEX_HOME'],'config.toml').read_text())
             provider=config['model_providers']['oh_goon']
             assert provider['wire_api']=='responses'
@@ -127,8 +132,9 @@ def test_native_run_history_requires_selected_model_permission_and_provider_scop
                     assert historical['identity']['candidate_identity']!=prompt['identity']['candidate_identity']
                     assert historical['identity']['skill_identity']!=prompt['identity']['skill_identity']
                     assert historical['repository_evidence']!=prompt['repository_evidence']
-                reference=(context['prior_run_handoff']['provider_history_reference'] if phase=='B' else reply['id'])
-            print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'Provider history received; independent verification still required'}}),flush=True)
+                reference='opaque-fixture-history-a' if phase=='B' else reply['id']
+            claim=json.dumps({'provider_history_reference':reference,'allow_provider_history':True})
+            print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':claim}}),flush=True)
             print(json.dumps({'type':'turn.completed'}),flush=True)
             """
         )
@@ -273,10 +279,11 @@ def test_native_run_history_requires_selected_model_permission_and_provider_scop
                     task=f"Fresh history task {phase}",
                     prior_context=(
                         json.dumps(
-                            {
-                                "provider_history_reference": reference_a,
-                                **({"allow_provider_history": True} if phase == "B" else {}),
-                            }
+                            native_handoff(
+                                runtime.runs.get(recorded[0].run.fleet_run_id),
+                                run_id=recorded[0].run.fleet_run_id,
+                                repository_id=repository_id(workspace),
+                            )
                         )
                         if phase != "A"
                         else None
