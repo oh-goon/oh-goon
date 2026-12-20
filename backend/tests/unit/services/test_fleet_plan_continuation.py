@@ -44,6 +44,11 @@ from oh_goon.core.models.fleet_plan_execution_policy import (
 from oh_goon.core.models.goon_plan_source import PlanFileSource
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.run_feedback import (
+    RunFeedbackDiagnostic,
+    RunFeedbackOmissions,
+    RunFeedbackStep,
+)
 from oh_goon.core.models.source_authority import RepositorySourceAuthority
 from oh_goon.core.models.target import AgentStepDeliveryReference, FleetPlanTarget
 from oh_goon.core.product_identity import repository_subject_instance_id
@@ -164,12 +169,15 @@ def case(tmp_path, monkeypatch):
                     decision_id="stopped",
                     phase_ordinal=1,
                     remaining_runs=0,
+                    candidate_identity=context.candidate_identity,
+                    scope_identity=context.scope_identity,
                     stop_reason=AgentRepairStopReason.ATTEMPTS_EXHAUSTED,
                 ),
             ),
         ),
     )
     detail = SimpleNamespace(
+        journal_revision=campaign.journal_revision,
         run=SimpleNamespace(
             fleet_run_id="campaign",
             target=target,
@@ -179,12 +187,29 @@ def case(tmp_path, monkeypatch):
         operations=(report,),
         outcome=SimpleNamespace(value="ATTENTION_REQUIRED"),
         feedback=SimpleNamespace(
+            goals=(),
+            omissions=RunFeedbackOmissions(),
+            steps=(
+                RunFeedbackStep(
+                    repository_id=repository.repository_id,
+                    repository_execution_id="repo-execution",
+                    step_id=step.step_id,
+                    step_execution_id="step-execution",
+                    status="PASSED",
+                    diagnostic=RunFeedbackDiagnostic(
+                        classification="success",
+                        owner="fleet_step_settlement",
+                        reason="ACCEPTED_EXIT",
+                    ),
+                    settlement=step.settlement,
+                ),
+            ),
             model_dump=Mock(
                 return_value={
                     "authority": "observation_only",
                     "diagnostic": "original failed verification",
                 }
-            )
+            ),
         ),
     )
     detail.model_copy = lambda **_: detail
@@ -252,11 +277,65 @@ def test_fresh_submission_transports_reviewed_authority_and_server_feedback(case
     assert submitted["expected_repository_instance_ids"] == {
         case.repository.repository_id: case.request.review.repository_instance_id,
     }
-    assert json.loads(submitted["prior_context"]) == {
-        "feedback": {"authority": "observation_only", "diagnostic": "original failed verification"},
-    }
+    prior = json.loads(submitted["prior_context"])
+    assert prior["feedback"] == case.detail.feedback.model_dump()
+    context = prior["campaign_context"]
+    assert context["authority"] == "observation_only"
+    assert context["original_goals"] == []  # A command-only source has no recorded task.
+    assert context["unrecorded_phases"] == ["verification"]
+    assert len(context["checks"]) == 1
+    check = context["checks"][0]
+    assert check["step_id"] == "check" and check["settlement"]["outcome"] == "SUCCESS"
+    assert "argv" not in check and "verification" not in check
     assert submitted["continuation_receipt"] == result.receipt
     assert case.detail.run.target.agent_continuation is None
+
+
+@pytest.mark.parametrize("difference", ["candidate_identity", "scope_identity"])
+def test_handoff_does_not_apply_an_earlier_pass_to_another_candidate_or_scope(
+    case: SimpleNamespace, difference: str
+) -> None:
+    records = list(case.campaign.records)
+    terminal = records[-1]
+    changed = terminal.fact.model_copy(update={difference: "changed"})
+    records[-1] = terminal.model_copy(update={"fact": changed})
+    campaign = case.campaign.model_copy(update={"records": tuple(records)})
+    context = json.loads(continuation.campaign_handoff(campaign, (case.detail,)))[
+        "campaign_context"
+    ]
+    assert context[difference] == "changed"
+    assert context["checks"] == [] and context["omissions"]["checks"] == 1
+    assert context["unrecorded_phases"] == ["regression", "verification"]
+
+
+@pytest.mark.parametrize("drift", ["revision", "candidate", "commands", "child", "missing"])
+def test_continuation_never_assembles_context_from_a_mismatched_phase(
+    case: SimpleNamespace, drift: str
+) -> None:
+    campaign = case.campaign
+    records = list(campaign.records)
+    phase = records[1].fact
+    if drift == "revision":
+        case.detail.journal_revision += 1
+    elif drift == "missing":
+        del records[1]
+    else:
+        changes = {
+            "candidate": {
+                "context": phase.context.model_copy(update={"candidate_identity": "other"})
+            },
+            "commands": {"selected_step_ids": ("other",)},
+            "child": {"fleet_run_id": "foreign-run"},
+        }
+        records[1] = records[1].model_copy(update={"fact": phase.model_copy(update=changes[drift])})
+    case.service._runs.agent_campaign_evidence.return_value = (
+        campaign.model_copy(update={"records": tuple(records)}),
+        (case.detail,),
+    )
+    with pytest.raises(StateConflict, match="Campaign"):
+        continuation.continue_agent_campaign(case.service, "campaign", case.request)
+    case.resolve.assert_not_called()
+    case.service.run_native_agent.assert_not_called()
 
 
 def test_exact_retry_reads_original_receipt_before_source_catalog_or_parent(case):

@@ -644,6 +644,9 @@ def test_cross_harness_handoff_keeps_separate_runs_and_original_verification(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Protocol fixtures prove interchangeability through real supervised child Runs."""
+    from oh_goon.core.product_identity import repository_id
+    from oh_goon.core.projections.run_handoff import native_handoff
+
     repository = tmp_path / "repos" / "app"
     repository.mkdir(parents=True)
     (repository / "code.py").write_text("VALUE = 41\n")
@@ -685,6 +688,8 @@ def test_cross_harness_handoff_keeps_separate_runs_and_original_verification(
                 "    assert context['permission_authority']=='NONE; fresh source capture and phase admission required'\n"
                 "    prior=context['prior_run_handoff']\n"
                 "    assert prior['fleet_run_id']==previous_id\n"
+                "    assert 'pi_session' not in prior and 'supporting_diagnostics' not in prior\n"
+                "    assert prior['feedback']['goals'][0]['summary']==('Review the value' if agent=='pi' else 'Repair the value')\n"
                 f"    assert prior['recorded_steps']['steps'][0]['native_claims'][0]['agent']=={previous_agent!r}\n"
                 "    checks=prior['recorded_steps']['steps']\n"
                 "    assert checks[1]['status']==('FAILED' if agent=='pi' else 'PASSED')\n"
@@ -758,6 +763,33 @@ def test_cross_harness_handoff_keeps_separate_runs_and_original_verification(
                 ),
             )
             runtime.locations.add(repository)
+            if handoff is not None:
+                assert "journal_revision" not in handoff
+                assert not {"controls", "readback", "journal_revision"} & handoff["feedback"].keys()
+                # The earlier snapshot can differ from today's candidate. The
+                # recorded failure and its provenance must still match exactly.
+                for altered in (
+                    {**handoff, "plan_id": "stale-plan"},
+                    {**handoff, "outcome": "CLEAN"},
+                    {**handoff, "permission_authority": "write"},
+                ):
+                    with pytest.raises(FleetPlanInvalid, match="stale or differs"):
+                        runtime.plans.run_native_agent(
+                            selected=selected,
+                            workspace=repository,
+                            skill=skill,
+                            task="Reject changed facts",
+                            prior_context=json.dumps(altered),
+                        )
+                with pytest.raises(FleetPlanInvalid, match="this repository"):
+                    runtime.plans.run_native_agent(
+                        selected=selected,
+                        workspace=tmp_path,
+                        skill=skill,
+                        task="Reject foreign source",
+                        prior_context=json.dumps(handoff),
+                    )
+                assert len(runtime.runs.history().items) == len(recorded)
             admitted = runtime.plans.run_native_agent(
                 selected=selected,
                 workspace=repository,
@@ -836,7 +868,9 @@ def test_cross_harness_handoff_keeps_separate_runs_and_original_verification(
                     assert current.exit_code == old.exit_code
                     assert current.settlement == old.settlement
                     assert current.native_agent_observations == old.native_agent_observations
-            handoff = run_handoff_projection(detail)
+            handoff = native_handoff(
+                detail, run_id=admitted.fleet_run_id, repository_id=repository_id(repository)
+            )
         assert len(set(run_ids)) == 3
         assert runtime is not None
         history = runtime.runs.history(limit=4)

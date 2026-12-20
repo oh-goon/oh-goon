@@ -425,12 +425,23 @@ oh-goon ai --agent codex --profile SERVICE_PROFILE --workspace REPOSITORY \
   --handoff-from FLEET_RUN_ID --prompt "Continue the remaining verified task" --headless
 ```
 
-The selected prior handoff enters the existing resolved Step context as
-`UNTRUSTED_PRIOR_RUN_CONTEXT`. It grants no permissions. The new Run captures
-current source and resolves fresh admission and native execution authority.
-The complete context must fit the existing 65,536-byte phase context bound;
-oversize context rejects before new admission instead of silently clipping.
-No prior Run or ambient conversation is selected automatically.
+Select one terminal Run for the same registered repository. The CLI passes
+recorded goals, source admissions, Step outcomes and bounded native claims
+as `UNTRUSTED_PRIOR_RUN_CONTEXT`. The receiver verifies these observations
+against the Journal before admission. Missing, stale, altered or foreign
+handoffs fail before model disclosure. The complete handoff must fit the
+65,536-byte phase limit. Use `runs handoff` for the fuller operator view.
+Native session metadata, storage locators and diagnostic navigation stay
+out of the model handoff.
+
+The new prompt, current Skill, newly captured candidate, Hashmarks evidence
+and selected checks belong to the receiving Run. Prior claims grant no
+permissions and cannot establish a passing check. In broker-managed modes
+the Step restores the current task, Skill, qualified evidence, identity and
+output requirements on each request. Earlier observations and review data
+travel separately as untrusted input. A native summary can omit these facts
+without changing the original selection or verification result.
+The installed agent still owns compaction and context limits.
 
 ### Supervise a bounded repair across controller restarts
 
@@ -513,6 +524,14 @@ ordinary backend command timeout. Custom timeout, environment or project
 semantics are unavailable through this operation. Previous campaign time budgets
 grant no fresh execution authority. Without independent verification, native success is
 `native_finished`, never `verified_success`.
+
+Continuation also carries the original redacted goals and the last recorded
+regression and verification outcomes for the stopped candidate. Missing
+checks and omissions remain explicit. A later clean review cannot erase a
+failed regression. During a phased repair, each Agent Step receives the
+current review pass, remaining Run count after admission, absolute deadline,
+Step timeout and identifiers of the independent checks. This information
+cannot expand the approved write roots or authorize another attempt.
 
 The API uses `GET /api/fleet/runs/campaigns/{id}/continuation` and
 `POST /api/fleet/runs/campaigns/{id}/continuations` through that same service.
