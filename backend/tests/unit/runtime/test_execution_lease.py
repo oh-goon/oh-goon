@@ -345,9 +345,11 @@ def test_finish_as_owner_persists_terminal_mutation_and_releases_lease_atomicall
         leases.mutate_as_owner(lease, lambda _connection: None)
 
 
-@pytest.mark.parametrize("change", ["pid", "birth", "dead", "stable"])
+@pytest.mark.parametrize("change", ["pid", "birth", "missing-birth", "dead", "stable"])
 def test_worker_claim_reobserves_identity_before_custody_transition(
-    tmp_path: Path, change: str,
+    tmp_path: Path,
+    change: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database = LocalDatabase(tmp_path / "claim.db")
     controller = SQLiteExecutionLeaseStore(database, environment=FakeLeaseEnvironment())
@@ -360,33 +362,46 @@ def test_worker_claim_reobserves_identity_before_custody_transition(
     worker_database = LocalDatabase(database.path)
     worker = SQLiteExecutionLeaseStore(worker_database, environment=worker_environment)
 
+    probe = "/tmp/claim-observation-probe"
+    revision = database.durable_revision()
+    wrote_probe = False
+
     def require_admitted(connection: sqlite3.Connection) -> None:
+        nonlocal wrote_probe
         connection.execute(
             "INSERT INTO locations(path, position, added_at) VALUES (?, ?, ?)",
-            ("/tmp/claim-observation-probe", 1, "2026-09-06T00:00:00Z"),
+            (probe, 1, "2026-09-06T00:00:00Z"),
         )
+        wrote_probe = True
         if change == "pid":
             worker_environment.pid = 778
         elif change == "birth":
             worker_environment.identities[777] = "replacement-birth"
+        elif change == "missing-birth":
+            worker_environment.identities.pop(777)
         elif change == "dead":
-            worker_environment.alive.clear()
+            # A zombie can retain its PID and birth identity after it stops running.
+            monkeypatch.setattr(worker_environment, "process_alive", lambda pid: False)
 
     if change == "stable":
         claimed = worker.claim_fleet_worker(lease, require_admitted)
         assert claimed.token == lease.token
         assert claimed.fleet_run_id == lease.fleet_run_id
         worker.assert_owner(claimed)
+        with database.transaction() as connection:
+            assert connection.execute("SELECT 1 FROM locations WHERE path = ?", (probe,)).fetchone()
         with pytest.raises(OwnershipLost):
             controller.finish_submission_as_owner(lease, lambda _connection: None)
         worker.finish_as_owner(claimed, lambda _connection: None)
     else:
-        with pytest.raises(OwnershipLost, match="identity changed before claim"):
+        with pytest.raises(OwnershipLost):
             worker.claim_fleet_worker(lease, require_admitted)
+        assert wrote_probe
+        assert database.durable_revision() == revision
         with database.transaction() as connection:
             assert controller.owned_fleet_lease_in(connection, "fleet-observation") == lease
-            assert connection.execute(
-                "SELECT COUNT(*) FROM locations WHERE path = ?",
-                ("/tmp/claim-observation-probe",),
-            ).fetchone()[0] == 0
+            assert (
+                connection.execute("SELECT 1 FROM locations WHERE path = ?", (probe,)).fetchone()
+                is None
+            )
         controller.finish_submission_as_owner(lease, lambda _connection: None)
