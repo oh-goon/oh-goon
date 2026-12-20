@@ -2,7 +2,8 @@
 
 The [Lean custody proof](#worker-custody-pilot) covers serialized claims.
 The [TLA+ concurrency pilot](#bounded-custody-interleavings) checks bounded
-interleavings across Runs. The remaining work packages describe proposals. The original inventory used
+interleavings across Runs. The [stateful test](#stateful-lease-and-recovery-sequences)
+exercises generated sequences against the native SQLite owners. The original inventory used
 `24375f8162fdf8d217b744068133dbde48f30d74`.
 Inspiration: [Alien verification](https://github.com/alienlang/alien/blob/main/docs/verification-and-security.md). No Alien runtime dependency or source port is required.
 
@@ -190,6 +191,76 @@ The table retains the shortest observed traces, omitting unchanged fields.
 | `EarlyRelease` | A queued → worker 1 claims → terminal commit retains the slot → slot released while closure is false. B remains queued. | `RetainUntilClosed` |
 | `BlindReplay` | S queued → failed submission settles once, reply lost → exact readback increments the commit count to two | `SingleSettlement` |
 
+## Stateful lease and recovery sequences
+
+The [optional Hypothesis test](../../backend/tests/unit/runtime/test_worker_custody_stateful.py)
+creates a fresh database for each generated sequence. The controller, worker
+and recovery caller share simulated process observations and use separate
+database sessions. The real [coordinator](../../backend/src/oh_goon/runtime/execution/coordinator.py),
+[lease store](../../backend/src/oh_goon/runtime/execution/sqlite_lease.py) and
+[Journal](../../backend/src/oh_goon/runtime/journal.py) make the decisions.
+
+- Vary the admission token, owner session, phase and process birth. Try
+  duplicate claims and cancellation before or after a successful claim.
+- Abort a settlement after writing its Journal events. Check rollback and
+  retry cancellation with the same session. A second finish must be refused.
+- Exercise lease transfer after simulated death, with a live predecessor,
+  with a stale token and with an aborted transaction. After transfer, only
+  the new session may perform recovery work. Neither session may execute.
+- Compare the retained lease, durable revision and Journal events across
+  refusals and rollbacks. Observe callback entry separately from commit.
+
+This pilot exercises the storage transfer primitive with a synthetic
+predecessor. The [signed restart tests](../../backend/tests/unit/runtime/test_b12d2c3b5_atomic_restart_transfer.py)
+own issuer and epoch validation. The [real two-process race](../../backend/tests/unit/runtime/test_execution_worker_claim.py)
+remains independent. A finite sample cannot establish complete model conformance.
+
+### Reproduce the generated sequences
+
+From `backend/` after the locked backend install, set `SCRATCH` to an
+absolute temporary directory outside the checkout. The first invocation can
+fetch the pinned [Hypothesis](https://hypothesis.readthedocs.io/en/latest/stateful.html)
+tool through uv. Add `--offline` to subsequent invocations with a warm cache.
+The default install and committed lock are unchanged.
+
+```sh
+HYPOTHESIS_STORAGE_DIRECTORY="$SCRATCH/hypothesis" \
+  uv run --frozen --no-sync --with hypothesis==6.177.1 python -m pytest \
+  -m certification --hypothesis-seed=21704 \
+  tests/unit/runtime/test_worker_custody_stateful.py
+```
+
+The recorded replay used Python 3.14.8, Hypothesis 6.177.1 and sortedcontainers
+2.4.0 with `max_examples=50`, `stateful_step_count=10`, `deadline=None`
+and `database=None`. A skipped probe leaves the generated sequences unverified.
+
+### Minimized callback regression
+
+Both the generated test and the ordinary worker claim test passed on the
+[original runtime](https://github.com/oh-goon/oh-goon/commit/29aeb8ab95c123aa0cb446ab6ca9aeff1eb5a02d).
+In a disposable copy, remove only the persisted lease equality check in
+`SQLiteExecutionLeaseStore._require_fleet_custody_in`. Keep token lookup,
+live process checks and settlement validation intact. Rerunning the same
+seed reduced the failure to three actions.
+
+1. `admit()` reserves one Run and retains the controller’s submission-only session.
+2. `claim()` transfers custody to a worker while keeping the admission token.
+3. `revoked_submission()` attempts to finish through the retained controller session.
+
+The altered owner entered the revoked callback. Settlement then raised
+`OwnershipLost` and rolled back. Checking only the exception and durable
+state missed the early effect. The ordinary regression checks that the
+callback never starts and runs without Hypothesis.
+
+```sh
+uv run --offline --frozen --no-sync pytest \
+  tests/unit/runtime/test_execution_worker_claim.py::test_worker_claim_transfers_custody_once_without_changing_admitted_work
+```
+
+The one injected fault was detected at callback entry in both tests. There
+were no equivalent mutations, surviving faults or unrelated failures in this
+experiment. The original runtime did not exhibit the injected behavior.
+
 ## Work packages
 
 These dependencies describe the order of the proposed research. A focused regression test for an existing contract can land independently. Keep Lean, Hypothesis and TLA+ optional while evaluating which gaps they close and how much they cost to run.
@@ -314,7 +385,7 @@ The admission token remains stable on claim. Authority is the exact current leas
 | Two competing claims against same original admission | At most one succeeds |
 | Two distinct independently authorized admissions | May both progress under selected capacity |
 
-Lean pilot: prove that a successful claim changes phase and exact custodian, that replay of the original lease cannot succeed, and that accepted claims preserve Run/token identity. Include a constructive successful claim witness. The [TLC pilot](#bounded-custody-interleavings) interleaves claim, cancellation and competing claims in writer order. Hypothesis pilot: generate combinations of invalid identity and phase fields against actual owners; keep real SQLite race tests separate from fake process identity fixtures. Negative controls: remove phase/exact predecessor check, cancellation fence or identity reobservation independently; demonstrate the relevant oracle rejects each defect. Do not assume a missing SQL predicate necessarily permits a defect if another guard in the same writer cut still prevents it; classify redundant/equivalent mutations separately.
+Lean pilot: prove that a successful claim changes phase and exact custodian, that replay of the original lease cannot succeed, and that accepted claims preserve Run/token identity. Include a constructive successful claim witness. The [TLC pilot](#bounded-custody-interleavings) interleaves claim, cancellation and competing claims in writer order. The [Hypothesis pilot](#stateful-lease-and-recovery-sequences) exercises invalid identity and phase fields separately from real process races. Negative controls: remove phase/exact predecessor check, cancellation fence or identity reobservation independently; demonstrate the relevant oracle rejects each defect. Do not assume a missing SQL predicate necessarily permits a defect if another guard in the same writer cut still prevents it; classify redundant/equivalent mutations separately.
 
 The model must explicitly assume the native transaction semantics and trustworthy process/resource observations; it cannot prove the SQLite implementation or kernel from an abstract atomic transition. Recovery-only and finish-only submission settlement are distinct from executable worker custody. No exactly-once external effect guarantee. The [worker custody pilot](#worker-custody-pilot) checks the scoped claim properties above.
 
