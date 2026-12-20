@@ -168,6 +168,8 @@ def test_step_tool_authority_is_consistent_across_local_and_remote_isolation(
         )
         shell_launch = sandbox_process_launch(shell_request)
         plain_launch = sandbox_process_launch(plain_request)
+        for transport in (shell_attempt, shell_request, shell_launch):
+            assert "shell-only" not in repr(transport)
         with bind_atomic_runtime_authority(shell_request, shell_launch) as shell_atomic:
             shell_argv, shell_env = bubblewrap._command(
                 shell_request, launch=shell_launch, atomic_authority=shell_atomic, network_prefix=()

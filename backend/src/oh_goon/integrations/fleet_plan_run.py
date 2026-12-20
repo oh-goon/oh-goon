@@ -102,7 +102,7 @@ class FleetPlanStepAttempt:
     host_tools: tuple[HostToolBinding, ...]
     sandbox_bindings: tuple[SnapshotBinding, ...]
     managed_runtime: ManagedRuntimeSpec | None
-    host_environment: Mapping[str, str]
+    host_environment: Mapping[str, str] = field(repr=False)
     runtime_root: RuntimeRootBinding
     isolation_backend: PlanIsolationBackendEvidence
     resources: CicdResourcePolicy
