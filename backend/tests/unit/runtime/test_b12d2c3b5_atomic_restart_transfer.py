@@ -25,6 +25,7 @@ from tests.unit.runtime.test_b12d2c1_cleanup_preparation import seeded as predec
 @dataclass
 class Host:
     predecessor_live: bool | None = False
+    predecessor_birth: str = "old-birth"
     new_live: bool | None = True
     new_birth: str | None = "new-birth"
 
@@ -35,7 +36,7 @@ class Host:
         return self.predecessor_live if pid == 41 else self.new_live
 
     def process_identity(self, pid):
-        return "old-birth" if pid == 41 else self.new_birth
+        return self.predecessor_birth if pid == 41 else self.new_birth
 
     def now(self):
         return datetime(2026, 10, 12, tzinfo=UTC)
@@ -169,14 +170,11 @@ def test_atomic_transfer_persists_signed_custody_but_cannot_execute(tmp_path):
         "changed-session",
     ],
 )
-def test_transfer_fails_closed_without_any_committed_mutation(tmp_path, attack):
+def test_transfer_fails_closed_without_any_committed_mutation(tmp_path, attack, request):
     conn, journal, coordinator, env = seeded(tmp_path)
-    if attack == "live":
-        env.predecessor_live = True
+    request.addfinalizer(conn.close)
     if attack == "unobservable":
         env.predecessor_live = None
-    if attack == "pid-reuse":
-        env.predecessor_live = True  # PID alive with changed birth: never reclaim
     if attack == "cancel":
         conn.execute("UPDATE execution_lease SET cancel_requested_at='now'")
     if attack == "old-birth-unknown":
@@ -188,6 +186,15 @@ def test_transfer_fails_closed_without_any_committed_mutation(tmp_path, attack):
     if attack == "changed-session":
         conn.execute("UPDATE execution_lease SET owner_session_id='new-session'")
     before = conn.execute("SELECT * FROM execution_lease").fetchall()
+    if attack in {"live", "pid-reuse"}:
+        env.predecessor_live = True
+        if attack == "pid-reuse":
+            env.predecessor_birth = "replacement-birth"
+        # A different live process at the old PID still cannot prove death for takeover.
+        pid = before[0]["owner_pid"]
+        assert env.process_alive(pid) is True
+        same_birth = env.process_identity(pid) == before[0]["owner_identity"]
+        assert same_birth == (attack == "live")
     original = tuple(journal._row("run-one"))
     events = journal.verify("run-one", auth=authenticator())
     with pytest.raises((OwnershipLost, CausalJournalError, TrustProtocolError)):
@@ -203,7 +210,6 @@ def test_transfer_fails_closed_without_any_committed_mutation(tmp_path, attack):
     assert conn.execute("SELECT * FROM execution_lease").fetchall() == before
     assert tuple(journal._row("run-one")) == original
     assert journal.verify("run-one", auth=authenticator()) == events
-    conn.close()
 
 
 def test_second_takeover_of_stale_predecessor_rolls_back(tmp_path):
@@ -313,8 +319,9 @@ def test_process_liveness_permission_denied_is_not_dead_owner_proof(monkeypatch)
     assert host.process_alive(41) is False
 
 
-def test_recovery_session_only_allows_recovery_scoped_sqlite_cuts(tmp_path):
+def test_recovery_session_only_allows_recovery_scoped_sqlite_cuts(tmp_path, request):
     conn, journal, coordinator, _ = seeded(tmp_path)
+    request.addfinalizer(conn.close)
     ticket = transfer(conn, journal, coordinator)
     session = coordinator.activate_recovery(ticket)
     assert session.recovery_only is True
@@ -326,8 +333,14 @@ def test_recovery_session_only_allows_recovery_scoped_sqlite_cuts(tmp_path):
         session.mutate(lambda connection: connection.execute("DELETE FROM lace_run_events"))
     with pytest.raises(OwnershipLost, match="recovery-only"):
         session.finish(lambda connection: connection.execute("DELETE FROM lace_run_authority"))
-    assert (
-        journal.verify("run-one", auth=authenticator())[-1]["kind"]
-        == "RUN_RECOVERY_CUSTODY_TRANSFERRED"
-    )
-    conn.close()
+    events = journal.verify("run-one", auth=authenticator())
+    assert events[-1]["kind"] == "RUN_RECOVERY_CUSTODY_TRANSFERRED"
+
+    # Generic cancellation refuses recovery custody. Inject the inconsistent
+    # row in this historical fixture to exercise the independent write fence.
+    conn.execute("UPDATE execution_lease SET cancel_requested_at='now'")
+    before = conn.execute("SELECT * FROM execution_lease").fetchall()
+    with pytest.raises(OwnershipLost):
+        session.mutate_recovery(lambda _: pytest.fail("cancelled recovery entered callback"))
+    assert conn.execute("SELECT * FROM execution_lease").fetchall() == before
+    assert journal.verify("run-one", auth=authenticator()) == events
