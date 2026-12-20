@@ -49,6 +49,7 @@ def exercise_regression_recovery(
     milestones: bool = False,
     native_agent: ResolvedNativeAgent | None = None,
     process_isolation: ProcessIsolationBackend | None = None,
+    review_skill: str | None = None,
 ) -> dict[str, Any]:
     """Portable fixture: the unchanged old product stops; the new policy recovers."""
     observed: list[dict[str, Any]] = []
@@ -199,6 +200,10 @@ def exercise_regression_recovery(
                 endpoint=f"http://127.0.0.1:{server.server_port}",
                 native_agent=native_agent,
             )
+            if review_skill is not None:
+                (root / "skills/single-source-of-truth-review/SKILL.md").write_text(
+                    review_skill, encoding="utf-8"
+                )
             if native_agent is not None:
                 (repo / "src").mkdir()
                 (repo / "tests").mkdir()

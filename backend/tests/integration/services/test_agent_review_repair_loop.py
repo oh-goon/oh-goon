@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from functools import partial
@@ -1466,6 +1467,7 @@ def _crash_campaign_case(
     *,
     clean: bool = False,
     single_review: bool = False,
+    verification_ready: Path | None = None,
 ) -> tuple[Path, Path, dict[str, Any], Path]:
     from oh_goon.runtime.goon_templates import GoonTemplateStore
 
@@ -1474,6 +1476,21 @@ def _crash_campaign_case(
     )
     if clean:
         (repo / "code.txt").write_text("repaired\n")
+    if verification_ready is not None:
+        # Freeze the verifier before resolving the Plan. The exclusive external
+        # marker proves the original check ran and makes any second launch fail.
+        (repo / "check").write_text(
+            "#!/usr/bin/python3 -I\n"
+            "import time\n"
+            "from pathlib import Path\n"
+            f"ready = Path({str(verification_ready)!r})\n"
+            "ready.touch(exist_ok=False)\n"
+            "deadline = time.monotonic() + 20\n"
+            "while not ready.with_suffix('.release').exists():\n"
+            "    if time.monotonic() >= deadline: raise TimeoutError('no observing controller')\n"
+            "    time.sleep(0.01)\n"
+            "assert Path('code.txt').read_text() == 'repaired\\n'\n"
+        )
     if single_review:
         # Keep new crash cuts small. The full four-reviewer Plan is exercised
         # on both sides of final publication and on interrupted apply.
@@ -1505,7 +1522,7 @@ def _crash_campaign_controller(
     *,
     automatic_recovery: bool = False,
     write_roots: tuple[str, ...] = ("code.txt",),
-    request_started: Event | None = None,
+    request_started: Event | Path | None = None,
 ) -> dict[str, Any]:
     # Restart with exactly the same caller inputs. Do not send prior runtime
     # objects, handoffs or stdout across the process boundary.
@@ -1541,13 +1558,20 @@ def _crash_campaign_controller(
     )
     argv = [sys.executable, "-c", _CRASHING_CAMPAIGN_CONTROLLER, json.dumps(selected, default=str)]
     if request_started is not None:
-        # Kill only the controller. Its original claimed worker is waiting for
-        # the HTTP response and must retain exclusive custody of this Run.
+        # Kill only the controller after the original claimed worker has reached
+        # the selected provider request or independent verification.
         with subprocess.Popen(
             argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL
         ) as controller:
             try:
-                assert request_started.wait(60), "Review did not reach the provider"
+                if isinstance(request_started, Path):
+                    deadline = time.monotonic() + 60
+                    while not request_started.exists():
+                        assert controller.poll() is None, "Controller exited before verification"
+                        assert time.monotonic() < deadline, "Verifier did not start"
+                        time.sleep(0.01)
+                else:
+                    assert request_started.wait(60), "Review did not reach the provider"
             finally:
                 controller.kill()
                 controller.wait(timeout=10)
@@ -1804,8 +1828,9 @@ def _crash_campaign_provider(
     sys.platform != "linux" or not hasattr(os, "pidfd_open"),
     reason="Observation of a surviving Run worker requires Linux pidfds",
 )
-def test_recovery_waits_for_original_review_worker_before_admitting_verification(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("held_phase", ["review", "verification"])
+def test_recovery_waits_for_original_worker_before_campaign_advancement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held_phase: str
 ) -> None:
     import select
     import signal
@@ -1816,13 +1841,27 @@ def test_recovery_waits_for_original_review_worker_before_admitting_verification
 
     calls: list[str] = []
     entered, release = Event(), Event()
-    handler = _crash_campaign_provider("survivor", calls, release, request_started=entered)
+    ready = tmp_path / "verification.ready" if held_phase == "verification" else None
+    handler = _crash_campaign_provider(
+        "survivor", calls, release, request_started=None if ready else entered
+    )
+
+    def release_original() -> None:
+        if ready is not None:
+            ready.with_suffix(".release").touch()
+        release.set()
+
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         thread = Thread(target=partial(server.serve_forever, poll_interval=0.01))
         thread.start()
         try:
             path, repo, options, database_path = _crash_campaign_case(
-                tmp_path, monkeypatch, server, clean=True, single_review=True
+                tmp_path,
+                monkeypatch,
+                server,
+                clean=True,
+                single_review=True,
+                verification_ready=ready,
             )
             repair = _crash_campaign_controller(
                 path,
@@ -1831,16 +1870,19 @@ def test_recovery_waits_for_original_review_worker_before_admitting_verification
                 "survivor",
                 -signal.SIGKILL,
                 automatic_recovery=True,
-                request_started=entered,
+                request_started=ready or entered,
             )
             database = LocalDatabase(database_path)
             journal = Journal(database)
             coordinator = ExecutionCoordinator(database)
             lease = coordinator.active_lease()
             assert lease is not None and lease.custody is not None
-            assert lease.fleet_run_id == "crash-campaign" and lease.custody.phase == "WORKER_OWNED"
             original = journal.agent_campaign("crash-campaign")
-            assert [p.context.phase for p in original.phases] == ["review"]
+            assert lease.fleet_run_id == original.phases[-1].fleet_run_id
+            assert lease.custody.phase == "WORKER_OWNED"
+            assert [p.context.phase for p in original.phases] == (
+                ["review", "verification"] if ready else ["review"]
+            )
             worker = os.pidfd_open(lease.custody.owner_pid)
             try:
                 runtime = ApplicationRuntime.build(standard_local=True)
@@ -1851,38 +1893,42 @@ def test_recovery_waits_for_original_review_worker_before_admitting_verification
                     )
                     observe = Journal.observe_campaign_worker
 
-                    def release_review(
+                    def observe_and_release(
                         self: Journal, *args: Any, **kwargs: Any
                     ) -> ExecutionCustody | None:
                         custody = observe(self, *args, **kwargs)
                         if not release.is_set():
                             assert custody == lease.custody
                             assert not select.select([worker], [], [], 0)[0]
-                            release.set()
+                            release_original()
                         return custody
 
-                    monkeypatch.setattr(Journal, "observe_campaign_worker", release_review)
+                    monkeypatch.setattr(Journal, "observe_campaign_worker", observe_and_release)
                     receipt = runtime.plans.repair(**repair)
                     assert release.is_set() and receipt.converged, receipt.message
                     assert len(calls) == 1
                     final = journal.agent_campaign("crash-campaign")
-                    assert final.phases[:1] == original.phases
+                    assert final.phases[: len(original.phases)] == original.phases
                     assert [p.context.phase for p in final.phases] == ["review", "verification"]
                     details = journal.read_view().run_details()
                     assert tuple(d.run.fleet_run_id for d in details) == receipt.admitted_run_ids
                     assert len(details) == 2 and all(d.outcome.value == "SUCCESS" for d in details)
+                    (check,) = details[-1].game_tape.repositories[0].steps
+                    (attempt,) = check.attempts
+                    assert attempt.physical_execution_id and attempt.observed_returncode == 0
+                    assert attempt.supervisor and attempt.supervisor.final_process_group_quiescent
                     assert coordinator.active_lease() is None
                 finally:
-                    release.set()
+                    release_original()
                     runtime.shutdown(wait_for_runs=True)
             finally:
-                release.set()
+                release_original()
                 try:
                     assert select.select([worker], [], [], 15)[0], "Original worker did not exit"
                 finally:
                     os.close(worker)
         finally:
-            release.set()
+            release_original()
             server.shutdown()
             thread.join(timeout=5)
         assert not thread.is_alive()

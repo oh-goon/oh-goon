@@ -339,6 +339,34 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
     )
     recovery.add_argument("fleet_run_id", metavar="CAMPAIGN_ID", type=_campaign_id)
     recovery.add_argument("--json", action="store_true", dest="as_json")
+    supervision = plan_subparsers.add_parser(
+        "supervision",
+        allow_abbrev=False,
+        help="Inspect or stop new supervised campaign admissions in this local runtime",
+    )
+    actions = supervision.add_subparsers(dest="supervision_action", required=True)
+    for action in ("status", "disable", "enable"):
+        policy_command = actions.add_parser(action, allow_abbrev=False)
+        policy_command.add_argument("--json", action="store_true", dest="as_json")
+        if action != "status":
+            policy_command.add_argument(
+                "--expected-revision", type=int, action="append", required=True
+            )
+            policy_command.add_argument("--request-id", action="append", required=True)
+        if action == "disable":
+            policy_command.add_argument(
+                "--reason",
+                action="append",
+                required=True,
+                choices=("operator_hold", "duplicate_effect", "scope_breach", "false_success"),
+            )
+        elif action == "enable":
+            policy_command.add_argument(
+                "--confirm-reviewed",
+                action="store_true",
+                required=True,
+                help="Confirm incident review. Only freshly approved campaigns can start.",
+            )
     control = plan_subparsers.add_parser(
         "campaign-control",
         allow_abbrev=False,

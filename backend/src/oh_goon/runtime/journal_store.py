@@ -4,7 +4,6 @@ import sqlite3
 from collections.abc import Mapping
 
 from oh_goon.core.errors import JournalConflict
-from oh_goon.core.models.agent_repair import AgentCampaignFact
 from oh_goon.core.models.operation import OperationReport
 from oh_goon.core.models.reconciliation import (
     RepositoryEffectAcknowledgementEvidence,
@@ -15,7 +14,7 @@ from oh_goon.core.time import utc_now
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.journal_cache import JournalCacheKey, JournalFileSignature, JournalReadCache
 from oh_goon.runtime.journal_codec import GENESIS_HASH, EncodedJournalFact, JournalFactCodec
-from oh_goon.runtime.journal_facts import CampaignControl, CampaignController, JournalEntry
+from oh_goon.runtime.journal_facts import CampaignJournalFact, JournalEntry
 from oh_goon.runtime.journal_view import JournalReadView
 
 
@@ -184,7 +183,7 @@ class JournalFactStore:
     def append_campaign(
         self,
         connection: sqlite3.Connection,
-        fact: AgentCampaignFact | CampaignController | CampaignControl,
+        fact: CampaignJournalFact,
     ) -> None:
         self._append_encoded(connection, JournalFactCodec.encode_campaign(fact))
 

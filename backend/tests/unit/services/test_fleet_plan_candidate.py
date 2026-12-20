@@ -31,6 +31,7 @@ from oh_goon.core.models.agent_providers import (
     ResolvedNativeAgent,
 )
 from oh_goon.core.models.branch_advance import PreparedBranchAdvance, branch_round_run_id
+from oh_goon.core.models.fleet_plan_evidence import PlanSnapshotEvidence
 from oh_goon.core.models.parallel_agent_work import ParallelAgentWorkRequest
 from oh_goon.core.models.parallel_candidate_verification import (
     FrozenVerifierInput,
@@ -38,7 +39,15 @@ from oh_goon.core.models.parallel_candidate_verification import (
     ParallelCandidateVerifier,
 )
 from oh_goon.core.models.repository import RepositoryIdentity
-from oh_goon.core.product_identity import repository_subject_instance_id
+from oh_goon.core.models.schedule import ScheduleDeleteRequest, ScheduleReplace
+from oh_goon.core.models.source_authority import RepositorySourceAuthority
+from oh_goon.core.models.writable_schedule import (
+    WritableSchedulePolicy,
+    WritableScheduleTask,
+    writable_native_selection_id,
+)
+from oh_goon.core.product_identity import repository_id, repository_subject_instance_id
+from oh_goon.core.vocabulary import ScheduleState
 from oh_goon.core.vocabulary.workspace import WorkspaceLifecycleState
 from oh_goon.engine.git import GitService
 from oh_goon.integrations import source_snapshot
@@ -62,6 +71,7 @@ from oh_goon.services.repositories import RepositoryService
 from oh_goon.services.repository_discovery import RepositoryDiscoveryService
 from tests.factories.local_state import local_state
 from tests.factories.run_resources import run_concurrency_policy
+from tests.factories.schedules import schedule_create
 
 if TYPE_CHECKING:
     from oh_goon.services.fleet_plans import FleetPlanService
@@ -457,15 +467,42 @@ def test_successor_retry_preserves_published_source_and_original_authored_select
             task="Not selected by an occurrence",
             schedule_run_id="unrecorded-occurrence",
         )
-    with monkeypatch.context() as reserved:
-        reserved.setattr(ScheduleDefinitionStore, "seed_reserved", lambda _store, _id: True)
-        with pytest.raises(StateConflict, match="belongs to a writable Schedule"):
-            start("Cannot take a reserved seed")
+    # A pause does not release the seed for a competing manual request.
+    definitions = ScheduleDefinitionStore(database)
+    policy = WritableSchedulePolicy(
+        seed_advance_id=prepared.advance_id,
+        native_selection_id=writable_native_selection_id(
+            replace(_candidate_selection(), session=PiSessionIntent(mode="ephemeral"))
+        ),
+        tasks=(WritableScheduleTask(task_id="next", prompt="Scheduled work"),),
+    )
+    scheduled = definitions.create(
+        "reserved",
+        schedule_create(repository_ids=(repository.repository_id,)),
+        writable_policy=policy,
+    )
+    paused = definitions.replace(
+        scheduled.schedule_id,
+        ScheduleReplace.model_validate(
+            scheduled.model_dump(exclude={"schedule_id", "created_at", "updated_at"})
+            | {"state": ScheduleState.PAUSED}
+        ),
+    )
+    reopened = ScheduleDefinitionStore(LocalDatabase(database.path))
+    assert reopened.writable_policy(paused.generation_id) == policy
+    with pytest.raises(StateConflict, match="belongs to a writable Schedule"):
+        start("Cannot take a reserved seed")
     untouched = store.find(prepared.advance_id)
     assert untouched is not None and untouched.next_run is None
     sync.assert_not_called()
     launched.assert_not_called()
 
+    reopened.delete(
+        paused.schedule_id,
+        ScheduleDeleteRequest(
+            generation_id=paused.generation_id, record_version=paused.record_version
+        ),
+    )
     with pytest.raises(OSError, match="Interrupted before Run admission"):
         start("Use the reviewed task context")
     receipt = store.find(prepared.advance_id)
@@ -486,6 +523,42 @@ def test_successor_retry_preserves_published_source_and_original_authored_select
         start("Replace the previously authorized task")
     sync.assert_called_once()
     launched.assert_called_once()
+
+
+@pytest.mark.parametrize("unsupported", ["skill", "handoff", "branch", "timeout", "subject"])
+def test_parallel_child_refuses_context_or_scope_outside_the_authorized_request(
+    tmp_path: Path, unsupported: str
+) -> None:
+    from oh_goon.services.fleet_plans import FleetPlanService
+
+    runs = Mock()
+    service = FleetPlanService(
+        Mock(), runs, Mock(), Mock(), Mock(), run_concurrency=run_concurrency_policy()
+    )
+    reviewed = RepositorySourceAuthority.create(
+        subject_instance_id=repository_subject_instance_id(tmp_path),
+        source_snapshot=PlanSnapshotEvidence(sha256="9" * 64, byte_count=10, entry_count=1),
+    )
+    with pytest.raises(FleetPlanInvalid, match="exact concurrent candidate authority"):
+        service.run_native_agent(
+            selected=_candidate_selection(),
+            workspace=tmp_path,
+            skill=tmp_path / "extra" if unsupported == "skill" else None,
+            task="Review the approved input",
+            verification=(("/usr/bin/true",),),
+            verification_timeouts=(60,) if unsupported == "timeout" else (),
+            prior_context="{}" if unsupported == "handoff" else None,
+            fleet_run_id="trial-1",
+            candidate=True,
+            parallel_work_id="trial",
+            reviewed_repository_source=reviewed,
+            expected_repository_instance_ids=None
+            if unsupported == "subject"
+            else {repository_id(tmp_path): reviewed.subject_instance_id},
+            expected_candidate_base_revision="a" * 40,
+            expected_candidate_branch="other" if unsupported == "branch" else None,
+        )
+    assert not runs.mock_calls
 
 
 def test_parallel_work_refuses_a_selected_key_file_before_snapshot_and_admission(
@@ -563,6 +636,15 @@ def test_parallel_work_refuses_a_selected_key_file_before_snapshot_and_admission
     )
     monkeypatch.setattr(fleet_plan_parallel_agents, "source_snapshot_identity", snapshot)
 
+    persistent = replace(
+        file_selected,
+        session=PiSessionIntent(mode="new"),
+        profile=NativeAgentProfile(
+            backend="bubblewrap", allowed_agents=("pi",), inference_profile="file", pi_rpc=True
+        ),
+    )
+    with pytest.raises(FleetPlanInvalid, match="ephemeral"):
+        start_parallel_agent_work(service, request, selected=(selected, persistent))
     with pytest.raises(AgentProviderError, match="overlaps an Agent source or tool root"):
         start_parallel_agent_work(service, request, selected=(selected, file_selected))
 

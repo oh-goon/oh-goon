@@ -873,7 +873,8 @@
               "paused",
               "cancel_requested",
               "stopped",
-              "unavailable"
+              "unavailable",
+              "disabled"
             ],
             "title": "State",
             "type": "string"
@@ -1038,6 +1039,18 @@
             },
             "title": "Records",
             "type": "array"
+          },
+          "supervision_stop_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supervision Stop Revision"
           }
         },
         "required": [
@@ -3070,6 +3083,7 @@
           "verification_failed",
           "no_progress",
           "decision_required",
+          "supervision_disabled",
           "test_passed",
           "attempts_exhausted",
           "cancelled",

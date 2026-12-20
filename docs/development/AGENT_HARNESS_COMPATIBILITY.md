@@ -27,6 +27,53 @@ SQLite claim; HUG-181/HUG-183 retain broader qualification.
 The historical installed observations below do not qualify the worker cutover
 or create a CLI/service compatibility route around its required atomic claim.
 
+## Supervised rollout · HUG-217 package 08
+
+The initial combined qualification is serial managed Pi 1.3.0 CLI on Linux
+x86-64, Node 22.22.1 and Bubblewrap 0.11.1. Use the complete public Pi
+release and its bundled entrypoint. The [installed campaign](../../backend/tests/integration/services/test_native_agent_regression_recovery.py)
+selects an ephemeral headless session and a loopback Chat Completions
+fixture. The fixture supplies model replies and a deliberately misleading
+summary. Pi performs the compaction. No personal account, production
+endpoint or paid inference is involved.
+
+**Retain** the harness-owned sandbox selection, broker, fresh worker claims
+and native context events. The initial check exposed a writable workspace
+on a separately launched command. The Journal recorded a scope breach.
+The [native command owner](../../backend/src/oh_goon/integrations/fleet_plan_process_isolation.py)
+now enforces read-only Bubblewrap workspaces for every phased repair, with
+only the apply process receiving the admitted write roots. This does not
+give the host permission to change native sandbox arguments or run a
+different harness. The [isolation tests](../../backend/tests/unit/integrations/test_native_plan_isolation.py)
+exercise protected paths, ordinary non-campaign behavior and scoped writes.
+
+| Evidence | Observed boundary |
+| --- | --- |
+| Installed serial Pi with a long synthetic review | Eleven distinct Runs, thirteen physical executions, seven Agent Steps and nine local requests. The failed fifth Run's diagnostic, identity and remaining checks survived compaction in the sixth Run. The subsequent repair passed regression and independent final verification. A fresh process read the same campaign. |
+| Short-history overflow | Pi reported an error without a compaction event. The review was incomplete even with a zero process exit. Do not promise compaction on every overflow. |
+| Controlled native protocol and SQLite | [Verification restart](../../backend/tests/integration/services/test_agent_review_repair_loop.py), [provider decision restart](../../backend/tests/integration/services/test_agent_provider_failover.py), [missing feedback, storage exhaustion and cancellation](../../backend/tests/unit/runtime/test_agent_campaign_journal.py) and [manual fallback](../../backend/tests/integration/services/test_campaign_supervision_rollout.py) cover distinct failure points. |
+| Existing approval and capacity boundaries | [Scheduled ordering](../../backend/tests/unit/services/test_schedule_timing.py), [parallel reservations](../../backend/tests/unit/runtime/test_parallel_agent_work.py) and [candidate admission](../../backend/tests/unit/services/test_concurrent_run_admission.py) use isolated local fixtures. These tests confer no scheduled task, third lane, new note recipient or branch publication authority. |
+
+To repeat the installed check, set `release` to the verified public release
+directory, prepare the normal locked backend environment and run from
+`backend/`. Keep the test home private and disposable.
+
+```sh
+work=$(mktemp -d)
+uv run --offline --frozen --no-sync env -i \
+  PATH="$PWD/.venv/bin:/usr/bin:/bin" HOME="$work" LANG=C.UTF-8 \
+  OH_GOON_NATIVE_PI_RUNTIME_ROOT="$release" \
+  OH_GOON_NATIVE_PI="$release/node_modules/.bin/pi" \
+  pytest -q -m certification --tb=short \
+  tests/integration/services/test_native_agent_regression_recovery.py::test_installed_pi_compacts_during_review_of_a_failed_campaign_regression
+```
+
+Qualification is limited to this selection. Repeat the relevant control
+and installed proof before adding another mode. Follow the
+[stop and reapproval procedure](../AGENT_PROVIDERS.md#roll-out-supervised-repair-and-return-to-manual-operation)
+on any contradictory effect or success. Preserve the original Journal
+and any unresolved cleanup.
+
 ## Goal milestones · HUG-217 package 06
 
 **Retain** native process isolation, the original task delivery, Hashmarks

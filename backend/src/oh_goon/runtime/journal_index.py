@@ -62,6 +62,7 @@ from oh_goon.runtime.journal_facts import (
     OperationCommitted,
     OperationFact,
     RunEventCommitted,
+    SupervisionCommitted,
 )
 
 
@@ -369,6 +370,7 @@ def _index_campaign_control(
     controllers: Mapping[str, CampaignControllerCommitted],
     controls: dict[str, list[AgentCampaignControlReceipt]],
     run_events: Mapping[str, list[FleetRunEvent]],
+    stopped_at: int,
 ) -> None:
     receipt = entry.fact.receipt
     campaign_id = receipt.campaign_id
@@ -387,6 +389,7 @@ def _index_campaign_control(
         journal_revision=entry.revision - 1,
         records=tuple(history),
         controller_revision=owner.revision,
+        supervision_stop_revision=stopped_at if history[0].revision < stopped_at else None,
         controls=tuple(prior),
     )
     if error := campaign_control_error(current, receipt):
@@ -416,8 +419,12 @@ class JournalIndex:
     """Private disposable indexes for one already-verified Journal read cut."""
 
     campaigns: Mapping[str, tuple[AgentCampaignRecord, ...]]
+    campaign_run_owners: Mapping[str, str]
     campaign_controllers: Mapping[str, CampaignControllerCommitted]
     campaign_controls: Mapping[str, tuple[AgentCampaignControlReceipt, ...]]
+    supervision_changes: Mapping[str, SupervisionCommitted]
+    latest_supervision: SupervisionCommitted | None
+    supervision_stop_revision: int
     operation_facts: tuple[OperationFact, ...]
     operations_by_id: Mapping[str, OperationReport]
     timelines_by_repository: Mapping[str, tuple[OperationFact, ...]]
@@ -460,17 +467,70 @@ class JournalIndex:
             tuple[str, tuple[str, str]], CurrentFleetPlanOperation
         ] = {}
         campaigns: dict[str, list[AgentCampaignRecord]] = {}
+        campaign_run_owners: dict[str, str] = {}
         controllers: dict[str, CampaignControllerCommitted] = {}
         controls: dict[str, list[AgentCampaignControlReceipt]] = {}
+        supervision: dict[str, SupervisionCommitted] = {}
+        latest_supervision: SupervisionCommitted | None = None
+        policy_revision = stopped_at = 0
         for entry in entries:
+            if isinstance(entry, SupervisionCommitted):
+                change = entry.fact
+                if (
+                    change.request_id in supervision
+                    or change.expected_revision != policy_revision
+                    or (change.enabled and (not stopped_at or policy_revision != stopped_at))
+                    or (
+                        change.campaign_id is not None
+                        and (change.enabled or change.campaign_id not in controllers)
+                    )
+                ):
+                    raise InvalidRunTransition("Invalid supervision change history")
+                supervision[change.request_id] = entry
+                latest_supervision = entry
+                policy_revision = entry.revision
+                if not change.enabled:
+                    stopped_at = entry.revision
+                continue
             if isinstance(entry, CampaignControlCommitted):
-                _index_campaign_control(entry, campaigns, controllers, controls, run_events)
+                _index_campaign_control(
+                    entry, campaigns, controllers, controls, run_events, stopped_at
+                )
                 continue
             if isinstance(entry, CampaignControllerCommitted):
                 _index_campaign_controller(entry, campaigns, controllers)
+                if stopped_at and (
+                    policy_revision == stopped_at
+                    or campaigns[entry.fact.campaign_id][0].revision < stopped_at
+                ):
+                    raise InvalidRunTransition("Controller claim crossed a supervision stop")
                 continue
             if isinstance(entry, AgentCampaignCommitted):
                 history = campaigns.setdefault(entry.fact.campaign_id, [])
+                if isinstance(entry.fact, AgentCampaignIntent):
+                    campaign_run_owners[entry.fact.campaign_id] = entry.fact.campaign_id
+                elif isinstance(entry.fact, AgentCampaignDecision) and entry.fact.provider_switch:
+                    campaign_run_owners[entry.fact.provider_switch.successor_run_id] = (
+                        entry.fact.campaign_id
+                    )
+                if (
+                    history
+                    and history[0].revision < stopped_at
+                    and entry.fact.campaign_id in controllers
+                    and (
+                        isinstance(entry.fact, AgentCampaignPhase)
+                        or (
+                            isinstance(entry.fact, AgentCampaignDecision)
+                            and entry.fact.stop_reason
+                            in {
+                                None,
+                                AgentRepairStopReason.CONVERGED,
+                                AgentRepairStopReason.TEST_PASSED,
+                            }
+                        )
+                    )
+                ):
+                    raise InvalidRunTransition("Campaign advanced after supervision stopped")
                 requests = controls.get(entry.fact.campaign_id)
                 latest = requests[-1] if requests else None
                 if isinstance(entry.fact, AgentCampaignPhase) and (
@@ -612,6 +672,10 @@ class JournalIndex:
 
         return cls(
             campaigns=MappingProxyType({key: tuple(value) for key, value in campaigns.items()}),
+            campaign_run_owners=MappingProxyType(campaign_run_owners),
+            supervision_changes=MappingProxyType(supervision),
+            latest_supervision=latest_supervision,
+            supervision_stop_revision=stopped_at,
             campaign_controllers=MappingProxyType(controllers),
             campaign_controls=MappingProxyType(
                 {key: tuple(value) for key, value in controls.items()}

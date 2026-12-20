@@ -25,6 +25,7 @@ from oh_goon.core.agent_provider_failover import (
     provider_route_error,
     provider_switch_error,
 )
+from oh_goon.core.agent_supervision import supervision_incident
 from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.effect_attempts import LIVE_OWNED_EFFECT_STATUSES
 from oh_goon.core.errors import (
@@ -60,6 +61,7 @@ from oh_goon.core.models.agent_repair import (
     AgentRepairStopReason,
 )
 from oh_goon.core.models.base import ImmutableModel
+from oh_goon.core.models.branch_advance import is_branch_round_run_id
 from oh_goon.core.models.fleet import OperationState
 from oh_goon.core.models.fleet_plan import ResolvedCommandStep
 from oh_goon.core.models.fleet_plan_evidence import PlanStepCancellationEvidence
@@ -148,6 +150,9 @@ from oh_goon.runtime.journal_facts import (
     FleetOperationCommitted,
     OperationCommitted,
     RunEventCommitted,
+    SupervisionChange,
+    SupervisionCommitted,
+    SupervisionReason,
 )
 from oh_goon.runtime.journal_index import (
     campaign_control_error,
@@ -250,6 +255,26 @@ class CampaignControlConflict(StateConflict):
     """Re-read the latest control receipt before deciding how to continue."""
 
 
+class CampaignSupervisionStopped(JournalConflict):
+    """This approval cannot initiate any more automatic work."""
+
+    code = "CAMPAIGN_SUPERVISION_STOPPED"
+
+
+def _require_free_campaign_run(
+    connection: sqlite3.Connection, view: JournalReadView, run_id: str
+) -> None:
+    from oh_goon.runtime.parallel_agent_work import parallel_member_work_id_in
+
+    if (
+        view.run_detail(run_id) is not None
+        or view.campaign_run_owner(run_id) is not None
+        or is_branch_round_run_id(run_id)
+        or parallel_member_work_id_in(connection, run_id) is not None
+    ):
+        raise JournalConflict("Campaign identity is already used or reserved for another Run")
+
+
 class Journal:
     """Append-only SQLite writer for canonical operation and FleetRun facts."""
 
@@ -269,8 +294,61 @@ class Journal:
 
         return AgentNotesStore(self._database, self).tape(work_id)
 
+    def change_supervision(
+        self, *, expected_revision: int, reason: SupervisionReason, request_id: str
+    ) -> SupervisionCommitted:
+        """Stop automatic admissions, or reopen only for fresh explicit approvals."""
+        change = SupervisionChange(
+            expected_revision=expected_revision,
+            reason=reason,
+            request_id=request_id,
+            recorded_at=utc_now(),
+        )
+        if request_id.startswith("incident."):
+            raise JournalConflict("Reserved supervision request identity")
+        with self._database.transaction(write=True) as connection:
+            view = self._facts.read_view(connection)
+            prior = view.supervision_change(request_id)
+            if prior is not None:
+                if (
+                    prior.fact.expected_revision == expected_revision
+                    and prior.fact.reason == reason
+                ):
+                    return prior
+                raise JournalConflict("Supervision request ID is already bound to another decision")
+            latest = view.supervision_change()
+            if expected_revision != (latest.revision if latest else 0):
+                raise JournalConflict("Supervision changed after inspection")
+            if change.enabled and (latest is None or latest.fact.enabled):
+                raise JournalConflict("Supervision is already available for new approvals")
+            if change.enabled and any(
+                isinstance(run.target, FleetPlanTarget)
+                and run.target.agent_repair is not None
+                and view.campaign_controller(run.target.agent_repair.repair_id) is not None
+                for run in view.active_runs()
+            ):
+                raise JournalConflict("Drain or cancel active supervised Runs before reapproval")
+            self._facts.append_campaign(connection, change)
+            committed = self._facts.read_view(connection).supervision_change(request_id)
+            if committed is None or committed.fact != change:
+                raise JournalConflict("Supervision decision was not retained")
+            return committed
+
+    def require_supervision(self, campaign_id: str) -> int:
+        view = self.read_view()
+        latest = view.supervision_change()
+        if (latest and not latest.fact.enabled) or view.supervision_stop(campaign_id):
+            raise CampaignSupervisionStopped(
+                "Supervision stopped. Inspect the original campaign before starting fresh work."
+            )
+        return latest.revision if latest else 0
+
     def begin_agent_campaign(
-        self, intent: AgentCampaignIntent, *, recovery_digest: str | None = None
+        self,
+        intent: AgentCampaignIntent,
+        *,
+        recovery_digest: str | None = None,
+        supervision_revision: int = 0,
     ) -> AgentCampaignReadback:
         """Retain original intent; this does not admit any child or resume work."""
         if intent.provider_routes and recovery_digest is None:
@@ -289,6 +367,13 @@ class Journal:
                 ):
                     return current
                 raise JournalConflict("Campaign identity is already bound to another intent")
+            if recovery_digest is not None:
+                latest = view.supervision_change()
+                if (latest and not latest.fact.enabled) or supervision_revision != (
+                    latest.revision if latest else 0
+                ):
+                    raise CampaignSupervisionStopped("Supervision changed before campaign approval")
+            _require_free_campaign_run(connection, view, intent.campaign_id)
             self._facts.append_campaign(connection, intent)
             if recovery_digest is not None:
                 birth, namespace = _campaign_controller_identity()
@@ -451,6 +536,10 @@ class Journal:
                 raise JournalConflict("Campaign recovery was not authorized for this selection")
             if current.latest_revision != expected_revision or current.terminal_decision:
                 raise JournalConflict("Campaign predecessor changed or is already terminal")
+            if current.supervision_stop_revision is not None:
+                raise CampaignSupervisionStopped(
+                    "A stopped campaign cannot transfer automatic custody"
+                )
             birth, namespace = self._require_departed_controller(owner)
             self._require_campaign_continuation(connection, view, current, resuming=False)
             self._facts.append_campaign(
@@ -802,8 +891,9 @@ class Journal:
             if decision.provider_switch is not None:
                 if error := provider_switch_error(current, latest_detail, decision):
                     raise JournalConflict(error)
-                if view.run_detail(decision.provider_switch.successor_run_id) is not None:
-                    raise JournalConflict("Provider replacement Run identity is already admitted")
+                _require_free_campaign_run(
+                    connection, view, decision.provider_switch.successor_run_id
+                )
             elif phases[-1].context.phase is not None and latest_detail.outcome.value != "SUCCESS":
                 eligible = regression_recovery(latest_detail)
                 if (
@@ -859,6 +949,8 @@ class Journal:
             raise JournalConflict("Campaign already has a committed terminal decision")
         if advancing and current.controls and current.controls[-1].action == "cancel":
             raise CampaignControlConflict("Campaign cancellation blocks advancement and success")
+        if advancing and current.supervision_stop_revision is not None:
+            raise CampaignSupervisionStopped("Supervision stopped before campaign advancement")
         owner = view.campaign_controller(current.campaign_id)
         if current.intent.provider_routes and owner is None:
             raise JournalConflict("Provider failover lacks original campaign supervision")
@@ -1008,6 +1100,25 @@ class Journal:
 
         project_fleet_run_detail([*run_events, candidate], resolver)
         self._facts.append_fleet_operation(connection, canonical, candidate)
+        target = canonical.target
+        if isinstance(target, FleetPlanTarget) and target.agent_repair is not None:
+            campaign_id = target.agent_repair.repair_id
+            if view.campaign_controller(campaign_id) is not None and (
+                incident := supervision_incident(canonical)
+            ):
+                # Persist the original report and the admission stop together. If
+                # either write fails, the transaction cannot publish a success.
+                latest = view.supervision_change()
+                self._facts.append_campaign(
+                    connection,
+                    SupervisionChange(
+                        reason=incident,
+                        campaign_id=campaign_id,
+                        request_id=f"incident.{self._facts.current_revision(connection)}",
+                        expected_revision=latest.revision if latest else 0,
+                        recorded_at=utc_now(),
+                    ),
+                )
 
     def execution_lifecycle_observer(
         self, fleet_run_id: str, repository_id: str, operation_id: str
@@ -1871,6 +1982,14 @@ class Journal:
                         )
         if view.run_detail(fleet_run_id) is not None:
             raise JournalConflict(f"Fleet run already exists: {fleet_run_id}")
+        reserved_by = view.campaign_run_owner(fleet_run_id)
+        if reserved_by is not None and not (
+            isinstance(intent.target, FleetPlanTarget)
+            and intent.target.agent_repair is not None
+            and intent.target.agent_repair.repair_id == reserved_by
+            and (intent.target.agent_repair.attempt == 1) == (reserved_by == fleet_run_id)
+        ):
+            raise JournalConflict("Run identity is reserved for its original campaign")
         _require_valid_readmission(view, fleet_run_id, intent, repository_scope, targets)
         _require_valid_rerun(view, fleet_run_id, intent, repository_scope, targets)
         admitted = _admitted_event(fleet_run_id, intent, repository_scope, targets)

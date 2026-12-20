@@ -3136,6 +3136,7 @@
     "openOriginal": "Open original campaign",
     "states": {
       "running": "Open for work",
+      "disabled": "Supervision disabled",
       "paused": "Paused",
       "cancel_requested": "Cancellation requested",
       "stopped": "Stopped",

@@ -72,6 +72,8 @@ def start_parallel_agent_work(
         )
     for agent in selected:
         require_native_candidate_selection(agent)
+        if agent.uses_persistent_pi_session:
+            raise FleetPlanInvalid("Parallel work requires fresh ephemeral Pi sessions")
         if any(value is not None for value in agent.profile.resources.model_dump().values()):
             raise FleetPlanInvalid("Parallel work uses the original per-worker resource scope")
     executable = Path(request.verifier.executable)

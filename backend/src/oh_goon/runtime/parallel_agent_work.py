@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from oh_goon.core.errors import ExecutionBusy, FleetDomainError, StateConflict
+from oh_goon.core.models.branch_advance import is_branch_round_run_id
 from oh_goon.core.models.parallel_agent_work import (
     ParallelAgentChildReadback,
     ParallelAgentWorkIntent,
@@ -210,8 +211,15 @@ def begin_parallel_work(
         if ExecutionCoordinator(database).retained_leases_in(connection):
             raise ExecutionBusy("Parallel work requires both original native worker slots")
         view = Journal(database).read_view_from_connection(connection)
-        if any(view.run_detail(child.fleet_run_id) is not None for child in intent.children):
-            raise StateConflict("A planned child Run identity is already admitted")
+        for child in intent.children:
+            run_id = child.fleet_run_id
+            if (
+                is_branch_round_run_id(run_id)
+                or view.campaign_run_owner(run_id) is not None
+                or parallel_member_work_id_in(connection, run_id) is not None
+                or view.run_detail(run_id) is not None
+            ):
+                raise StateConflict("A planned child Run identity is already reserved or admitted")
         connection.execute(
             "INSERT INTO parallel_agent_work "
             "(work_id, request_hash, intent_json, verifier_json, controller_json) "
@@ -234,7 +242,8 @@ def begin_parallel_work(
     return True
 
 
-def _member_work_id_in(connection: sqlite3.Connection, fleet_run_id: str) -> str | None:
+def parallel_member_work_id_in(connection: sqlite3.Connection, fleet_run_id: str) -> str | None:
+    """Include pending and closed lanes, even before an original Run exists."""
     row = connection.execute(
         "SELECT work_id FROM parallel_agent_children WHERE fleet_run_id = ?", (fleet_run_id,)
     ).fetchone()
@@ -343,7 +352,7 @@ def require_parallel_candidate_binding_in(
         ResolvedNativeAgentWorkload,
     )
 
-    work_id = _member_work_id_in(connection, fleet_run_id)
+    work_id = parallel_member_work_id_in(connection, fleet_run_id)
     candidate = target.candidate_workspace if isinstance(target, FleetPlanTarget) else None
     if work_id is None:
         if candidate is not None and candidate.parallel_work_id is not None:
@@ -356,6 +365,7 @@ def require_parallel_candidate_binding_in(
         or work.cancelled
         or candidate is None
         or not isinstance(target, FleetPlanTarget)
+        or target.agent_continuation is not None
         or candidate.parallel_work_id != work_id
         or observe_process_birth() != work.controller
     ):
@@ -384,6 +394,7 @@ def require_parallel_candidate_binding_in(
         or len(agents) != 1
         or agents[0].task_sha256 != child.task_sha256
         or not isinstance(agents[0].workload, ResolvedNativeAgentWorkload)
+        or target.plan.native_agent != agents[0].workload.native_agent
         or parallel_native_selection_id(agents[0].workload.native_agent)
         != child.native_selection_id
         or len(target.plan.steps) != 2
@@ -440,7 +451,7 @@ def cancel_parallel_work(
                 "UPDATE parallel_agent_work SET closed = 1, cancelled = 1 WHERE work_id = ?",
                 (work_id,),
             )
-        elif _member_work_id_in(connection, fleet_run_id) == work_id:
+        elif parallel_member_work_id_in(connection, fleet_run_id) == work_id:
             connection.execute(
                 "UPDATE parallel_agent_children SET cancellation_requested = 1 WHERE fleet_run_id = ?",
                 (fleet_run_id,),
@@ -529,7 +540,7 @@ def maintain_parallel_note_retention(
     try:
         if fleet_run_id is not None:
             with database.transaction() as connection:
-                work_id = _member_work_id_in(connection, fleet_run_id)
+                work_id = parallel_member_work_id_in(connection, fleet_run_id)
                 if work_id is None:
                     return
         journal = Journal(database)

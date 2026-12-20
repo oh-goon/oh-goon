@@ -291,7 +291,12 @@ class NativeProfileCommandRunner:
         common_mounts = (
             native_runtime_read_only_mounts(workspace, native_agent) if sandboxed else ()
         )
-        protected = native_agent.profile.sandbox_owner == "execution_backend"
+        # A harness owns its own reasoning sandbox. It cannot police a separate
+        # Fleet verifier or apply process. Enforce the phase boundary on those
+        # commands even when the native profile retains harness ownership.
+        protected = native_agent.profile.sandbox_owner == "execution_backend" or (
+            sandboxed and repair_context is not None and repair_context.phase is not None
+        )
         admitted_roots = (
             tuple(workspace / root for root in repair_context.write_roots)
             if protected and repair_context is not None and repair_context.phase == "repair"

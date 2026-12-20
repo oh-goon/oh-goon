@@ -16,7 +16,7 @@ import stat
 import subprocess
 import sys
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from typing import Any, Literal
@@ -40,9 +40,12 @@ from oh_goon.core.vocabulary import FleetRunOutcome, GameTapeStatus
 from oh_goon.integrations.hashmarks.runtime_contract import require_loaded_hashmarks_runtime
 from oh_goon.runtime.database import LocalDatabase
 from tests.fakes.native_context import (
+    NativeCompactionEndpoint,
     assert_frozen_phase_context,
     controlled_native_context,
     failed_verification_handoff,
+    frozen_prompt,
+    texts,
 )
 
 _SYNTHETIC_PI_BROKER_KEY = b"SYNTHETIC_COMPACTION_KEY"
@@ -399,32 +402,6 @@ def test_installed_native_cli_preserves_frozen_context_through_compaction(
     request_count = 0
     compaction_marker = "native-compacted-context-canary"
 
-    def texts(message: dict[str, Any]) -> list[str]:
-        content = message.get("content", [])
-        if isinstance(content, str):
-            return [content]
-        if not isinstance(content, list):
-            return []
-        return [
-            part["text"]
-            for part in content
-            if isinstance(part, dict) and isinstance(part.get("text"), str)
-        ]
-
-    def frozen_prompt(messages: list[dict[str, Any]], expected_task: str) -> dict[str, Any]:
-        for message in messages:
-            if message.get("role") != "user":
-                continue
-            for text in texts(message):
-                start = text.find('{"source_authority":')
-                if start < 0:
-                    continue
-                payload, _ = json.JSONDecoder().raw_decode(text[start:])
-                if payload["task"] == expected_task:
-                    assert isinstance(payload, dict)
-                    return payload
-        raise AssertionError("Frozen prompt for the selected task is missing")
-
     def typed_review(selected_identity: dict[str, str]) -> str:
         return json.dumps(
             {
@@ -437,7 +414,7 @@ def test_installed_native_cli_preserves_frozen_context_through_compaction(
             }
         )
 
-    class ModelEndpoint(BaseHTTPRequestHandler):
+    class ModelEndpoint(NativeCompactionEndpoint):
         def do_POST(self) -> None:
             nonlocal identity, producer_evidence, phase_prompt, fixture_failure, request_count
             nonlocal prior_requests, prior_identity, prior_repository_evidence
@@ -631,71 +608,6 @@ def test_installed_native_cli_preserves_frozen_context_through_compaction(
             except Exception as error:
                 fixture_failure = fixture_failure or str(error)[:512]
                 self.reply("Fixture rejected recovery; no typed review claim.")
-
-        def reply_error(self) -> None:
-            error = json.dumps(
-                {
-                    "error": {
-                        "message": "context_length_exceeded: Your input exceeds the context window of this model",
-                        "type": "invalid_request_error",
-                        "code": "context_length_exceeded",
-                    }
-                }
-            )
-            # Protocol errors inside an established native stream remain native
-            # protocol facts; HTTP failure bodies are intentionally withheld by
-            # the existing inference boundary.
-            data = ("data: " + error + "\n\ndata: [DONE]\n\n").encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def reply(self, text: str) -> None:
-            self.reply_delta({"role": "assistant", "content": text}, "stop")
-
-        def reply_tool(self, name: str, arguments: dict[str, str]) -> None:
-            self.reply_delta(
-                {
-                    "role": "assistant",
-                    "tool_calls": [
-                        {
-                            "index": 0,
-                            "id": f"call_{name}",
-                            "type": "function",
-                            "function": {"name": name, "arguments": json.dumps(arguments)},
-                        }
-                    ],
-                },
-                "tool_calls",
-            )
-
-        def reply_delta(self, delta: dict[str, Any], reason: str) -> None:
-            chunks = [
-                {
-                    "choices": [
-                        {
-                            "index": 0,
-                            "delta": delta,
-                            "finish_reason": None,
-                        }
-                    ]
-                },
-                {"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]},
-            ]
-            data = (
-                "".join("data: " + json.dumps(chunk) + "\n\n" for chunk in chunks)
-                + "data: [DONE]\n\n"
-            ).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def log_message(self, *_args: object) -> None:
-            pass
 
     database = tmp_path / "state/app.sqlite"
     layout = ApplicationStatePathLayout.from_database(database)

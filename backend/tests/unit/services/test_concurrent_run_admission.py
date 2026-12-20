@@ -19,6 +19,11 @@ from oh_goon.core.errors import (
     StateConflict,
     TargetSelectionError,
 )
+from oh_goon.core.models.agent_continuation_receipt import (
+    AgentContinuationReceipt,
+    AgentContinuationReview,
+)
+from oh_goon.core.models.agent_notes import AgentNoteAuthor, AgentNoteInput
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
     AgentModel,
@@ -76,13 +81,19 @@ from oh_goon.core.vocabulary import (
 from oh_goon.engine.git import GitService
 from oh_goon.integrations.fleet_content_store import FleetContentStore
 from oh_goon.integrations.run_resource_envelope import VerifiedWorkerResourceClosure
+from oh_goon.runtime.agent_notes import AgentNotesStore, _append_in
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
 from oh_goon.runtime.execution import ExecutionCoordinator, ExecutionTicket
 from oh_goon.runtime.execution_assignments import ExecutionAssignmentAuthority
 from oh_goon.runtime.execution_materializations import ExecutionMaterializationAuthority
 from oh_goon.runtime.executor_pool import FleetExecutorPool
-from oh_goon.runtime.parallel_agent_work import begin_parallel_work, cancel_parallel_work
+from oh_goon.runtime.journal import Journal
+from oh_goon.runtime.parallel_agent_work import (
+    begin_parallel_work,
+    cancel_parallel_work,
+    parallel_notes_enabled_in,
+)
 from oh_goon.runtime.safety import RuntimeSafetyGate
 from oh_goon.runtime.schedule_executions import ScheduleExecutionStore
 from oh_goon.runtime.workspace_leases import WorkspaceLeaseStore
@@ -515,7 +526,9 @@ def test_distinct_allocations_for_one_registered_subject_do_not_inherit_cross_re
     assert stack.journal.read_view().run_detail(second.run_id) is None
 
 
-def _put_candidates_in_same_parallel_work(stack: SimpleNamespace) -> None:
+def _put_candidates_in_same_parallel_work(
+    stack: SimpleNamespace, *, notes_enabled: bool = False
+) -> None:
     first = stack.first
     second = stack.second
     original_target = first.target
@@ -568,7 +581,7 @@ def _put_candidates_in_same_parallel_work(stack: SimpleNamespace) -> None:
                     native_selection_id=selection_id,
                 ),
             ),
-            notes_enabled=False,
+            notes_enabled=notes_enabled,
             verifier_id=verifier.identity,
         ),
         hashlib.sha256(b"same-repository-work").hexdigest(),
@@ -601,7 +614,7 @@ def test_same_subject_parallel_work_admits_distinct_original_candidate_runs(
     prepared_candidates: SimpleNamespace,
 ) -> None:
     stack = prepared_candidates
-    _put_candidates_in_same_parallel_work(stack)
+    _put_candidates_in_same_parallel_work(stack, notes_enabled=True)
     admit(stack, stack.first, prepare(stack, stack.first))
     admit(stack, stack.second, prepare(stack, stack.second))
     active = stack.journal.active_run_details()
@@ -619,6 +632,79 @@ def test_same_subject_parallel_work_admits_distinct_original_candidate_runs(
         len({(candidate.workspace_device, candidate.workspace_inode) for candidate in candidates})
         == 2
     )
+    # A recorded peer note is readable by explicit selection. Ordinary group
+    # evidence carries the publication receipt without the private body.
+    left = stack.first.target.candidate_workspace
+    work_id = left.parallel_work_id
+    author = AgentNoteAuthor(
+        fleet_run_id=stack.first.run_id,
+        repository_id=stack.first.repository.repository_id,
+        step_id="native",
+        attempt_id="sample-1",
+        base_source_sha256=left.source.source_snapshot.sha256,
+        workspace_id=left.workspace.workspace_id,
+    )
+    note = AgentNoteInput(request_id="private", kind="idea", body="PRIVATE_PEER_PROPOSAL")
+    with stack.database.transaction(write=True) as connection:
+        assert parallel_notes_enabled_in(connection, work_id, stack.first.run_id)
+        assert not parallel_notes_enabled_in(connection, work_id, "foreign-run")
+        receipt = _append_in(connection, work_id, author, note)
+    reopened = LocalDatabase(stack.database.path, read_only=True)
+    journal = Journal(reopened)
+    page = AgentNotesStore(reopened, journal).select_for_export(work_id, (receipt.note_id,))
+    assert page.notes[0].body == note.body
+    tape = journal.parallel_agent_tape(work_id)
+    assert tape.publications == (receipt,) and note.body not in tape.model_dump_json()
+
+
+@pytest.mark.parametrize("change", ["continuation", "profile"])
+def test_parallel_lane_rejects_a_second_context_or_unselected_outer_profile(
+    prepared_candidates: SimpleNamespace, change: str
+) -> None:
+    stack = prepared_candidates
+    _put_candidates_in_same_parallel_work(stack)
+    child = stack.first
+    target = child.target
+    source = target.candidate_workspace.source
+    native = target.plan.native_agent
+    if change == "continuation":
+        agent, verifier = target.plan.steps
+        receipt = AgentContinuationReceipt(
+            request_identity="agent-continuation-request-" + "a" * 64,
+            review=AgentContinuationReview(
+                campaign_id="foreign",
+                campaign_revision=1,
+                decision_id="prior",
+                previous_run_id="other",
+                previous_execution_digest="original",
+                repository_id=child.repository.repository_id,
+                repository_instance_id=source.subject_instance_id,
+                source_authority=source,
+                implementation="pi",
+                profile=native.profile_name,
+                selection_identity="agent-continuation-selection-" + "b" * 64,
+                verification=(verifier.argv,),
+                verification_timeouts=(verifier.timeout_seconds,),
+            ),
+            feedback_sha256=agent.task_sha256,
+        )
+        child.target = target.model_copy(update={"agent_continuation": receipt})
+    else:
+        plan = target.plan.model_copy(
+            update={"native_agent": replace(native, profile_name="different")}
+        )
+        child.target = target.model_copy(
+            update={"plan": plan, "identity": structural_execution_identity(plan)}
+        )
+    child.intent = resolved_intent(OperationAction.EXECUTE_PLAN, child.target)
+    with pytest.raises(StateConflict, match="Parallel candidate"):
+        admit(stack, child, prepare(stack, child))
+    assert stack.journal.read_view().run_detail(child.run_id) is None
+    with stack.database.transaction() as connection:
+        assert not stack.execution.retained_leases_in(connection)
+        assert not parallel_notes_enabled_in(
+            connection, target.candidate_workspace.parallel_work_id, child.run_id
+        )
 
 
 def test_parallel_stop_reaches_live_run_and_refuses_its_still_pending_peer(

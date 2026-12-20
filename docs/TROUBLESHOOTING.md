@@ -84,6 +84,21 @@ historical Run failed. `runs handoff RUN_ID --json` retains durable outcome,
 uncertainty and safe navigation facts. Stopping text log follow with Ctrl-C is
 read-only and does not request Run cancellation.
 
+## Supervised repair stopped
+
+Read `oh-goon runs supervision status --json` in the affected runtime, then
+`oh-goon runs campaign CAMPAIGN_ID --operator-only --json`. Keep the same
+database, sidecars and evidence. Reading these views never starts a Run.
+
+| Observation | Operator action |
+| --- | --- |
+| `disabled`, `supervision_disabled` or `CAMPAIGN_SUPERVISION_STOPPED` | Stop automatic relaunches, inspect the recorded reason, drain or cancel the original worker and follow the [reapproval procedure](AGENT_PROVIDERS.md#roll-out-supervised-repair-and-return-to-manual-operation). Old campaigns remain stopped after reapproval. |
+| The controller died during verification | Inspect `runs repair-recovery CAMPAIGN_ID --json`. A surviving claimed worker keeps its lease. Let it finish and recover only through the identical approved invocation. Never start a second verifier to substitute for a missing receipt. |
+| Missing retained output, expired approval or an unclear apply result | Inspect the original Run and current candidate. A digest alone cannot restore the diagnostic. Preserve the affected evidence and require a fresh reviewed selection when recovery is blocked. |
+| Disk pressure or a failed Journal write | Stop external launchers. Restore free space without removing live state or referenced objects. Reopen the original Journal and check which decision committed before retrying. An error response alone cannot establish that the operation was absent. |
+| Pi reports overflow without a compaction event | Inspect the recorded Step outcome. Short histories can end with an error without compaction. A clean process exit or a summary cannot stand in for the required structured review and verifier. |
+| A scheduled branch or parallel child ID is reserved | Inspect its original Schedule or work record. Pausing a Schedule preserves the reservation. Use only its own approved release procedure. |
+
 ## Generated API files are stale
 
 ```bash

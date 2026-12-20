@@ -34,7 +34,7 @@ class AgentCampaignOperator(ImmutableModel):
 
     revision: int = Field(ge=0)
     authority_token: _Digest | None
-    state: Literal["running", "paused", "cancel_requested", "stopped", "unavailable"]
+    state: Literal["running", "paused", "cancel_requested", "stopped", "unavailable", "disabled"]
     allowed_actions: tuple[CampaignAction, ...]
     next_safe_action: str
     goal_summary: str | None

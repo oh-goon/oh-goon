@@ -566,6 +566,69 @@ waiting for its supervisor. Only an active Run ID identifies current work.
 Missing historical timing stays unavailable. Inspect `cleanup` separately
 from cancellation acknowledgement and the original terminal outcome.
 
+### Roll out supervised repair and return to manual operation
+
+Start with one registered checkout, one explicitly approved controller and
+one writer. Inspect the workflow and the selected local runtime before
+launch. An enabled runtime still needs the operator's original
+`--authorize-repair --supervise-repair CAMPAIGN_ID` selection. Ordinary
+manual work remains the default.
+
+| Configuration | Scope of support |
+| --- | --- |
+| Serial supervised native repair | The [installed Pi rehearsal](development/AGENT_HARNESS_COMPATIBILITY.md#supervised-rollout--hug-217-package-08) covers headless managed Pi 1.3.0 on Linux with Bubblewrap, a long synthetic history and loopback inference. Start with that configuration. Only the apply command can receive the approved writable roots. |
+| Direct provider failover | The separate [ordered recipient policy](#approve-alternate-providers-for-a-supervised-repair) applies to approved direct Steps only. Protocol tests use loopback providers. |
+| Installed Codex, OpenCode, other Pi modes or hosts | Their earlier individual checks remain scoped. The combined recovery and compaction rehearsal does not qualify those combinations. No cross-harness fallback, session transfer or automatic credential discovery is supported. |
+| [Scheduled writable Pi](AUTOMATION_MODEL.md#scheduled-writable-rounds) | Existing scheduled approvals, paused state, published seed and branch reservation remain independent. A repair campaign grants no scheduled task or publication permission. |
+| [Parallel candidates](#two-independent-candidate-runs) | Existing isolated lanes retain their capacity, source, verifier and note scope. A campaign cannot take a reserved lane, add a third writer or turn a note into authority. |
+
+**Incident response.** Stop new supervised admissions if an effect repeats,
+an admitted scope is exceeded or a success contradicts independent evidence.
+Use the existing state directory shared by the affected controllers. Inspect
+the current policy and use its revision, starting at zero for an unchanged
+runtime. This revision is distinct from a campaign control revision.
+
+```sh
+oh-goon runs supervision status --json
+oh-goon runs supervision disable --reason scope_breach \
+  --expected-revision "$POLICY_REVISION" --request-id incident-review-1 --json
+```
+
+The other reasons are `duplicate_effect`, `false_success` and
+`operator_hold`. Use an opaque request ID. The Journal records a stop
+automatically with the supervised operation report when a single-attempt
+Step has multiple distinct physical executions, isolation reports excess
+writable scope, or a successful final operation lacks matching settled
+checks. These observations cannot detect every external effect. Use the
+operator control for any additional incident. An ordinary failed check or
+untrusted model claim alone does not disable the runtime.
+
+1. Stop unattended relaunches. Let already admitted workers settle or
+   [cancel the exact campaign](#inspect-and-control-a-supervised-campaign).
+   Inspect cleanup before touching its checkout. Pause separate Schedules
+   and manage parallel Runs through their own controls when affected.
+2. Keep the Journal, retained diagnostics, original lock and Run IDs. A
+   disabled campaign cannot admit another phase or publish convergence.
+   A working operator can still inspect history and approve a separate
+   manual repair without supervision, milestones or alternate recipients.
+   Review that scope independently. Never silently remove required checks
+   from the approved workflow.
+3. Investigate the original incident, verify the fix and inspect the policy
+   again. Reopen supervision only after the active supervised Runs settle.
+
+```sh
+oh-goon runs supervision enable --expected-revision "$NEW_POLICY_REVISION" \
+  --request-id enable-after-review-1 --confirm-reviewed --json
+```
+
+Reapproval permits only newly approved campaigns with fresh IDs. It cannot
+revive old work, replenish limits or start a worker. For a lost response,
+retry the identical request with its original ID. Compare `request_revision`
+with `revision` to see whether a later policy has superseded that receipt.
+The stop is local to this runtime database. Use the matching application
+version and follow [troubleshooting](TROUBLESHOOTING.md#supervised-repair-stopped)
+if state, storage or cleanup is uncertain.
+
 ### Let the agent choose milestones from measured failures
 
 For a local phased review and repair workflow, set an explicit `inputs.goal`

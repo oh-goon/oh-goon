@@ -17,7 +17,8 @@ export function useAgentCampaign(campaignId: string) {
     scope: "agent-campaign", source: "Campaign readback", identity: campaignId || null,
     enabled: Boolean(campaignId), errorMessage: t("gameTape.campaign.loadFailed"), request,
     pollIntervalMs: 5000,
-    shouldPoll: ({ operator }) => operator?.state === "running" || operator?.state === "paused" || operator?.state === "cancel_requested",
+    shouldPoll: ({ operator }) => operator?.state === "running" || operator?.state === "paused" || operator?.state === "cancel_requested"
+      || (operator?.state === "disabled" && operator.active_run_id !== null),
     validate: (value) => {
       if (value.campaign_id !== campaignId
         || (value.intent && value.intent.campaign_id !== campaignId)
