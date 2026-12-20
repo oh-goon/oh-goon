@@ -11,6 +11,9 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from oh_goon.core.agent_campaign_settlement import (
+    completed_phase_steps as completed_phase_steps,
+)
+from oh_goon.core.agent_campaign_settlement import (
     regression_feedback_context,
     regression_recovery,
 )
@@ -18,7 +21,11 @@ from oh_goon.core.agent_review_plan import agent_review_phases
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.execution_lock_identity import build_execution_lock
 from oh_goon.core.fleet_plan_output_refs import step_output_reference
-from oh_goon.core.models.agent_repair import AgentRegressionRecovery
+from oh_goon.core.models.agent_repair import (
+    AgentCampaignDecision,
+    AgentCampaignReadback,
+    AgentRegressionRecovery,
+)
 from oh_goon.core.models.agent_repair import AgentRepairStopReason as Stop
 from oh_goon.core.models.agent_review import (
     AgentAdjudicationRecord,
@@ -50,7 +57,6 @@ from oh_goon.core.models.fleet_plan_step_primitives import (
     StepFailurePolicy,
     StepLifecycle,
 )
-from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.path_authority import repository_relative_parts
@@ -263,45 +269,6 @@ def repair_attempt_decision(
 
 def _has_feedback(step: PlanStepExecution, name: str) -> bool:
     return any(output.name == name and 0 < output.byte_count <= 2048 for output in step.outputs)
-
-
-def completed_phase_steps(
-    detail: FleetRunDetail, plan: ResolvedFleetPlan
-) -> tuple[PlanStepExecution, ...]:
-    """Require exact native terminal accounting, including supervision and cleanup."""
-    if (
-        not detail.run.status.terminal
-        or len(detail.operations) != 1
-        or detail.outcome.value != "SUCCESS"
-    ):
-        raise FleetPlanInvalid("phase Run did not finish successfully")
-    operation = detail.operations[0].evidence
-    if not isinstance(operation, FleetPlanOperationEvidence):
-        raise FleetPlanInvalid("phase Run lacks native Plan evidence")
-    evidence = operation.plan
-    if (
-        evidence is None
-        or evidence.plan_id != plan.plan_id
-        or tuple((s.step_id, s.kind) for s in evidence.steps)
-        != tuple((s.step_id, s.kind) for s in plan.steps)
-    ):
-        raise FleetPlanInvalid("phase result has incomplete or different Step membership")
-    for step in evidence.steps:
-        if (
-            step.status != "COMPLETED"
-            or len(step.attempts) != 1
-            or step.attempts[0].supervisor is None
-            or step.attempts[0].supervisor.final_process_group_quiescent is not True
-            or (
-                step.attempts[0].standard_isolation is not None
-                and step.attempts[0].standard_isolation.filesystem_cleanup != "verified"
-            )
-            or isinstance(step.teardown, FailedPlanStepTeardownEvidence)
-            or step.settlement.outcome != "SUCCESS"
-            or step.settlement.cleanup != "VERIFIED"
-        ):
-            raise FleetPlanInvalid("phase lacks complete successful native attempt evidence")
-    return evidence.steps
 
 
 class AgentReviewRepairCampaign:
@@ -517,19 +484,23 @@ class AgentReviewRepairCampaign:
         )
         return projected
 
+    def frozen_configuration(self, plan: ResolvedFleetPlan | None = None) -> dict[str, Any]:
+        """Only candidate-dependent bindings can change across repair passes."""
+        return (plan or self.original).model_dump(
+            mode="json",
+            exclude={
+                "plan_id": True,
+                "steps": {"__all__": {"handoff_identity", "delivery_sha256"}},
+            },
+        )
+
     def _recapture(self, *, require_unchanged: bool) -> str:
         plan, handoffs, _ = self.resolver.resolve_frozen_agents(
             self.plan_path, previous=self.handoffs, **self.capture_options
         )
         # Recapture may replace candidate bytes, never the caller's resolved
         # commands, connection, policy, bindings or import membership.
-        source_bindings: dict[str, Any] = {
-            "plan_id": True,
-            "steps": {"__all__": {"handoff_identity", "delivery_sha256"}},
-        }
-        if plan.model_dump(exclude=source_bindings) != self.original.model_dump(
-            exclude=source_bindings
-        ):
+        if self.frozen_configuration(plan) != self.frozen_configuration():
             raise FleetPlanInvalid("Agent continuation changed resolved execution configuration")
         identity = next(iter(handoffs.values())).source.repository.content_identity
         if require_unchanged and identity != self.candidate_identity:
@@ -537,6 +508,108 @@ class AgentReviewRepairCampaign:
         self.original = plan
         self.handoffs = handoffs
         return identity
+
+    def _remember_findings(self) -> bool:
+        fingerprint = tuple(
+            (record.reviewer, finding.model_dump_json())
+            for record in self.reviews
+            for finding in record.findings
+        )
+        if not fingerprint:
+            return True
+        if fingerprint in self.finding_history:
+            return False
+        self.finding_history.add(fingerprint)
+        return True
+
+    def restore(
+        self,
+        retained: AgentCampaignReadback,
+        details: tuple[FleetRunDetail, ...],
+    ) -> None:
+        """Fold committed choices only. An undecided child still goes through advance()."""
+        intent = retained.intent
+        if intent is None or not intent.candidate_identity or not intent.scope_identity:
+            raise FleetPlanInvalid("Missing initial review candidate")
+        self.original_digest = intent.original_execution_digest
+        candidate, scope = intent.candidate_identity, intent.scope_identity
+        self.history = {candidate}
+        selected = intent.initial_step_ids
+        decisions = [
+            record.fact
+            for record in retained.records
+            if isinstance(record.fact, AgentCampaignDecision)
+        ]
+        if len(decisions) not in {len(details), len(details) - 1}:
+            raise FleetPlanInvalid("Incomplete campaign decision chain")
+        for index, detail in enumerate(details):
+            target = detail.run.target
+            if not isinstance(target, FleetPlanTarget) or target.agent_repair is None:
+                raise FleetPlanInvalid("Campaign has no approved repair context")
+            context = target.agent_repair
+            if (
+                context.phase != self.phase
+                or context.review_pass != self.review_pass
+                or context.candidate_identity != candidate
+                or context.scope_identity != scope
+                or tuple(step.step_id for step in target.plan.steps) != selected
+            ):
+                raise FleetPlanInvalid("Campaign changed its committed phase or candidate")
+            if index == len(decisions):
+                break
+            decision = decisions[index]
+            if (
+                decision.phase_ordinal != index + 1
+                or not decision.next_phase
+                or decision.next_phase not in self.phases
+                or decision.remaining_runs != intent.maximum_runs - index - 1
+                or not decision.candidate_identity
+                or not decision.scope_identity
+                or decision.regression_recovery != regression_recovery(detail)
+            ):
+                raise FleetPlanInvalid("Campaign advancement evidence is inconsistent")
+            if self.phase == "repair":
+                candidate, scope = decision.candidate_identity, decision.scope_identity
+                if candidate in self.history:
+                    raise FleetPlanInvalid("Campaign repeated an earlier candidate")
+                self.history.add(candidate)
+                self.regression_feedback = None
+            elif (decision.candidate_identity, decision.scope_identity) != (candidate, scope):
+                raise FleetPlanInvalid("Campaign changed candidate outside repair")
+            if self.phase == "regression":
+                self.review_pass += 1
+                self.reviews = ()
+                self.adjudication = None
+                if decision.regression_recovery is not None:
+                    self.regression_feedback = regression_feedback_context(
+                        detail, decision.regression_recovery
+                    )
+            elif self.phase in {"review", "adjudicate"}:
+                steps = completed_phase_steps(detail, target.plan)
+                records = [
+                    obs.record
+                    for step in steps
+                    for obs in step.observations
+                    if isinstance(obs, AgentReviewObservation)
+                ]
+                if self.phase == "review":
+                    self.reviews = tuple(r for r in records if isinstance(r, AgentReviewRecord))
+                    if (
+                        tuple(r.reviewer for r in self.reviews) != selected
+                        or not self._remember_findings()
+                    ):
+                        raise FleetPlanInvalid("Incomplete or repeated review history")
+                else:
+                    if len(records) != 1 or not isinstance(records[0], AgentAdjudicationRecord):
+                        raise FleetPlanInvalid("Missing adjudication history")
+                    self.adjudication = records[0]
+                    self.adjudication.verify(self.reviews)
+            self.phase, selected = decision.next_phase, decision.next_step_ids
+        if (candidate, scope) != (self.candidate_identity, self.scope_identity):
+            raise FleetPlanInvalid("Current source differs from the committed campaign candidate")
+        self.plan = self._select_phase()
+        if tuple(step.step_id for step in self.plan.steps) != selected:
+            raise FleetPlanInvalid("Recovered selection differs from the committed Steps")
 
     def advance(self, detail: FleetRunDetail) -> Stop | None:
         self.regression_recovery = None
@@ -601,15 +674,8 @@ class AgentReviewRepairCampaign:
                 records.append(record)
             self.reviews = tuple(records)
             self._recapture(require_unchanged=True)
-            fingerprint = tuple(
-                (record.reviewer, finding.model_dump_json())
-                for record in self.reviews
-                for finding in record.findings
-            )
-            if fingerprint and fingerprint in self.finding_history:
+            if not self._remember_findings():
                 return Stop.NO_PROGRESS
-            if fingerprint:
-                self.finding_history.add(fingerprint)
             if all(record.verdict == "CLEAN" for record in self.reviews):
                 if self.regression_feedback is not None:
                     return Stop.REGRESSION_FAILED

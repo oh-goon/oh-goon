@@ -48,7 +48,43 @@ def agent_workflow(workflow):
 
 
 @pytest.mark.parametrize(
-    "selected_repair,flags", [(True, []), (True, ["--yes"]), (False, ["--authorize-repair"])]
+    "flags",
+    [
+        ["--yes", "--supervise-repair", "campaign"],
+        ["--authorize-repair", "--supervise-repair"],
+        ["--authorize-repair", "--supervise-repair", ""],
+        ["--authorize-repair", "--supervise-repair", "a" * 161],
+        ["--authorize-repair", "--supervise-repair", "../PRIVATE_SELECTION"],
+        ["--authorize-repair", "--supervise-repair", "a", "--fleet-run-id", "b"],
+        ["--authorize-repair", "--supervise-repair", "a", "--supervise-repair", "b"],
+        ["--authorize-repair", "--supervise", "a"],
+    ],
+)
+def test_supervised_repair_requires_one_exact_authorized_identity_before_work(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], flags: list[str]
+) -> None:
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Invalid supervision reached workflow preparation")
+
+    monkeypatch.setattr("oh_goon.services.run_configuration.load_run_configuration", forbidden)
+    monkeypatch.setattr("oh_goon.cli._build_application_runtime", forbidden)
+    assert main(["run", "run.yml", "--json", *flags]) == 2
+    result = capsys.readouterr()
+    assert json.loads(result.out)["code"] in {
+        "CLI_ARGUMENTS_INVALID",
+        "REPAIR_SUPERVISION_SELECTION_INVALID",
+    }
+    assert "PRIVATE_SELECTION" not in result.out + result.err
+
+
+@pytest.mark.parametrize(
+    "selected_repair,flags",
+    [
+        (True, []),
+        (True, ["--yes"]),
+        (False, ["--authorize-repair"]),
+        (False, ["--authorize-repair", "--supervise-repair", "only-repair"]),
+    ],
 )
 def test_run_repair_consent_refuses_before_source_acquisition(
     agent_workflow, monkeypatch, capsys, selected_repair, flags

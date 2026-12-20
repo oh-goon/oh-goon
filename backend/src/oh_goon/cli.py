@@ -517,6 +517,18 @@ def _main(
     from oh_goon.cli_result import CliUsageRejected, select_json_output
 
     select_json_output(bool(getattr(args, "as_json", False)))
+    if args.command == "run" and args.supervise_repair is not None:
+        if (
+            len(args.supervise_repair) != 1
+            or not args.authorize_repair
+            or fleet_provisioner is not None
+            or args._resource_handoff is not None
+        ):
+            raise CliUsageRejected(
+                "REPAIR_SUPERVISION_SELECTION_INVALID",
+                "Use --authorize-repair and one --supervise-repair CAMPAIGN_ID on a local repair.",
+            )
+        args.fleet_run_id = args.supervise_repair[0]
     if args.command == "runs":
         if (
             args.runs_command not in {"list", "export-artifact"}

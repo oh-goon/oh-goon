@@ -13,7 +13,16 @@ import pytest
 
 from oh_goon.core.agent_campaign_settlement import regression_recovery
 from oh_goon.core.errors import FleetPlanInvalid
-from oh_goon.core.models.agent_repair import AgentRepairContext, AgentRepairStopReason
+from oh_goon.core.models.agent_repair import (
+    AgentCampaignDecision,
+    AgentCampaignIntent,
+    AgentCampaignPhase,
+    AgentCampaignReadback,
+    AgentCampaignRecord,
+    AgentRepairBudget,
+    AgentRepairContext,
+    AgentRepairStopReason,
+)
 from oh_goon.core.models.agent_review import (
     AgentAdjudicationRecord,
     AgentReviewRecord,
@@ -48,6 +57,7 @@ from oh_goon.core.models.target import AgentStepDeliveryReference, FleetPlanTarg
 from oh_goon.core.product_identity import repository_id
 from oh_goon.core.time import utc_now
 from oh_goon.core.vocabulary import FleetRunStatus, OperationAction, Verdict
+from oh_goon.services.fleet_plan_recovery import inspect_recovery
 from oh_goon.services.fleet_plan_repair import AgentReviewRepairCampaign
 from oh_goon.services.fleet_plan_resolution_context import AgentCaptureOptions
 from tests.factories.agent_review import agent_review_case
@@ -341,6 +351,97 @@ def _contexts(case: _Case) -> list[dict[str, Any]]:
         for step in case.campaign.plan.steps
         if isinstance(step, ResolvedAgentStep)
     ]
+
+
+def test_reconstruct_each_committed_phase_preserves_feedback_and_repeat_detection(
+    tmp_path: Path,
+) -> None:
+    case = _case(tmp_path)
+    live = case.campaign
+    intent = AgentCampaignIntent(
+        campaign_id="campaign",
+        repository_id=repository_id(case.repository),
+        original_execution_digest=live.original_digest,
+        budget=AgentRepairBudget(max_attempts=3, timeout_seconds=60, step_timeout_seconds=10),
+        maximum_runs=10,
+        deadline_at=case.limits.deadline_at,
+        initial_phase=live.phase,
+        initial_step_ids=tuple(step.step_id for step in live.plan.steps),
+        candidate_identity=live.candidate_identity,
+        scope_identity=live.scope_identity,
+        write_roots=live.write_roots,
+    )
+    records = [AgentCampaignRecord(revision=1, session_id="original", fact=intent)]
+    children: list[FleetRunDetail] = []
+
+    def advance(child: FleetRunDetail) -> AgentReviewRepairCampaign:
+        target = child.run.target
+        assert isinstance(target, FleetPlanTarget) and target.agent_repair is not None
+        children.append(child)
+        phase = AgentCampaignPhase(
+            campaign_id="campaign",
+            expected_revision=len(records),
+            fleet_run_id=child.run.fleet_run_id,
+            context=target.agent_repair,
+            execution_digest=target.execution_digest,
+            selected_step_ids=tuple(step.step_id for step in target.plan.steps),
+        )
+        records.append(
+            AgentCampaignRecord(revision=len(records) + 1, session_id="original", fact=phase)
+        )
+        assert live.advance(child) is None
+        decision = AgentCampaignDecision(
+            campaign_id="campaign",
+            expected_revision=len(records),
+            decision_id=f"decision-{len(children)}",
+            phase_ordinal=len(children),
+            remaining_runs=intent.maximum_runs - len(children),
+            candidate_identity=live.candidate_identity,
+            scope_identity=live.scope_identity,
+            next_phase=live.phase,
+            next_step_ids=tuple(step.step_id for step in live.plan.steps),
+            regression_recovery=live.regression_recovery,
+        )
+        records.append(
+            AgentCampaignRecord(revision=len(records) + 1, session_id="original", fact=decision)
+        )
+        cut = AgentCampaignReadback(
+            campaign_id="campaign", journal_revision=len(records), records=tuple(records)
+        )
+        state = inspect_recovery(cut, tuple(children), approved=True, now=utc_now())
+        assert (state.action, state.next_phase, state.remaining_runs) == (
+            "admit",
+            live.phase,
+            intent.maximum_runs - len(children),
+        )
+        plan, handoffs, _ = live.resolver.resolve_frozen_agents(
+            live.plan_path, **live.capture_options
+        )
+        restored = AgentReviewRepairCampaign(
+            plan,
+            handoffs,
+            resolver=live.resolver,
+            plan_path=live.plan_path,
+            capture_options=live.capture_options,
+            passes=3,
+            write_roots=intent.write_roots,
+        )
+        restored.restore(cut, tuple(children))
+        assert restored.plan == live.plan
+        assert restored.review_pass == live.review_pass
+        assert restored.original_digest == intent.original_execution_digest
+        return restored
+
+    advance(case.detail(case.reviews()))
+    advance(case.detail(case.adjudication()))
+    (case.repository / "code.txt").write_text("intermediate repair\n")
+    advance(case.detail())
+    advance(case.detail(failed=True))
+    advance(case.detail(case.reviews()))
+    restored = advance(case.detail(case.adjudication()))
+    # The first candidate remains disallowed even after a later failed regression.
+    (case.repository / "code.txt").write_text("broken\n")
+    assert restored.advance(case.detail()) is AgentRepairStopReason.NO_PROGRESS
 
 
 def test_failed_regression_feedback_reaches_fresh_cycle_and_clears_after_changed_repair(

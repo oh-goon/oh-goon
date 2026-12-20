@@ -432,6 +432,59 @@ The complete context must fit the existing 65,536-byte phase context bound;
 oversize context rejects before new admission instead of silently clipping.
 No prior Run or ambient conversation is selected automatically.
 
+### Supervise a bounded repair across controller restarts
+
+For a prepared local `run.yml` with an explicit `repair` selection, choose a
+fresh campaign ID. Configure your host process supervisor to relaunch the
+**identical command** if the controller crashes. Use one supervisor per
+campaign and limit restarts to unexpected process loss. A reported failure,
+cancellation or refusal needs inspection. Use the same Linux host and PID
+namespace within one boot. Recovery requires a readable process identity
+and proof that the original controller has exited.
+
+```sh
+oh-goon run run.yml --authorize-repair --supervise-repair cleanup-42
+```
+
+The ID also identifies the first Run. Use 1–160 ASCII letters, digits, dots,
+underscores or hyphens, beginning with a letter or digit. Keep it free of
+private task or repository details. Keep the same runtime state, checkout,
+provider selection, workflow file and original `goon.lock`. Preserve the
+original lock after an admitted edit. Rebuilding it would change the
+campaign's authority. Each new phase still requires Fleet admission and uses
+the remaining Run budget and original deadline. Ordinary workflow preparation
+rules still apply. If the local cache lacks a pinned Git source, a relaunch
+can contact its configured origin to fetch that revision.
+
+Inspect the recorded state without launching work.
+
+```sh
+oh-goon runs repair-recovery cleanup-42 --json
+oh-goon runs campaign cleanup-42 --json
+```
+
+| Recovery action | Meaning |
+| --- | --- |
+| `observe` | A Run lacks a terminal receipt. On restart, the supervisor waits for a verified surviving worker within the original deadline. A missing or ambiguous result blocks further work. |
+| `decide` | A settled phase awaits its campaign decision. Recovery evaluates the recorded result. |
+| `admit` | A selected phase awaits admission. The controller must revalidate the workflow, candidate and remaining authority. |
+| `blocked` | Inspect the reason. For example, an applied edit without a committed candidate identity cannot be replayed safely. |
+| `terminal` | The campaign already stopped. Repeating the approved command returns its recorded result. |
+
+Inspection reports the last recorded boundary. Only the supervised run
+command waits for a surviving worker. It uses a Linux process descriptor,
+never signals the old worker and requires the original terminal receipt
+before continuing. A crash during apply blocks continuation until a
+post-edit candidate is recorded. Inspect unresolved effects through the
+existing recovery controls. The runtime checks controller
+ownership, repository effects and current source again before advancing.
+Ordinary `--authorize-repair` campaigns cannot acquire recovery permission
+after a crash. Starting the app, reading history and inspecting recovery
+never launch another repair phase. Recovery preserves the selected provider
+and starts no replacement native session for an unsettled Run. Supervised
+campaigns record a new Journal fact. Keep this version or a later compatible
+version for that state. Existing campaign history remains readable.
+
 ### Investigate and continue stopped campaigns
 
 The campaign page can inspect the currently registered repository and a bounded

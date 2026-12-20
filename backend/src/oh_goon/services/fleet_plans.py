@@ -116,6 +116,11 @@ from oh_goon.services.fleet_caller_file_freshness import require_caller_file_fre
 from oh_goon.services.fleet_plan_input_inspection import InputInspection, InputInterfaceInspection
 from oh_goon.services.fleet_plan_input_routing import CallerFileRoutingOrigin
 from oh_goon.services.fleet_plan_preparation import prepare_declared_plan_runtimes
+from oh_goon.services.fleet_plan_recovery import (
+    RepairRecoveryInspection,
+    inspect_recovery,
+    recovery_digest,
+)
 from oh_goon.services.fleet_plan_repair import (
     AgentReviewRepairCampaign,
     PassedRepairTest,
@@ -1679,11 +1684,22 @@ class FleetPlanService:
                     error.add_note(f"unadmitted Agent source cleanup failed: {cleanup_error}")
             raise
 
+    def inspect_repair_recovery(self, campaign_id: str) -> RepairRecoveryInspection:
+        """Report the recorded boundary without claiming it or preparing execution."""
+        retained, details, approval = self._runs.repair_recovery_evidence(campaign_id)
+        return inspect_recovery(
+            retained,
+            details,
+            approved=approval is not None,
+            now=utc_now(),
+        )
+
     def repair(
         self,
         plan_path: Path,
         *,
         budget: AgentRepairBudget,
+        automatic_recovery: bool = False,
         repository_id: str,
         inputs: dict[str, PlanInputValue],
         agent_repository_root: Path,
@@ -1718,6 +1734,16 @@ class FleetPlanService:
         """
         selected_repository = repository
         repair_id = fleet_run_id or new_fleet_run_id()
+        if automatic_recovery and (
+            automatic_recovery is not True
+            or not fleet_run_id
+            or not fleet_run_id.strip()
+            or review_write_roots is None
+            or agent_selection is not None
+        ):
+            raise FleetPlanInvalid(
+                "Automatic recovery requires an explicitly named local review–repair campaign"
+            )
         if native_workspace is not None and native_agent is None:
             raise FleetPlanInvalid("A native workspace requires its frozen native selection")
         self.require_plan_ingress_preparation(repair_id)
@@ -1747,7 +1773,6 @@ class FleetPlanService:
                 reviewed_source,
                 expected_plan_id,
                 expected_execution_digest,
-                expected_repository_instance_ids,
             )
         ):
             raise FleetPlanInvalid("Reviewed Agent repair requires its exact captured selection")
@@ -1808,6 +1833,49 @@ class FleetPlanService:
         deadline_at = utc_now() + timedelta(seconds=budget.timeout_seconds)
         deadline = time.monotonic() + budget.timeout_seconds
         attempts: list[FleetRunDetail] = []
+        prior = None
+        pending_decision = False
+        approval = None
+        if automatic_recovery:
+            checkpoint, children, approval = self._runs.repair_recovery_evidence(repair_id)
+            if checkpoint.records:
+                prior = checkpoint
+                attempts.extend(children)
+        if prior is not None:
+            intent = prior.intent
+            if (
+                intent is None
+                or intent.campaign_id != repair_id
+                or intent.repository_id != repository_id
+                or approval is None
+            ):
+                raise FleetPlanInvalid("Campaign was not approved for automatic recovery")
+            if budget != intent.budget or review_write_roots != intent.write_roots:
+                raise FleetPlanInvalid("Recovery changed campaign limits or write authority")
+            if prior.terminal_decision is None:
+                deadline_at = intent.deadline_at
+                deadline = min(
+                    deadline, time.monotonic() + (deadline_at - utc_now()).total_seconds()
+                )
+            inspection = inspect_recovery(prior, tuple(attempts), approved=True, now=utc_now())
+            if inspection.action == "observe":
+                self._runs.observe_campaign_worker(
+                    repair_id,
+                    expected_revision=prior.latest_revision,
+                    deadline=deadline,
+                    cancelled=cancel_requested,
+                )
+                # Exit is only a wake-up. A terminal receipt from the original owner
+                # and the same campaign revision are required before taking custody.
+                current, children, current_approval = self._runs.repair_recovery_evidence(repair_id)
+                if current.records != prior.records or current_approval != approval:
+                    raise FleetPlanInvalid("Campaign changed while observing the original worker")
+                prior = current
+                attempts = list(children)
+                inspection = inspect_recovery(prior, children, approved=True, now=utc_now())
+            if inspection.action in {"observe", "blocked"}:
+                raise FleetPlanInvalid(inspection.reason)
+            pending_decision = inspection.action == "decide"
         campaign_revision: int | None = None
         campaign: AgentReviewRepairCampaign | None = None
         maximum_runs = budget.max_attempts
@@ -1818,7 +1886,7 @@ class FleetPlanService:
         def stop_requested() -> RepairStop | None:
             if cancel_requested is not None and cancel_requested():
                 return RepairStop.CANCELLED
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= deadline or (automatic_recovery and utc_now() >= deadline_at):
                 return RepairStop.TIMED_OUT
             return None
 
@@ -1944,6 +2012,10 @@ class FleetPlanService:
             if prepared_agent_plan is not None
             else load_execution_lock(lock_path or (plan_path.parent / LOCK_FILE_NAME))
         )
+        if prior is not None and (
+            prior.intent is None or lock.digest != prior.intent.original_execution_digest
+        ):
+            raise FleetPlanInvalid("Recovery requires the original execution lock")
         capture_options: AgentCaptureOptions = dict(
             inputs=selected_inputs,
             repository_root=agent_repository_root,
@@ -2048,36 +2120,105 @@ class FleetPlanService:
             raise FleetPlanInvalid("repair capture differs from selected Fleet repository")
         steps = validate_agent_repair_plan(plan, single_handoff) if campaign is None else None
         original_lock = build_execution_lock(plan, external_artifacts=external_artifacts)
-        verify_execution_lock(original_lock, lock)
+        if prior is None:
+            verify_execution_lock(original_lock, lock)
+        elif original_lock.external != lock.external:
+            raise FleetPlanInvalid("Recovery changed the approved external inputs")
         maximum_runs = (
             budget.max_attempts if campaign is None else 4 * (budget.max_attempts - 1) + 2
         )
         redaction_steps = plan.steps
-        original_digest = original_lock.digest
-        if campaign is not None:
-            plan = campaign.plan
-        retained_intent = self._runs.begin_agent_campaign(
-            AgentCampaignIntent(
-                campaign_id=repair_id,
-                repository_id=repository_id,
-                original_execution_digest=original_digest,
-                budget=budget,
-                maximum_runs=maximum_runs,
-                deadline_at=deadline_at,
-                initial_phase=campaign.phase if campaign is not None else "repair",
-                initial_step_ids=tuple(step.step_id for step in plan.steps),
-                candidate_identity=campaign.candidate_identity if campaign is not None else None,
-                scope_identity=campaign.scope_identity if campaign is not None else None,
-                write_roots=campaign.write_roots if campaign is not None else (),
-            )
-        )
-        campaign_revision = retained_intent.latest_revision
+        original_digest = lock.digest
         from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
+
+        def advance_phase(detail: FleetRunDetail) -> AgentRepairResult | None:
+            assert campaign is not None
+            try:
+                require_same_subject()
+                decision = campaign.advance(detail)
+                require_same_subject()
+            except OperationCancelledError:
+                return result(stop_requested() or RepairStop.CANCELLED)
+            except (OSError, FleetPlanInvalid, ValueError) as exc:
+                return result(RepairStop.SOURCE_CHANGED, str(exc))
+            if decision is not None:
+                return result(decision, campaign.message)
+            if automatic_recovery and (stop := stop_requested()) is not None:
+                return result(stop)
+            commit_policy(None, next_phase=campaign.phase)
+            return None
 
         with RepositoryWorkspaceAuthority.pin_repository_subject(
             repository
         ) as require_same_subject:
-            for ordinal in range(1, maximum_runs + 1):
+            binding = None
+            if automatic_recovery:
+                assert campaign is not None
+                binding = recovery_digest(
+                    campaign,
+                    repository=repository,
+                    lock=lock,
+                    caller=caller_input_file,
+                    priority=requested_priority,
+                    repository_goon=repository_goon,
+                )
+            if prior is not None:
+                assert campaign is not None and binding is not None
+                if binding != approval:
+                    raise FleetPlanInvalid(
+                        "Recovery changed the approved repository or execution configuration"
+                    )
+                terminal = prior.terminal_decision
+                if terminal is not None:
+                    if (terminal.candidate_identity, terminal.scope_identity) != (
+                        campaign.candidate_identity,
+                        campaign.scope_identity,
+                    ):
+                        raise FleetPlanInvalid(
+                            "Current source differs from the terminal campaign candidate"
+                        )
+                    require_same_subject()
+                    return self._runs.agent_campaign_result(repair_id)
+                campaign.restore(prior, tuple(attempts))
+                require_same_subject()
+                plan = campaign.plan
+                if (stop := stop_requested()) is not None:
+                    return result(stop)
+                claimed = self._runs.claim_agent_campaign(
+                    repair_id, expected_revision=prior.latest_revision, recovery_digest=binding
+                )
+                campaign_revision = claimed.latest_revision
+                if pending_decision:
+                    if (finished := advance_phase(attempts[-1])) is not None:
+                        return finished
+                    plan, target_handoff = campaign.plan, campaign.handoffs
+            else:
+                if campaign is not None:
+                    plan = campaign.plan
+                if automatic_recovery:
+                    require_same_subject()
+                initial = AgentCampaignIntent(
+                    campaign_id=repair_id,
+                    repository_id=repository_id,
+                    original_execution_digest=original_digest,
+                    budget=budget,
+                    maximum_runs=maximum_runs,
+                    deadline_at=deadline_at,
+                    initial_phase=campaign.phase if campaign is not None else "repair",
+                    initial_step_ids=tuple(step.step_id for step in plan.steps),
+                    candidate_identity=campaign.candidate_identity
+                    if campaign is not None
+                    else None,
+                    scope_identity=campaign.scope_identity if campaign is not None else None,
+                    write_roots=campaign.write_roots if campaign is not None else (),
+                )
+                retained_intent = (
+                    self._runs.begin_agent_campaign(initial, recovery_digest=binding)
+                    if binding is not None
+                    else self._runs.begin_agent_campaign(initial)
+                )
+                campaign_revision = retained_intent.latest_revision
+            for ordinal in range(len(attempts) + 1, maximum_runs + 1):
                 if (stop := stop_requested()) is not None:
                     return result(stop)
                 try:
@@ -2285,17 +2426,8 @@ class FleetPlanService:
                 if forced_stop is not None:
                     return result(forced_stop)
                 if campaign is not None:
-                    try:
-                        require_same_subject()
-                        decision = campaign.advance(detail)
-                        require_same_subject()
-                    except OperationCancelledError:
-                        return result(stop_requested() or RepairStop.CANCELLED)
-                    except (OSError, FleetPlanInvalid, ValueError) as exc:
-                        return result(RepairStop.SOURCE_CHANGED, str(exc))
-                    if decision is not None:
-                        return result(decision, campaign.message)
-                    commit_policy(None, next_phase=campaign.phase)
+                    if (finished := advance_phase(detail)) is not None:
+                        return finished
                     plan, target_handoff = campaign.plan, campaign.handoffs
                     continue
                 assert steps is not None

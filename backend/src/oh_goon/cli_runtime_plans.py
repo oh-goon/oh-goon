@@ -51,6 +51,7 @@ PlanHandler = Callable[[ApplicationRuntime, argparse.Namespace], int]
 
 
 class _AgentReviewRepairOptions(TypedDict, total=False):
+    automatic_recovery: bool
     review_write_roots: tuple[str, ...]
     agent_connection: AgentConnection
     native_agent: ResolvedNativeAgent
@@ -288,6 +289,8 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             review_options: _AgentReviewRepairOptions = {}
             if review:
                 review_options = dict(review_write_roots=tuple(args.repair_write_root))
+                if getattr(args, "supervise_repair", None) is not None:
+                    review_options["automatic_recovery"] = True
                 if native is not None:
                     review_options["native_agent"] = native
                     review_options["native_workspace"] = args.native_workspace

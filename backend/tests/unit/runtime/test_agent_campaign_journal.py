@@ -2,15 +2,18 @@
 
 import hashlib
 import json
+import multiprocessing
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from typing import Literal
+from unittest.mock import patch
 
 import pytest
 
 from oh_goon.core.agent_campaign_settlement import regression_feedback_context, regression_recovery
-from oh_goon.core.errors import JournalConflict
+from oh_goon.core.errors import JournalConflict, JournalCorruption
 from oh_goon.core.models.agent_repair import (
     MAX_AGENT_CAMPAIGN_MESSAGE_CHARS,
     TRUNCATED_AGENT_CAMPAIGN_MESSAGE,
@@ -55,12 +58,14 @@ from oh_goon.core.models.target import AgentStepDeliveryReference, FleetPlanTarg
 from oh_goon.core.product_identity import repository_id
 from oh_goon.core.time import utc_now
 from oh_goon.core.vocabulary import (
+    EffectBoundaryKind,
     FleetRunEventType,
     FleetRunTerminalIntent,
     OperationAction,
     Verdict,
 )
 from oh_goon.runtime.database import LocalDatabase
+from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
 from oh_goon.runtime.journal import Journal
 from tests.factories.capabilities import capability_snapshot
 from tests.factories.fleet_plan_targets import (
@@ -75,6 +80,7 @@ from tests.factories.journal import (
     terminalize_run,
 )
 from tests.factories.operation_reports import make_operation_report
+from tests.factories.repository_state import baseline_for
 from tests.factories.run_admission import repository_admissions_for
 
 
@@ -85,6 +91,7 @@ def campaign(
     failure_driven: bool = False,
     maximum_runs: int = 2,
     write_roots: tuple[str, ...] = ("code.py",),
+    recovery_digest: str | None = None,
 ) -> tuple[Journal, RepositoryIdentity, AgentCampaignIntent]:
     journal = Journal(LocalDatabase(tmp_path / "state.db"))
     repository = RepositoryIdentity(
@@ -106,7 +113,7 @@ def campaign(
         scope_identity=None if failure_driven else "scope",
         write_roots=() if failure_driven else write_roots,
     )
-    journal.begin_agent_campaign(intent)
+    journal.begin_agent_campaign(intent, recovery_digest=recovery_digest)
     return journal, repository, intent
 
 
@@ -523,6 +530,224 @@ def test_successful_child_without_controller_commit_remains_incomplete_and_canno
         reopened.agent_campaign_result("campaign")
     with pytest.raises(JournalConflict, match="prior controller session"):
         reopened.commit_agent_campaign_decision(pending)
+    assert reopened.campaign_recovery_digest("campaign") is None
+    with pytest.raises(JournalConflict, match="not authorized"):
+        reopened.claim_agent_campaign(
+            "campaign", expected_revision=pending.expected_revision, recovery_digest="a" * 64
+        )
+
+
+_RECOVERY_DIGEST = "a" * 64
+
+
+def _interrupted_controller(path: Path, cut: str) -> None:
+    phase = "repair" if cut == "apply" else "review"
+    journal, repository, _ = campaign(path, initial_phase=phase, recovery_digest=_RECOVERY_DIGEST)
+    if cut == "intent":
+        return
+    run_id, target = admit_phase(journal, repository, phase=phase)
+    if cut == "cancelled":
+        terminalize_run(journal, run_id, FleetRunTerminalIntent.CANCEL)
+    elif cut != "active":
+        settle(journal, repository, run_id, target, attempts=cut != "missing_attempt")
+
+
+def _after_controller_exit(tmp_path: Path, cut: str) -> Journal:
+    controller = multiprocessing.get_context("spawn").Process(
+        target=_interrupted_controller, args=(tmp_path, cut)
+    )
+    controller.start()
+    try:
+        controller.join(timeout=30)
+        assert controller.exitcode == 0
+    finally:
+        if controller.is_alive():
+            controller.kill()
+            controller.join(timeout=10)
+        controller.close()
+    return Journal(LocalDatabase(tmp_path / "state.db"))
+
+
+def test_campaign_claim_keeps_live_and_legacy_writers_fenced(tmp_path: Path) -> None:
+    journal, _, intent = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    reopened = Journal(LocalDatabase(tmp_path / "state.db"))
+    cut = reopened.agent_campaign("campaign")
+    assert _RECOVERY_DIGEST not in cut.model_dump_json()
+    assert reopened.campaign_recovery_digest("campaign") == _RECOVERY_DIGEST
+    assert reopened.begin_agent_campaign(intent, recovery_digest=_RECOVERY_DIGEST) == cut
+    with pytest.raises(JournalConflict, match="another intent"):
+        reopened.begin_agent_campaign(intent)
+    with pytest.raises(JournalConflict, match="live or death is unproven"):
+        reopened.claim_agent_campaign(
+            "campaign", expected_revision=cut.latest_revision, recovery_digest=_RECOVERY_DIGEST
+        )
+    assert journal.agent_campaign("campaign") == cut
+
+
+def test_dead_controller_has_one_successor_and_original_campaign_lineage(tmp_path: Path) -> None:
+    first = _after_controller_exit(tmp_path, "settled")
+    second = Journal(LocalDatabase(tmp_path / "state.db"))
+    before = first.agent_campaign("campaign")
+    revision = before.latest_revision
+    with pytest.raises(JournalConflict, match="not authorized"):
+        first.claim_agent_campaign("campaign", expected_revision=revision, recovery_digest="b" * 64)
+    with pytest.raises(JournalConflict, match="predecessor changed"):
+        first.claim_agent_campaign(
+            "campaign", expected_revision=revision - 1, recovery_digest=_RECOVERY_DIGEST
+        )
+    assert first.agent_campaign("campaign") == before
+
+    def claim(journal: Journal) -> bool:
+        try:
+            journal.claim_agent_campaign(
+                "campaign", expected_revision=revision, recovery_digest=_RECOVERY_DIGEST
+            )
+        except JournalConflict:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        winners = list(pool.map(claim, (first, second)))
+    assert winners.count(True) == 1
+    winner, loser = (first, second) if winners[0] else (second, first)
+    claimed = loser.agent_campaign("campaign")
+    assert claimed.records == before.records
+    assert claimed.journal_revision == before.journal_revision + 1
+    successor = decision(winner)
+    with pytest.raises(JournalConflict, match="prior controller session"):
+        loser.commit_agent_campaign_decision(successor)
+    winner.commit_agent_campaign_decision(successor)
+    repository = winner.read_view().required_run_detail("campaign").run.targets[0]
+    with pytest.raises(JournalConflict, match="prior controller session"):
+        admit_phase(loser, repository, ordinal=2, phase="verification")
+    run_id, target = admit_phase(winner, repository, ordinal=2, phase="verification")
+    settle(winner, repository, run_id, target)
+    winner.commit_agent_campaign_decision(
+        decision(winner, stop=AgentRepairStopReason.CONVERGED, decision_id="terminal")
+    )
+    reopened = Journal(LocalDatabase(tmp_path / "state.db"))
+    receipt = reopened.agent_campaign_result("campaign")
+    assert receipt.converged and receipt.admitted_run_ids == ("campaign", "second")
+    with pytest.raises(JournalConflict, match="already terminal"):
+        reopened.claim_agent_campaign(
+            "campaign",
+            expected_revision=reopened.agent_campaign("campaign").latest_revision,
+            recovery_digest=_RECOVERY_DIGEST,
+        )
+
+
+@pytest.mark.parametrize("cut", ["active", "cancelled", "missing_attempt", "apply"])
+def test_campaign_takeover_requires_settled_uncancelled_phases(tmp_path: Path, cut: str) -> None:
+    journal = _after_controller_exit(tmp_path, cut)
+    before = journal.agent_campaign("campaign")
+    with pytest.raises(JournalConflict, match="cancelled|settled|post-edit"):
+        journal.claim_agent_campaign(
+            "campaign", expected_revision=before.latest_revision, recovery_digest=_RECOVERY_DIGEST
+        )
+    assert journal.agent_campaign("campaign") == before
+
+
+def test_campaign_takeover_before_initial_admission_keeps_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal = _after_controller_exit(tmp_path, "intent")
+    before = journal.agent_campaign("campaign")
+    assert before.intent is not None
+    deadline = before.intent.deadline_at
+    repository = RepositoryIdentity(
+        repository_id=before.intent.repository_id, name="repo", path=tmp_path / "repo"
+    )
+    stat = os.stat
+    with (
+        patch.object(
+            os,
+            "stat",
+            side_effect=lambda path, *args, **kwargs: stat(
+                "/proc/self" if path == "/proc/self/ns/pid" else path, *args, **kwargs
+            ),
+        ),
+        pytest.raises(JournalConflict, match="death is unproven"),
+    ):
+        journal.claim_agent_campaign(
+            "campaign", expected_revision=before.latest_revision, recovery_digest=_RECOVERY_DIGEST
+        )
+    with monkeypatch.context() as clock:
+        clock.setattr("oh_goon.runtime.journal.utc_now", lambda: deadline)
+        with pytest.raises(JournalConflict, match="deadline expired"):
+            journal.claim_agent_campaign(
+                "campaign",
+                expected_revision=before.latest_revision,
+                recovery_digest=_RECOVERY_DIGEST,
+            )
+    journal.claim_agent_campaign(
+        "campaign", expected_revision=before.latest_revision, recovery_digest=_RECOVERY_DIGEST
+    )
+    monkeypatch.setattr("oh_goon.runtime.journal.utc_now", lambda: deadline)
+    with pytest.raises(JournalConflict, match="deadline expired"):
+        admit_phase(journal, repository)
+    assert journal.agent_campaign("campaign").records == before.records
+    assert journal.read_view().run_detail("campaign") is None
+
+
+def test_external_invalidation_after_takeover_fences_phase_admission(tmp_path: Path) -> None:
+    journal = _after_controller_exit(tmp_path, "settled")
+    journal.claim_agent_campaign(
+        "campaign",
+        expected_revision=journal.agent_campaign("campaign").latest_revision,
+        recovery_digest=_RECOVERY_DIGEST,
+    )
+    journal.commit_agent_campaign_decision(decision(journal))
+    phase = journal.read_view().required_run_detail("campaign").operations[0]
+    external = make_operation_report(
+        phase.repository,
+        OperationAction.EXECUTE_PLAN,
+        target=phase.target,
+        evidence=phase.evidence,
+        fleet_run_id=None,
+    )
+    commit_operation(journal, external)
+    with pytest.raises(JournalConflict, match="invalidated"):
+        admit_phase(journal, phase.repository, ordinal=2, phase="verification")
+    assert journal.read_view().run_detail("second") is None
+
+
+def test_unresolved_repository_effect_blocks_campaign_takeover(tmp_path: Path) -> None:
+    journal = _after_controller_exit(tmp_path, "settled")
+    current = journal.agent_campaign("campaign")
+    repository = tmp_path / "repo"
+    repository.mkdir(exist_ok=True)
+    effects = RepositoryEffectAttemptStore(journal._database)
+    with journal._database.transaction(write=True) as connection:
+        attempt = effects.begin_direct_in(
+            connection,
+            repository,
+            capability_snapshot(OperationAction.UPDATE),
+            target=None,
+            baseline=baseline_for(repository),
+            effect_boundary=EffectBoundaryKind.EXTERNAL,
+        )
+        effects.start_effect_in(connection, attempt.operation_id)
+        effects.mark_unknown_in(connection, attempt.operation_id, note="unverified process")
+    with pytest.raises(JournalConflict, match="effects are unresolved"):
+        journal.claim_agent_campaign(
+            "campaign",
+            expected_revision=current.latest_revision,
+            recovery_digest=_RECOVERY_DIGEST,
+        )
+    assert journal.agent_campaign("campaign") == current
+
+
+def test_campaign_controller_uses_verified_journal_chain(tmp_path: Path) -> None:
+    journal, _, _ = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    with journal._database.transaction(write=True) as connection:
+        changed = connection.execute(
+            "UPDATE journal_entries SET effect_json = replace(effect_json, ?, ?) "
+            "WHERE kind = 'CAMPAIGN' AND effect_json LIKE ?",
+            (_RECOVERY_DIGEST, "b" * 64, "%" + _RECOVERY_DIGEST + "%"),
+        )
+        assert changed.rowcount == 1
+    with pytest.raises(JournalCorruption):
+        Journal(LocalDatabase(tmp_path / "state.db")).campaign_recovery_digest("campaign")
 
 
 def test_competing_advancements_commit_only_one_successor(tmp_path: Path) -> None:

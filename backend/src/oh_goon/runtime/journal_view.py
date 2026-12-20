@@ -62,7 +62,7 @@ from oh_goon.runtime._journal_failure_projection import (
     current_failure,
 )
 from oh_goon.runtime.execution_timeline_read import project_bounded_execution_timeline
-from oh_goon.runtime.journal_facts import JournalEntry
+from oh_goon.runtime.journal_facts import CampaignControllerCommitted, JournalEntry
 from oh_goon.runtime.journal_index import (
     JournalIndex,
     pi_session_origin_observation,
@@ -148,6 +148,12 @@ class JournalReadView:
 
     def campaigns(self) -> tuple[AgentCampaignReadback, ...]:
         return tuple(self.campaign(campaign_id) for campaign_id in self._index.campaigns)
+
+    def campaign_controller(self, campaign_id: str) -> CampaignControllerCommitted | None:
+        return self._index.campaign_controllers.get(campaign_id)
+
+    def campaign_results_invalidated(self, campaign: AgentCampaignReadback) -> bool:
+        return self._index.campaign_results_invalidated(campaign)
 
     def campaign(self, campaign_id: str) -> AgentCampaignReadback:
         return AgentCampaignReadback(
