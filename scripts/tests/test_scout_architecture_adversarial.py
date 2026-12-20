@@ -63,3 +63,26 @@ def test_module_outside_scout_cannot_depend_on_scout_by_using_neutral_filename(
     assert any(
         "execution owners must not depend on Scout" in issue.message for issue in issues
     )
+
+
+def test_scout_allows_journal_reads_but_keeps_control_dependencies_out(
+    tmp_path: Path,
+) -> None:
+    package = _base_package(tmp_path)
+    reader = package / "scout/reader.py"
+    controls = package / "services/control.py"
+    _python(
+        reader,
+        "from ..runtime import journal\nfrom ..runtime.database import LocalDatabase\n"
+        "from builtins import __import__ as load\n"
+        "load('oh_goon.runtime.journal', fromlist=['Journal'])\n",
+    )
+    _python(controls, "import oh_goon.scout_settings\n")
+    assert check_scout_observer_contract(package) == []
+
+    _python(reader, "from ..runtime import journal, executor_pool\n")
+    _python(controls, "from oh_goon import scout as observer\n")
+    assert {issue.path for issue in check_scout_observer_contract(package)} == {
+        reader,
+        controls,
+    }

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from oh_goon.repository_tooling.architecture.common import (
     python_ast,
+    python_import_dependencies,
     python_semantic_facts,
     python_source_snapshot,
     python_source_observation,
@@ -54,6 +55,24 @@ def test_checks_share_one_source_read_within_the_invocation(
         with python_source_snapshot():
             assert python_ast(path) is first
     assert reads == [path]
+
+
+def test_dependency_observations_share_one_capture_and_refresh_on_the_next_check(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "oh_goon"
+    path = package / "core" / "example.py"
+    path.parent.mkdir(parents=True)
+    path.write_text("from .. import core as dep\n")
+    metadata = path.stat()
+    with python_source_snapshot():
+        original = python_import_dependencies(path, package)
+        assert original == {("oh_goon", "oh_goon.core")}
+        path.write_text("from .. import api  as dep\n")
+        os.utime(path, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+        assert python_import_dependencies(path, package) == original
+    with python_source_snapshot():
+        assert python_import_dependencies(path, package) == {("oh_goon", "oh_goon.api")}
 
 
 @pytest.mark.parametrize("captured_packets", [False, True])

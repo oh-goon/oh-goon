@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 import ast
-from importlib.util import resolve_name
 from pathlib import Path
-from typing import Any
 
 from oh_goon.repository_tooling.architecture.common import (
     PythonSemanticFacts,
     Violation,
-    _node_byte_range,
+    literal_dynamic_imports,
+    module_matches,
+    package_import_name,
     python_ast,
     python_semantic_facts,
     python_source_snapshot,
-    source_binding_name,
-    source_binding_packet,
+    unqualified_import_selectors,
 )
 from oh_goon.repository_tooling.architecture.repository_layout import BACKEND_PACKAGE_ROOT, ROOT
 
@@ -34,7 +33,7 @@ VALIDATION_GATE_POLICY_OWNER = (
 _HASHMARKS_AMBIENT_CONTROL_PLANE_IMPORTS = frozenset(
     {"socket", "subprocess", "requests", "httpx", "aiohttp", "urllib", "urllib3"}
 )
-_HASHMARKS_EXECUTION_IMPORT_PREFIXES = (
+_HASHMARKS_EXECUTION_MODULES = (
     "hashmarks.benchmark_shards",
     "hashmarks.execution",
     "hashmarks.harness",
@@ -44,18 +43,13 @@ _PUBLIC_HASHMARKS_API = "oh_goon.integrations.hashmarks"
 
 def _owned_package_spelling(path: Path, reference: str, package_root: Path) -> str:
     """Compare authored relative spelling inside an explicitly owned package."""
-    level = len(reference) - len(reference.lstrip("."))
-    if not level:
+    if not reference.startswith("."):
         return reference
     try:
-        package = path.resolve().parent.relative_to(package_root.resolve().parent).parts
+        package = path.parent.relative_to(package_root.parent)
     except ValueError:
         return ""
-    if level > len(package):
-        return ""
-    parent = package[: len(package) - level + 1]
-    tail = reference[level:]
-    return ".".join((*parent, tail)) if tail else ".".join(parent)
+    return package_import_name(reference, ".".join(package.parts))
 
 
 def _imports(
@@ -64,15 +58,18 @@ def _imports(
     tree: ast.Module | None = None,
     package_root: Path | None = None,
     facts: PythonSemanticFacts | None = None,
+    modules: set[str] | None = None,
 ) -> set[str]:
     observed = facts or python_semantic_facts(path, imported_only=True, tree=tree)
     package_root = package_root or BACKEND_PACKAGE_ROOT
     result: set[str] = set()
     for declaration in observed.import_declarations:
         base = "." * declaration.level + (declaration.module or "")
-        if base:
-            result.add(_owned_package_spelling(path, base, package_root))
-        if declaration.name != "*":
+        if base and (module := _owned_package_spelling(path, base, package_root)):
+            result.add(module)
+            if modules is not None:
+                modules.add(module)
+        if declaration.name not in {None, "*"}:
             result.add(_owned_package_spelling(path, declaration.spelling, package_root))
     result.discard("")
     return result
@@ -96,125 +93,6 @@ def _package_policy_references(
         for reference in facts.references
         if (authored := _owned_package_spelling(path, reference, package_root))
     }
-
-
-def _call_argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
-    if len(call.args) > position:
-        return call.args[position]
-    return next((item.value for item in call.keywords if item.arg == keyword), None)
-
-
-def _native_argument(fact: dict[str, Any], position: int, keyword: str) -> dict[str, Any]:
-    return next(
-        (
-            argument
-            for argument in fact["arguments"]
-            if (argument["kind"] == "positional" and argument["index"] == position)
-            or (argument["kind"] == "keyword" and argument["name"] == keyword)
-        ),
-        {},
-    )
-
-
-def _native_literal_argument(fact: dict[str, Any], position: int, keyword: str) -> str | None:
-    argument = _native_argument(fact, position, keyword)
-    literal = argument.get("literal")
-    if (
-        argument.get("qualification") == "qualified"
-        and not argument.get("conditions")
-        and isinstance(literal, str)
-    ):
-        return literal
-    return None
-
-
-def _literal_import_name(fact: dict[str, Any], *, relative: bool) -> str | None:
-    name = _native_literal_argument(fact, 0, "name")
-    if name is None:
-        return None
-    if not relative or not name.startswith("."):
-        return name
-    package = _native_literal_argument(fact, 1, "package")
-    if package is None:
-        return None
-    try:
-        return resolve_name(name, package)
-    except (ImportError, ValueError):
-        return None
-
-
-def _literal_fromlist(
-    fact: dict[str, Any], call: ast.Call, facts: PythonSemanticFacts
-) -> tuple[str, ...]:
-    """Use AST only to select direct container elements in exact retained bytes."""
-    selectors = _call_argument(call, 3, "fromlist")
-    if not isinstance(selectors, (ast.List, ast.Tuple)):
-        return ()
-    argument = _native_argument(fact, 3, "fromlist")
-    raw = facts.evidence.source_bytes
-    if not argument or raw is None:
-        return ()
-    offsets = [0]
-    for line in raw.splitlines(keepends=True):
-        offsets.append(offsets[-1] + len(line))
-    literals = {
-        (row["range"]["start_byte"], row["range"]["end_byte"]): row["literal"]
-        for row in source_binding_packet(facts.evidence, language="python")["facts"]
-        if row["kind"] == "literal-expression"
-        and row.get("qualification") == "qualified"
-        and not row.get("conditions")
-        and isinstance(row.get("literal"), str)
-        and row.get("call_argument") is not None
-        and row["call_argument"]["call_range"] == fact["range"]
-        and row["call_argument"]["range"] == argument["range"]
-    }
-    return tuple(
-        literals[span]
-        for item in selectors.elts
-        if isinstance(item, ast.Constant) and (span := _node_byte_range(item, offsets)) in literals
-    )
-
-
-def _literal_dynamic_imports(facts: PythonSemanticFacts) -> set[str]:
-    # Only literal selectors on scope-qualified native import functions are
-    # admitted here. Runtime reflection and supplied callable inputs are not.
-    result: set[str] = set()
-    for fact, call in facts.call_observations:
-        target = source_binding_name(fact, imported_only=True)
-        if target not in {"importlib.import_module", "builtins.__import__"}:
-            continue
-        name = _literal_import_name(fact, relative=target == "importlib.import_module")
-        if name is None:
-            continue
-        result.add(name)
-        if target == "builtins.__import__":
-            result.update(f"{name}.{selector}" for selector in _literal_fromlist(fact, call, facts))
-    return result
-
-
-def _unqualified_import_selectors(facts: PythonSemanticFacts) -> set[str]:
-    """Retain unresolved import-shaped syntax without inventing builtin meaning."""
-    selectors: set[str] = set()
-    for fact, call in facts.call_observations:
-        symbolic = fact.get("symbolic_reference") or {}
-        origin = symbolic.get("root") or {}
-        if (
-            fact.get("qualification") != "unknown"
-            or "unresolved-lexical-name" not in fact.get("reasons", [])
-            or symbolic.get("qualification") != "qualified"
-            or symbolic.get("conditions")
-            or symbolic.get("properties")
-            or origin.get("kind") != "unresolved-name"
-            or origin.get("name") != "__import__"
-        ):
-            continue
-        name = _literal_import_name(fact, relative=False)
-        if name is not None:
-            selectors.add(name)
-            selectors.update(
-                f"{name}.{selector}" for selector in _literal_fromlist(fact, call, facts)
-            )
-    return selectors
 
 
 def _assigned_expression(tree: ast.Module, name: str) -> ast.expr | None:
@@ -261,13 +139,17 @@ def _public_exports(package_root: Path) -> frozenset[str]:
 
 
 def _private_api_violations(
-    path: Path, names: set[str], exports: frozenset[str], *, wildcard: bool
+    path: Path, names: set[str], exports: frozenset[str], *, modules: set[str], wildcard: bool
 ) -> list[Violation]:
+    # __all__ permits a capability and its attributes, never a submodule import.
     private = sorted(
         name
         for name in names
         if name.startswith(_PUBLIC_HASHMARKS_API + ".")
-        and name[len(_PUBLIC_HASHMARKS_API) + 1 :].split(".", 1)[0] not in exports
+        and (
+            name in modules
+            or name[len(_PUBLIC_HASHMARKS_API) + 1 :].split(".", 1)[0] not in exports
+        )
     )
     if not private and not wildcard:
         return []
@@ -295,10 +177,7 @@ def _hashmarks_integration_violations(path: Path, path_imports: set[str]) -> lis
     ambient = sorted(
         module
         for module in path_imports
-        if any(
-            module == owner or module.startswith(owner + ".")
-            for owner in _HASHMARKS_AMBIENT_CONTROL_PLANE_IMPORTS
-        )
+        if any(module_matches(module, owner) for owner in _HASHMARKS_AMBIENT_CONTROL_PLANE_IMPORTS)
     )
     if ambient:
         violations.append(
@@ -309,7 +188,9 @@ def _hashmarks_integration_violations(path: Path, path_imports: set[str]) -> lis
             )
         )
     execution = sorted(
-        module for module in path_imports if module.startswith(_HASHMARKS_EXECUTION_IMPORT_PREFIXES)
+        module
+        for module in path_imports
+        if any(module_matches(module, owner) for owner in _HASHMARKS_EXECUTION_MODULES)
     )
     if execution:
         violations.append(
@@ -329,16 +210,33 @@ def _package_boundary_violations_in_snapshot(package_root: Path) -> tuple[Violat
         tree = python_ast(path)
         inside = _is_hashmarks_integration(path, package_root=package_root)
         facts = _import_facts(path, tree, package_root)
-        path_imports = _imports(path, package_root=package_root, facts=facts)
-        path_imports.update(_literal_dynamic_imports(facts))
+        modules: set[str] = set()
+        path_imports = _imports(path, package_root=package_root, facts=facts, modules=modules)
+        for module, target in literal_dynamic_imports(facts):
+            modules.add(module)
+            path_imports.update((module, target))
+        unresolved_modules: set[str] = set()
+        unqualified = unqualified_import_selectors(facts, modules=unresolved_modules)
         if inside:
             violations.extend(_hashmarks_integration_violations(path, path_imports))
+            unresolved = unqualified - path_imports
+            if not unresolved:
+                continue
+            for row in _hashmarks_integration_violations(path, unresolved):
+                violations.append(
+                    Violation(
+                        path,
+                        "Unqualified import-shaped source (native target unresolved): "
+                        + row.message,
+                    )
+                )
             continue
         violations.extend(
             _private_api_violations(
                 path,
                 path_imports | _package_policy_references(path, facts, package_root),
                 exports,
+                modules=modules,
                 wildcard=any(
                     declaration.name == "*"
                     and _owned_package_spelling(
@@ -352,9 +250,7 @@ def _package_boundary_violations_in_snapshot(package_root: Path) -> tuple[Violat
             )
         )
         direct_hashmarks = sorted(
-            module
-            for module in path_imports
-            if module == "hashmarks" or module.startswith("hashmarks.")
+            name for name in path_imports if module_matches(name, "hashmarks")
         )
         if direct_hashmarks:
             violations.append(
@@ -364,8 +260,12 @@ def _package_boundary_violations_in_snapshot(package_root: Path) -> tuple[Violat
                     + ", ".join(direct_hashmarks),
                 )
             )
-        unqualified = _unqualified_import_selectors(facts)
-        for row in _private_api_violations(path, unqualified, exports, wildcard=False):
+        unqualified.difference_update(modules)
+        if not unqualified:
+            continue
+        for row in _private_api_violations(
+            path, unqualified, exports, modules=unresolved_modules, wildcard=False
+        ):
             violations.append(
                 Violation(
                     path,
@@ -373,7 +273,7 @@ def _package_boundary_violations_in_snapshot(package_root: Path) -> tuple[Violat
                 )
             )
         direct_unqualified = sorted(
-            name for name in unqualified if name == "hashmarks" or name.startswith("hashmarks.")
+            name for name in unqualified if module_matches(name, "hashmarks")
         )
         if direct_unqualified:
             violations.append(
@@ -429,9 +329,7 @@ def _hashmarks_integration_owner_violations(package_root: Path) -> list[Violatio
     structural_consumers = [
         path
         for path in sorted(integration_root.rglob("*.py"))
-        if any(
-            module == "hashmarks" or module.startswith("hashmarks.") for module in _imports(path)
-        )
+        if any(module_matches(module, "hashmarks") for module in _imports(path))
     ]
     if not structural_consumers:
         violations.append(

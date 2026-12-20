@@ -54,7 +54,9 @@ def test_hashmarks_adapter_cannot_address_secret_answer_tree(
     integrations = package / "integrations" / "hashmarks"
     integrations.mkdir(parents=True)
     adapter = integrations / "banana.py"
-    adapter.write_text('ANSWER_ROOT = "docs/certification/answers"\n', encoding="utf-8")
+    adapter.write_text(
+        'ANSWER_ROOT = "docs/certification/answers/private-canary"\n', encoding="utf-8"
+    )
     repository_tooling = package / "repository_tooling"
     repository_tooling.mkdir()
     monkeypatch.setattr(contract, "BACKEND_PACKAGE_ROOT", package)
@@ -69,6 +71,7 @@ def test_hashmarks_adapter_cannot_address_secret_answer_tree(
         item.path == adapter and "SECRET answer truth" in item.message
         for item in violations
     )
+    assert all("private-canary" not in item.message for item in violations)
 
 
 def test_hashmarks_package_boundary_is_recursive_and_filename_independent(
@@ -146,6 +149,38 @@ def test_ru_qualification_owner_cannot_import_hashmarks_semantics(
         item.path == owner and "must not import Hashmarks" in item.message
         for item in violations
     )
+
+
+def test_grading_and_retrieval_imports_are_checked_in_both_directions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "oh_goon"
+    integrations = package / "integrations/hashmarks"
+    tooling = package / "repository_tooling"
+    integrations.mkdir(parents=True)
+    tooling.mkdir()
+    monkeypatch.setattr(contract, "BACKEND_PACKAGE_ROOT", package)
+    monkeypatch.setattr(contract, "HASHMARKS_INTEGRATION_ROOT", integrations)
+    monkeypatch.setattr(contract, "REPOSITORY_TOOLING_ROOT", tooling)
+    grader = tooling / "repository_understanding_graph.py"
+    grader.write_text("from oh_goon.integrations.hashmarks_example import example\n")
+    adapter = integrations / "adapter.py"
+    adapter.write_text("from ...core import vocabulary\n")
+    assert (
+        contract.check_repository_understanding_qualification_boundary_contract() == []
+    )
+
+    grader.write_text("from ..integrations import hashmarks as evidence\n")
+    adapter.write_text(
+        "from ...repository_tooling import repository_understanding_graph as grade\n"
+    )
+    dynamic = tooling / "repository_understanding_policy.py"
+    dynamic.write_text(
+        "from importlib import import_module as load\n"
+        "load('oh_goon.integrations.hashmarks')\n"
+    )
+    issues = contract.check_repository_understanding_qualification_boundary_contract()
+    assert {item.path for item in issues} == {adapter, grader, dynamic}
 
 
 def test_architecture_boundary_does_not_revalidate_repository_understanding_source_ranges(

@@ -8,21 +8,19 @@ operator-scoped observer and makes the diagnostic CLI's ownership explicit.
 from __future__ import annotations
 
 import ast
-from importlib.util import resolve_name
 from pathlib import Path
 
 from oh_goon.repository_tooling.architecture.common import (
     PythonSemanticFacts,
     Violation,
+    literal_dynamic_imports,
+    module_matches,
+    package_import_name,
     project_scripts_from_text,
     python_ast,
     python_semantic_facts,
     python_source_snapshot,
-    source_binding_packet,
     source_import_spelling,
-)
-from oh_goon.repository_tooling.architecture.hashmarks_harness_boundary_contract import (
-    _literal_dynamic_imports,
 )
 from oh_goon.repository_tooling.architecture.repository_layout import ROOT
 
@@ -567,6 +565,23 @@ def _check_run_worker_custody(package: Path) -> list[Violation]:
         return _check_run_worker_custody_sources(package)
 
 
+def _worker_body_calls(definition: ast.FunctionDef) -> list[ast.Call]:
+    """Only calls in the owner body can supply its required edges."""
+    pending: list[ast.AST] = list(definition.body)
+    calls: list[ast.Call] = []
+    while pending:
+        node = pending.pop()
+        if isinstance(
+            node,
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.GeneratorExp),
+        ):
+            continue
+        if isinstance(node, ast.Call):
+            calls.append(node)
+        pending.extend(ast.iter_child_nodes(node))
+    return calls
+
+
 def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
     """Keep the physical Run boundary in the existing admission/execution owners.
 
@@ -595,7 +610,11 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
             trees[relative] = tree
             facts = python_semantic_facts(path, imported_only=True, tree=tree)
             source_facts[relative] = facts
-            call_targets[relative], call_shapes[relative] = _source_call_names(facts)
+            targets, call_shapes[relative] = _source_call_names(facts)
+            owner_package = ".".join(path.parent.relative_to(package.parent).parts)
+            call_targets[relative] = {
+                call: package_import_name(target, owner_package) for call, target in targets.items()
+            }
         except (OSError, SyntaxError, ValueError):
             issues.append(Violation(path, "X0 Run-worker custody owner missing or unreadable"))
     if issues:
@@ -603,16 +622,20 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
 
     # The flag selects an explicit call-spelling rule; every other edge requires
     # a qualified imported origin. Neither mode establishes a runtime target.
+    execution_module = "oh_goon.services.fleet_run_execution"
+    execution_class = f"{execution_module}.FleetRunExecution"
+    worker_runtime = "oh_goon._application_worker_runtime"
+    worker_builder = f"{worker_runtime}.build_claimed_run_execution"
     required_edges = (
         (
             "_application_worker.py",
             None,
             "execute_handoff",
             (
-                ("LocalDatabase.open_worker", False),
+                ("oh_goon.runtime.database.LocalDatabase.open_worker", False),
                 ("claim_fleet_worker", True),
-                ("bind_process_child_custody", False),
-                ("build_claimed_run_execution", False),
+                ("oh_goon.engine.command.bind_process_child_custody", False),
+                (worker_builder, False),
                 ("execute", True),
             ),
         ),
@@ -622,8 +645,8 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
             "build_claimed_run_execution",
             (
                 ("require_claimed_fleet_worker", True),
-                ("_build_capability_runtime", False),
-                ("FleetRunExecution", False),
+                ("oh_goon._application_foundation._build_capability_runtime", False),
+                (execution_class, False),
             ),
         ),
         (
@@ -651,7 +674,7 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
             "runtime/execution/run_supervisor.py",
             "RunExecutionSupervisor",
             "_run",
-            (("run_command", False),),
+            (("oh_goon.engine.command.run_command", False),),
         ),
         (
             "services/fleet_run_control_plane.py",
@@ -681,17 +704,13 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
                 )
             )
             continue
-        calls = [node for node in ast.walk(definitions[0]) if isinstance(node, ast.Call)]
+        calls = _worker_body_calls(definitions[0])
         previous = -1
         for name, syntax_only in required:
             matching = [
                 node
                 for node in calls
-                if (
-                    shapes.get(node) == name
-                    if syntax_only
-                    else targets.get(node, "").endswith(name)
-                )
+                if (shapes.get(node) == name if syntax_only else targets.get(node) == name)
             ]
             # The claim/composition/activation cut must remain on the actual
             # path to execution, not in a comment, string or unused import.
@@ -699,7 +718,7 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
                 issues.append(
                     Violation(
                         package / relative,
-                        f"X0 canonical Run-worker edge/order lost: {method} -> {name}",
+                        f"X0 canonical Run-worker edge/order lost: {method} -> {name.rsplit('.', 1)[-1]}",
                     )
                 )
                 break
@@ -716,7 +735,8 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
                     shapes.get(node) == "activate"
                     and isinstance(node.func, ast.Attribute)
                     and ast.dump(node.func.value) in receivers
-                    for node in calls
+                    for node in ast.walk(definitions[0])
+                    if isinstance(node, ast.Call)
                 ):
                     issues.append(
                         Violation(
@@ -780,10 +800,11 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
     product = trees["_application_services.py"]
     product_calls = call_targets["_application_services.py"]
     if not any(
-        isinstance(node, ast.Call)
-        and product_calls.get(node, "").endswith("FleetRunControlPlane")
+        product_calls.get(node) == "oh_goon.services.fleet_run_control_plane.FleetRunControlPlane"
         and any(keyword.arg == "worker_configuration" for keyword in node.keywords)
-        for node in ast.walk(product)
+        for definition in product.body
+        if isinstance(definition, ast.FunctionDef)
+        for node in _worker_body_calls(definition)
     ):
         issues.append(
             Violation(
@@ -819,43 +840,52 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
     # callable only from the claimed worker. This is authored boundary policy,
     # not an inference that an arbitrary receiver is an executable Run owner.
     authority_owners = {
-        "oh_goon.services.fleet_run_execution": {
+        execution_module: {
             "services/fleet_run_execution.py",
             "services/fleet_run_control_plane.py",
             "_application_services.py",
             "_application_worker_runtime.py",
         },
-        "oh_goon._application_worker_runtime": {"_application_worker.py"},
+        f"{execution_class}.execute": set(),
+        worker_runtime: {"_application_worker.py"},
+        "oh_goon._application_worker.execute_handoff": set(),
+        "oh_goon._application_worker.main": set(),
     }
+    # A direct module-level import in an allowed owner also exposes its local
+    # name to other modules. Restrict those names without inferring transitive
+    # exports or treating the submission helper as an execution entry point.
+    direct_authorities = {execution_module, execution_class, worker_runtime, worker_builder}
+    for relative, facts in source_facts.items():
+        module = ".".join((package.name, *Path(relative).with_suffix("").parts))
+        for declaration in facts.import_declarations:
+            if not declaration.module_scope or not declaration.local_name:
+                continue
+            imported = package_import_name(declaration.spelling, module.rpartition(".")[0])
+            if imported in direct_authorities:
+                authority_owners[f"{module}.{declaration.local_name}"] = set()
+                authority_owners[f"{module}.*"] = set()
     for path in package.rglob("*.py"):
         relative = path.relative_to(package).as_posix()
         try:
-            facts = python_semantic_facts(path, imported_only=True, tree=trees.get(relative))
+            facts = source_facts.get(relative) or python_semantic_facts(path, imported_only=True)
         except (OSError, SyntaxError, ValueError):
             issues.append(Violation(path, "X0 Run-worker authority source cannot be inspected"))
             continue
-        references = set(facts.imports | facts.references)
-        references.update(_literal_dynamic_imports(facts))
+        references = set(facts.imports | facts.references | facts.conditional_imports)
+        for module, target in literal_dynamic_imports(facts):
+            references.update((module, target))
         references.update(
             source_import_spelling(fact["target"])
-            for fact in source_binding_packet(facts.evidence, language="python")["facts"]
-            if fact.get("kind") in {"alias-binding", "reference", "call-site"}
-            and fact.get("qualification") == "conditional"
+            for fact, _ in facts.call_observations
+            if fact.get("qualification") == "conditional"
             and isinstance(fact.get("target"), dict)
             and fact["target"].get("kind") == "import"
         )
         owner_package = ".".join(path.parent.relative_to(package.parent).parts)
         for reference in sorted(references):
-            try:
-                # Python owns relative import spelling. This compares an authored
-                # package boundary without resolving or importing another member.
-                imported = resolve_name(reference, owner_package)
-            except (ImportError, ValueError):
-                continue
+            imported = package_import_name(reference, owner_package)
             for authority, allowed in authority_owners.items():
-                if relative not in allowed and (
-                    imported == authority or imported.startswith(authority + ".")
-                ):
+                if relative not in allowed and module_matches(imported, authority):
                     issues.append(
                         Violation(
                             path,
@@ -863,6 +893,7 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
                             + imported,
                         )
                     )
+                    break
     return issues
 
 
@@ -1016,14 +1047,6 @@ def _check_agent_workload_canonical_owner(root: Path, package: Path) -> list[Vio
         # bindings, including literal getattr aliases. A conditional candidate
         # is not a qualified runtime target; preserve that distinction rather
         # than dropping it through the unconditional convenience projection.
-        conditional_imports = {
-            source_import_spelling(fact["target"])
-            for fact in source_binding_packet(facts.evidence, language="python")["facts"]
-            if fact.get("kind") in {"alias-binding", "reference"}
-            and fact.get("qualification") == "conditional"
-            and isinstance(fact.get("target"), dict)
-            and fact["target"].get("kind") == "import"
-        }
         if path not in native_protocol_owners:
             # Native wire/event meaning belongs to the adapters. Shared Step
             # acceptance, publication, campaign and domain owners consume the
@@ -1045,7 +1068,7 @@ def _check_agent_workload_canonical_owner(root: Path, package: Path) -> list[Vio
                             path, f"X0 native agent protocol outside adapter owner: {imported}"
                         )
                     )
-            for imported in sorted(conditional_imports - facts.imports - facts.references):
+            for imported in sorted(facts.conditional_imports - facts.imports - facts.references):
                 if any(
                     imported == owner or imported.startswith(owner + ".") for owner in forbidden
                 ):

@@ -307,6 +307,44 @@ def test_backend_boundaries_allow_explicit_repository_tooling_bridges(
     assert backend_boundary.check_backend_boundaries() == []
 
 
+def test_backend_dependency_direction_is_independent_of_import_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "oh_goon"
+    monkeypatch.setattr(backend_boundary, "BACKEND_PACKAGE_ROOT", package)
+    for path, text in {
+        "core/model.py": "import oh_goon.runtime_types as types",
+        "runtime/session.py": "from .. import core",
+        "integrations/adapter.py": "from importlib import import_module as load\nload('oh_goon.core')",
+        "services/work.py": "from ..api_helpers import parse",
+        "cli_parser.py": "from oh_goon.repository_tooling import _self_certification_plan_units as units",
+        "cli_developer.py": "from .repository_tooling import certification_bootstrap_protocol",
+        "workflow.py": "from oh_goon.repository_tooling import certification_bootstrap_protocol",
+        "cli_self.py": "from .repository_tooling.self_certification_plan import self_certification_plan",
+    }.items():
+        _python(package / path, text + "\n")
+    assert backend_boundary.check_backend_boundaries() == []
+
+    forbidden = {
+        "core/model.py": "from oh_goon import runtime as storage",
+        "core/models/plan.py": "from ...services.fleet_run_lifecycle import FleetRunLifecycle",
+        "integrations/adapter.py": "from importlib import import_module as load\nload('..runtime', 'oh_goon.integrations')",
+        "runtime/session.py": "from .. import services",
+        "services/work.py": "from ..api import routes",
+        "api/routes/tools.py": "from ... import repository_tooling as commands",
+        "cli_parser.py": "from oh_goon.repository_tooling import _self_certification_plan_units, check_architecture",
+        "cli_developer.py": "import oh_goon.repository_tooling",
+        "workflow.py": "import scripts.tests",
+        "cli_self.py": "from oh_goon.repository_tooling import certification_bootstrap_protocol",
+    }
+    for path, text in forbidden.items():
+        _python(package / path, text + "\n")
+    issues = backend_boundary.check_backend_boundaries()
+    assert {issue.path.relative_to(package).as_posix() for issue in issues} == set(
+        forbidden
+    )
+
+
 def test_frontend_local_only_detects_every_forbidden_surface(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
