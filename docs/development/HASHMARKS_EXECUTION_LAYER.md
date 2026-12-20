@@ -74,6 +74,13 @@ Oh-Goon work identity, but it cannot change admitted producer provenance or
 membership. Terminal accounting must partition that membership exactly once,
 including failure, cancellation, timeout, and unexecuted remainder.
 
+The [verification receipt](../../backend/src/oh_goon/repository_tooling/hashmarks_verification_execution.py)
+checks the report against the admitted source, producer, membership and
+owner qualifications. Its execution summary must agree with the passing
+leaves, including resumed members. A successful receipt also requires the
+original structured pytest member for each selector. An accurate partial
+report can show what remains. Contradictory evidence is rejected.
+
 Historical interoperability series remain audit evidence for their original
 sources. They neither select the current dependency nor create a compatibility
 fallback. Offline terminal-evidence verification inspects a retained result;

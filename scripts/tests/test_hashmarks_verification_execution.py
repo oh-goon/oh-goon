@@ -1,24 +1,24 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 pytest.importorskip("hashmarks")
 
-from hashmarks.producer_identity import native_producer_implementation_identity
 from hashmarks.verification_selection import (
     verification_member,
     verification_membership,
 )
 from tests.hashmarks_test_support import (
     TEST_HASHMARKS_ARTIFACT_IDENTITY,
+    TEST_HASHMARKS_PRODUCER_IMPLEMENTATION_IDENTITY,
     TEST_HASHMARKS_VERSION,
 )
 
-from oh_goon.integrations.hashmarks.verification_selection import (
+from oh_goon.core.models.pytest_selection import StructuredPytestMember
+from oh_goon.integrations.hashmarks import (
     VerifiedHashmarksVerificationSelection,
-)
-from oh_goon.integrations.hashmarks.verification_selection_primitives import (
-    HashmarksVerificationMember,
 )
 from oh_goon.repository_tooling.hashmarks_verification_execution import (
     VerificationExecutionGroupingPolicy,
@@ -28,6 +28,7 @@ from oh_goon.repository_tooling.hashmarks_verification_execution import (
 from oh_goon.runtime.execution.shard_models import (
     ShardAttemptEvidence,
     ShardExecutionContext,
+    ShardExecutionReport,
     ShardResult,
     ShardRetryPolicy,
     build_execution_report,
@@ -54,7 +55,7 @@ def _selection(count: int = 5) -> VerifiedHashmarksVerificationSelection:
     for row in raw_members:
         assert isinstance(row, dict)
         members.append(
-            HashmarksVerificationMember(
+            StructuredPytestMember(
                 path=str(row["path"]),
                 test_symbol=str(row["test_symbol"])
                 if row["test_symbol"] is not None
@@ -65,7 +66,7 @@ def _selection(count: int = 5) -> VerifiedHashmarksVerificationSelection:
     return VerifiedHashmarksVerificationSelection(
         producer_version=TEST_HASHMARKS_VERSION,
         producer_artifact_identity=TEST_HASHMARKS_ARTIFACT_IDENTITY,
-        producer_implementation_identity=native_producer_implementation_identity(),
+        producer_implementation_identity=TEST_HASHMARKS_PRODUCER_IMPLEMENTATION_IDENTITY,
         repository_identity="git-tree:abc",
         source_identity=_sha("d"),
         repository_provenance_identity=_sha("e"),
@@ -143,9 +144,10 @@ def test_execution_plan_references_admitted_repository_provenance_without_recomp
     assert plan.producer_contract_identity == selection.producer_contract_identity
 
 
-def test_terminal_receipt_proves_exact_original_hashmarks_coverage_with_retry_lineage() -> (
-    None
-):
+@pytest.fixture(scope="module")
+def retry_report() -> tuple[
+    VerifiedHashmarksVerificationSelection, ShardExecutionReport
+]:
     selection = _selection(2)
     plan = build_verification_execution_plan(
         selection,
@@ -165,6 +167,7 @@ def test_terminal_receipt_proves_exact_original_hashmarks_coverage_with_retry_li
             if index == 0
             else (_attempt(shard.work_identity),),
             members=shard.members,
+            pytest_members=shard.pytest_members,
         )
         for index, shard in enumerate(plan.shards)
     )
@@ -187,6 +190,13 @@ def test_terminal_receipt_proves_exact_original_hashmarks_coverage_with_retry_li
         results=results,
         duration_ms=10,
     )
+    return selection, report
+
+
+def test_terminal_receipt_proves_exact_original_hashmarks_coverage_with_retry_lineage(
+    retry_report: tuple[VerifiedHashmarksVerificationSelection, ShardExecutionReport],
+) -> None:
+    selection, report = retry_report
     receipt = build_verification_execution_receipt(selection, report)
     assert receipt.schema == "oh-goon.hashmarks-verification-execution-receipt.v4"
     assert (
@@ -203,6 +213,49 @@ def test_terminal_receipt_proves_exact_original_hashmarks_coverage_with_retry_li
     assert receipt.duplicates == ()
     assert receipt.extras == ()
     assert receipt.retry_bisection_lineage[0]["attempts"][0]["retry_admitted"] is True  # type: ignore[index]
+
+
+def test_receipt_rejects_substituted_selection_or_execution_evidence(
+    retry_report: tuple[VerifiedHashmarksVerificationSelection, ShardExecutionReport],
+) -> None:
+    selection, report = retry_report
+    assert build_verification_execution_receipt(selection, report).terminal_success
+    other = _sha("8")
+    first, second = report.results
+    (member,) = first.pytest_members
+    for changed in (
+        replace(report, schema="other"),
+        replace(report, execution_contract_version="other"),
+        replace(report, source_schema="other"),
+        replace(report, verification_revision_identity=other),
+        replace(report, repository_content_identity="git-tree:other"),
+        replace(report, generation_identity=other),
+        replace(report, repository_evidence_identity=other),
+        replace(report, verification_selection_evidence_identity=other),
+        replace(report, producer_version="other"),
+        replace(report, producer_artifact_identity=other),
+        replace(report, producer_implementation_identity=other),
+        replace(report, producer_contract_identity=other),
+        replace(report, producer_repository_generation=10),
+        replace(report, producer_identity_generation=None),
+        replace(report, producer_evidence_hashes=()),
+        replace(report, selected_membership_identity=other),
+        replace(report, selected_test_nodes=("tests/other.py",)),
+        replace(report, unproven_owner_members=()),
+        replace(report, actual_executed_members=("tests/other.py",)),
+        replace(report, actual_executed_membership_identity=other),
+        replace(report, membership_complete=False),
+        replace(report, results=(replace(first, pytest_members=()), second)),
+        replace(
+            report,
+            results=(
+                replace(first, pytest_members=(replace(member, member_id=other),)),
+                second,
+            ),
+        ),
+    ):
+        with pytest.raises(ValueError):
+            build_verification_execution_receipt(selection, changed)
 
 
 def test_bisection_children_preserve_terminal_membership_without_duplicate_coverage() -> (
@@ -225,6 +278,7 @@ def test_bisection_children_preserve_terminal_membership_without_duplicate_cover
             parent_work_identity=parent.work_identity,
             refinement_depth=1,
             members=(member,),
+            pytest_members=(parent.pytest_members[index],),
         )
         for index, member in enumerate(parent.members)
     )
@@ -235,6 +289,7 @@ def test_bisection_children_preserve_terminal_membership_without_duplicate_cover
         status="REFINED_PASS",
         attempts=(_attempt(parent.work_identity, retry=True),),
         members=parent.members,
+        pytest_members=parent.pytest_members,
         children=children,
     )
     report = build_execution_report(
@@ -310,6 +365,10 @@ def test_incomplete_terminal_receipt_names_missing_member_and_never_claims_hashm
     assert receipt.terminal_success is False
     assert receipt.terminal_membership_identity is None
     assert receipt.missing == plan.shards[1].members
+    with pytest.raises(ValueError):
+        build_verification_execution_receipt(
+            selection, replace(report, membership_complete=True)
+        )
 
 
 def test_resumed_terminal_member_is_completed_without_being_attempted() -> None:
@@ -328,6 +387,7 @@ def test_resumed_terminal_member_is_completed_without_being_attempted() -> None:
         attempts=(),
         resumed=True,
         members=shard.members,
+        pytest_members=shard.pytest_members,
     )
     report = build_execution_report(
         plan=plan,

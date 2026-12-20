@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
+from oh_goon.core.models.pytest_selection import StructuredPytestMember
+from oh_goon.runtime.execution.executed_membership_identity import (
+    executed_verification_membership_identity,
+)
 from oh_goon.runtime.execution.shard_models import ShardExecutionReport, ShardResult
 
 
@@ -28,14 +33,6 @@ def _walk_results(results: tuple[ShardResult, ...]) -> tuple[ShardResult, ...]:
     for result in results:
         visit(result)
     return tuple(rows)
-
-
-def _completed_leaf_members(result: ShardResult) -> tuple[str, ...]:
-    if result.children:
-        return tuple(
-            member for child in result.children for member in _completed_leaf_members(child)
-        )
-    return result.members if result.passed else ()
 
 
 def _attempt_payload(result: ShardResult) -> list[dict[str, object]]:
@@ -69,7 +66,7 @@ def _lineage_row(result: ShardResult) -> dict[str, object]:
 
 
 def build_execution_coverage(
-    selected: tuple[str, ...],
+    selected: Mapping[str, StructuredPytestMember],
     report: ShardExecutionReport,
 ) -> VerificationExecutionCoverage:
     walked = _walk_results(report.results)
@@ -80,7 +77,10 @@ def build_execution_coverage(
         sorted({member for result in walked if result.resumed for member in result.members})
     )
     completed_raw = tuple(
-        member for result in report.results for member in _completed_leaf_members(result)
+        member
+        for result in walked
+        if not result.children and result.passed
+        for member in result.members
     )
     counts: dict[str, int] = {}
     for member in completed_raw:
@@ -95,13 +95,33 @@ def build_execution_coverage(
     missing = tuple(sorted(selected_set - completed_set))
     extras = tuple(sorted(observed_set - selected_set))
     duplicates = tuple(sorted(member for member, count in counts.items() if count > 1))
+    # A partial report can be accurate. Check its summary against the actual passing
+    # leaves before projecting any terminal membership onto the admitted selection.
+    completed = tuple(sorted(completed_raw))
+    complete = not duplicates and selected_set == completed_set
+    if (
+        report.actual_executed_members != completed
+        or report.actual_executed_membership_identity
+        != executed_verification_membership_identity(completed)
+        or report.membership_complete is not complete
+    ):
+        raise ValueError("execution report membership disagrees with terminal results")
+    success = report.passed and not missing and not extras and not duplicates
+    if success:
+        # A selector string alone cannot establish the original producer member.
+        for result in walked:
+            if len(result.members) != len(result.pytest_members) or any(
+                selected.get(selector) != member
+                for selector, member in zip(result.members, result.pytest_members, strict=True)
+            ):
+                raise ValueError("execution result differs from the admitted pytest projection")
     return VerificationExecutionCoverage(
         attempted=attempted,
         resumed=resumed,
-        completed=tuple(sorted(completed_raw)),
+        completed=completed,
         missing=missing,
         duplicates=duplicates,
         extras=extras,
         lineage=tuple(_lineage_row(result) for result in walked),
-        terminal_success=bool(report.passed and not missing and not extras and not duplicates),
+        terminal_success=success,
     )
