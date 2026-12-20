@@ -348,6 +348,8 @@ The subprocess result covers the prepared local Bubblewrap launch with
 pinned mount sources and sealed runtime descriptors. Cgroups, signed resource
 intent, other backends, physical isolation across hosts and information flow
 through outputs, timing or authorized disclosure require separate evidence.
+The [paired observation pilot](STEP_OBSERVATIONS.md) compares what each
+recipient sees when only one protected import changes.
 
 ## Work packages
 
@@ -661,7 +663,8 @@ the refusal alone. These labels add no runtime decisions or required suites.
 | INFO-SOURCE · HM §§5–6, [source capture](AGENT_RUNTIME_OWNERS.md) | Agent authoring source closure | [Frozen capture](../../backend/tests/unit/services/test_ag02_frozen_agent_source_capture.py) admits public inputs. [Resolution](../../backend/tests/unit/services/test_agent_review_resolution.py) includes the authored dotenv example. | Grader material stays outside capture. A live dotenv file is refused before opening. | PASS for the exercised source and cache boundaries. |
 | INFO-HARNESS · EL §§40–42, [native handoff](AGENT_RUNTIME_OWNERS.md#run-custody-and-native-sessions) | Agent Step delivery and new Run admission | [Cross-harness handoff](../../backend/tests/integration/services/test_native_agent_run.py) carries observations into a fresh Run and keeps the original check. | [Recapture](../../backend/tests/unit/services/test_agent_repair_source_capture.py) refuses a changed prior handoff identity, a different task or cancelled work. | PASS for scripted protocols. INCOMPLETE for arbitrary installed versions and live inference. |
 | INFO-RECIPIENT · EL §39, [approved recipients](../PRIVACY.md#provider-held-conversation-context) | Provider selection, failover preflight and Step output | [Profile resolution](../../backend/tests/unit/runtime/test_agent_providers.py) uses the checked snapshot. [Protected output](../../backend/tests/unit/services/test_fleet_plan_execution_runtime.py) reaches the intended native protocol. | Reserved credential names, unauthorized history and [unapproved forwarding](../../backend/tests/unit/services/test_fleet_plan_provider_failover.py) fail. Protected text stays out of the public stream. | PASS for synthetic credentials and channels. External retention and general information flow remain outside this evidence. |
-| INFO-RECEIPT · [excluded fields](ENFORCER_RECEIPTS.md#explicitly-excluded) | Enforcer v19 projection | [Receipt cases](../../backend/tests/unit/services/test_enforcer_run_receipt.py) retain import names and output identity. Changing a DNS answer changes the fingerprint. | Raw addresses and retained stream text stay out of the receipt. | PASS for this projection. WP07 still needs a comparison of permitted observations across Runs with different protected inputs. |
+| INFO-RECEIPT · [excluded fields](ENFORCER_RECEIPTS.md#explicitly-excluded) | Enforcer v19 projection | [Receipt cases](../../backend/tests/unit/services/test_enforcer_run_receipt.py) retain import names and output identity. Changing a DNS answer changes the fingerprint. | Raw addresses and retained stream text stay out of the receipt. | PASS for the receipt projection. Names and fingerprints can still reveal changes. |
+| INFO-SIBLING · EL §39, [observation and release policy](STEP_OBSERVATIONS.md#observation-and-release-policy) | Step environment binding and the observation model | [Paired preparations](../../backend/tests/unit/integrations/test_step_permissions.py) deliver the changed right input to the right Step while keeping the left input fixed. | Each sibling input must be absent in both runs. Even an empty extra binding changes the predicted visibility. | PASS for four import predictions. [Recorded](STEP_OBSERVATIONS.md#paired-observations-on-linux) for local Bubblewrap. Timing, arbitrary outputs and cross-provider flows remain INCOMPLETE. |
 | ARCH-RECEIPT · EL §86H, [Journal authority](ENFORCER_RECEIPTS.md#why-this-belongs-to-enforcer) | Journal and `enforcer_run_receipt` | The same recorded facts produce deterministic YAML in the [receipt cases](../../backend/tests/unit/services/test_enforcer_run_receipt.py). | A substituted Plan or mismatched placement is refused. | PASS for readback. A receipt grants no permission to execute. |
 
 ### Verification, supply and cost
@@ -675,7 +678,7 @@ the refusal alone. These labels add no runtime decisions or required suites.
 | VER-GATE · EL §§83, 98, 102, [CI contract](../CI_CD_CONTRACT.md#repository-checks-on-github) | Reviewed base controller and native collectors | [Gate controls](../../scripts/tests/test_verification_gate_control.py) bind the effective candidate, policy, producer bytes and actual executed members. | A candidate cannot approve itself or replace its own missing tests with related passes. | PASS for controls. [Recorded failure](https://github.com/oh-goon/oh-goon/actions/runs/50655671531) and [later accepted proof](https://github.com/oh-goon/oh-goon/actions/runs/50658399221) belong to different candidates. Each new PR needs its own proof. |
 | SUP-DEPENDENCY · HM-DEP-001–004, AC-07, 20–21, [release consumption](HASHMARKS_RELEASE_CONSUMPTION.md) | Native uv lock and Hashmarks dependency boundary | [Metadata evidence](../../backend/tests/unit/integrations/test_hashmarks_changed_dependency_consumers.py) joins a distribution to a differently named import. | [Lock observation](../../backend/tests/unit/integrations/test_hashmarks_dependency_observation.py) detects equal-size edits and preserves unknown evidence despite current bytes. | PASS for the sampled Python cases. INCOMPLETE for equivalent coverage in other ecosystems. |
 | SUP-RELEASE · [release reproducibility](RELEASE_REPRODUCIBILITY.md), [release contract](../CI_CD_CONTRACT.md) | Version authoring, Plan success verifier and artifact validator | [Exact Run](../../backend/tests/unit/services/test_m212_exact_run_app_success.py) and [managed wheel](../../scripts/tests/test_release_runtime_behavior.py) checks accept matching inputs. | Reject prior success, stale bytes and [invalid archive entries](../../scripts/tests/test_release_artifact_archive.py). [Failed version authoring](../../scripts/tests/test_m89_release_version_native_authority.py) restores owned state. | PASS for fixtures. INCOMPLETE for publication and independently reproduced artifacts. |
-| PERF-BOUNDS · EL §§81, 96–97, HM-CHANGE-008 | Evidence read scope, source transport and [development admission](HASHMARKS_EXECUTION_LAYER.md#relevant-development-admission) | [Dependency preparation](../../backend/tests/unit/integrations/test_hashmarks_changed_dependency_consumers.py) reuses the captured inventory. The changed-test fix keeps the existing two-target search. | [Source controls](../../backend/tests/unit/integrations/test_hashmarks_source_facts.py) bound growth and prevent a truncated view from claiming completeness. | PASS for these work bounds. INCOMPLETE for paired performance comparisons or CI latency percentiles. |
+| PERF-BOUNDS · EL §§81, 96–97, HM-CHANGE-008 | Evidence read scope, source transport and [development admission](HASHMARKS_EXECUTION_LAYER.md#relevant-development-admission) | [Dependency preparation](../../backend/tests/unit/integrations/test_hashmarks_changed_dependency_consumers.py) reuses the captured inventory. The changed-test fix keeps the existing two-target search. | [Source controls](../../backend/tests/unit/integrations/test_hashmarks_source_facts.py) bound growth and prevent a truncated view from claiming completeness. | PASS for these work bounds. The [paired sample](#wp02-review-sample) covers a small project. Repository-wide speed and CI latency percentiles remain INCOMPLETE. |
 
 ### Formal claims and independent evidence
 
@@ -709,9 +712,11 @@ GNU time for a process in the group. It excludes aggregate memory use.
 | Architecture, verification, release tooling and gate controls | 207 | 347.43 s | 201,240 |
 | Reservation mismatch, package materialization and diagnostic correlation | 10 | 2.63 s | 170,596 |
 
-The certification-only Bubblewrap case was deselected. The optional Lean,
-TLC and Hypothesis replays were outside this sample. HM AC-14, AC-15 and
-AC-25 require a broader review of removed paths, documentation and semantics.
+After integrating [041ecb4b](https://github.com/oh-goon/oh-goon/commit/041ecb4b6fe6112f11f9396c00bca9719c355a3a),
+the ordinary Step observation and worker trace files passed three cases
+on the combined checkout. The certification-only Bubblewrap case was deselected.
+Lean, TLC and Hypothesis replays were outside this sample. HM AC-14, AC-15
+and AC-25 require a broader review of removed paths, documentation and semantics.
 Their full cross-repository qualification remains INCOMPLETE.
 
 Keep the [normal development loop](../CI_CD_CONTRACT.md#fast-feedback-and-complete-release-verification)
@@ -725,6 +730,14 @@ native admission and execution. All three ordinary cases passed. Changing
 only the shared file's assertion then failed exactly that case while both
 consumers passed. The unrelated file stayed out of the plan and the daily
 case stayed deselected. The independent merge gate was unchanged.
+
+A separate two-CPU timing sample compared the baseline and WP02 adapter on
+a temporary Python project with a changed source and a changed verifier.
+Each version ran four groups of five calls after one warm-up per group.
+The median was 102.08 ms before and 100.62 ms after with no competing
+consumers. With two consumers the median moved from 146.87 ms to 147.58 ms
+and the changed verifier was included. This measures nomination only, with
+warm local caches and other work on the host. It cannot predict CI latency.
 
 Five isolated changes to passing fixtures were detected. Omitting either the
 values or their provenance from policy identity used to escape the test.
