@@ -3136,6 +3136,7 @@
     "openOriginal": "Öppna ursprunglig kampanj",
     "states": {
       "running": "Öppen för arbete",
+      "disabled": "Övervakad körning avstängd",
       "paused": "Pausad",
       "cancel_requested": "Avbrott begärt",
       "stopped": "Stoppad",

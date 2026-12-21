@@ -1166,17 +1166,28 @@ def test_required_membership_cannot_be_qualified_by_pytest_exit_zero(
 
 
 @pytest.mark.parametrize(
-    "node,isolated",
+    "node,member_deadline",
     [
-        ("backend/tests/unit/test_behavior.py::test_behavior", False),
+        ("backend/tests/unit/test_behavior.py::test_behavior", None),
         (
             "backend/tests/integration/services/test_agent_provider_failover.py::test_switch[a=b]",
-            True,
+            180,
+        ),
+        *(
+            (
+                "backend/tests/integration/services/test_native_agent_regression_recovery.py"
+                f"::test_native_harness_recovers_failed_regression_through_fresh_protected_phases[{case}]",
+                270,
+            )
+            for case in ("ordinary", "goal")
         ),
     ],
 )
 def test_selected_pytest_requests_compact_exact_membership_proof(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, node: str, isolated: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    node: str,
+    member_deadline: int | None,
 ) -> None:
     filename = node.split("::", 1)[0]
     identity = "sha256:" + "c" * 64
@@ -1237,7 +1248,7 @@ def test_selected_pytest_requests_compact_exact_membership_proof(
     deadline = commands[0][commands[0].index("--batch-timeout") + 1]
     assert deadline == "180"
     assert [arg for arg in commands[0] if arg.startswith("--member-timeout=")] == (
-        [f"--member-timeout={node}={deadline}"] if isolated else []
+        [f"--member-timeout={node}={member_deadline}"] if member_deadline else []
     )
     assert result["outcomes"][0]["native_report"] == native
 

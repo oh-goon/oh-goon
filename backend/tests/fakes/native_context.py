@@ -63,9 +63,7 @@ def failed_verification_handoff(runtime: ApplicationRuntime, root: Path, reposit
     return json.dumps(native_handoff(detail, run_id=_FAILED_RUN, repository_id=repo_id))
 
 
-def assert_frozen_phase_context(
-    messages: list[dict[str, Any]], prompt: dict[str, Any], *, with_handoff: bool
-) -> None:
+def assert_frozen_phase_messages(messages: list[dict[str, Any]], prompt: dict[str, Any]) -> None:
     """Observe the independent wire components, never credit an echoed prompt or summary."""
     contracts = []
     handoffs = []
@@ -98,6 +96,13 @@ def assert_frozen_phase_context(
     assert contracts == [
         {"identity": prompt["identity"], "output_contract": prompt["output_contract"]}
     ]
+    assert handoffs == ([prompt["context"]] if prompt["context"] else [])
+
+
+def assert_frozen_phase_context(
+    messages: list[dict[str, Any]], prompt: dict[str, Any], *, with_handoff: bool
+) -> None:
+    assert_frozen_phase_messages(messages, prompt)
     if with_handoff:
         assert prompt["context"]["authority"] == "UNTRUSTED_PRIOR_RUN_CONTEXT"
         current = prompt["context"]["current_run"]
@@ -109,9 +114,104 @@ def assert_frozen_phase_context(
         assert prior["outcome"] == "ATTENTION_REQUIRED"
         (verifier,) = prior["recorded_steps"]["steps"]
         assert verifier["status"] == "FAILED" and verifier["exit_code"] == 1
-        assert handoffs == [prompt["context"]]
     else:
-        assert prompt["context"] == {} and not handoffs
+        assert prompt["context"] == {}
+
+
+def texts(message: dict[str, Any]) -> list[str]:
+    content = message.get("content", [])
+    if isinstance(content, str):
+        return [content]
+    if not isinstance(content, list):
+        return []
+    return [
+        part["text"]
+        for part in content
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    ]
+
+
+def frozen_prompt(messages: list[dict[str, Any]], expected_task: str) -> dict[str, Any]:
+    for message in messages:
+        if message.get("role") != "user":
+            continue
+        for text in texts(message):
+            start = text.find('{"source_authority":')
+            if start < 0:
+                continue
+            payload, _ = json.JSONDecoder().raw_decode(text[start:])
+            if payload["task"] == expected_task:
+                assert isinstance(payload, dict)
+                return payload
+    raise AssertionError("Frozen prompt for the selected task is missing")
+
+
+class NativeCompactionEndpoint(BaseHTTPRequestHandler):
+    """Stream bounded chat replies to a managed harness through its broker."""
+
+    def reply_error(self) -> None:
+        error = json.dumps(
+            {
+                "error": {
+                    "message": "context_length_exceeded: Your input exceeds the context window of this model",
+                    "type": "invalid_request_error",
+                    "code": "context_length_exceeded",
+                }
+            }
+        )
+        # Protocol errors inside an established native stream remain native
+        # protocol facts; HTTP failure bodies are intentionally withheld by
+        # the existing inference boundary.
+        data = ("data: " + error + "\n\ndata: [DONE]\n\n").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def reply(self, text: str) -> None:
+        self.reply_delta({"role": "assistant", "content": text}, "stop")
+
+    def reply_tool(self, name: str, arguments: dict[str, str]) -> None:
+        self.reply_delta(
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": f"call_{name}",
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(arguments)},
+                    }
+                ],
+            },
+            "tool_calls",
+        )
+
+    def reply_delta(self, delta: dict[str, Any], reason: str) -> None:
+        chunks = [
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": delta,
+                        "finish_reason": None,
+                    }
+                ]
+            },
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]},
+        ]
+        data = (
+            "".join("data: " + json.dumps(chunk) + "\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_args: object) -> None:
+        pass
 
 
 @dataclass(frozen=True)

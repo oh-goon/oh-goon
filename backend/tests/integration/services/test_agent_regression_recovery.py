@@ -49,6 +49,8 @@ def exercise_regression_recovery(
     milestones: bool = False,
     native_agent: ResolvedNativeAgent | None = None,
     process_isolation: ProcessIsolationBackend | None = None,
+    review_skill: str | None = None,
+    native_campaign_seconds: int = 165,
 ) -> dict[str, Any]:
     """Portable fixture: the unchanged old product stops; the new policy recovers."""
     observed: list[dict[str, Any]] = []
@@ -199,6 +201,10 @@ def exercise_regression_recovery(
                 endpoint=f"http://127.0.0.1:{server.server_port}",
                 native_agent=native_agent,
             )
+            if review_skill is not None:
+                (root / "skills/single-source-of-truth-review/SKILL.md").write_text(
+                    review_skill, encoding="utf-8"
+                )
             if native_agent is not None:
                 (repo / "src").mkdir()
                 (repo / "tests").mkdir()
@@ -281,10 +287,7 @@ def exercise_regression_recovery(
                 repository_id=repository_id(repo),
                 budget=AgentRepairBudget(
                     max_attempts=4 if switch_on_repair else 3,
-                    # The protected native journeys start 10 or 11 fresh workers.
-                    # Leave room for final verification under concurrent test load
-                    # and for process cleanup inside the 180-second batch bound.
-                    timeout_seconds=165
+                    timeout_seconds=native_campaign_seconds
                     if native_agent is not None
                     else 180
                     if switch_on_repair

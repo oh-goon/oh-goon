@@ -551,7 +551,14 @@ class FleetPlanService:
             or self._run_concurrency is None
             or fleet_run_id is None
             or reviewed_repository_source is None
+            or expected_repository_instance_ids is None
             or expected_candidate_base_revision is None
+            or expected_candidate_branch is not None
+            or skill is not None
+            or prior_context is not None
+            or continuation_receipt is not None
+            or len(verification) != 1
+            or verification_timeouts
         ):
             raise FleetPlanInvalid(
                 "Parallel work requires its exact concurrent candidate authority"
@@ -1924,8 +1931,11 @@ class FleetPlanService:
         pending_decision = False
         pending_switch: AgentProviderSwitch | None = None
         approval = None
+        supervision_revision = 0
         if automatic_recovery:
             checkpoint, children, approval = self._runs.repair_recovery_evidence(repair_id)
+            if checkpoint.terminal_decision is None:
+                supervision_revision = self._runs.require_supervision(repair_id)
             if checkpoint.records:
                 prior = checkpoint
                 attempts.extend(children)
@@ -1973,7 +1983,7 @@ class FleetPlanService:
         current_selection: AgentCampaignUnstartedSelection | None = None
         redaction_steps: tuple[ResolvedPlanStep, ...] = ()
         passed_test_step_id: str | None = None
-        from oh_goon.runtime.journal import CampaignControlConflict
+        from oh_goon.runtime.journal import CampaignControlConflict, CampaignSupervisionStopped
 
         def latest_control() -> AgentCampaignControlReceipt | None:
             if not automatic_recovery or campaign_revision is None:
@@ -2063,6 +2073,10 @@ class FleetPlanService:
             campaign_revision = committed.latest_revision
 
         def result(reason: RepairStop, message: str = "") -> AgentRepairResult:
+            if reason is RepairStop.SUPERVISION_DISABLED:
+                message = (
+                    "Supervision stopped. Inspect the original Runs before any fresh approval."
+                )
             if campaign and campaign.goal and not message:
                 if reason is RepairStop.NO_PROGRESS:
                     message = "No verified gain. Reconsider the unmet checks or write scope."
@@ -2075,6 +2089,8 @@ class FleetPlanService:
                     )
                 try:
                     commit_policy(reason, message)
+                except CampaignSupervisionStopped:
+                    return result(RepairStop.SUPERVISION_DISABLED)
                 except CampaignControlConflict:
                     if not operator_cancelled():
                         raise
@@ -2292,6 +2308,8 @@ class FleetPlanService:
             if operator_cancelled():
                 return result(RepairStop.CANCELLED)
             try:
+                if automatic_recovery:
+                    self._runs.require_supervision(repair_id)
                 require_same_subject()
                 if campaign.goal is not None:
                     require_goal_files(campaign.goal, repository)
@@ -2312,6 +2330,8 @@ class FleetPlanService:
                 if campaign.goal is not None:
                     require_goal_files(campaign.goal, repository)
                 require_same_subject()
+            except CampaignSupervisionStopped:
+                return result(RepairStop.SUPERVISION_DISABLED)
             except CampaignControlConflict:
                 if operator_cancelled():
                     return result(RepairStop.CANCELLED)
@@ -2330,6 +2350,8 @@ class FleetPlanService:
                 return result(RepairStop.ATTEMPTS_EXHAUSTED)
             try:
                 commit_policy(None, next_phase=campaign.phase)
+            except CampaignSupervisionStopped:
+                return result(RepairStop.SUPERVISION_DISABLED)
             except CampaignControlConflict:
                 if operator_cancelled():
                     return result(RepairStop.CANCELLED)
@@ -2415,7 +2437,9 @@ class FleetPlanService:
                     write_roots=campaign.write_roots if campaign is not None else (),
                 )
                 retained_intent = (
-                    self._runs.begin_agent_campaign(initial, recovery_digest=binding)
+                    self._runs.begin_agent_campaign(
+                        initial, recovery_digest=binding, supervision_revision=supervision_revision
+                    )
                     if binding is not None
                     else self._runs.begin_agent_campaign(initial)
                 )
@@ -2432,6 +2456,7 @@ class FleetPlanService:
                             receipt = latest_control()
                             if receipt and receipt.action == "cancel":
                                 return result(RepairStop.CANCELLED)
+                            self._runs.require_supervision(repair_id)
                             delay = (
                                 (pending_switch.not_before - utc_now()).total_seconds()
                                 if pending_switch
@@ -2464,6 +2489,8 @@ class FleetPlanService:
                                     "Resume changed the original campaign authority"
                                 )
                             validated_control = receipt.revision
+                    except CampaignSupervisionStopped:
+                        return result(RepairStop.SUPERVISION_DISABLED)
                     except (KeyboardInterrupt, OperationCancelledError):
                         return result(stop_requested() or RepairStop.CANCELLED)
                     except (OSError, FleetPlanInvalid, ValueError) as exc:
@@ -2593,6 +2620,13 @@ class FleetPlanService:
                         None,
                     )
                     if linked is None:
+                        if automatic_recovery:
+                            try:
+                                self._runs.require_supervision(repair_id)
+                            except CampaignSupervisionStopped:
+                                return discard_unadmitted_source(
+                                    target, RepairStop.SUPERVISION_DISABLED
+                                )
                         if (
                             automatic_recovery
                             and isinstance(exc, (CampaignControlConflict, RuntimeSafetyStale))

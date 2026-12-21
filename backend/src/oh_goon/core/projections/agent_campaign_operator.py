@@ -209,11 +209,13 @@ def campaign_operator(
         actions = tuple(a for a in actions if a == "cancel")
     elif active_run:
         actions = tuple(a for a in actions if a != "resume")
-    state: Literal["running", "paused", "cancel_requested", "stopped", "unavailable"]
+    state: Literal["running", "paused", "cancel_requested", "stopped", "unavailable", "disabled"]
     if terminal:
         state = "stopped"
     elif confirmed_cancel:
         state = "cancel_requested"
+    elif campaign.supervision_stop_revision is not None:
+        state = "disabled"
     elif not campaign.complete or campaign.controller_revision is None:
         state = "unavailable"
     elif paused:
@@ -230,6 +232,8 @@ def campaign_operator(
             if terminal.stop_reason is AgentRepairStopReason.DECISION_REQUIRED
             else "review_history"
         )
+    elif state == "disabled":
+        next_action = "inspect_original_runs"
     elif confirmed_cancel:
         next_action = "review_history"
     elif expired:

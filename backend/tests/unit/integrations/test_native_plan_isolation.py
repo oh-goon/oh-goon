@@ -629,7 +629,7 @@ def test_real_scoped_git_fingerprints_do_not_read_outside_workspace_links(tmp_pa
 
 
 def _phase_context(
-    phase: Literal["review", "repair", "verification"],
+    phase: Literal["review", "repair", "regression", "verification"],
     *,
     write_roots: tuple[str, ...] = ("allowed",),
 ) -> AgentRepairContext:
@@ -654,8 +654,9 @@ def _phase_context(
     )
 
 
+@pytest.mark.parametrize("owner", ["execution_backend", "harness"])
 def test_protected_runner_rechecks_exact_phase_roots_and_readonly_requests(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: Literal["execution_backend", "harness"]
 ) -> None:
     repository = tmp_path / "repo"
     repository.mkdir()
@@ -664,7 +665,7 @@ def test_protected_runner_rechecks_exact_phase_roots_and_readonly_requests(
     backend = _fake_backend(tmp_path)
     selected = replace(
         _selection(backend),
-        profile=NativeAgentProfile(backend="bubblewrap", sandbox_owner="execution_backend"),
+        profile=NativeAgentProfile(backend="bubblewrap", sandbox_owner=owner),
     )
     calls: list[StandardIsolatedProcessRequest] = []
 
@@ -689,12 +690,34 @@ def test_protected_runner_rechecks_exact_phase_roots_and_readonly_requests(
     assert calls[1].allowed_write_roots == ()
     assert all(request.read_only_workspace and request.protected_execution for request in calls)
     assert all(not request.host_network for request in calls)
+    if owner == "harness":
+        ordinary = native_profile_command_runner(
+            repository, selected, backend, RepositoryWorkspaceAuthority.pin_repository_subject
+        )
+        ordinary("/usr/bin/true")
+        ordinary("/usr/bin/true", read_only_workspace=True)
+        assert [request.read_only_workspace for request in calls[2:]] == [False, True]
+        assert not any(
+            request.protected_execution or request.allowed_write_roots for request in calls[2:]
+        )
 
 
 @pytest.mark.process
-@pytest.mark.parametrize("phase", ["review", "repair", "verification"])
+@pytest.mark.parametrize(
+    ("owner", "phase"),
+    [
+        ("execution_backend", "review"),
+        ("execution_backend", "repair"),
+        ("execution_backend", "verification"),
+        ("harness", "regression"),
+        ("harness", "repair"),
+        ("harness", "verification"),
+    ],
+)
 def test_original_executor_transports_phase_scope_without_leaking_repair_authority(
-    tmp_path: Path, phase: Literal["review", "repair", "verification"]
+    tmp_path: Path,
+    owner: Literal["execution_backend", "harness"],
+    phase: Literal["review", "repair", "regression", "verification"],
 ) -> None:
     executable = shutil.which("bwrap")
     if executable is None:
@@ -707,7 +730,7 @@ def test_original_executor_transports_phase_scope_without_leaking_repair_authori
     _git(repository, "init", "-q")
     selected = replace(
         _selection(backend),
-        profile=NativeAgentProfile(backend="bubblewrap", sandbox_owner="execution_backend"),
+        profile=NativeAgentProfile(backend="bubblewrap", sandbox_owner=owner),
     )
     script = f"""
 import json,pathlib

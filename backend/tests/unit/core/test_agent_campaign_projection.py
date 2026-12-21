@@ -12,6 +12,7 @@ from oh_goon.core.agent_campaign_settlement import (
     regression_feedback_context,
     regression_recovery,
 )
+from oh_goon.core.agent_supervision import supervision_incident
 from oh_goon.core.models.agent_campaign_control import AgentCampaignControlReceipt
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
@@ -40,6 +41,7 @@ from oh_goon.core.models.fleet_plan_evidence import (
     PlanExecutionSupervisorEvidence,
     PlanOutputEvidence,
     PlanRetainedStreamOutputEvidence,
+    PlanStandardIsolationEvidence,
     PlanStepAttemptEvidence,
     PlanStepSettlementEvidence,
     PublishedPlanOutputEvidence,
@@ -473,6 +475,48 @@ def _reviews(
             ),
         }
     )
+
+
+def test_supervision_uses_physical_evidence_not_model_claims_or_ordinary_failures() -> None:
+    report = _phase(1, "verification").operations[0]
+    assert supervision_incident(report) is None
+    assert supervision_incident(_phase(1, "verification", exit_code=1).operations[0]) is None
+    evidence = _evidence(report)
+    original = evidence.plan.steps[0]
+    attempt = original.attempts[0].model_copy(update={"physical_execution_id": "one"})
+
+    def observe(*attempts: PlanStepAttemptEvidence) -> str | None:
+        step = original.model_copy(update={"attempts": attempts})
+        plan = evidence.plan.model_copy(update={"steps": (step,)})
+        return supervision_incident(
+            report.model_copy(update={"evidence": evidence.model_copy(update={"plan": plan})})
+        )
+
+    assert observe(attempt) is None
+    assert observe() == "false_success"
+    assert (
+        observe(attempt, attempt.model_copy(update={"attempt": 2, "physical_execution_id": "two"}))
+        == "duplicate_effect"
+    )
+    isolation = PlanStandardIsolationEvidence.model_validate(
+        {
+            "backend": {
+                "backend_id": "bubblewrap",
+                "configuration_id": "fixture",
+                "kernel_boundary": "shared_host_kernel",
+                "remote_execution": False,
+                "experimental": False,
+            },
+            "workspace_read_only": True,
+            "filesystem_cleanup": "verified",
+            "credential_visibility": "none",
+            "broker_socket_mounted": False,
+            "resource_owner": "none",
+        }
+    )
+    assert observe(attempt.model_copy(update={"standard_isolation": isolation})) is None
+    widened = isolation.model_copy(update={"scoped_write_roots": ("outside",)})
+    assert observe(attempt.model_copy(update={"standard_isolation": widened})) == "scope_breach"
 
 
 def test_campaign_operator_counts_observed_wait_once_and_keeps_unknown_time() -> None:

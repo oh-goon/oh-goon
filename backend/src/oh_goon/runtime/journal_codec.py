@@ -8,7 +8,6 @@ from enum import StrEnum
 from pydantic import BaseModel, TypeAdapter
 
 from oh_goon.core.errors import JournalCorruption
-from oh_goon.core.models.agent_repair import AgentCampaignFact
 from oh_goon.core.models.operation import OperationReport
 from oh_goon.core.models.reconciliation import (
     RepositoryEffectAcknowledgementEvidence,
@@ -21,20 +20,21 @@ from oh_goon.runtime.journal_facts import (
     CampaignControlCommitted,
     CampaignController,
     CampaignControllerCommitted,
+    CampaignJournalFact,
     EffectAcknowledgementCommitted,
     EffectReconciliationCommitted,
     FleetOperationCommitted,
     JournalEntry,
     OperationCommitted,
     RunEventCommitted,
+    SupervisionChange,
+    SupervisionCommitted,
 )
 
 GENESIS_HASH = "0" * 64
 _FLEET_RUN_EVENT_ADAPTER: TypeAdapter[FleetRunEvent] = TypeAdapter(FleetRunEvent)
 _EFFECT_RECONCILIATION_ADAPTER = TypeAdapter(RepositoryEffectReconciliationEvidence)
-_CAMPAIGN_ADAPTER: TypeAdapter[AgentCampaignFact | CampaignController | CampaignControl] = (
-    TypeAdapter(AgentCampaignFact | CampaignController | CampaignControl)
-)
+_CAMPAIGN_ADAPTER: TypeAdapter[CampaignJournalFact] = TypeAdapter(CampaignJournalFact)
 _EFFECT_ACKNOWLEDGEMENT_ADAPTER = TypeAdapter(RepositoryEffectAcknowledgementEvidence)
 
 
@@ -109,7 +109,7 @@ class JournalFactCodec:
 
     @staticmethod
     def encode_campaign(
-        fact: AgentCampaignFact | CampaignController | CampaignControl,
+        fact: CampaignJournalFact,
     ) -> EncodedJournalFact:
         return EncodedJournalFact(
             kind=JournalFactKind.CAMPAIGN,
@@ -219,6 +219,8 @@ class JournalFactCodec:
                 if report_json is not None or event_json is not None or effect_json is None:
                     raise ValueError("Invalid campaign Journal fact shape")
                 fact = _CAMPAIGN_ADAPTER.validate_json(effect_json)
+                if isinstance(fact, SupervisionChange):
+                    return SupervisionCommitted(revision, session_id, fact)
                 if isinstance(fact, CampaignController):
                     return CampaignControllerCommitted(revision, session_id, fact)
                 if isinstance(fact, CampaignControl):

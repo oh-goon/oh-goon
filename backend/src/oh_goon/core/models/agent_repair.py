@@ -110,6 +110,7 @@ class AgentRepairStopReason(StrEnum):
     VERIFICATION_FAILED = "verification_failed"
     NO_PROGRESS = "no_progress"
     DECISION_REQUIRED = "decision_required"
+    SUPERVISION_DISABLED = "supervision_disabled"
     TEST_PASSED = "test_passed"
     ATTEMPTS_EXHAUSTED = "attempts_exhausted"
     CANCELLED = "cancelled"
@@ -374,6 +375,9 @@ class AgentCampaignReadback(ImmutableModel):
     controller_revision: int | None = Field(
         default=None, ge=1, exclude_if=lambda value: value is None
     )
+    supervision_stop_revision: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
     controls: tuple[AgentCampaignControlReceipt, ...] = Field(
         default=(), exclude_if=lambda value: not value
     )
@@ -383,6 +387,7 @@ class AgentCampaignReadback(ImmutableModel):
         return max(
             self.latest_revision,
             self.controller_revision or 0,
+            self.supervision_stop_revision or 0,
             self.controls[-1].revision if self.controls else 0,
         )
 
@@ -398,7 +403,7 @@ class AgentCampaignReadback(ImmutableModel):
         last = self.controls[-1].action if self.controls else None
         if last == "cancel":
             return ()
-        if len(self.controls) >= 128:
+        if self.supervision_stop_revision is not None or len(self.controls) >= 128:
             return ("cancel",)
         if last == "pause":
             return ("resume", "cancel")
@@ -412,6 +417,11 @@ class AgentCampaignReadback(ImmutableModel):
                 "campaign": self.campaign_id,
                 "intent": self.intent.model_dump(mode="json") if self.intent else None,
                 "controller": self.controller_revision,
+                **(
+                    {"supervision_stop": self.supervision_stop_revision}
+                    if self.supervision_stop_revision is not None
+                    else {}
+                ),
                 "phase_or_decision": self.latest_revision,
                 "control": self.controls[-1].revision if self.controls else None,
             },

@@ -1207,9 +1207,18 @@ class FleetRunControlPlane:
         )
 
     def begin_agent_campaign(
-        self, intent: AgentCampaignIntent, *, recovery_digest: str | None = None
+        self,
+        intent: AgentCampaignIntent,
+        *,
+        recovery_digest: str | None = None,
+        supervision_revision: int = 0,
     ) -> AgentCampaignReadback:
-        return self._journal.begin_agent_campaign(intent, recovery_digest=recovery_digest)
+        return self._journal.begin_agent_campaign(
+            intent, recovery_digest=recovery_digest, supervision_revision=supervision_revision
+        )
+
+    def require_supervision(self, campaign_id: str) -> int:
+        return self._journal.require_supervision(campaign_id)
 
     def campaign_recovery_digest(self, campaign_id: str) -> str | None:
         return self._journal.campaign_recovery_digest(campaign_id)

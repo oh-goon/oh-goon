@@ -12,9 +12,13 @@ import { FIXTURE_NOW } from "./time";
 export const SUPERVISED_RUN_ID = "fleet-run-browser-fixture-active";
 type Scenario = NonNullable<BrowserFixtureScenarioDefinition["campaignDecision"]>;
 
+function hasActiveRun(scenario: Scenario | undefined) {
+  return scenario === "supervised" || scenario === "disabled";
+}
+
 function fixtureCampaignJournal(scenario: Scenario, runId = DEFAULT_RUN_ID): AgentCampaignReadback {
   const journal = fixtureCampaignReadback(runId, scenario === "converged", scenario === "not_admitted");
-  if (scenario !== "supervised") return journal;
+  if (!hasActiveRun(scenario)) return journal;
   const [intent, phase] = journal.records;
   if (intent?.fact.kind !== "intent" || phase?.fact.kind !== "phase") throw new Error("Missing campaign fixture");
   const regression = [{ step_id: "check-cart", digest: "b".repeat(64) }, { step_id: "check-tax", digest: "c".repeat(64) }];
@@ -56,9 +60,10 @@ export function fixtureCampaignResult(scenario: Scenario, receipt?: AgentCampaig
   const intent = journal.records[0]?.fact;
   if (intent?.kind !== "intent") throw new Error("Missing campaign intent");
   const result = fixtureUnadmittedCampaignResult(journal.campaign_id);
-  const operator: AgentCampaignOperator | null = scenario === "supervised" ? {
+  const operator: AgentCampaignOperator | null = hasActiveRun(scenario) ? {
     revision: receipt?.revision ?? 4, authority_token: receipt ? null : "e".repeat(64),
-    state: receipt ? "cancel_requested" : "running", allowed_actions: receipt ? [] : ["pause", "cancel"],
+    state: receipt ? "cancel_requested" : scenario === "disabled" ? "disabled" : "running",
+    allowed_actions: receipt ? [] : scenario === "disabled" ? ["cancel"] : ["pause", "cancel"],
     next_safe_action: receipt ? "await_cleanup" : "await_current_run", cleanup: "pending", controls: receipt ? [receipt] : [],
     active_run_id: SUPERVISED_RUN_ID, current_provider: "orders-backup", switch_reason: "transient_refusal",
     goal_summary: "Reconcile order totals", goal_sha256: "a".repeat(64), last_milestone: "check-tax", last_gain_age_seconds: 12,
@@ -77,7 +82,7 @@ export class CampaignFixtureApi {
   private cancellation?: AgentCampaignControlReceipt;
 
   constructor(private readonly scenario: Scenario | undefined, runs: FixtureRunRegistry) {
-    if (scenario === "supervised") {
+    if (hasActiveRun(scenario)) {
       runs.register({ runId: SUPERVISED_RUN_ID, targets: [PRIMARY_REPOSITORY], planTarget: FIXTURE_FLEET_PLAN_TARGET, terminalAfterEventReads: 1000 });
     }
   }

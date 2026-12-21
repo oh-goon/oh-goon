@@ -4,6 +4,7 @@ import hashlib
 import json
 import multiprocessing
 import os
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -44,6 +45,7 @@ from oh_goon.core.models.agent_repair import (
     provider_connection_digest,
 )
 from oh_goon.core.models.agent_review import AgentAdjudicationRecord, AgentReviewRecord
+from oh_goon.core.models.branch_advance import branch_round_run_id, is_branch_round_run_id
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
 from oh_goon.core.models.fleet_plan import ResolvedAgentStep, ResolvedCommandStep, ResolvedFleetPlan
 from oh_goon.core.models.fleet_plan_evidence import (
@@ -88,7 +90,7 @@ from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
 from oh_goon.runtime.execution import ExecutionCoordinator, ExecutionTicket
 from oh_goon.runtime.journal import CampaignControlConflict, Journal
 from oh_goon.services.fleet_plan_recovery import inspect_recovery
-from tests.factories.capabilities import capability_snapshot
+from tests.factories.capabilities import admit_test_run, capability_snapshot
 from tests.factories.fleet_plan_targets import (
     structural_execution_identity,
     structural_fleet_plan_target,
@@ -307,6 +309,7 @@ def settle(
     exit_code: int = 0,
     settlement: PlanStepSettlementEvidence | None = None,
     attempts: bool = True,
+    retain_feedback: bool = True,
     provider_failure: ProviderFailureEvidence | None = None,
     record: AgentReviewRecord | AgentAdjudicationRecord | None = None,
     worktree_files_after: tuple[str, ...] = (),
@@ -389,7 +392,9 @@ def settle(
                                     byte_count=len(diagnostic.strip()),
                                     source=output,
                                     physical_execution_id="physical-regression",
-                                ),
+                                )
+                                if retain_feedback
+                                else None,
                             ),
                         )
                         if retained
@@ -516,6 +521,112 @@ def decision(
         scope_identity=scope,
         regression_recovery=recovery,
     )
+
+
+def test_campaign_and_fleet_ids_cannot_be_repurposed_across_owners(tmp_path: Path) -> None:
+    journal, _, intent = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    with pytest.raises(JournalConflict):
+        admit_test_run(journal, intent.campaign_id, OperationAction.INIT, [])
+    assert journal.read_view().run_detail(intent.campaign_id) is None
+    admit_test_run(journal, "ordinary-run", OperationAction.INIT, [])
+    terminalize_run(journal, "ordinary-run", FleetRunTerminalIntent.CANCEL)
+    reserved = branch_round_run_id("selected-advance")
+    assert is_branch_round_run_id(reserved)
+    before = journal.read_view()
+    for selected in ("ordinary-run", reserved):
+        with pytest.raises(JournalConflict):
+            journal.begin_agent_campaign(
+                intent.model_copy(update={"campaign_id": selected}),
+                recovery_digest=_RECOVERY_DIGEST,
+            )
+        assert not journal.agent_campaign(selected).records
+    assert journal.read_view().revision == before.revision
+
+
+def test_sqlite_full_during_advancement_preserves_only_the_original_child(tmp_path: Path) -> None:
+    """Constrain the fixture's SQLite pager only. No filesystem fill or OS ENOSPC claim."""
+    journal, repository, _ = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    run_id, target = admit_phase(journal, repository)
+    settle(journal, repository, run_id, target)
+    before = journal.read_view()
+    db = journal._database
+    revision = db.durable_revision()
+    # A full-length, multibyte diagnostic requires overflow pages on this tiny DB.
+    pending = decision(journal).model_copy(
+        update={"message": "界" * MAX_AGENT_CAMPAIGN_MESSAGE_CHARS}
+    )
+    with db.execution_connection_scope():
+        connection = db._connection_scope.connection
+        count = int(connection.execute("PRAGMA page_count").fetchone()[0])
+        assert connection.execute(f"PRAGMA max_page_count = {count}").fetchone()[0] == count
+        with pytest.raises(sqlite3.DatabaseError) as full:
+            journal.commit_agent_campaign_decision(pending)
+        assert getattr(full.value, "sqlite_errorname", "") == "SQLITE_FULL"
+    observer = Journal(LocalDatabase(db.path, read_only=True))
+    after = observer.read_view()
+    assert observer._database.durable_revision() == revision
+    assert after.campaign(run_id) == before.campaign(run_id)
+    assert after.run_details() == before.run_details()
+    with pytest.raises(JournalConflict):
+        admit_phase(journal, repository, ordinal=2, phase="verification")
+    # Release the pager limit by closing its connection. The original controller
+    # can now publish the same choice exactly once without running the child again.
+    published = journal.commit_agent_campaign_decision(pending)
+    assert journal.commit_agent_campaign_decision(pending) == published
+    assert (
+        observer.read_view().required_run_detail(run_id).operations
+        == before.required_run_detail(run_id).operations
+    )
+    assert observer.read_view().run_detail("second") is None
+
+
+def test_missing_retained_regression_text_blocks_resume_even_with_output_digest(
+    tmp_path: Path,
+) -> None:
+    journal, repository, _ = campaign(
+        tmp_path, initial_phase="regression", recovery_digest=_RECOVERY_DIGEST
+    )
+    run_id, target = admit_phase(journal, repository, phase="regression", recoverable=True)
+    settle(journal, repository, run_id, target, exit_code=1, retain_feedback=False)
+    reopened = Journal(LocalDatabase(tmp_path / "state.db"))
+    cut = reopened.agent_campaign(run_id)
+    detail = reopened.read_view().required_run_detail(run_id)
+    (output,) = detail.feedback.steps[0].outputs
+    assert output.byte_count and output.sha256 and output.retained_sha256 is None
+    assert not detail.feedback.steps[0].retained_diagnostics
+    assert regression_recovery(detail) is None
+    assert inspect_recovery(cut, (detail,), approved=True, now=utc_now()).action == "blocked"
+    reopened.control_agent_campaign(run_id, _control(cut, "pause", "pause-missing"))
+    paused = reopened.agent_campaign(run_id)
+    with pytest.raises(JournalConflict):
+        reopened.control_agent_campaign(run_id, _control(paused, "resume", "resume-missing"))
+    assert reopened.agent_campaign(run_id) == paused
+    assert reopened.read_view().run_detail("second") is None
+
+
+def test_late_verified_success_cannot_overtake_a_committed_cancel(tmp_path: Path) -> None:
+    journal, repo, _ = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    first, review = admit_phase(journal, repo)
+    settle(journal, repo, first, review)
+    journal.commit_agent_campaign_decision(decision(journal))
+    second, check = admit_phase(journal, repo, ordinal=2, phase="verification")
+    settle(journal, repo, second, check)
+    pending = decision(journal, decision_id="success", stop=AgentRepairStopReason.CONVERGED)
+    operator = Journal(LocalDatabase(tmp_path / "state.db"))
+    receipt = operator.control_agent_campaign(
+        first, _control(operator.agent_campaign(first), "cancel", "before-publication")
+    )
+    assert receipt.active_run_id is None
+    with pytest.raises(CampaignControlConflict):
+        journal.commit_agent_campaign_decision(pending)
+    cancelled = journal.commit_agent_campaign_decision(
+        decision(journal, decision_id="stop", stop=AgentRepairStopReason.CANCELLED)
+    )
+    with pytest.raises(JournalConflict):
+        operator.commit_agent_campaign_decision(pending)
+    assert operator.agent_campaign(first) == cancelled
+    assert not operator.agent_campaign_result(first).converged
+    assert all(detail.outcome.value == "SUCCESS" for detail in operator.read_view().run_details())
 
 
 def test_admission_and_exact_phase_linkage_rollback_together(
@@ -645,6 +756,84 @@ def test_control_pause_settles_inflight_child_but_fences_even_prepared_admission
     with pytest.raises(CampaignControlConflict):
         observer.control_agent_campaign("campaign", _control(terminal, "cancel", "late"))
     assert observer.agent_campaign("campaign") == terminal
+
+
+def test_stop_survives_reload_and_reapproval_cannot_revive_old_intent(tmp_path: Path) -> None:
+    journal, repo, intent = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    original = journal.agent_campaign("campaign")
+    assert journal.require_supervision("campaign") == 0
+    before = _control(original, "pause", "before-stop")
+    run_id, target = admit_phase(journal, repo)
+    admin = Journal(LocalDatabase.open_existing_for_control(tmp_path / "state.db"))
+    disable = admin.change_supervision(
+        expected_revision=0, reason="scope_breach", request_id="stop"
+    )
+    assert disable == admin.change_supervision(
+        expected_revision=0, reason="scope_breach", request_id="stop"
+    )
+    with pytest.raises(JournalConflict, match="another decision"):
+        admin.change_supervision(expected_revision=0, reason="operator_hold", request_id="stop")
+    stopped = journal.agent_campaign("campaign")
+    assert stopped.supervision_stop_revision == disable.revision
+    assert stopped.control_actions == ("cancel",)
+    with pytest.raises(CampaignControlConflict):
+        admin.control_agent_campaign("campaign", before)
+    with pytest.raises(JournalConflict, match="Drain"):
+        admin.change_supervision(
+            expected_revision=disable.revision, reason="reapproved", request_id="approve"
+        )
+    # Disabling does not kill a worker or discard evidence.
+    settle(journal, repo, run_id, target)
+    approved = admin.change_supervision(
+        expected_revision=disable.revision, reason="reapproved", request_id="approve"
+    )
+    assert journal.require_supervision("fresh") == approved.revision
+    with pytest.raises(JournalConflict, match="Supervision stopped"):
+        journal.commit_agent_campaign_decision(decision(journal))
+    with pytest.raises(JournalConflict, match="Supervision"):
+        journal.begin_agent_campaign(
+            intent.model_copy(update={"campaign_id": "fresh"}), recovery_digest=_RECOVERY_DIGEST
+        )
+    with pytest.raises(JournalConflict, match="Supervision"):
+        journal.require_supervision("campaign")
+    journal.commit_agent_campaign_decision(
+        decision(journal, stop=AgentRepairStopReason.SUPERVISION_DISABLED)
+    )
+    fresh = journal.begin_agent_campaign(
+        intent.model_copy(update={"campaign_id": "fresh"}),
+        recovery_digest=_RECOVERY_DIGEST,
+        supervision_revision=approved.revision,
+    )
+    assert fresh.controller_revision and fresh.supervision_stop_revision is None
+    assert admin.read_view().required_run_detail(run_id).outcome.value == "SUCCESS"
+    assert (
+        admin.agent_campaign_result("campaign").stop_reason
+        is AgentRepairStopReason.SUPERVISION_DISABLED
+    )
+
+
+def test_unsettled_success_trips_supervision_in_original_report_transaction(tmp_path: Path) -> None:
+    journal, repo, intent = campaign(
+        tmp_path, initial_phase="verification", recovery_digest=_RECOVERY_DIGEST
+    )
+    run_id, target = admit_phase(journal, repo, phase="verification")
+    settle(journal, repo, run_id, target, attempts=False)
+    reopened = Journal(LocalDatabase.open_existing_for_control(tmp_path / "state.db"))
+    stop = reopened.read_view().supervision_change()
+    assert stop and stop.fact.campaign_id == "campaign" and stop.fact.reason == "false_success"
+    assert not stop.fact.enabled
+    with pytest.raises(JournalConflict, match="Supervision stopped"):
+        journal.commit_agent_campaign_decision(
+            decision(journal, stop=AgentRepairStopReason.CONVERGED)
+        )
+    with pytest.raises(JournalConflict, match="Supervision"):
+        reopened.begin_agent_campaign(
+            intent.model_copy(update={"campaign_id": "next"}), recovery_digest=_RECOVERY_DIGEST
+        )
+    assert reopened.agent_campaign("campaign").terminal_decision is None
+    manual = reopened.begin_agent_campaign(intent.model_copy(update={"campaign_id": "manual"}))
+    assert manual.controller_revision is None
+    assert len(reopened.read_view().run_details()) == 1
 
 
 def test_only_current_supervised_preview_accepts_one_control_per_request(tmp_path: Path) -> None:
@@ -1453,6 +1642,13 @@ def test_provider_switch_binds_failure_successor_and_convergence(
             )
     committed = journal.commit_agent_campaign_decision(choice)
     assert journal.commit_agent_campaign_decision(choice) == committed
+    assert committed.intent is not None
+    assert journal.read_view().campaign_run_owner("new") == "campaign"
+    with pytest.raises(JournalConflict, match="reserved"):
+        journal.begin_agent_campaign(
+            committed.intent.model_copy(update={"campaign_id": "new"}),
+            recovery_digest=_RECOVERY_DIGEST,
+        )
     with pytest.raises(JournalConflict, match="predecessor"):
         journal.commit_agent_campaign_decision(choice.model_copy(update={"decision_id": "other"}))
     with monkeypatch.context() as clock:

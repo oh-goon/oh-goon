@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from pydantic import Field
+from pydantic import AwareDatetime, Field
 
 from oh_goon.core.models.agent_campaign_control import AgentCampaignControlReceipt
 from oh_goon.core.models.agent_repair import AgentCampaignFact
@@ -95,6 +95,34 @@ class CampaignControlCommitted:
     fact: CampaignControl
 
 
+SupervisionReason = Literal[
+    "operator_hold", "duplicate_effect", "scope_breach", "false_success", "reapproved"
+]
+
+
+class SupervisionChange(ImmutableModel):
+    """Local admission policy only. No campaign, schedule or worker launch authority."""
+
+    kind: Literal["supervision"] = "supervision"
+    expected_revision: int = Field(strict=True, ge=0)
+    reason: SupervisionReason
+    request_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+    recorded_at: AwareDatetime
+    campaign_id: str | None = Field(default=None, min_length=1, max_length=160)
+
+    @property
+    def enabled(self) -> bool:
+        return self.reason == "reapproved"
+
+
+@dataclass(frozen=True, slots=True)
+class SupervisionCommitted:
+    revision: int
+    session_id: str
+    fact: SupervisionChange
+
+
+CampaignJournalFact = AgentCampaignFact | CampaignController | CampaignControl | SupervisionChange
 OperationFact = OperationCommitted | FleetOperationCommitted
 JournalEntry = (
     OperationFact
@@ -104,4 +132,5 @@ JournalEntry = (
     | AgentCampaignCommitted
     | CampaignControllerCommitted
     | CampaignControlCommitted
+    | SupervisionCommitted
 )

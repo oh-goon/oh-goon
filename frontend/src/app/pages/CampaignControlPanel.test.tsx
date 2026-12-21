@@ -42,6 +42,17 @@ const button = (name: string) => screen.getByRole("button", { name });
 const refresh = () => fireEvent.click(button("Refresh campaign"));
 
 describe("Supervised campaign controls", () => {
+  it("keeps an admitted Run and its cancellation visible after supervision is disabled", async () => {
+    const client = new ControlClient();
+    client.change({ state: "disabled", allowed_actions: ["cancel"], next_safe_action: "await_current_run" });
+    const panel = await mount(client);
+    expect(screen.getByText("Supervision disabled")).toBeVisible();
+    expect(screen.getByText("Wait for the active Run to settle.")).toBeVisible();
+    expect(panel.getByRole("button", { name: "Review cancellation" })).toBeEnabled();
+    expect(panel.queryByRole("button", { name: /pause|resume/i })).toBeNull();
+    expect(client.submissions).toEqual([]);
+  });
+
   it("binds a single explicit request to the preview and reads a lost receipt without replay", async () => {
     const client = new ControlClient();
     const panel = await mount(client);

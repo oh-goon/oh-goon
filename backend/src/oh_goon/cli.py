@@ -112,6 +112,10 @@ def _first_command_result(
 
 
 def _run_pre_runtime_command(args: argparse.Namespace) -> int | None:
+    if args.command == "runs" and args.runs_command == "supervision":
+        from oh_goon.cli_campaign_control import run_supervision_control
+
+        return run_supervision_control(args)
     if args.command == "runs" and args.runs_command == "campaign-control":
         from oh_goon.cli_campaign_control import run_campaign_control
 

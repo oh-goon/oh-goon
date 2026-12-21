@@ -15,7 +15,7 @@ from oh_goon.core.models.agent_providers import (
     PiSessionCleanupUnverified,
     PiSessionHistoryUnqualified,
 )
-from oh_goon.core.models.agent_repair import AgentCampaignReadback
+from oh_goon.core.models.agent_repair import AgentCampaignDecision, AgentCampaignReadback
 from oh_goon.core.models.execution_observability import ExecutionTimeBucket, FleetExecutionTimeline
 from oh_goon.core.models.fleet import OperationState
 from oh_goon.core.models.fleet_failures import (
@@ -63,7 +63,11 @@ from oh_goon.runtime._journal_failure_projection import (
     current_failure,
 )
 from oh_goon.runtime.execution_timeline_read import project_bounded_execution_timeline
-from oh_goon.runtime.journal_facts import CampaignControllerCommitted, JournalEntry
+from oh_goon.runtime.journal_facts import (
+    CampaignControllerCommitted,
+    JournalEntry,
+    SupervisionCommitted,
+)
 from oh_goon.runtime.journal_index import (
     JournalIndex,
     pi_session_origin_observation,
@@ -153,6 +157,28 @@ class JournalReadView:
     def campaign_controller(self, campaign_id: str) -> CampaignControllerCommitted | None:
         return self._index.campaign_controllers.get(campaign_id)
 
+    def campaign_run_owner(self, fleet_run_id: str) -> str | None:
+        """Include a frozen first Run and named provider successors before admission."""
+        return self._index.campaign_run_owners.get(fleet_run_id)
+
+    def supervision_change(self, request_id: str | None = None) -> SupervisionCommitted | None:
+        if request_id is None:
+            return self._index.latest_supervision
+        return self._index.supervision_changes.get(request_id)
+
+    def supervision_stop(self, campaign_id: str) -> int | None:
+        """A new approval can never restart work authorized before a stop."""
+        stopped_at = self._index.supervision_stop_revision
+        if not stopped_at or self.campaign_controller(campaign_id) is None:
+            return None
+        history = self._index.campaigns[campaign_id]
+        if history[0].revision > stopped_at:
+            return None
+        last = history[-1].fact
+        if isinstance(last, AgentCampaignDecision) and last.stop_reason is not None:
+            return None
+        return stopped_at
+
     def campaign_control(self, campaign_id: str) -> AgentCampaignControlReceipt | None:
         controls = self._index.campaign_controls.get(campaign_id, ())
         return controls[-1] if controls else None
@@ -167,6 +193,7 @@ class JournalReadView:
             journal_revision=self.revision,
             records=self._index.campaigns.get(campaign_id, ()),
             controller_revision=owner.revision if owner is not None else None,
+            supervision_stop_revision=self.supervision_stop(campaign_id),
             controls=self._index.campaign_controls.get(campaign_id, ()),
         ).model_copy(deep=True)
 

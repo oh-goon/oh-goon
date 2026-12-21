@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from oh_goon.core.errors import ExecutionBusy
+from oh_goon.core.errors import ExecutionBusy, InvalidRequest
 from oh_goon.core.models.branch_advance import branch_round_run_id
 from oh_goon.core.models.schedule import ScheduleDefinition, ScheduleOccurrenceRepositoryRun
 from oh_goon.core.models.schedule_execution import (
@@ -14,24 +15,46 @@ from oh_goon.core.models.schedule_execution import (
     parse_schedule_run,
 )
 from oh_goon.core.models.writable_schedule import (
+    ApprovedTaskBatch,
     ScheduledWritableRound,
     WritableScheduleTask,
     writable_schedule_advance_id,
     writable_schedule_run_id,
 )
+from oh_goon.core.schedule_transitions import begin_schedule_run, settle_if_complete
 from oh_goon.core.time import utc_now
 from oh_goon.core.vocabulary import (
     ScheduleExecutionStatus,
     ScheduleRepositoryRunStatus,
     ScheduleState,
 )
-from oh_goon.services.schedule_admission import ScheduleAdmissionPlan, next_writable_task_index
+from oh_goon.runtime.database import LocalDatabase
+from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
+from oh_goon.runtime.execution import ExecutionCoordinator
+from oh_goon.runtime.journal import Journal
+from oh_goon.runtime.safety import RuntimeSafetyGate
+from oh_goon.runtime.schedule_definitions import ScheduleDefinitionStore
+from oh_goon.runtime.schedule_executions import ScheduleExecutionStore
+from oh_goon.services.invariant_auditor import SystemInvariantAuditor
+from oh_goon.services.runtime_safety import RuntimeSafetyService
+from oh_goon.services.schedule_admission import (
+    ScheduleAdmissionPlan,
+    ScheduleAdmissionPlanner,
+    next_writable_task_index,
+)
+from oh_goon.services.schedule_task_documents import bind_task_document
 from oh_goon.services.schedule_timing import ScheduleTimingDecision, schedule_timing_decision
 from oh_goon.services.schedules import ScheduleService
 from tests.factories.schedules import (
+    schedule_create,
     schedule_definition,
     schedule_run_record,
     scheduled_fleet_run_intent,
+)
+from tests.unit.runtime.test_branch_advances import (
+    _published_seed,
+    _set_schedule_state,
+    _writable_policy,
 )
 
 
@@ -202,6 +225,104 @@ def test_next_writable_index_requires_a_successful_predecessor() -> None:
     )
     assert next_writable_task_index(observed(successor, True), generation) == 2
     assert next_writable_task_index(observed(seed, False), generation) is None
+
+
+def _planner(database: LocalDatabase) -> ScheduleAdmissionPlanner:
+    executions = ScheduleExecutionStore(database)
+    auditor = SystemInvariantAuditor(
+        database,
+        Journal(database),
+        ExecutionCoordinator(database),
+        RepositoryEffectAttemptStore(database),
+        executions,
+    )
+    return ScheduleAdmissionPlanner(
+        database,
+        ScheduleDefinitionStore(database),
+        executions,
+        auditor,
+        RuntimeSafetyService(auditor, RuntimeSafetyGate()),
+    )
+
+
+def test_writable_refill_freezes_order_on_one_tick_and_selects_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = LocalDatabase(tmp_path / "state.sqlite")
+    seed = _published_seed(database, tmp_path)
+    policy = _writable_policy(seed)
+    policy = policy.model_copy(update={"tasks": policy.tasks[:1]})
+    definitions = ScheduleDefinitionStore(database)
+    definition = definitions.create(
+        "writable", schedule_create(repository_ids=(seed.repository_id,)), writable_policy=policy
+    )
+    selected = definition.schedule_id
+    generation = definition.generation_id
+    publication = tmp_path / "approved.json"
+    definitions.bind_approved_task_document(
+        selected,
+        expected_generation_id=generation,
+        document=bind_task_document(publication, protected_roots=()),
+    )
+    now = definition.created_at + timedelta(days=1)
+    monkeypatch.setattr("oh_goon.services.schedule_timing.utc_now", lambda: now)
+    planner = _planner(database)
+    with pytest.raises(InvalidRequest):
+        planner.plan(selected)
+    first = planner.plan_scheduled(selected)
+    assert first is not None
+    initial = first[0]
+    assert initial.intent.writable_round and initial.intent.writable_round.task == policy.tasks[0]
+    # Supply a completed predecessor as scheduler evidence. This fixture runs no Agent.
+    executions = ScheduleExecutionStore(database)
+    pending = executions.insert(
+        begin_schedule_run(
+            schedule_run_id=writable_schedule_run_id(generation, 0),
+            schedule_id=selected,
+            intent=initial.intent,
+            started_at=now,
+        ),
+        expected_durable_revision=initial.durable_revision,
+    )
+    predecessor = branch_round_run_id(seed.advance_id)
+    success = ScheduleOccurrenceRepositoryRun(
+        repository_id=seed.repository_id,
+        fleet_run_id=predecessor,
+        status=ScheduleRepositoryRunStatus.SUCCESSFUL,
+    )
+    completed = settle_if_complete(
+        pending.model_copy(update={"repository_runs": (success,)}), finished_at=now
+    )
+    executions.compare_and_set(pending, completed)
+
+    approved = (
+        WritableScheduleTask(task_id="z", prompt="First approved refill"),
+        WritableScheduleTask(task_id="a", prompt="Second approved refill"),
+    )
+    publication.write_text(ApprovedTaskBatch(tasks=approved).model_dump_json())
+    paused = definitions.replace(selected, _set_schedule_state(definition, ScheduleState.PAUSED))
+    now += timedelta(days=1)
+    reopened = LocalDatabase(database.path)
+    after_restart = _planner(reopened)
+    unchanged = reopened.durable_revision()
+    assert after_restart.plan_scheduled(selected) is None
+    assert reopened.durable_revision() == unchanged
+    definitions.replace(selected, _set_schedule_state(paused, ScheduleState.ACTIVE))
+    assert after_restart.plan_scheduled(selected) is None
+    assert executions.find(writable_schedule_run_id(generation, 1)) is None
+    publication.write_text("invalid replacement must not override frozen tasks")
+    restored = _planner(LocalDatabase(database.path)).plan_scheduled(selected)
+    assert restored is not None
+    assert restored[0].intent.writable_round == ScheduledWritableRound(
+        task=approved[0],
+        task_index=1,
+        native_selection_id=policy.native_selection_id,
+        predecessor_run_id=predecessor,
+        advance_id=writable_schedule_advance_id(writable_schedule_run_id(generation, 1)),
+    )
+    with database.transaction() as connection:
+        assert definitions.writable_task_in(connection, generation, policy, 2) == approved[1]
+    assert not Journal(database).read_view().run_details()
 
 
 def _scheduled_admission(

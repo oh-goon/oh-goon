@@ -69,6 +69,10 @@ def inspect_recovery(
         return RepairRecoveryInspection("terminal", terminal.stop_reason.value, None, remaining)
     if not approved:
         return blocked("Campaign was not approved for automatic recovery")
+    if retained.supervision_stop_revision is not None:
+        return blocked(
+            "Supervision stopped. Inspect the original Runs and request a fresh approval."
+        )
     control = retained.controls[-1] if retained.controls else None
     if control and control.action == "cancel":
         return blocked("Campaign cancellation is recorded. Inspect the original Run for cleanup.")

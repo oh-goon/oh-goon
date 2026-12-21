@@ -146,6 +146,12 @@ See [sharing reviewed context and working on separate branches](AGENT_PROVIDERS.
 
 ### Scheduled writable rounds
 
+The [supervised campaign stop](AGENT_PROVIDERS.md#roll-out-supervised-repair-and-return-to-manual-operation)
+does not edit Schedule state or release a branch reservation. Pause the
+Schedule separately if its trigger must stop. A campaign ID or an approved
+replacement Run cannot claim a reserved round or parallel lane. Finishing
+or reapproving a campaign cannot publish a branch or append scheduled work.
+
 Start the app with the selected managed Pi profile and registered receiving
 checkout using the same `--scheduled-agent-*` options. First publish a verified
 candidate to the checkout's dedicated local branch using `runs advance-candidate`.
