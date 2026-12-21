@@ -314,7 +314,19 @@ Runtime safety is proved by behavioral backend and integration tests that exerci
 
 Repository check implementations live under [backend/src/oh_goon/repository_tooling/](../backend/src/oh_goon/repository_tooling/), invoked through named backend project entrypoints. [scripts/](../scripts/README.md) owns launch support and repository-tooling tests; product runtime owners do not import repository checks. Private names, call chains, documentation sentences, and historical file splits are not compatibility contracts.
 
-Architecture checks therefore certify public protocol/schema identities and cross-owner package/import structure, not private local/helper names or source-expression spelling. Behavioral outcomes remain executable-test authority. Scout is owned by package membership; League Team identity is owned by descendant Git roots; canonical source exclusions are exact current artifact classes rather than historical name prefixes.
+The [backend boundary check](../backend/src/oh_goon/repository_tooling/architecture/backend_boundary_contract.py)
+compares package components across absolute, relative and member imports.
+The workflow and self-certification CLI entry points retain only their named
+tooling dependencies. Those exceptions do not transfer to runtime owners.
+Scout can read the original database and Journal. Execution owners cannot
+use Scout for control decisions. Repository Understanding qualification and
+Hashmarks retrieval also have separate import boundaries in both directions.
+
+The [WP03 examples](development/FORMAL_VERIFICATION_HANDOFF.md#wp03-architecture-enforcement)
+pair allowed changes with rejected ones and identify the remaining limits.
+Behavioral outcomes remain executable-test authority. Scout is owned by package
+membership, League Team identity by descendant Git roots and canonical source
+exclusions by exact current artifact classes.
 
 ## Responsibility-first names and product vocabulary
 

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
-from tests.factories.x0_architecture import replace_python_syntax
+from tests.factories.x0_architecture import replace_python_syntax, write_x0_rule_sources
 
 from oh_goon.repository_tooling.architecture.repository_layout import ROOT
 from oh_goon.repository_tooling.architecture.x0_single_execution_contract import (
@@ -14,9 +16,10 @@ from oh_goon.repository_tooling.architecture.x0_single_execution_contract import
 )
 
 
-@pytest.fixture
-def baseline(tmp_path: Path) -> Path:
-    package = tmp_path / "backend/src/oh_goon"
+@pytest.fixture(scope="module")
+def worker_sources(tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, str]:
+    # Check the canonical inputs once. Each mutation receives its own files.
+    sources = {}
     for relative in (
         "services/fleet_run_control_plane.py",
         "runtime/execution/run_supervisor.py",
@@ -26,11 +29,16 @@ def baseline(tmp_path: Path) -> Path:
         "_application_worker_runtime.py",
         "_application_services.py",
     ):
-        target = package / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text((ROOT / "backend/src/oh_goon" / relative).read_text())
+        path = f"backend/src/oh_goon/{relative}"
+        sources[path] = (ROOT / path).read_text(encoding="utf-8")
+    package = write_x0_rule_sources(tmp_path_factory.mktemp("worker"), sources)
     assert _check_run_worker_custody(package) == []
-    return package
+    return MappingProxyType(sources)
+
+
+@pytest.fixture
+def baseline(tmp_path: Path, worker_sources: Mapping[str, str]) -> Path:
+    return write_x0_rule_sources(tmp_path, worker_sources)
 
 
 @pytest.mark.parametrize(
@@ -129,6 +137,16 @@ def test_unrelated_activation_does_not_decide_worker_custody(baseline: Path) -> 
             "from oh_goon.application import ApplicationRuntime\n"
             "def bypass():\n    return ApplicationRuntime.build()\n",
         ),
+        (
+            "_application_worker.py",
+            "from ._application_services import build_product_services as build\n"
+            "def bypass(foundation):\n    return build(foundation)\n",
+        ),
+        (
+            "_application_worker.py",
+            "from ._application_foundation import configured_executor_pool as discover\n"
+            "def bypass():\n    return discover()\n",
+        ),
     ],
 )
 def test_second_execution_or_startup_path_rejected(
@@ -139,7 +157,22 @@ def test_second_execution_or_startup_path_rejected(
     assert _check_run_worker_custody(baseline)
 
 
-def test_product_cannot_omit_captured_worker_submission(baseline: Path) -> None:
+def test_unrelated_bootstrap_symbols_do_not_supply_application_startup(
+    baseline: Path,
+) -> None:
+    path = baseline / "_application_worker.py"
+    path.write_text(
+        path.read_text()
+        + "\nfrom other import ApplicationRuntime, configured_executor_pool\n"
+        "def observe():\n    return ApplicationRuntime.build(), configured_executor_pool()\n"
+    )
+    assert _check_run_worker_custody(baseline) == []
+
+
+@pytest.mark.parametrize("change", ["omitted", "none"])
+def test_product_cannot_omit_captured_worker_submission(
+    baseline: Path, change: str
+) -> None:
     path = baseline / "_application_services.py"
     tree = ast.parse(path.read_text())
     changed = False
@@ -149,16 +182,32 @@ def test_product_cannot_omit_captured_worker_submission(baseline: Path) -> None:
             and isinstance(node.func, ast.Name)
             and node.func.id == "FleetRunControlPlane"
         ):
-            original = len(node.keywords)
-            node.keywords = [
-                keyword
-                for keyword in node.keywords
-                if keyword.arg != "worker_configuration"
-            ]
-            changed = changed or len(node.keywords) != original
+            for keyword in node.keywords:
+                if keyword.arg == "worker_configuration":
+                    if change == "omitted":
+                        node.keywords.remove(keyword)
+                    else:
+                        keyword.value = ast.Constant(None)
+                    changed = True
+                    break
     assert changed
     path.write_text(ast.unparse(tree) + "\n")
     assert _check_run_worker_custody(baseline)
+
+
+def test_configured_primary_cannot_mask_another_disabled_control_plane(
+    baseline: Path,
+) -> None:
+    path = baseline / "_application_services.py"
+    path.write_text(
+        path.read_text()
+        + "\nfrom .services.fleet_run_control_plane import FleetRunControlPlane as Plane\n"
+        "def alternate(*args):\n    return Plane(*args, worker_configuration=None)\n"
+    )
+    assert any(
+        issue.path == path and "worker configuration" in issue.message
+        for issue in _check_run_worker_custody(baseline)
+    )
 
 
 def test_claim_must_precede_effectful_composition(baseline: Path) -> None:
@@ -218,6 +267,113 @@ def test_worker_import_origin_cannot_be_replaced_by_a_same_named_parameter(
     assert any(
         issue.path == path
         and "execute_handoff -> bind_process_child_custody" in issue.message
+        for issue in issues
+    )
+
+
+def test_required_imports_must_reach_the_original_workers_and_composition(
+    baseline: Path,
+) -> None:
+    changes = {
+        "_application_worker.py": "oh_goon.engine.command",
+        "runtime/execution/run_supervisor.py": "oh_goon.engine.command",
+        "_application_worker_runtime.py": "oh_goon.services.fleet_run_execution",
+        "_application_services.py": "oh_goon.services.fleet_run_control_plane",
+    }
+    for relative, module in changes.items():
+        path = baseline / relative
+        path.write_text(
+            replace_python_syntax(
+                path.read_text(), f"from {module} import", "from other import"
+            )
+        )
+
+    issues = _check_run_worker_custody(baseline)
+    assert {issue.path for issue in issues} == {
+        baseline / relative for relative in changes
+    }
+
+
+def test_delayed_calls_cannot_supply_required_worker_edges(baseline: Path) -> None:
+    bootstrap = baseline / "_application_worker.py"
+    bootstrap.write_text(
+        replace_python_syntax(
+            bootstrap.read_text(),
+            "bind_process_child_custody()",
+            "unused = lambda: bind_process_child_custody()",
+        )
+    )
+    runtime = baseline / "_application_worker_runtime.py"
+    source = runtime.read_text()
+    claim = next(
+        ast.unparse(node)
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "require_claimed_fleet_worker"
+    )
+    runtime.write_text(replace_python_syntax(source, claim, f"def unused(): {claim}"))
+
+    issues = _check_run_worker_custody(baseline)
+    assert {issue.path for issue in issues} == {bootstrap, runtime}
+
+
+def test_run_entry_and_direct_composition_exports_remain_worker_owned(
+    baseline: Path,
+) -> None:
+    product = baseline / "_application_services.py"
+    product.write_text(
+        product.read_text()
+        + "\nfrom .services.fleet_run_execution import FleetRunExecution as RunOwner\n"
+        "def local():\n"
+        "    from .services.fleet_run_execution import FleetRunExecution as LocalOnly\n"
+        "    return LocalOnly\n"
+        "LocalOnly = object\n"
+    )
+    ordinary = baseline / "services/projection.py"
+    ordinary.write_text(
+        "from .._application_services import LocalOnly\n"
+        "from .._application_worker import capture_run_worker_submission as submit\n"
+    )
+    imports = (
+        "from .._application_worker import execute_handoff as run",
+        "from oh_goon._application_worker import main",
+        "from oh_goon._application_worker import *",
+        "from oh_goon._application_worker import build_claimed_run_execution",
+        "from .fleet_run_control_plane import FleetRunExecution",
+        "from .._application_services import RunOwner",
+        "import oh_goon._application_services as wiring\nrun = wiring.RunOwner",
+    )
+    forbidden = set()
+    for index, source in enumerate(imports):
+        path = baseline / f"services/alternate_{index}.py"
+        path.write_text(source + "\n")
+        forbidden.add(path)
+
+    issues = _check_run_worker_custody(baseline)
+    assert {issue.path for issue in issues} == forbidden
+
+
+def test_parent_composition_can_delegate_recovery_but_cannot_export_execution(
+    baseline: Path,
+) -> None:
+    product = baseline / "_application_services.py"
+    product.write_text(
+        product.read_text()
+        + "\nfrom .services.fleet_run_execution import FleetRunExecution as RunOwner\n"
+        "delegate = RunOwner.resume_local_lace_takeover\n"
+    )
+    assert _check_run_worker_custody(baseline) == []
+    product.write_text(
+        replace_python_syntax(
+            product.read_text(),
+            "RunOwner.resume_local_lace_takeover",
+            "RunOwner.execute",
+        )
+    )
+    issues = _check_run_worker_custody(baseline)
+    assert any(
+        issue.path == product and "FleetRunExecution.execute" in issue.message
         for issue in issues
     )
 
@@ -285,6 +441,8 @@ def test_canonical_composition_can_alias_its_execution_owner(
             isinstance(node, ast.ImportFrom)
             and node.module == "oh_goon.services.fleet_run_execution"
         ):
+            node.level = 1
+            node.module = "services.fleet_run_execution"
             for imported in node.names:
                 if imported.name == "FleetRunExecution":
                     imported.asname = "RunOwner"
