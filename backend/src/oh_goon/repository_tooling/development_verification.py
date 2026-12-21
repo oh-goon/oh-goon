@@ -91,6 +91,9 @@ _MERGE_MARKER = "not certification and not slow and not daily"
 # These campaigns launch multiple real workers per case. A shared batch of
 # 64 exhausted the hosted window in serial timeout recovery. Give each
 # admitted case its own ordinary batch without selecting any extra work.
+_NATIVE_RECOVERY_SUITE = (
+    "backend/tests/integration/services/test_native_agent_regression_recovery.py"
+)
 _CAMPAIGN_PROCESS_SUITES = frozenset(
     {
         "backend/tests/integration/api/test_agent_campaign_controls.py",
@@ -102,7 +105,7 @@ _CAMPAIGN_PROCESS_SUITES = frozenset(
         "backend/tests/integration/services/test_cli_campaign_control.py",
         "backend/tests/integration/services/test_cli_goal_milestones.py",
         "backend/tests/integration/services/test_cli_workflow_lifecycle.py",
-        "backend/tests/integration/services/test_native_agent_regression_recovery.py",
+        _NATIVE_RECOVERY_SUITE,
     }
 )
 _PYTEST_BATCH_SECONDS = 180
@@ -1517,7 +1520,11 @@ def execute_change(
         with tempfile.TemporaryDirectory(prefix="oh-goon-change-result-") as directory:
             report = Path(directory) / "pytest.json"
             isolated = {
-                row["selector"]
+                # The two protected journeys reserve 240 s for the campaign
+                # and 30 s for startup, fresh-process readback and cleanup.
+                row["selector"]: 270
+                if row["file"] == _NATIVE_RECOVERY_SUITE
+                else _PYTEST_BATCH_SECONDS
                 for key in ("pytest_admission", "dependency_admission")
                 for row in plan.evidence.get(key, {}).get("collection", {}).get("selected", [])
                 if row["file"] in _CAMPAIGN_PROCESS_SUITES
@@ -1542,8 +1549,8 @@ def execute_change(
                 "--batch-timeout",
                 str(_PYTEST_BATCH_SECONDS),
                 *(
-                    f"--member-timeout={member}={_PYTEST_BATCH_SECONDS}"
-                    for member in sorted(isolated)
+                    f"--member-timeout={member}={seconds}"
+                    for member, seconds in sorted(isolated.items())
                 ),
                 "--marker",
                 _MERGE_MARKER,

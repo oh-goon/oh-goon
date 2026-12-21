@@ -688,6 +688,12 @@ Backend integration keeps its 180-second batch deadline. The exact native-collec
 `test_one_hundred_real_run_storage_retention` member runs alone with a 900-second
 deadline: the unchanged 100-worker journey measured 529 seconds and includes Iris,
 cancellation, live-lease pruning, retained history, exports and CLI readback.
+The ordinary and goal variants of native regression recovery each start
+ten or eleven protected workers. Two hosted runs exhausted 165 seconds
+before the final verification could settle. Both selected and full integration
+checks give each of these fixtures 240 seconds for the campaign and a
+270-second outer deadline including setup, readback and cleanup. Each Step
+still has 20 seconds. These test budgets do not change runtime defaults.
 Cross-owner integration isolates the native Iris `two-real-clock-occurrences`
 case with a 240-second outer deadline. The case retains its own 176-second
 completion deadline, including cleanup. In the November 24 run it passed in

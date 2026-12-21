@@ -102,6 +102,9 @@ def test_native_harness_recovers_failed_regression_through_fresh_protected_phase
         native_agent=selected,
         process_isolation=backend,
         milestones=milestones,
+        # Ten or eleven protected worker launches can consume 165 s before
+        # final verification under load. Keep the 20 s per-Step watchdog.
+        native_campaign_seconds=240,
     )
     _assert_recovery(report, milestones)
     print(
