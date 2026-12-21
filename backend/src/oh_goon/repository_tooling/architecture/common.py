@@ -6,6 +6,7 @@ from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from importlib.util import resolve_name
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -94,6 +95,7 @@ class PythonImportDeclaration:
     level: int
     local_name: str | None
     spelling: str
+    module_scope: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +111,7 @@ class PythonSemanticFacts:
 
     calls: tuple[tuple[str, ast.Call], ...]
     references: frozenset[str]
+    conditional_imports: frozenset[str]
     imports: frozenset[str]
     import_declarations: tuple[PythonImportDeclaration, ...]
     string_literals: tuple[str, ...]
@@ -191,7 +194,9 @@ def _python_import_declaration(fact: dict[str, Any]) -> PythonImportDeclaration:
         raise ValueError("Architecture Python import declaration is malformed")
     spelling = source_import_name(fact)
     assert spelling is not None
-    return PythonImportDeclaration(module, name, level, local_name, spelling)
+    return PythonImportDeclaration(
+        module, name, level, local_name, spelling, fact.get("scope", {}).get("kind") == "module"
+    )
 
 
 def source_binding_name(fact: dict[str, Any], *, imported_only: bool) -> str | None:
@@ -232,6 +237,136 @@ def _node_byte_range(node: ast.AST, line_offsets: list[int]) -> tuple[int, int] 
     )
 
 
+def _call_argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
+    if len(call.args) > position:
+        return call.args[position]
+    return next((item.value for item in call.keywords if item.arg == keyword), None)
+
+
+def _native_argument(fact: dict[str, Any], position: int, keyword: str) -> dict[str, Any]:
+    return next(
+        (
+            argument
+            for argument in fact["arguments"]
+            if (argument["kind"] == "positional" and argument["index"] == position)
+            or (argument["kind"] == "keyword" and argument["name"] == keyword)
+        ),
+        {},
+    )
+
+
+def _native_literal_argument(fact: dict[str, Any], position: int, keyword: str) -> str | None:
+    argument = _native_argument(fact, position, keyword)
+    literal = argument.get("literal")
+    if (
+        argument.get("qualification") == "qualified"
+        and not argument.get("conditions")
+        and isinstance(literal, str)
+    ):
+        return literal
+    return None
+
+
+def _literal_import_name(
+    fact: dict[str, Any], call: ast.Call, *, import_module: bool
+) -> str | None:
+    if not import_module:
+        # A relative __import__ depends on the caller's globals. Only the
+        # default or an explicit zero level names an absolute dependency.
+        level = _call_argument(call, 4, "level")
+        if level is not None and not (isinstance(level, ast.Constant) and level.value == 0):
+            return None
+    name = _native_literal_argument(fact, 0, "name")
+    if name is None:
+        return None
+    if not import_module or not name.startswith("."):
+        return name
+    package = _native_literal_argument(fact, 1, "package")
+    if package is None:
+        return None
+    return package_import_name(name, package) or None
+
+
+def _literal_fromlist(
+    fact: dict[str, Any], call: ast.Call, facts: PythonSemanticFacts
+) -> tuple[str, ...]:
+    """Use AST only to select direct container elements in exact retained bytes."""
+    selectors = _call_argument(call, 3, "fromlist")
+    if not isinstance(selectors, (ast.List, ast.Tuple)):
+        return ()
+    argument = _native_argument(fact, 3, "fromlist")
+    raw = facts.evidence.source_bytes
+    if not argument or raw is None:
+        return ()
+    offsets = [0]
+    for line in raw.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    literals = {
+        (row["range"]["start_byte"], row["range"]["end_byte"]): row["literal"]
+        for row in source_binding_packet(facts.evidence, language="python")["facts"]
+        if row["kind"] == "literal-expression"
+        and row.get("qualification") == "qualified"
+        and not row.get("conditions")
+        and isinstance(row.get("literal"), str)
+        and row.get("call_argument") is not None
+        and row["call_argument"]["call_range"] == fact["range"]
+        and row["call_argument"]["range"] == argument["range"]
+    }
+    return tuple(
+        literals[span]
+        for item in selectors.elts
+        if isinstance(item, ast.Constant) and (span := _node_byte_range(item, offsets)) in literals
+    )
+
+
+def literal_dynamic_imports(facts: PythonSemanticFacts) -> set[tuple[str, str]]:
+    # Only literal selectors on scope-qualified native import functions are
+    # admitted here. Runtime reflection and supplied callable inputs are not.
+    result: set[tuple[str, str]] = set()
+    for fact, call in facts.call_observations:
+        target = source_binding_name(fact, imported_only=True)
+        if target not in {"importlib.import_module", "builtins.__import__"}:
+            continue
+        name = _literal_import_name(fact, call, import_module=target == "importlib.import_module")
+        if name is None:
+            continue
+        members = _literal_fromlist(fact, call, facts) if target == "builtins.__import__" else ()
+        if members:
+            result.update((name, f"{name}.{selector}") for selector in members)
+        else:
+            result.add((name, name))
+    return result
+
+
+def unqualified_import_selectors(
+    facts: PythonSemanticFacts, *, modules: set[str] | None = None
+) -> set[str]:
+    """Retain unresolved import-shaped syntax without inventing builtin meaning."""
+    selectors: set[str] = set()
+    for fact, call in facts.call_observations:
+        symbolic = fact.get("symbolic_reference") or {}
+        origin = symbolic.get("root") or {}
+        if (
+            fact.get("qualification") != "unknown"
+            or "unresolved-lexical-name" not in fact.get("reasons", [])
+            or symbolic.get("qualification") != "qualified"
+            or symbolic.get("conditions")
+            or symbolic.get("properties")
+            or origin.get("kind") != "unresolved-name"
+            or origin.get("name") != "__import__"
+        ):
+            continue
+        name = _literal_import_name(fact, call, import_module=False)
+        if name is not None:
+            if modules is not None:
+                modules.add(name)
+            selectors.add(name)
+            selectors.update(
+                f"{name}.{selector}" for selector in _literal_fromlist(fact, call, facts)
+            )
+    return selectors
+
+
 def python_semantic_facts(
     path: Path,
     *,
@@ -267,11 +402,21 @@ def python_semantic_facts(
     calls: list[tuple[str, ast.Call]] = []
     observations: list[tuple[dict[str, Any], ast.Call]] = []
     references: set[str] = set()
+    conditional_imports: set[str] = set()
     imports: set[str] = set()
     import_declarations: list[PythonImportDeclaration] = []
     strings: list[str] = []
     for fact in packet["facts"]:
         name = source_binding_name(fact, imported_only=imported_only)
+        # Preserve possible imported authorities separately for absence rules.
+        # They cannot supply a required call or establish a runtime target.
+        if (
+            fact.get("kind") in {"alias-binding", "reference"}
+            and fact.get("qualification") == "conditional"
+            and isinstance(target := fact.get("target"), dict)
+            and target.get("kind") == "import"
+        ):
+            conditional_imports.add(source_import_spelling(target))
         if fact.get("kind") == "call-site":
             span = fact["range"]
             node = nodes.get((span["start_byte"], span["end_byte"]))
@@ -296,6 +441,7 @@ def python_semantic_facts(
     facts = PythonSemanticFacts(
         calls=tuple(calls),
         references=frozenset(references),
+        conditional_imports=frozenset(conditional_imports),
         imports=frozenset(imports),
         import_declarations=tuple(import_declarations),
         string_literals=tuple(strings),
@@ -315,6 +461,9 @@ class _PythonSourceSnapshot:
     captured_packets: bool = False
     captures: dict[Path, bytes] = field(default_factory=dict)
     trees: dict[Path, ast.Module] = field(default_factory=dict)
+    dependencies: dict[tuple[ast.Module, str], frozenset[tuple[str, str]]] = field(
+        default_factory=dict
+    )
     evidence: dict[Path, HashmarksSourceEvidence] = field(default_factory=dict)
     semantic_facts: dict[tuple[Path, bool, ast.Module], PythonSemanticFacts] = field(
         default_factory=dict
@@ -420,6 +569,54 @@ def python_source_observation(path: Path) -> tuple[HashmarksSourceEvidence, dict
 def python_ast(path: Path) -> ast.Module:
     """Inspect native Python structure for local policy, without binding inference."""
     return _python_tree(path, python_source_bytes(path))
+
+
+def package_import_name(reference: str, package: str) -> str:
+    """Compare authored import paths without loading another module."""
+    try:
+        return resolve_name(reference, package)
+    except (ImportError, ValueError):
+        return ""
+
+
+def module_matches(name: str, owner: str) -> bool:
+    return name == owner or name.startswith(owner + ".")
+
+
+def python_import_dependencies(path: Path, package_root: Path) -> frozenset[tuple[str, str]]:
+    """Return (declared module, selected name) without importing project code.
+
+    For `from a import b` the pair is (`a`, `a.b`). The caller can distinguish
+    an allowed module's exports from an import of its entire parent package.
+    """
+    tree = python_ast(path)
+    package = ".".join(path.parent.relative_to(package_root.parent).parts)
+    snapshot = _PYTHON_SOURCE_SNAPSHOT.get()
+    key = (tree, package)
+    if snapshot is not None and key in snapshot.dependencies:
+        return snapshot.dependencies[key]
+
+    imports: set[tuple[str, str]] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.update((alias.name, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = package_import_name("." * node.level + (node.module or ""), package)
+            if not module:
+                continue
+            for alias in node.names:
+                selected = module if alias.name == "*" else f"{module}.{alias.name}"
+                imports.add((module, selected))
+
+    # Only the producer can qualify a call to an imported loader, including
+    # aliases and shadowing. Plain declarations need no additional observation.
+    if any(module == "builtins" or module_matches(module, "importlib") for module, _ in imports):
+        facts = python_semantic_facts(path, imported_only=True, tree=tree)
+        imports.update(literal_dynamic_imports(facts))
+    result = frozenset(imports)
+    if snapshot is not None:
+        snapshot.dependencies[key] = result
+    return result
 
 
 def python_source_bytes(path: Path) -> bytes:

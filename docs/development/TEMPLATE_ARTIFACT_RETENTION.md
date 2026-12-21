@@ -101,6 +101,9 @@ not a fresh availability observation. Releasing retained bytes preserves that
 historical evidence and the original Run result.
 Exported bytes are an explicitly promoted user file; exporting does not release
 the retained reference or change the historical Run result.
+For a later Run, see [derived artifact recipients](DERIVED_ARTIFACT_RECIPIENTS.md)
+for the separate application capture, the repository ownership checks and the
+open policy decision about inherited confidentiality.
 If private staging cleanup fails after publication, the export still reports
 the verified destination and `status: exported`, with `cleanup_status: failed`
 and `cleanup_failure` describing the separate cleanup problem. Resolve that

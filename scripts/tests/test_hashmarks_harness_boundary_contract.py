@@ -131,6 +131,12 @@ def test_hashmarks_integration_filename_is_semantically_irrelevant(
         "from oh_goon.integrations.hashmarks.consumer import observe",
         "import oh_goon.integrations.hashmarks.consumer as owner",
         "from .integrations.hashmarks.consumer import observe as expose",
+        # A public capability name does not authorize an implementation module.
+        "import oh_goon.integrations.hashmarks.observe as owner",
+        "from .integrations.hashmarks.observe import original",
+        "from importlib import import_module as load\nload('.observe', 'oh_goon.integrations.hashmarks')",
+        "from builtins import __import__ as load\nload('oh_goon.integrations.hashmarks.observe')",
+        "__import__('oh_goon.integrations.hashmarks.observe')",
         "from oh_goon.integrations.hashmarks import consumer",
         "from oh_goon.integrations.hashmarks import missing_capability",
         "from oh_goon.integrations.hashmarks import *",
@@ -239,6 +245,9 @@ def test_native_fromlist_literals_are_bound_to_direct_authored_container_element
         "from .integrations.hashmarks import observe\nobserve()",
         "from .integrations import hashmarks as evidence\nevidence.observe()",
         "import oh_goon.integrations.hashmarks as evidence\nevidence.observe()",
+        "from oh_goon.integrations.hashmarks import observe\ncallback = observe.method",
+        "from builtins import __import__ as load\n"
+        "load('oh_goon.integrations.hashmarks', fromlist=['observe'])",
         "import oh_goon.integrations.hashmarks as evidence\n"
         "def local(evidence):\n    return evidence.consumer",
         "__import__('oh_goon.integrations.hashmarks', fromlist=['observe'])",
@@ -256,6 +265,37 @@ def test_declared_public_capabilities_and_shadowed_local_objects_remain_valid(
     package = _configure_package(tmp_path, monkeypatch)
     (package / "owner.py").write_text(statement + "\n", encoding="utf-8")
     assert contract.check_hashmarks_harness_boundary_contract() == []
+
+
+def test_conditional_references_preserve_the_declared_import_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _configure_package(tmp_path, monkeypatch)
+    owner = package / "owner.py"
+    adapter = package / "integrations/hashmarks/adapter.py"
+    owner.write_text(
+        "from .integrations import hashmarks as hm\n"
+        "def use(value: hm.observe.Result): pass\n",
+        encoding="utf-8",
+    )
+    adapter.write_text(
+        "import hashmarks as native\n"
+        "def use(value: native.harness_metadata.Result): pass\n"
+        "def local(native): return native.harness.start()\n",
+        encoding="utf-8",
+    )
+    assert contract._package_boundary_violations(package) == ()
+
+    owner.write_text(
+        owner.read_text().replace("hm.observe", "hm.consumer"), encoding="utf-8"
+    )
+    adapter.write_text(
+        adapter.read_text().replace("native.harness_metadata", "native.harness"),
+        encoding="utf-8",
+    )
+    rows = contract._package_boundary_violations(package)
+    assert {row.path for row in rows} == {owner, adapter}
+    assert all("conditional" in row.message for row in rows)
 
 
 @pytest.mark.parametrize(
@@ -383,6 +423,8 @@ def test_hashmarks_prefix_outside_explicit_package_has_no_privilege(
         "from hashmarks import benchmark_shards",
         "from hashmarks.benchmark_shards import execute_shard",
         "from hashmarks import harness as renamed",
+        "from hashmarks.execution.workers import launch",
+        "import hashmarks as native\nnative.harness.start()",
     ),
 )
 def test_hashmarks_integration_rejects_producer_execution_import(
@@ -398,6 +440,36 @@ def test_hashmarks_integration_rejects_producer_execution_import(
         item.path == path and "Oh-Goon owns execution" in item.message
         for item in violations
     )
+
+
+def test_adapter_import_policy_distinguishes_similar_names_and_unresolved_selectors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _configure_package(tmp_path, monkeypatch)
+    adapter = package / "integrations/hashmarks/adapter.py"
+    adapter.write_text(
+        "from hashmarks import harness_metadata, execution_summary\n"
+        "def local(__import__):\n    return __import__('hashmarks.harness')\n"
+        "__import__('hashmarks.benchmark_shards_metadata')\n",
+        encoding="utf-8",
+    )
+    assert contract._package_boundary_violations(package) == ()
+
+    adapter.write_text(
+        "__import__('hashmarks', fromlist=['harness'])\n"
+        "__import__('hashmarks.execution.workers')\n"
+        "__import__('subprocess')\n",
+        encoding="utf-8",
+    )
+    messages = [
+        row.message
+        for row in contract._package_boundary_violations(package)
+        if row.path == adapter
+    ]
+    for selector in ("hashmarks.harness", "hashmarks.execution.workers", "subprocess"):
+        assert any(
+            selector in message and "unresolved" in message for message in messages
+        )
 
 
 @pytest.mark.parametrize(
