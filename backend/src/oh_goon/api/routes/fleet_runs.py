@@ -19,6 +19,10 @@ from oh_goon.core.game_tape_pi_session import (
     fleet_run_history_readback,
     fleet_run_state_readback,
 )
+from oh_goon.core.models.agent_campaign_control import (
+    AgentCampaignControlReceipt,
+    AgentCampaignControlRequest,
+)
 from oh_goon.core.models.agent_continuation import (
     AgentContinuationInspection,
     AgentContinuationRequest,
@@ -150,6 +154,20 @@ def get_agent_campaign(
     control_plane: FleetRunControlPlane = Depends(fleet_run_control_plane),
 ) -> AgentCampaignResult:
     return AgentCampaignResult.model_validate(control_plane.agent_campaign(campaign_id))
+
+
+@router.post(
+    "/campaigns/{campaign_id}/controls",
+    response_model=AgentCampaignControlReceipt,
+    operation_id="control_agent_campaign",
+)
+def control_agent_campaign(
+    campaign_id: str,
+    request: AgentCampaignControlRequest,
+    control_plane: FleetRunControlPlane = Depends(fleet_run_control_plane),
+) -> AgentCampaignControlReceipt:
+    """Record a revision-bound request. No control launches or replaces a Run."""
+    return control_plane.control_agent_campaign(campaign_id, request)
 
 
 @router.get(

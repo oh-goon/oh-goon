@@ -53,6 +53,8 @@ _PRIVATE = "PRIVATE_PROVIDER_ERROR_CANARY"
 class _Provider:
     connection: AgentConnection
     calls: list[tuple[str | None, bytes]]
+    received: Event
+    release: Event
 
     def one_review(self) -> dict[str, Any]:
         ((authorization, raw),) = self.calls
@@ -69,6 +71,7 @@ class _Provider:
 @contextmanager
 def _provider(name: str, mode: str, monkeypatch: pytest.MonkeyPatch) -> Generator[_Provider]:
     calls: list[tuple[str | None, bytes]] = []
+    received, release = Event(), Event()
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
@@ -79,6 +82,11 @@ def _provider(name: str, mode: str, monkeypatch: pytest.MonkeyPatch) -> Generato
                 return
             raw = self.rfile.read(size)
             calls.append((self.headers.get("Authorization"), raw))
+            received.set()
+            if mode == "hold":
+                release.wait(timeout=25)
+                self.close_connection = True
+                return
             if mode == "lost_ack":
                 self.close_connection = True
                 return
@@ -141,8 +149,9 @@ def _provider(name: str, mode: str, monkeypatch: pytest.MonkeyPatch) -> Generato
         thread = Thread(target=partial(server.serve_forever, poll_interval=0.01))
         thread.start()
         try:
-            yield _Provider(connection, calls)
+            yield _Provider(connection, calls, received, release)
         finally:
+            release.set()
             server.shutdown()
             thread.join(timeout=5)
             assert not thread.is_alive()

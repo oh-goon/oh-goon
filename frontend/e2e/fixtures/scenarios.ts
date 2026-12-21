@@ -12,7 +12,7 @@ export interface BrowserFixtureScenarioDefinition {
   readonly holdSubmit?: boolean;
   readonly submitFailureDiagnosticId?: string;
   readonly terminalOutcome?: "failed";
-  readonly campaignDecision?: "converged" | "missing" | "not_admitted";
+  readonly campaignDecision?: "converged" | "missing" | "not_admitted" | "supervised";
   readonly artifactObservation?: "immediate" | "held";
   readonly catalogExploration?: "held";
   readonly parallelAgentWork?: boolean;
@@ -27,6 +27,7 @@ export const BROWSER_FIXTURE_SCENARIOS = {
   "write-error-submit": { submitFailureDiagnosticId: "fixture-shared-run-rejected" },
   "failed-run": { terminalOutcome: "failed" },
   "agent-campaign": { campaignDecision: "converged" },
+  "agent-supervision": { campaignDecision: "supervised" },
   "agent-campaign-missing": { campaignDecision: "missing" },
   "agent-campaign-not-admitted": { campaignDecision: "not_admitted" },
   "artifact-observation": { artifactObservation: "immediate" },

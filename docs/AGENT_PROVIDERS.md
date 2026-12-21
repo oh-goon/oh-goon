@@ -479,6 +479,7 @@ oh-goon runs campaign cleanup-42 --json
 | `observe` | A Run lacks a terminal receipt. On restart, the supervisor waits for a verified surviving worker within the original deadline. A missing or ambiguous result blocks further work. |
 | `decide` | Recovery evaluates a settled phase or records the stop when a goal's progress limit has expired. |
 | `admit` | A selected phase awaits admission. The controller must revalidate the workflow, candidate and remaining authority. |
+| `paused` | A pause prevents new admissions. Inspect the original campaign and review its remaining authority before resuming. |
 | `blocked` | Inspect the reason. For example, an applied edit without a committed candidate identity cannot be replayed safely. |
 | `terminal` | The campaign already stopped. Repeating the approved command returns its recorded result. |
 
@@ -495,6 +496,75 @@ never launch another repair phase. Recovery preserves the approved provider
 selection and starts no replacement native session for an unsettled Run. Supervised
 campaigns record a new Journal fact. Keep this version or a later compatible
 version for that state. Existing campaign history remains readable.
+
+### Inspect and control a supervised campaign
+
+Preview the local workflow before authorizing a fresh campaign. Include the
+same optional `--failover-provider` selections you intend to use at launch.
+
+```sh
+oh-goon workflow preview run.yml --supervise-repair cleanup-42 --json
+```
+
+Check the target, original task, permitted write roots, checks, deadlines,
+primary model and ordered alternate recipients. The `campaign_preview`
+describes the request. It cannot grant authority, confirm credentials or
+start work. Use the supervised launch above only after reviewing this scope.
+
+After launch, open **Game Tape** to see progress. Use **Open original
+campaign** to review a control and confirm it separately. The equivalent
+passive CLI read is available from another local process using the same
+runtime state.
+
+```sh
+oh-goon runs campaign cleanup-42 --operator-only --json
+```
+
+Use the returned `operator.revision` and `operator.authority_token` from
+the **same read**. The revision is specific to the campaign and controller.
+The token binds the preview to the original intent and current revision.
+It does not replace local authentication. Keep preview output private.
+For example, after checking that `pause` appears in `allowed_actions`,
+substitute the observed values for the two shell variables below.
+
+```sh
+oh-goon runs campaign-control cleanup-42 pause \
+  --expected-revision "$REVISION" --authority-token "$TOKEN" \
+  --request-id pause-42-1 --json
+```
+
+| Action | What the receipt confirms | What happens next |
+| --- | --- | --- |
+| `pause` | No new phase can be admitted. | An active Run may finish, including an already admitted edit or final check. The controller records its result. Both deadline and stall clock keep running. |
+| `resume` | The request passed the original Journal checks and cleared the pause. | The original supervisor rechecks the lock, candidate, workflow and remaining authority before admitting more work. If the controller exited, relaunch its identical authorized command under the existing recovery rules. |
+| `cancel` | The campaign is fenced against successors and successful completion. | Fleet requests shutdown of the exact eligible active worker. Inspect the original Run for physical cleanup. Ambiguous custody still requires the existing recovery path. Cancellation cannot be undone. |
+
+Read again before every new action. Use a fresh opaque request ID for each
+decision. If acknowledgement is lost, inspect recorded requests or retry
+the identical request with its original ID. Reusing an ID with a different
+payload or submitting stale approval fails. There are at most 128 pause or
+resume transitions per campaign, with cancellation still available. A new
+scope, provider selection or budget requires a newly approved invocation.
+Controls add facts to the existing Journal. Keep the supervisor and other
+clients on a version that understands these facts. An older client cannot
+interpret a newly recorded control safely.
+
+Authenticated API clients use `GET /api/fleet/runs/campaigns/{campaign_id}`
+and `POST /api/fleet/runs/campaigns/{campaign_id}/controls` with
+`action`, `expected_revision`, `authority_token` and `request_id`. Use the
+canonical campaign ID even when you found it through a later child Run.
+The compact CLI view omits cumulative Run history. The full view also shows
+the original decisions, failed checks and individual settlement evidence.
+
+**Reading the figures.** The last measured gain identifies newly passing
+checks from a verified improvement. A proposal remains an agent claim.
+Active time covers recorded Run execution. Waiting includes observed queue,
+pause and provider backoff intervals, counting overlaps once and giving
+active execution precedence. Unclassified gaps remain unknown. Clocks in
+a completed campaign stop at its recorded end. An open campaign can be
+waiting for its supervisor. Only an active Run ID identifies current work.
+Missing historical timing stays unavailable. Inspect `cleanup` separately
+from cancellation acknowledgement and the original terminal outcome.
 
 ### Let the agent choose milestones from measured failures
 

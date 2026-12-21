@@ -25,6 +25,25 @@ function reviewedScheduleRequest(): SharedPlanScheduleCreateRequest {
 }
 
 describe("BrowserFixtureApiClient canonical fixture contracts", () => {
+  it("retains a cancellation receipt separately from cleanup in the generated campaign contract", async () => {
+    const client = new BrowserFixtureApiClient("agent-supervision");
+    const detail = decodeResponse(operations.get_fleet_run.operationId, await client.fleetRunDetail(DEFAULT_RUN_ID));
+    const id = detail.game_tape.campaign_journal!.campaign_id;
+    const before = decodeResponse(operations.get_agent_campaign.operationId, await client.agentCampaign(id));
+    const request = {
+      action: "cancel" as const, expected_revision: before.operator!.revision,
+      authority_token: before.operator!.authority_token!, request_id: "control-fixture",
+    };
+    const saved = await client.controlAgentCampaign(id, request);
+    expect(saved.outcome).toBe("saved");
+    if (saved.outcome !== "saved") return;
+    const receipt = decodeResponse(operations.control_agent_campaign.operationId, saved.value);
+    const after = decodeResponse(operations.get_agent_campaign.operationId, await client.agentCampaign(id));
+    expect(after.operator).toMatchObject({ state: "cancel_requested", cleanup: "pending", controls: [receipt] });
+    expect(after.operator?.remaining_runs).toBe(before.operator?.remaining_runs);
+    expect(after.intent).toEqual(before.intent);
+  });
+
   it("serves typed current continuation evidence and records its receipt on a separate Run", async () => {
     const client = new BrowserFixtureApiClient();
     const inspection = decodeResponse(operations.inspect_agent_continuation.operationId, await client.inspectAgentContinuation(CONTINUATION_CAMPAIGN_ID));

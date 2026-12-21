@@ -6,8 +6,9 @@ import { dependencyMatches, dependencyPopulationId, emptyDependencyOverview } fr
 import { CatalogFixtureApi, CATALOG_FIXTURE_PLAN_ID, catalogFixtureRunDetail } from "./fixtures/catalog";
 import { fixtureLockDriftDiagnostic } from "./fixtures/diagnostics";
 import { defaultFailureGroup, requireFailureGroup, scaleFailureGroups, scaleFailureRunId } from "./fixtures/failures";
-import { fixtureCampaignReadback, fixtureCampaignResultForId, fixtureFailureHistory, fixtureGameTapeReadback, fixtureLiveOutput, fixtureRunDiff } from "./fixtures/gameTape";
-import { AgentContinuationFixtureApi, CONTINUATION_CAMPAIGN_ID, fixtureStoppedCampaign } from "./fixtures/agentContinuation";
+import { fixtureFailureHistory, fixtureGameTapeReadback, fixtureLiveOutput, fixtureRunDiff } from "./fixtures/gameTape";
+import { CampaignFixtureApi } from "./fixtures/campaignControls";
+import { AgentContinuationFixtureApi } from "./fixtures/agentContinuation";
 import { fixtureObservationWindows } from "./fixtures/executionTimeline";
 import {
   FIXTURE_REPOSITORIES,
@@ -44,6 +45,7 @@ import {
   ScheduleExecutionStatus,
 } from "@generated/enums";
 import type {
+  AgentCampaignControlRequest,
   FleetExecutionTimeline,
   FleetRunDetail,
   FleetRunOverview,
@@ -126,6 +128,7 @@ export class BrowserFixtureApiClient extends InMemoryApiClient {
   private readonly dependencySelections = new Map<string, DependencyTargetMaterialization>();
   private readonly catalogFixture: CatalogFixtureApi;
   private readonly continuationFixture = new AgentContinuationFixtureApi({ runs: this.runs, saved: (value) => this.fixtureSaved(value) });
+  private readonly campaignFixture: CampaignFixtureApi;
   private readonly scenario: BrowserFixtureScenario;
   private readonly scenarioConfig: ReturnType<typeof scenarioDefinition>;
 
@@ -142,6 +145,7 @@ export class BrowserFixtureApiClient extends InMemoryApiClient {
     this.scenario = scenario;
     this.scenarioConfig = scenarioDefinition(scenario);
     this.catalogFixture = new CatalogFixtureApi({ repositoryForId: (id) => this.repositoryForScenario(id), runs: this.runs, saved: (value) => this.fixtureSaved(value), holdFirstExploration: this.scenarioConfig.catalogExploration === "held" });
+    this.campaignFixture = new CampaignFixtureApi(this.scenarioConfig.campaignDecision, this.runs);
     this.seedFixtureRuns();
     this.schedulesState = scenario === "empty" ? { schedules: [] } : { schedules: [fixtureScheduleStatus()] };
   }
@@ -678,7 +682,10 @@ export class BrowserFixtureApiClient extends InMemoryApiClient {
     return { journal_revision: this.scenario === "scale" ? 5001 : 203, next_before_revision: null, items };
   }
 
-  override async agentCampaign(campaignId: string) { return campaignId === CONTINUATION_CAMPAIGN_ID ? fixtureStoppedCampaign() : fixtureCampaignResultForId(campaignId); }
+  override async agentCampaign(campaignId: string) { return this.campaignFixture.read(campaignId); }
+  override async controlAgentCampaign(campaignId: string, request: AgentCampaignControlRequest) {
+    return this.fixtureSaved(this.campaignFixture.control(campaignId, request));
+  }
 
   override inspectAgentContinuation(campaignId: string, implementation?: Parameters<ApiClient["inspectAgentContinuation"]>[1], profile?: string | null) { return this.continuationFixture.inspect(campaignId, implementation, profile); }
   override continueAgentCampaign(campaignId: string, request: Parameters<ApiClient["continueAgentCampaign"]>[1]) { return this.continuationFixture.start(campaignId, request); }
@@ -692,16 +699,7 @@ export class BrowserFixtureApiClient extends InMemoryApiClient {
       failed,
     );
     if (run.target?.kind === "fleet_plan" && run.target.plan.plan_id === CATALOG_FIXTURE_PLAN_ID) return catalogFixtureRunDetail(detail);
-    if (this.scenarioConfig.campaignDecision) {
-      const campaign = fixtureCampaignReadback(runId, this.scenarioConfig.campaignDecision === "converged", this.scenarioConfig.campaignDecision === "not_admitted");
-      detail.campaign_journal = campaign;
-      detail.game_tape.campaign_journal = campaign;
-      for (const repository of detail.game_tape.repositories) {
-        for (const step of repository.steps ?? []) {
-          step.settlement = { owner: "fleet_step_settlement", outcome: "SUCCESS", cleanup: "VERIFIED", reason: "ACCEPTED_EXIT", observed_returncode: 0 };
-        }
-      }
-    }
+    this.campaignFixture.attach(detail);
     return fixtureGameTapeReadback(detail, this.scenarioConfig, observeArtifacts);
   }
 

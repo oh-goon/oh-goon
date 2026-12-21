@@ -34,9 +34,14 @@ from oh_goon.core.errors import (
     OwnershipLost,
     PiSessionBusy,
     PiSessionRefusalCode,
+    StateConflict,
 )
 from oh_goon.core.execution_lifecycle_validation import pi_writer_step_settled
 from oh_goon.core.game_tape_pi_session import project_pi_session_evidence
+from oh_goon.core.models.agent_campaign_control import (
+    AgentCampaignControlReceipt,
+    AgentCampaignControlRequest,
+)
 from oh_goon.core.models.agent_notes import ParallelAgentTape
 from oh_goon.core.models.agent_providers import (
     PiSessionHistoryUnqualified,
@@ -137,13 +142,17 @@ from oh_goon.runtime.journal_execution_lifecycle import (
     reconciliation_lifecycle_event,
 )
 from oh_goon.runtime.journal_facts import (
+    CampaignControl,
     CampaignController,
     CampaignControllerCommitted,
     FleetOperationCommitted,
     OperationCommitted,
     RunEventCommitted,
 )
-from oh_goon.runtime.journal_index import require_pi_continuation_observation
+from oh_goon.runtime.journal_index import (
+    campaign_control_error,
+    require_pi_continuation_observation,
+)
 from oh_goon.runtime.journal_store import JournalFactStore
 from oh_goon.runtime.journal_view import JournalReadView, PiSessionRetirementSource
 from oh_goon.runtime.pi_session_storage import (
@@ -237,6 +246,10 @@ def _campaign_controller_identity() -> tuple[ProcessBirthIdentity, tuple[int, in
     return birth, (namespace.st_dev, namespace.st_ino)
 
 
+class CampaignControlConflict(StateConflict):
+    """Re-read the latest control receipt before deciding how to continue."""
+
+
 class Journal:
     """Append-only SQLite writer for canonical operation and FleetRun facts."""
 
@@ -296,6 +309,96 @@ class Journal:
         owner = self.read_view().campaign_controller(campaign_id)
         return owner.fact.recovery_digest if owner else None
 
+    def agent_campaign_control(self, campaign_id: str) -> AgentCampaignControlReceipt | None:
+        """Poll the existing verified cut cache without copying campaign or Run history."""
+        return self.read_view().campaign_control(campaign_id)
+
+    def control_agent_campaign(
+        self, campaign_id: str, request: AgentCampaignControlRequest
+    ) -> AgentCampaignControlReceipt:
+        """Order one supervised control against claim, admission and decision publication."""
+        request = AgentCampaignControlRequest.model_validate(request.model_dump())
+        with self._database.transaction(write=True) as connection:
+            view = self._facts.read_view(connection)
+            current = view.campaign(campaign_id)
+            for prior in current.controls:
+                if prior.request_id == request.request_id:
+                    if (
+                        prior.action == request.action
+                        and prior.authority_token == request.authority_token
+                        and prior.expected_revision == request.expected_revision
+                    ):
+                        return prior
+                    raise CampaignControlConflict("Campaign request ID already has another intent")
+            if error := campaign_control_error(current, request):
+                raise CampaignControlConflict(error)
+            active = None
+            if current.phases:
+                last = current.phases[-1]
+                detail = view.required_run_detail(last.fleet_run_id)
+                target = detail.run.target
+                if (
+                    not isinstance(target, FleetPlanTarget)
+                    or target.agent_repair != last.context
+                    or last.context.repair_id != campaign_id
+                    or target.execution_digest != last.execution_digest
+                    or len(detail.run.targets) != 1
+                    or current.intent is None
+                    or detail.run.targets[0].repository_id != current.intent.repository_id
+                ):
+                    raise JournalConflict("Campaign control lacks the exact original Run")
+                if not detail.run.status.terminal:
+                    active = detail
+            if request.action == "resume":
+                if active is not None:
+                    raise CampaignControlConflict("Resume requires the active Run to settle")
+                self._require_campaign_continuation(connection, view, current, resuming=True)
+            receipt = AgentCampaignControlReceipt(
+                **request.model_dump(),
+                campaign_id=campaign_id,
+                revision=view.revision + 1,
+                recorded_at=utc_now(),
+                active_run_id=active.run.fleet_run_id if active else None,
+            )
+            self._facts.append_campaign(connection, CampaignControl(receipt=receipt))
+            if request.action == "cancel" and active is not None:
+                self._request_campaign_cancel_in(connection, active)
+            if self._facts.read_view(connection).campaign_control(campaign_id) != receipt:
+                raise JournalConflict("Campaign control publication is incomplete")
+            return receipt
+
+    def _request_campaign_cancel_in(
+        self, connection: sqlite3.Connection, detail: FleetRunDetail
+    ) -> None:
+        """Request only the linked Fleet worker's stop. Never settle an orphan here."""
+        from oh_goon.runtime.execution import ExecutionCoordinator
+
+        if not detail.run.status.can_request_cancel:
+            return
+        execution = ExecutionCoordinator(self._database)
+        run_id = detail.run.fleet_run_id
+        lease = execution.retained_fleet_lease_in(connection, run_id)
+        # A missing or recovery-only worker retains its own physical recovery
+        # requirements. The durable campaign fence still prevents a successor.
+        if (
+            lease is None
+            or lease.custody is None
+            or lease.custody.phase not in {"ADMITTED_UNCLAIMED", "WORKER_OWNED"}
+            or not isinstance(detail.execution, DirectFleetExecutionAdmission)
+            or detail.execution.concurrency is not None
+            or lease.concurrency_identity is not None
+        ):
+            return
+        if (
+            lease.custody.phase == "ADMITTED_UNCLAIMED"
+            and execution.active_fleet_lease_in(connection, run_id) != lease
+        ):
+            # Generic cancellation can otherwise reclaim a dead unclaimed
+            # reservation. Leave its original evidence to scoped recovery.
+            return
+        if execution.request_fleet_cancel_in(connection, run_id, defer_claimed_settlement=True):
+            self.request_cancel_in(connection, run_id)
+
     def observe_campaign_worker(
         self, campaign_id: str, *, expected_revision: int
     ) -> ExecutionCustody | None:
@@ -348,25 +451,8 @@ class Journal:
                 raise JournalConflict("Campaign recovery was not authorized for this selection")
             if current.latest_revision != expected_revision or current.terminal_decision:
                 raise JournalConflict("Campaign predecessor changed or is already terminal")
-            last = current.records[-1].fact
-            if (
-                isinstance(last, AgentCampaignPhase)
-                and last.context.phase == "repair"
-                and not provider_failure_can_resume(
-                    current, view.required_run_detail(last.fleet_run_id)
-                )
-            ):
-                raise JournalConflict(
-                    "Applied repair lacks a committed post-edit candidate identity"
-                )
             birth, namespace = self._require_departed_controller(owner)
-            self._require_campaign_recovery_cut(connection, view, current)
-            if current.intent is not None and current.intent.goal is not None:
-                details = tuple(view.required_run_detail(p.fleet_run_id) for p in current.phases)
-                # Claiming the controller can only restore ownership. An expired
-                # progress clock still permits recording the stop, never another Run.
-                if error := goal_history_error(current, details):
-                    raise JournalConflict(error)
+            self._require_campaign_continuation(connection, view, current, resuming=False)
             self._facts.append_campaign(
                 connection,
                 CampaignController(
@@ -379,6 +465,31 @@ class Journal:
                 ),
             )
             return self._facts.read_view(connection).campaign(campaign_id)
+
+    def _require_campaign_continuation(
+        self,
+        connection: sqlite3.Connection,
+        view: JournalReadView,
+        current: AgentCampaignReadback,
+        *,
+        resuming: bool,
+    ) -> None:
+        last = current.records[-1].fact
+        if (
+            isinstance(last, AgentCampaignPhase)
+            and last.context.phase == "repair"
+            and not provider_failure_can_resume(
+                current, view.required_run_detail(last.fleet_run_id)
+            )
+        ):
+            raise JournalConflict("Applied repair lacks a committed post-edit candidate identity")
+        self._require_campaign_recovery_cut(connection, view, current)
+        if current.intent is not None and current.intent.goal is not None:
+            details = tuple(view.required_run_detail(p.fleet_run_id) for p in current.phases)
+            # A custody claim can record a no-progress stop after expiry.
+            # An operator resume must pass the actual no-progress deadline.
+            if error := goal_history_error(current, details, now=utc_now() if resuming else None):
+                raise JournalConflict(error)
 
     def _require_campaign_recovery_cut(
         self, connection: sqlite3.Connection, view: JournalReadView, current: AgentCampaignReadback
@@ -746,6 +857,8 @@ class Journal:
             raise JournalConflict("Campaign predecessor revision changed or intent is missing")
         if current.terminal_decision is not None:
             raise JournalConflict("Campaign already has a committed terminal decision")
+        if advancing and current.controls and current.controls[-1].action == "cancel":
+            raise CampaignControlConflict("Campaign cancellation blocks advancement and success")
         owner = view.campaign_controller(current.campaign_id)
         if current.intent.provider_routes and owner is None:
             raise JournalConflict("Provider failover lacks original campaign supervision")
@@ -779,6 +892,11 @@ class Journal:
             )
         view = self._facts.read_view(connection)
         current = view.campaign(context.repair_id)
+        latest = view.campaign_control(context.repair_id)
+        if latest is not None and latest.action != "resume":
+            raise CampaignControlConflict("Campaign pause or cancellation prevents admission")
+        if context.control_revision != (latest.revision if latest is not None else None):
+            raise CampaignControlConflict("Campaign control revision changed before admission")
         self._require_campaign_writer(
             connection, view, current, context.campaign_revision, advancing=True
         )

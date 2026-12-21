@@ -8,6 +8,10 @@ from types import MappingProxyType
 from oh_goon.core.errors import InvalidRunTransition, PiSessionBusy
 from oh_goon.core.execution_lifecycle_validation import pi_writer_cleanup_unverified
 from oh_goon.core.fleet_plan_projection import fleet_plan_logical_slot
+from oh_goon.core.models.agent_campaign_control import (
+    AgentCampaignControlReceipt,
+    AgentCampaignControlRequest,
+)
 from oh_goon.core.models.agent_providers import (
     NoPersistentPiSession,
     PiNativeConfigurationMismatch,
@@ -20,8 +24,10 @@ from oh_goon.core.models.agent_providers import (
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
     AgentCampaignIntent,
+    AgentCampaignPhase,
     AgentCampaignReadback,
     AgentCampaignRecord,
+    AgentRepairStopReason,
 )
 from oh_goon.core.models.fleet import OperationState
 from oh_goon.core.models.operation import OperationReport
@@ -47,6 +53,7 @@ from oh_goon.core.run_projection import project_fleet_run_detail
 from oh_goon.core.vocabulary import FleetRunEventType, OperationAction, ResultFreshness
 from oh_goon.runtime.journal_facts import (
     AgentCampaignCommitted,
+    CampaignControlCommitted,
     CampaignControllerCommitted,
     EffectAcknowledgementCommitted,
     EffectReconciliationCommitted,
@@ -340,6 +347,63 @@ def _index_campaign_controller(
     controllers[binding.campaign_id] = entry
 
 
+def campaign_control_error(
+    campaign: AgentCampaignReadback, request: AgentCampaignControlRequest
+) -> str | None:
+    """Validate the exact operator preview for a new request or its historical cut."""
+    if campaign.controller_revision is None:
+        return "Campaign lacks an original supervised controller"
+    if (
+        request.expected_revision != campaign.operator_revision
+        or request.authority_token != campaign.operator_token
+    ):
+        return "Campaign control preview is stale or belongs to another campaign"
+    if request.action not in campaign.control_actions:
+        return "Campaign does not accept this action at the current revision"
+    return None
+
+
+def _index_campaign_control(
+    entry: CampaignControlCommitted,
+    campaigns: Mapping[str, list[AgentCampaignRecord]],
+    controllers: Mapping[str, CampaignControllerCommitted],
+    controls: dict[str, list[AgentCampaignControlReceipt]],
+    run_events: Mapping[str, list[FleetRunEvent]],
+) -> None:
+    receipt = entry.fact.receipt
+    campaign_id = receipt.campaign_id
+    owner = controllers.get(campaign_id)
+    history = campaigns.get(campaign_id)
+    prior = controls.setdefault(campaign_id, [])
+    if (
+        not history
+        or owner is None
+        or receipt.revision != entry.revision
+        or any(item.request_id == receipt.request_id for item in prior)
+    ):
+        raise InvalidRunTransition("Campaign control lost its controller or request identity")
+    current = AgentCampaignReadback(
+        campaign_id=campaign_id,
+        journal_revision=entry.revision - 1,
+        records=tuple(history),
+        controller_revision=owner.revision,
+        controls=tuple(prior),
+    )
+    if error := campaign_control_error(current, receipt):
+        raise InvalidRunTransition(error)
+    active = None
+    if current.phases:
+        run_id = current.phases[-1].fleet_run_id
+        events = run_events.get(run_id)
+        if not events:
+            raise InvalidRunTransition("Campaign control lacks its original Run")
+        if not any(isinstance(event, _TERMINAL_RUN_EVENTS) for event in events):
+            active = run_id
+    if receipt.active_run_id != active or (active is not None and receipt.action == "resume"):
+        raise InvalidRunTransition("Campaign control differs from its original active Run")
+    prior.append(receipt)
+
+
 @dataclass(frozen=True, slots=True)
 class CurrentFleetPlanOperation:
     revision: int
@@ -353,6 +417,7 @@ class JournalIndex:
 
     campaigns: Mapping[str, tuple[AgentCampaignRecord, ...]]
     campaign_controllers: Mapping[str, CampaignControllerCommitted]
+    campaign_controls: Mapping[str, tuple[AgentCampaignControlReceipt, ...]]
     operation_facts: tuple[OperationFact, ...]
     operations_by_id: Mapping[str, OperationReport]
     timelines_by_repository: Mapping[str, tuple[OperationFact, ...]]
@@ -396,12 +461,31 @@ class JournalIndex:
         ] = {}
         campaigns: dict[str, list[AgentCampaignRecord]] = {}
         controllers: dict[str, CampaignControllerCommitted] = {}
+        controls: dict[str, list[AgentCampaignControlReceipt]] = {}
         for entry in entries:
+            if isinstance(entry, CampaignControlCommitted):
+                _index_campaign_control(entry, campaigns, controllers, controls, run_events)
+                continue
             if isinstance(entry, CampaignControllerCommitted):
                 _index_campaign_controller(entry, campaigns, controllers)
                 continue
             if isinstance(entry, AgentCampaignCommitted):
                 history = campaigns.setdefault(entry.fact.campaign_id, [])
+                requests = controls.get(entry.fact.campaign_id)
+                latest = requests[-1] if requests else None
+                if isinstance(entry.fact, AgentCampaignPhase) and (
+                    entry.fact.context.control_revision != (latest.revision if latest else None)
+                    or (latest is not None and latest.action != "resume")
+                ):
+                    raise InvalidRunTransition("Campaign admission crossed an operator control")
+                if (
+                    isinstance(entry.fact, AgentCampaignDecision)
+                    and latest is not None
+                    and latest.action == "cancel"
+                    and entry.fact.stop_reason
+                    in {None, AgentRepairStopReason.TEST_PASSED, AgentRepairStopReason.CONVERGED}
+                ):
+                    raise InvalidRunTransition("Campaign advanced after cancellation")
                 previous_revision = history[-1].revision if history else 0
                 controller = controllers.get(entry.fact.campaign_id)
                 if history and entry.session_id != (
@@ -529,6 +613,9 @@ class JournalIndex:
         return cls(
             campaigns=MappingProxyType({key: tuple(value) for key, value in campaigns.items()}),
             campaign_controllers=MappingProxyType(controllers),
+            campaign_controls=MappingProxyType(
+                {key: tuple(value) for key, value in controls.items()}
+            ),
             operation_facts=operation_facts,
             operations_by_id=MappingProxyType(operations_by_id),
             timelines_by_repository=repository_indexes.timelines,

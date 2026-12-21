@@ -17,6 +17,10 @@ from oh_goon.core.agent_campaign_settlement import regression_feedback_context, 
 from oh_goon.core.agent_goal_progress import goal_context, measured_progress
 from oh_goon.core.agent_provider_failover import provider_switch_for
 from oh_goon.core.errors import JournalConflict, JournalCorruption
+from oh_goon.core.models.agent_campaign_control import (
+    AgentCampaignControlRequest,
+    CampaignAction,
+)
 from oh_goon.core.models.agent_goal import (
     AgentGoalFile,
     AgentGoalIntent,
@@ -30,6 +34,7 @@ from oh_goon.core.models.agent_repair import (
     TRUNCATED_AGENT_CAMPAIGN_MESSAGE,
     AgentCampaignDecision,
     AgentCampaignIntent,
+    AgentCampaignReadback,
     AgentCampaignRunEvidence,
     AgentCampaignUnstartedSelection,
     AgentRegressionRecovery,
@@ -80,7 +85,8 @@ from oh_goon.core.vocabulary import (
 )
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
-from oh_goon.runtime.journal import Journal
+from oh_goon.runtime.execution import ExecutionCoordinator, ExecutionTicket
+from oh_goon.runtime.journal import CampaignControlConflict, Journal
 from oh_goon.services.fleet_plan_recovery import inspect_recovery
 from tests.factories.capabilities import capability_snapshot
 from tests.factories.fleet_plan_targets import (
@@ -256,6 +262,7 @@ def admit_phase(
     with_agent: bool = False,
     agent_context: str | None = None,
     scope: str = "scope",
+    control_revision: int | None = None,
 ) -> tuple[str, FleetPlanTarget]:
     run_id = "campaign" if ordinal == 1 else "second" if ordinal == 2 else f"phase-{ordinal}"
     target = phase_target(
@@ -270,6 +277,15 @@ def admit_phase(
         agent_context=agent_context,
         scope=scope,
     )
+    if control_revision is not None:
+        assert target.agent_repair is not None
+        target = target.model_copy(
+            update={
+                "agent_repair": target.agent_repair.model_copy(
+                    update={"control_revision": control_revision}
+                )
+            }
+        )
     intent = FleetRunAdmissionIntent(
         target=target,
         capability=capability_snapshot(OperationAction.EXECUTE_PLAN, target),
@@ -577,10 +593,225 @@ def test_successful_child_without_controller_commit_remains_incomplete_and_canno
 _RECOVERY_DIGEST = "a" * 64
 
 
+def _control(
+    cut: AgentCampaignReadback, action: CampaignAction, request_id: str
+) -> AgentCampaignControlRequest:
+    return AgentCampaignControlRequest(
+        action=action,
+        expected_revision=cut.operator_revision,
+        authority_token=cut.operator_token,
+        request_id=request_id,
+    )
+
+
+def test_control_pause_settles_inflight_child_but_fences_even_prepared_admissions(
+    tmp_path: Path,
+) -> None:
+    journal, repo, _ = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    observer = Journal(LocalDatabase(tmp_path / "state.db"))
+    run_id, target = admit_phase(journal, repo)
+    before_pause = observer.agent_campaign("campaign")
+    request = _control(before_pause, "pause", "pause-1")
+    paused = observer.control_agent_campaign("campaign", request)
+    assert paused.active_run_id == run_id
+    assert journal.agent_campaign_control("campaign") == paused
+    assert journal.agent_campaign("campaign").records == before_pause.records
+    with pytest.raises(CampaignControlConflict, match="active Run"):
+        observer.control_agent_campaign(
+            "campaign", _control(observer.agent_campaign("campaign"), "resume", "early")
+        )
+    settle(journal, repo, run_id, target)
+    advanced = journal.commit_agent_campaign_decision(decision(journal))
+    with pytest.raises(CampaignControlConflict, match="prevents admission"):
+        admit_phase(journal, repo, ordinal=2, phase="verification")
+    resume = _control(advanced, "resume", "resume-1")
+    receipt = observer.control_agent_campaign("campaign", resume)
+    assert receipt.active_run_id is None
+    assert journal.agent_campaign("campaign").latest_revision == advanced.latest_revision
+    with pytest.raises(CampaignControlConflict, match="revision changed"):
+        admit_phase(journal, repo, ordinal=2, phase="verification")
+    second, check = admit_phase(
+        journal, repo, ordinal=2, phase="verification", control_revision=receipt.revision
+    )
+    settle(journal, repo, second, check)
+    journal.commit_agent_campaign_decision(
+        decision(journal, stop=AgentRepairStopReason.CONVERGED, decision_id="terminal")
+    )
+    terminal = observer.agent_campaign("campaign")
+    assert terminal.control_actions == ()
+    assert terminal.controls == (paused, receipt)
+    assert observer.control_agent_campaign("campaign", request) == paused
+    assert observer.control_agent_campaign("campaign", resume) == receipt
+    with pytest.raises(CampaignControlConflict):
+        observer.control_agent_campaign("campaign", _control(terminal, "cancel", "late"))
+    assert observer.agent_campaign("campaign") == terminal
+
+
+def test_only_current_supervised_preview_accepts_one_control_per_request(tmp_path: Path) -> None:
+    journal, _, intent = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    current = journal.agent_campaign("campaign")
+    ordinary = journal.begin_agent_campaign(intent.model_copy(update={"campaign_id": "ordinary"}))
+    with pytest.raises(CampaignControlConflict, match="supervised"):
+        journal.control_agent_campaign("ordinary", _control(ordinary, "pause", "ordinary"))
+    request = _control(current, "pause", "control")
+    with pytest.raises(CampaignControlConflict, match="stale"):
+        journal.control_agent_campaign(
+            "campaign", request.model_copy(update={"authority_token": "0" * 64})
+        )
+    # Unrelated work changed the global Journal head, not this campaign's preview.
+    contender = Journal(LocalDatabase(tmp_path / "state.db"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        receipts = tuple(
+            pool.map(lambda j: j.control_agent_campaign("campaign", request), (journal, contender))
+        )
+    assert receipts[0] == receipts[1]
+    with pytest.raises(CampaignControlConflict, match="another intent"):
+        journal.control_agent_campaign("campaign", request.model_copy(update={"action": "cancel"}))
+    with pytest.raises(CampaignControlConflict, match="stale"):
+        journal.control_agent_campaign("campaign", _control(current, "cancel", "stale"))
+    assert journal.agent_campaign("campaign").controls == (receipts[0],)
+
+
+def test_control_limit_reserves_an_irreversible_stop_without_using_run_slots(
+    tmp_path: Path,
+) -> None:
+    journal, _, _ = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    original = journal.agent_campaign("campaign")
+    current = original
+    for index in range(128):
+        action: CampaignAction = "resume" if index % 2 else "pause"
+        request = _control(current, action, f"request-{index}")
+        journal.control_agent_campaign("campaign", request)
+        current = journal.agent_campaign("campaign")
+    assert current.control_actions == ("cancel",)
+    with pytest.raises(CampaignControlConflict):
+        journal.control_agent_campaign("campaign", _control(current, "pause", "over-limit"))
+    request = _control(current, "cancel", "stop")
+    stop = journal.control_agent_campaign("campaign", request)
+    reopened = Journal(LocalDatabase(tmp_path / "state.db"))
+    cut = reopened.agent_campaign("campaign")
+    assert len(cut.controls) == 129 and cut.controls[-1] == stop
+    assert cut.records == original.records and cut.control_actions == ()
+    assert reopened.control_agent_campaign("campaign", request) == stop
+
+
+def test_claim_changes_control_authority_and_cancel_fences_success(tmp_path: Path) -> None:
+    journal = _after_controller_exit(tmp_path, "settled")
+    old = journal.agent_campaign("campaign")
+    claimed = journal.claim_agent_campaign(
+        "campaign", expected_revision=old.latest_revision, recovery_digest=_RECOVERY_DIGEST
+    )
+    assert claimed.latest_revision == old.latest_revision
+    assert claimed.operator_revision > old.operator_revision
+    with pytest.raises(CampaignControlConflict, match="stale"):
+        journal.control_agent_campaign("campaign", _control(old, "pause", "old"))
+    cancel = _control(claimed, "cancel", "stop")
+    stopped = journal.control_agent_campaign("campaign", cancel)
+    assert stopped.active_run_id is None
+    assert journal.agent_campaign("campaign").terminal_decision is None
+    for reason in (None, AgentRepairStopReason.CONVERGED):
+        with pytest.raises(CampaignControlConflict, match="cancellation blocks"):
+            journal.commit_agent_campaign_decision(decision(journal, stop=reason))
+    journal.commit_agent_campaign_decision(decision(journal, stop=AgentRepairStopReason.CANCELLED))
+    observer = Journal(LocalDatabase(tmp_path / "state.db"))
+    assert observer.control_agent_campaign("campaign", cancel) == stopped
+    assert observer.agent_campaign_result("campaign").stop_reason is AgentRepairStopReason.CANCELLED
+
+
+def test_resume_cannot_reset_campaign_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal, _, intent = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    journal.control_agent_campaign(
+        "campaign", _control(journal.agent_campaign("campaign"), "pause", "pause")
+    )
+    paused = journal.agent_campaign("campaign")
+    monkeypatch.setattr("oh_goon.runtime.journal.utc_now", lambda: intent.deadline_at)
+    with pytest.raises(JournalConflict, match="deadline"):
+        journal.control_agent_campaign("campaign", _control(paused, "resume", "expired"))
+    assert journal.agent_campaign("campaign") == paused
+
+
+def _reserve_campaign_phase(
+    journal: Journal, repo: RepositoryIdentity, run_id: str
+) -> tuple[ExecutionCoordinator, ExecutionTicket]:
+    target = phase_target(journal)
+    intent = FleetRunAdmissionIntent(
+        target=target,
+        capability=capability_snapshot(OperationAction.EXECUTE_PLAN, target),
+        execution=DirectFleetExecutionAdmission(),
+        repository_admissions=repository_admissions_for(target, (repo,)),
+    )
+    db = journal._database
+    execution = ExecutionCoordinator(db)
+    ticket, _ = execution.reserve_fleet_with(
+        run_id,
+        expected_durable_revision=db.durable_revision(),
+        mutate=lambda connection: journal.admit_run_in(
+            connection, run_id, intent, fleet_repository_scope({repo.repository_id}), [repo]
+        ),
+    )
+    return execution, ticket
+
+
+def test_campaign_cancel_and_exact_child_lease_commit_or_rollback_together(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    journal, repo, initial = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
+    other = journal.begin_agent_campaign(
+        initial.model_copy(update={"campaign_id": "unrelated"}), recovery_digest=_RECOVERY_DIGEST
+    )
+    run_id = initial.campaign_id
+    db = journal._database
+    execution, ticket = _reserve_campaign_phase(journal, repo, run_id)
+    operator = Journal(LocalDatabase(db.path))
+    operator.control_agent_campaign("unrelated", _control(other, "cancel", "different"))
+
+    def lease_cancelled() -> bool:
+        # This is unclaimed custody. Only a claimed worker may use the live
+        # execution cancellation predicate, so inspect the transaction receipt.
+        with db.transaction() as connection:
+            row = connection.execute(
+                "SELECT cancel_requested_at FROM execution_lease WHERE fleet_run_id=?", (run_id,)
+            ).fetchone()
+            assert row is not None
+            return row[0] is not None
+
+    def lost_write(*_: object) -> None:
+        raise OSError("lost cancellation write")
+
+    assert not lease_cancelled()
+    request = _control(operator.agent_campaign(run_id), "cancel", "stop")
+    before = operator.agent_campaign(run_id)
+    with monkeypatch.context() as fault:
+        fault.setattr(operator, "request_cancel_in", lost_write)
+        with pytest.raises(OSError, match="lost cancellation write"):
+            operator.control_agent_campaign(run_id, request)
+    assert operator.agent_campaign(run_id) == before
+    assert not lease_cancelled()
+    receipt = operator.control_agent_campaign(run_id, request)
+    assert receipt.active_run_id == run_id and lease_cancelled()
+    assert operator.control_agent_campaign(run_id, request) == receipt
+    events = journal.read_view().run_events(run_id)
+    assert sum(e.event_type is FleetRunEventType.RUN_CANCEL_REQUESTED for e in events.events) == 1
+    assert not events.run.status.terminal
+    execution.activate_submission_failure(ticket).finish(
+        lambda connection: journal.terminalize_run_in(
+            connection, run_id, FleetRunTerminalIntent.CANCEL
+        )
+    )
+    assert operator.read_view().required_run_detail(run_id).outcome.value == "CANCELLED"
+    assert operator.agent_campaign(run_id).terminal_decision is None
+
+
 def _interrupted_controller(path: Path, cut: str) -> None:
     phase = "repair" if cut == "apply" else "review"
     journal, repository, _ = campaign(path, initial_phase=phase, recovery_digest=_RECOVERY_DIGEST)
     if cut == "intent":
+        return
+    if cut == "unclaimed":
+        _reserve_campaign_phase(journal, repository, "campaign")
         return
     run_id, target = admit_phase(journal, repository, phase=phase)
     if cut == "cancelled":
@@ -603,6 +834,27 @@ def _after_controller_exit(tmp_path: Path, cut: str) -> Journal:
             controller.join(timeout=10)
         controller.close()
     return Journal(LocalDatabase(tmp_path / "state.db"))
+
+
+def test_campaign_cancel_does_not_reclaim_an_unclaimed_dead_controller(tmp_path: Path) -> None:
+    journal = _after_controller_exit(tmp_path, "unclaimed")
+    execution = ExecutionCoordinator(journal._database)
+    with journal._database.transaction() as connection:
+        original = execution.retained_fleet_lease_in(connection, "campaign")
+        assert original is not None and original.custody is not None
+        assert original.custody.phase == "ADMITTED_UNCLAIMED"
+        assert execution.active_fleet_lease_in(connection, "campaign") is None
+    before = journal.read_view()
+    request = _control(before.campaign("campaign"), "cancel", "fence-abandoned")
+    receipt = journal.control_agent_campaign("campaign", request)
+    assert receipt.active_run_id == "campaign"
+    with journal._database.transaction() as connection:
+        assert execution.retained_fleet_lease_in(connection, "campaign") == original
+    after = journal.read_view()
+    assert after.campaign("campaign").control_actions == ()
+    assert after.run_events("campaign").events == before.run_events("campaign").events
+    assert after.required_run_detail("campaign").run == before.required_run_detail("campaign").run
+    assert after.campaign("campaign").terminal_decision is None
 
 
 def test_campaign_claim_keeps_live_and_legacy_writers_fenced(tmp_path: Path) -> None:

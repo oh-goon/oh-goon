@@ -22,6 +22,36 @@ function readback(records: AgentCampaignRecord[], complete = true): AgentCampaig
 }
 
 describe("GameTapeCampaignJournal", () => {
+  it("separates measured checks, unverified proposals and replacement selection from completion", () => {
+    const record = decision(2);
+    if (record.fact.kind !== "decision") throw new Error("Expected decision fixture");
+    record.fact.goal_progress = {
+      fleet_run_id: "verification-run", scope_identity: "original-scope", candidate_identity: "measured-candidate",
+      baseline_passed: ["first"], passed: ["second"], best_passed: ["first"], unmet: ["first"], gained: ["second"],
+      regressed: ["first"], last_gain_at: "2026-10-25T10:00:00Z", stalled_attempts: 1,
+    };
+    record.fact.goal_proposal = { action: "ask", check_ids: [], milestone: "Ready to ship", question: "Keep checking?" };
+    const retry = decision(3);
+    if (retry.fact.kind !== "decision") throw new Error("Expected decision fixture");
+    retry.fact.provider_switch = {
+      from_digest: "a".repeat(64), to_digest: "b".repeat(64), fleet_run_id: "review", successor_run_id: "replacement",
+      not_before: "2026-10-25T10:02:00Z", operation_id: "operation", physical_execution_id: "physical", step_id: "review",
+      failure: { kind: "pre_send_unavailable", acceptance: "not_sent", stage: "before_send", origin: "transport" },
+    };
+    render(<GameTapeCampaignJournal campaign={readback([record, retry])} />);
+    const measured = within(screen.getByRole("region", { name: "Measured check results" }));
+    expect(measured.getByText("Regressions").nextElementSibling).toHaveTextContent("first");
+    expect(measured.getByText("Newly passing").nextElementSibling).toHaveTextContent("second");
+    expect(measured.queryByText("Ready to ship")).toBeNull();
+    expect(screen.getByText("Terminal decision unavailable")).toBeVisible();
+    fireEvent.click(screen.getByText("Campaign intent, phase linkage and decisions"));
+    expect(screen.getByText("Agent proposal, unverified")).toBeVisible();
+    expect(screen.getByText("Keep checking?")).toBeVisible();
+    expect(screen.getByText("replacement")).toBeVisible();
+    expect(screen.getByText("pre_send_unavailable · not_sent")).toBeVisible();
+    expect(screen.getByText("2026-10-25T10:02:00Z")).toBeVisible();
+  });
+
   it("shows committed decisions from the identified Journal cut", () => {
     render(<GameTapeCampaignJournal campaign={readback([decision(2, true)])} />);
     expect(screen.getAllByText("converged").some((node) => !node.closest("details"))).toBe(true);

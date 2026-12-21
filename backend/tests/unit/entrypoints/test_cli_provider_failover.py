@@ -179,3 +179,81 @@ def test_failover_never_uses_an_implicit_primary_or_native_fallback(
     monkeypatch.setattr("oh_goon.cli_configuration.capture_run_configuration_source", forbidden)
     monkeypatch.setattr("oh_goon.cli_ai.native_plan_selection", forbidden)
     assert main(["run", str(workflow), *_SUPERVISE, _ALTERNATE, "second:second-review"]) == 2
+
+
+def test_campaign_preview_discloses_order_and_goal_policy_without_authorizing(
+    workflow: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import hashlib
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Preview attempted execution, catalog access or credential lookup")
+
+    monkeypatch.setattr("oh_goon.cli._build_application_runtime", forbidden)
+    monkeypatch.setattr("oh_goon.cli_agent_providers.load_agent_providers", forbidden)
+    monkeypatch.setattr("oh_goon.cli_agent_providers.repair_provider_connections", forbidden)
+    selection = yaml.safe_load(workflow.read_text())
+    goal = "PRIVATE_OBJECTIVE"
+    selection["inputs"]["goal"] = goal
+    selection["repair"]["milestones"] = {
+        "max_stalled_attempts": 2,
+        "max_seconds_without_progress": 45,
+        "protected_paths": ["expected"],
+    }
+    workflow.write_text(yaml.safe_dump(selection))
+    command = ["workflow", "preview", str(workflow)]
+    assert main([*command, "--json"]) == 0
+    unselected = json.loads(capsys.readouterr().out)["campaign_preview"]
+    assert unselected["supervision_required"] and unselected["campaign_id"] is None
+    flags = [
+        "--supervise-repair",
+        "review-42",
+        _ALTERNATE,
+        "third:third-review",
+        _ALTERNATE,
+        "second:second-review",
+    ]
+    assert main([*command, *flags, "--json"]) == 0
+    raw = capsys.readouterr().out
+    report = json.loads(raw)
+    assert report["execution_authorized"] is False
+    assert report["proof"]["provider"] == "configuration-not-inspected;not-connected"
+    assert report["repair"]["milestones"] == selection["repair"]["milestones"]
+    assert report["repair"]["write_roots"] == ["code.txt"]
+    assert report["campaign_preview"] == {
+        "campaign_id": "review-42",
+        "primary_model_profile": "primary-review",
+        "supervision_required": True,
+        "objective_sha256": hashlib.sha256(goal.encode()).hexdigest(),
+        "failover_providers": [
+            {"provider": "third", "profile": "third-review"},
+            {"provider": "second", "profile": "second-review"},
+        ],
+        "authorization_required": "--authorize-repair",
+        "execution_authorized": False,
+    }
+    assert main([*command, *flags]) == 0
+    text = capsys.readouterr().out
+    assert "Supervised campaign: review-42" in text
+    assert text.index("third:third-review") < text.index("second:second-review")
+    assert goal not in raw + text
+    assert not workflow.with_name("goon.lock").exists()
+    assert not workflow.with_name("state").exists()
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--authorize-repair"],
+        ["--supervise-repair", "a", "--supervise-repair", "b"],
+        [_ALTERNATE, "second:second-review"],
+        ["--supervise-repair", "a", _ALTERNATE, "second:primary-review"],
+        ["--supervise-repair", "a", *([_ALTERNATE, "second:second-review"] * 2)],
+        ["--supervise-repair", "a", _ALTERNATE, "https://PRIVATE_ENDPOINT"],
+    ],
+)
+def test_preview_rejects_approval_and_ambiguous_routes(
+    workflow: Path, capsys: pytest.CaptureFixture[str], flags: list[str]
+) -> None:
+    assert main(["workflow", "preview", str(workflow), *flags, "--json"]) == 2
+    assert "PRIVATE_ENDPOINT" not in capsys.readouterr().out

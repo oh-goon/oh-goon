@@ -3131,6 +3131,117 @@
     "unresolvedRelationships": "Unresolved relationship observations",
     "externalRelationships": "External or unindexed relationship observations"
   },
+  "campaignOperator": {
+    "title": "Campaign progress",
+    "openOriginal": "Open original campaign",
+    "states": {
+      "running": "Open for work",
+      "paused": "Paused",
+      "cancel_requested": "Cancellation requested",
+      "stopped": "Stopped",
+      "unavailable": "State unavailable"
+    },
+    "unknown": "Unknown",
+    "seconds": "{{value}} s",
+    "goal": "Approved goal",
+    "activeRun": "Active Run",
+    "noneActive": "No active Run recorded",
+    "cleanup": "Run cleanup",
+    "cleanupStates": {
+      "pending": "Cleanup pending",
+      "verified": "Cleanup verified",
+      "unresolved": "Cleanup unresolved",
+      "not_applicable": "Not applicable"
+    },
+    "provider": "Current provider",
+    "switch": "Provider switch reason",
+    "switches": {
+      "transient_refusal": "Temporary refusal",
+      "pre_send_unavailable": "Unavailable before send"
+    },
+    "noSwitch": "No switch recorded",
+    "remainingTime": "Time remaining",
+    "milestone": "Last measured gain",
+    "lastGainAge": "Time since last gain",
+    "finalCandidate": "Final candidate",
+    "timing": {
+      "elapsed_seconds": "Elapsed",
+      "active_seconds": "Active",
+      "waiting_seconds": "Waiting",
+      "unknown_seconds": "Unaccounted"
+    },
+    "durationRule": "Time measures activity and waiting. Only check results establish progress.",
+    "nextAction": "Next safe action",
+    "next": {
+      "review_history": "Review campaign history.",
+      "inspect_original_runs": "Inspect the original Runs before proceeding.",
+      "await_cleanup": "Wait for cleanup confirmation.",
+      "await_current_run": "Wait for the active Run to settle.",
+      "resume_after_revalidation": "Review the original approval before requesting a resume.",
+      "await_controller": "Wait for the supervisor to continue.",
+      "wait_for_retry": "Wait for the approved retry window.",
+      "review_operator_question": "Review the question in the decision history.",
+      "review_limits": "Review the original limits."
+    },
+    "regression": "Regression checks",
+    "verification": "Final verification",
+    "protected": "Protected files and digests",
+    "successor": "Replacement Run",
+    "earliest": "Earliest retry",
+    "proposed": "Agent proposal, unverified",
+    "measured": "Measured check results",
+    "lastGain": "Last gain recorded at",
+    "stalled": "Attempts without progress",
+    "checks": {
+      "baseline_passed": "Passing at baseline",
+      "passed": "Passing now",
+      "best_passed": "Best passing set",
+      "unmet": "Still failing",
+      "gained": "Newly passing",
+      "regressed": "Regressions"
+    }
+  },
+  "campaignControls": {
+    "providers": "Approved providers in order",
+    "stallLimits": "Stop without progress",
+    "stallRule": "Attempt limit {{attempts}} · Time limit {{seconds}} s",
+    "replay": "Confirmation reuses the unconfirmed request ID.",
+    "title": "Campaign controls",
+    "refresh": "Refresh campaign",
+    "review": {
+      "pause": "Review pause",
+      "resume": "Review resume",
+      "cancel": "Review cancellation"
+    },
+    "confirm": {
+      "pause": "Confirm pause",
+      "resume": "Confirm resume",
+      "cancel": "Confirm cancellation"
+    },
+    "effect": {
+      "pause": "Pause stops admission of the next Run. An active Run may finish and the deadline keeps counting down.",
+      "resume": "Ask the supervisor to resume. It must revalidate the source and original approvals before admitting work.",
+      "cancel": "Stop future Runs and request cancellation of the active Run. Check cleanup separately before assuming processes have stopped."
+    },
+    "recorded": {
+      "pause": "Pause request recorded.",
+      "resume": "Resume request recorded. The supervisor must revalidate before continuing.",
+      "cancel": "Cancellation request recorded. Check cleanup separately."
+    },
+    "submission": {
+      "pending": "Waiting for a receipt.",
+      "unknown": "Receipt unconfirmed. Refresh the campaign and check this request ID before taking another action.",
+      "stale": "The request conflicted with the current campaign. Refresh and review the latest state."
+    },
+    "expired": "This preview is out of date. Go back and review the current campaign.",
+    "back": "Go back",
+    "writeRoots": "Approved write paths",
+    "attempts": "Maximum attempts",
+    "stepTimeout": "Time limit per Step",
+    "limits": "The approved scope, deadline and Run budget stay fixed. No additional work is authorized.",
+    "none": "No control actions available.",
+    "receipts": "Recorded control requests"
+  },
   "campaignContinuation": {
     "title": "Investigate and continue with a fresh Run",
     "explanation": "Inspect the current registered repository and the original attempt, then provide new feedback or clarification. Continuation admits a separate Run with fresh configuration and a new native session. Original results remain recorded.",
