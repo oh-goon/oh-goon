@@ -799,12 +799,21 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
             )
     product = trees["_application_services.py"]
     product_calls = call_targets["_application_services.py"]
-    if not any(
-        product_calls.get(node) == "oh_goon.services.fleet_run_control_plane.FleetRunControlPlane"
-        and any(keyword.arg == "worker_configuration" for keyword in node.keywords)
+    control_planes = [
+        node
         for definition in product.body
         if isinstance(definition, ast.FunctionDef)
         for node in _worker_body_calls(definition)
+        if product_calls.get(node)
+        == "oh_goon.services.fleet_run_control_plane.FleetRunControlPlane"
+    ]
+    if not control_planes or not all(
+        any(
+            keyword.arg == "worker_configuration"
+            and not (isinstance(keyword.value, ast.Constant) and keyword.value.value is None)
+            for keyword in call.keywords
+        )
+        for call in control_planes
     ):
         issues.append(
             Violation(
@@ -815,16 +824,16 @@ def _check_run_worker_custody_sources(package: Path) -> list[Violation]:
     bootstrap = trees["_application_worker.py"]
     bootstrap_calls = call_targets["_application_worker.py"]
     bootstrap_shapes = call_shapes["_application_worker.py"]
+    startup_owners = {
+        "oh_goon.application.ApplicationRuntime.build",
+        "oh_goon._application_foundation.build_runtime_foundation",
+        "oh_goon._application_services.build_product_services",
+        "oh_goon.runtime._executor_configuration.configured_executor_pool",
+        "oh_goon._application_foundation.configured_executor_pool",
+    }
     for node in ast.walk(bootstrap):
         if isinstance(node, ast.Call) and (
-            bootstrap_calls.get(node, "").endswith(
-                (
-                    "ApplicationRuntime.build",
-                    "build_runtime_foundation",
-                    "build_runtime_services",
-                    "configured_executor_pool",
-                )
-            )
+            bootstrap_calls.get(node) in startup_owners
             or bootstrap_shapes.get(node) in {"admit", "start_prepared_plan", "start_bound"}
         ):
             issues.append(

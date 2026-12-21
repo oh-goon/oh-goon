@@ -81,7 +81,7 @@ def _import_facts(path: Path, tree: ast.Module, package_root: Path) -> PythonSem
 
 
 def _package_policy_references(
-    path: Path, facts: PythonSemanticFacts, package_root: Path
+    path: Path, references: frozenset[str], package_root: Path
 ) -> set[str]:
     """Compare authored relative bindings under the explicitly owned package.
 
@@ -90,7 +90,7 @@ def _package_policy_references(
     """
     return {
         authored
-        for reference in facts.references
+        for reference in references
         if (authored := _owned_package_spelling(path, reference, package_root))
     }
 
@@ -215,10 +215,28 @@ def _package_boundary_violations_in_snapshot(package_root: Path) -> tuple[Violat
         for module, target in literal_dynamic_imports(facts):
             modules.add(module)
             path_imports.update((module, target))
+        references = path_imports | _package_policy_references(path, facts.references, package_root)
+        # A possible dependency can contradict an absence rule. Keep its
+        # qualification distinct from a definite import or reference.
+        conditional = (
+            _package_policy_references(path, facts.conditional_imports, package_root) - references
+        )
+        if conditional:
+            possible = (
+                _hashmarks_integration_violations(path, conditional)
+                if inside
+                else _private_api_violations(
+                    path, conditional, exports, modules=set(), wildcard=False
+                )
+            )
+            violations.extend(
+                Violation(path, "Possible dependency (conditional reference): " + issue.message)
+                for issue in possible
+            )
         unresolved_modules: set[str] = set()
         unqualified = unqualified_import_selectors(facts, modules=unresolved_modules)
         if inside:
-            violations.extend(_hashmarks_integration_violations(path, path_imports))
+            violations.extend(_hashmarks_integration_violations(path, references))
             unresolved = unqualified - path_imports
             if not unresolved:
                 continue
@@ -234,7 +252,7 @@ def _package_boundary_violations_in_snapshot(package_root: Path) -> tuple[Violat
         violations.extend(
             _private_api_violations(
                 path,
-                path_imports | _package_policy_references(path, facts, package_root),
+                references,
                 exports,
                 modules=modules,
                 wildcard=any(

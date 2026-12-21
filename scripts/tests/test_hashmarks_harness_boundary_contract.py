@@ -267,6 +267,37 @@ def test_declared_public_capabilities_and_shadowed_local_objects_remain_valid(
     assert contract.check_hashmarks_harness_boundary_contract() == []
 
 
+def test_conditional_references_preserve_the_declared_import_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _configure_package(tmp_path, monkeypatch)
+    owner = package / "owner.py"
+    adapter = package / "integrations/hashmarks/adapter.py"
+    owner.write_text(
+        "from .integrations import hashmarks as hm\n"
+        "def use(value: hm.observe.Result): pass\n",
+        encoding="utf-8",
+    )
+    adapter.write_text(
+        "import hashmarks as native\n"
+        "def use(value: native.harness_metadata.Result): pass\n"
+        "def local(native): return native.harness.start()\n",
+        encoding="utf-8",
+    )
+    assert contract._package_boundary_violations(package) == ()
+
+    owner.write_text(
+        owner.read_text().replace("hm.observe", "hm.consumer"), encoding="utf-8"
+    )
+    adapter.write_text(
+        adapter.read_text().replace("native.harness_metadata", "native.harness"),
+        encoding="utf-8",
+    )
+    rows = contract._package_boundary_violations(package)
+    assert {row.path for row in rows} == {owner, adapter}
+    assert all("conditional" in row.message for row in rows)
+
+
 @pytest.mark.parametrize(
     "statement",
     (
@@ -393,6 +424,7 @@ def test_hashmarks_prefix_outside_explicit_package_has_no_privilege(
         "from hashmarks.benchmark_shards import execute_shard",
         "from hashmarks import harness as renamed",
         "from hashmarks.execution.workers import launch",
+        "import hashmarks as native\nnative.harness.start()",
     ),
 )
 def test_hashmarks_integration_rejects_producer_execution_import(

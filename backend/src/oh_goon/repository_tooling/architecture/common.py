@@ -267,11 +267,19 @@ def _native_literal_argument(fact: dict[str, Any], position: int, keyword: str) 
     return None
 
 
-def _literal_import_name(fact: dict[str, Any], *, relative: bool) -> str | None:
+def _literal_import_name(
+    fact: dict[str, Any], call: ast.Call, *, import_module: bool
+) -> str | None:
+    if not import_module:
+        # A relative __import__ depends on the caller's globals. Only the
+        # default or an explicit zero level names an absolute dependency.
+        level = _call_argument(call, 4, "level")
+        if level is not None and not (isinstance(level, ast.Constant) and level.value == 0):
+            return None
     name = _native_literal_argument(fact, 0, "name")
     if name is None:
         return None
-    if not relative or not name.startswith("."):
+    if not import_module or not name.startswith("."):
         return name
     package = _native_literal_argument(fact, 1, "package")
     if package is None:
@@ -319,7 +327,7 @@ def literal_dynamic_imports(facts: PythonSemanticFacts) -> set[tuple[str, str]]:
         target = source_binding_name(fact, imported_only=True)
         if target not in {"importlib.import_module", "builtins.__import__"}:
             continue
-        name = _literal_import_name(fact, relative=target == "importlib.import_module")
+        name = _literal_import_name(fact, call, import_module=target == "importlib.import_module")
         if name is None:
             continue
         members = _literal_fromlist(fact, call, facts) if target == "builtins.__import__" else ()
@@ -348,7 +356,7 @@ def unqualified_import_selectors(
             or origin.get("name") != "__import__"
         ):
             continue
-        name = _literal_import_name(fact, relative=False)
+        name = _literal_import_name(fact, call, import_module=False)
         if name is not None:
             if modules is not None:
                 modules.add(name)
@@ -602,7 +610,7 @@ def python_import_dependencies(path: Path, package_root: Path) -> frozenset[tupl
 
     # Only the producer can qualify a call to an imported loader, including
     # aliases and shadowing. Plain declarations need no additional observation.
-    if any(module in {"importlib", "builtins"} for module, _ in imports):
+    if any(module == "builtins" or module_matches(module, "importlib") for module, _ in imports):
         facts = python_semantic_facts(path, imported_only=True, tree=tree)
         imports.update(literal_dynamic_imports(facts))
     result = frozenset(imports)

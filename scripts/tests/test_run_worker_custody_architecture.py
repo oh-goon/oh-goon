@@ -137,6 +137,16 @@ def test_unrelated_activation_does_not_decide_worker_custody(baseline: Path) -> 
             "from oh_goon.application import ApplicationRuntime\n"
             "def bypass():\n    return ApplicationRuntime.build()\n",
         ),
+        (
+            "_application_worker.py",
+            "from ._application_services import build_product_services as build\n"
+            "def bypass(foundation):\n    return build(foundation)\n",
+        ),
+        (
+            "_application_worker.py",
+            "from ._application_foundation import configured_executor_pool as discover\n"
+            "def bypass():\n    return discover()\n",
+        ),
     ],
 )
 def test_second_execution_or_startup_path_rejected(
@@ -147,7 +157,22 @@ def test_second_execution_or_startup_path_rejected(
     assert _check_run_worker_custody(baseline)
 
 
-def test_product_cannot_omit_captured_worker_submission(baseline: Path) -> None:
+def test_unrelated_bootstrap_symbols_do_not_supply_application_startup(
+    baseline: Path,
+) -> None:
+    path = baseline / "_application_worker.py"
+    path.write_text(
+        path.read_text()
+        + "\nfrom other import ApplicationRuntime, configured_executor_pool\n"
+        "def observe():\n    return ApplicationRuntime.build(), configured_executor_pool()\n"
+    )
+    assert _check_run_worker_custody(baseline) == []
+
+
+@pytest.mark.parametrize("change", ["omitted", "none"])
+def test_product_cannot_omit_captured_worker_submission(
+    baseline: Path, change: str
+) -> None:
     path = baseline / "_application_services.py"
     tree = ast.parse(path.read_text())
     changed = False
@@ -157,16 +182,32 @@ def test_product_cannot_omit_captured_worker_submission(baseline: Path) -> None:
             and isinstance(node.func, ast.Name)
             and node.func.id == "FleetRunControlPlane"
         ):
-            original = len(node.keywords)
-            node.keywords = [
-                keyword
-                for keyword in node.keywords
-                if keyword.arg != "worker_configuration"
-            ]
-            changed = changed or len(node.keywords) != original
+            for keyword in node.keywords:
+                if keyword.arg == "worker_configuration":
+                    if change == "omitted":
+                        node.keywords.remove(keyword)
+                    else:
+                        keyword.value = ast.Constant(None)
+                    changed = True
+                    break
     assert changed
     path.write_text(ast.unparse(tree) + "\n")
     assert _check_run_worker_custody(baseline)
+
+
+def test_configured_primary_cannot_mask_another_disabled_control_plane(
+    baseline: Path,
+) -> None:
+    path = baseline / "_application_services.py"
+    path.write_text(
+        path.read_text()
+        + "\nfrom .services.fleet_run_control_plane import FleetRunControlPlane as Plane\n"
+        "def alternate(*args):\n    return Plane(*args, worker_configuration=None)\n"
+    )
+    assert any(
+        issue.path == path and "worker configuration" in issue.message
+        for issue in _check_run_worker_custody(baseline)
+    )
 
 
 def test_claim_must_precede_effectful_composition(baseline: Path) -> None:

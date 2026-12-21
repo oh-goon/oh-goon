@@ -314,6 +314,15 @@ def test_backend_dependency_direction_is_independent_of_import_spelling(
     monkeypatch.setattr(backend_boundary, "BACKEND_PACKAGE_ROOT", package)
     for path, text in {
         "core/model.py": "import oh_goon.runtime_types as types",
+        "core/loader.py": (
+            "import importlib.util\ndef read(importlib):\n"
+            "    return importlib.import_module('oh_goon.runtime')"
+        ),
+        "core/relative.py": (
+            "from builtins import __import__ as load\n"
+            "load('scripts', globals(), locals(), ['local'], 1)\n"
+            "def read(depth):\n    return load('scripts', level=depth)"
+        ),
         "runtime/session.py": "from .. import core",
         "integrations/adapter.py": "from importlib import import_module as load\nload('oh_goon.core')",
         "services/work.py": "from ..api_helpers import parse",
@@ -327,6 +336,8 @@ def test_backend_dependency_direction_is_independent_of_import_spelling(
 
     forbidden = {
         "core/model.py": "from oh_goon import runtime as storage",
+        "core/loader.py": "import importlib.util\nimportlib.import_module('oh_goon.runtime')",
+        "core/relative.py": "from builtins import __import__ as load\nload('scripts', level=0)",
         "core/models/plan.py": "from ...services.fleet_run_lifecycle import FleetRunLifecycle",
         "integrations/adapter.py": "from importlib import import_module as load\nload('..runtime', 'oh_goon.integrations')",
         "runtime/session.py": "from .. import services",

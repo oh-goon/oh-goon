@@ -31,6 +31,7 @@ def _semantic_fixture(
     )
     (package / "scout/evidence.py").write_text(
         "from dataclasses import dataclass\n"
+        "from typing import Annotated\n"
         "from oh_goon.core.execution_observability import RepositoryRunObservation as Row\n"
         "from another import RepositoryRunObservationCopy\n"
         "@dataclass\n"
@@ -39,6 +40,7 @@ def _semantic_fixture(
         encoding="utf-8",
     )
     (package / "api/routes/fleet_runs.py").write_text(
+        "from typing import Annotated\n"
         "from fastapi import Depends\n"
         "from oh_goon.api.dependencies import fleet_run_control_plane as current_runs\n"
         "from oh_goon.core.models.execution_observability import FleetExecutionTimeline\n"
@@ -64,7 +66,7 @@ def test_private_observability_handler_rename_does_not_change_architecture(
         tmp_path,
         handler_name="execution_timeline_route",
         arguments="timeout, reader: Plane = Depends(current_runs)",
-        before_read="    timeout.cancel()\n",
+        before_read="    timeout.cancel()\n    reader.agent_campaign_control('case')\n",
     )
     monkeypatch.setattr(contract, "BACKEND_PACKAGE_ROOT", package)
     assert contract.check_observability_projection_contract() == []
@@ -75,6 +77,17 @@ def test_private_observability_handler_rename_does_not_change_architecture(
     [
         ("reader: Plane", "reader.cancel('run')"),
         ("*, reader = Depends(current_runs)", "retry = reader.rerun\n    retry('run')"),
+        ("reader: 'Plane'", "reader.control_agent_campaign('case', request)"),
+        (
+            "reader: Annotated[Plane, Depends(current_runs)]",
+            "reader.export_artifact('run', destination)",
+        ),
+        ("reader: Annotated[object, Depends(current_runs)]", "reader.quiesce()"),
+        ("reader: Plane", "stop = Plane.cancel\n    stop(reader, 'run')"),
+        (
+            "reader: Plane",
+            "commit = reader.commit_agent_campaign_decision\n    commit(decision)",
+        ),
     ],
 )
 def test_observation_get_cannot_issue_run_commands(
@@ -88,7 +101,7 @@ def test_observation_get_cannot_issue_run_commands(
     assert any("read-only" in item.message for item in violations)
 
 
-@pytest.mark.parametrize("method", ["get", "post"])
+@pytest.mark.parametrize("method", ["get", "post", "head", "options", "trace"])
 def test_observation_route_rejects_conflicting_registration(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, method: str
 ) -> None:
@@ -100,7 +113,43 @@ def test_observation_route_rejects_conflicting_registration(
     assert any("GET /observations" in item.message for item in violations)
 
 
-@pytest.mark.parametrize("run_type", ["RepositoryRunObservationCopy", "Row | str"])
+def test_explicit_get_and_conflicts_are_scoped_to_the_same_router(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    package = _semantic_fixture(tmp_path)
+    monkeypatch.setattr(contract, "BACKEND_PACKAGE_ROOT", package)
+    route = package / "api/routes/fleet_runs.py"
+    valid = (
+        route.read_text().replace(
+            "@router.get('/observations',",
+            "@api.api_route('/observations', methods=['GET'],",
+        )
+        + "\n@other.post('/observations')\ndef separate_api(): pass\n"
+    )
+    route.write_text(valid)
+    assert contract.check_observability_projection_contract() == []
+    for changed in (
+        valid.replace("['GET']", "['GET', 'POST']"),
+        valid + "api.add_api_route('/observations', cancel_run, methods=['POST'])\n",
+    ):
+        route.write_text(changed)
+        assert any(
+            "GET /observations" in v.message
+            for v in contract.check_observability_projection_contract()
+        )
+
+
+def test_scout_allows_metadata_on_the_canonical_observation_type(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    package = _semantic_fixture(tmp_path, run_type="Annotated[Row, 'observation']")
+    monkeypatch.setattr(contract, "BACKEND_PACKAGE_ROOT", package)
+    assert contract.check_observability_projection_contract() == []
+
+
+@pytest.mark.parametrize(
+    "run_type", ["RepositoryRunObservationCopy", "Row | str", "Annotated[str, Row]"]
+)
 def test_scout_must_consume_the_imported_run_observation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, run_type: str
 ) -> None:
@@ -167,6 +216,40 @@ def test_public_observability_route_mutation_fails_architecture(
     monkeypatch.setattr(contract, "BACKEND_PACKAGE_ROOT", package)
     violations = contract.check_observability_projection_contract()
     assert any("GET /observations" in item.message for item in violations)
+
+
+def test_unrelated_types_and_imported_status_aliases_do_not_change_timeline_authority(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    package = _semantic_fixture(tmp_path)
+    monkeypatch.setattr(contract, "BACKEND_PACKAGE_ROOT", package)
+    model = package / "core/models/execution_observability.py"
+    model.write_text(
+        "from enum import StrEnum\n"
+        "from oh_goon.core.vocabulary import GameTapeStatus as Status\n"
+        "class Scale(StrEnum):\n    DAY = 'day'\n"
+        "class Unrelated:\n    status: int\n"
+        "class ExecutionStatusCount:\n    status: 'Status'\n"
+    )
+    assert contract.check_observability_projection_contract() == []
+    model.write_text(model.read_text().replace("'Status'", "'Status | int'"))
+    assert any(
+        v.path == model for v in contract.check_observability_projection_contract()
+    )
+
+
+def test_status_field_cannot_move_to_an_unrelated_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    package = _semantic_fixture(tmp_path)
+    monkeypatch.setattr(contract, "BACKEND_PACKAGE_ROOT", package)
+    model = package / "core/models/execution_observability.py"
+    model.write_text(
+        model.read_text().replace("class ExecutionStatusCount:", "class Unrelated:")
+    )
+    assert any(
+        v.path == model for v in contract.check_observability_projection_contract()
+    )
 
 
 @pytest.mark.parametrize(

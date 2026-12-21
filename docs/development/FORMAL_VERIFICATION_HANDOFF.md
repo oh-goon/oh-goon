@@ -760,7 +760,8 @@ These are targeted controls. They give no suite-wide mutation score.
 
 The [WP02 crosswalk](#wp02-requirements-and-evidence) identifies the owner
 of each decision. These controls extend the existing `make architecture`
-checks against [d5d97aaa](https://github.com/oh-goon/oh-goon/commit/d5d97aaa0b824e4c5f344d9c4fec46acefe5bcf6).
+checks. The review includes the [campaign control API](../AGENT_PROVIDERS.md)
+introduced in [#308](https://github.com/oh-goon/oh-goon/pull/308).
 Each test starts with permitted source or pairs the refusal with a permitted
 case. The checks apply to authored structure. Native execution and recovery
 still need the evidence in [FORMAL001](#formal001--exact-claim-refinement-obligations)
@@ -769,11 +770,11 @@ and [MODEL001](#model001--recovery-and-settlement-refinement).
 | Boundary | Allowed example | Rejected example |
 | --- | --- | --- |
 | [Backend layers and tooling](../../scripts/tests/test_architecture_contract_adversarial.py) | A runtime module imports core. The developer CLI imports the bootstrap protocol. | Core imports runtime through a parent package. A permitted CLI import adds a second, unrelated tooling module. |
-| ARCH-PATH · [Run worker](../../scripts/tests/test_run_worker_custody_architecture.py) | An alias reaches the original worker builder. The parent can submit and retain its recovery delegate. | A different module supplies a same-named function, an uncalled nested body contains the only required call, or another owner imports an execution entry through a direct re-export. |
+| ARCH-PATH · [Run worker](../../scripts/tests/test_run_worker_custody_architecture.py) | An alias reaches the original worker builder. The parent can submit and retain its recovery delegate. | A different module supplies a same-named function, a nested body contains the only required call, or a second control plane disables its worker. Worker bootstrap cannot rebuild the application. |
 | ARCH-HM · [Public capabilities](../../scripts/tests/test_hashmarks_harness_boundary_contract.py) | A consumer imports an exported capability under an alias and uses its attributes. | A consumer imports an implementation module with the same name as an export. An adapter requests producer execution machinery. |
 | ARCH-HM · [Qualification](../../scripts/tests/test_repository_understanding_qualification_boundary_contract.py) | The grader reads admitted evidence. Adapters use core vocabulary. | An adapter imports grading helpers or a qualification owner imports live repository intelligence. |
 | ARCH-OBS · [Scout](../../scripts/tests/test_scout_architecture_adversarial.py) | A reader imports the Journal through the runtime package. An unrelated module can share a name prefix. | An execution owner depends on Scout or a Scout reader imports executor control alongside the Journal. |
-| ARCH-OBS · [Execution timeline](../../scripts/tests/test_observability_projection_contract.py) | The handler, parameter and imported model names may change. The route still uses the canonical type. | A conflicting route, substituted Run or status type, or a direct Run command on the handler's control plane violates the read boundary. |
+| ARCH-OBS · [Execution timeline](../../scripts/tests/test_observability_projection_contract.py) | The handler may read campaign state. A separate POST can change it. Imported type aliases and unrelated enums are allowed. | A conflicting registration on the same router, a substituted Run or status type, or a direct Run or campaign command on the GET handler's control plane violates the read boundary. |
 
 The [live API test](../../backend/tests/integration/api/test_api_run_lifecycle.py)
 checks that rejected and successful timeline queries leave the durable
@@ -786,8 +787,10 @@ package spelling. Hashmarks supplies call origins and typed references.
 Conditional import evidence can identify a possible forbidden dependency
 but cannot establish a required call. The checks cover qualified literal
 loaders and distinguish unresolved import syntax where the Hashmarks
-boundary requires it. They do not prove reachability, transitive re-exports,
-computed imports or arbitrary runtime dispatch.
+boundary requires it. Qualified calls through a direct re-export can expose
+execution authority. The checks do not prove reachability, transitive
+re-exports, computed imports or arbitrary runtime dispatch. Relative
+`__import__` calls that depend on runtime globals stay unresolved.
 
 ## FORMAL001 — exact claim refinement obligations
 
