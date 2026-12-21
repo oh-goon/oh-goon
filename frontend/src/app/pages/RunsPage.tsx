@@ -286,6 +286,9 @@ export function RunsPage({
     /> : null}
     {selectedDetail ? <GameTape
       detail={selectedDetail}
+      campaignHref={selectedDetail.game_tape.campaign_journal ? appLocationHash("runs", {
+        campaign: selectedDetail.game_tape.campaign_journal.campaign_id,
+      }) : undefined}
       comparisonOptions={comparisonOptions}
       onOpenRunActions={() => document.getElementById("run-history")?.scrollIntoView({ behavior: "smooth", block: "start" })}
       onOpenRecovery={onOpenRecovery}

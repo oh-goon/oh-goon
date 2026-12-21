@@ -97,6 +97,10 @@ export function createApiClient(mutations: MutationController): ApiClient {
       { path: { campaign_id: campaignId } },
       options,
     ),
+    controlAgentCampaign: (campaignId, request) => write(
+      "fleet-run", op.control_agent_campaign.operationId,
+      { path: { campaign_id: campaignId }, body: request },
+    ),
     inspectAgentContinuation: (campaignId, implementation, profile, options) => readOperation(
       op.inspect_agent_continuation.operationId,
       { path: { campaign_id: campaignId }, query: { ...(implementation ? { implementation } : {}), ...(profile ? { profile } : {}) } },

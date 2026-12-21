@@ -11,8 +11,10 @@ from oh_goon.core.agent_campaign_settlement import completed_phase_steps, regres
 from oh_goon.core.agent_goal_progress import goal_stalled
 from oh_goon.core.agent_goal_settlement import goal_history_error
 from oh_goon.core.agent_provider_failover import provider_failure_can_resume, provider_route_error
+from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.execution_lock_identity import sha256_digest
+from oh_goon.core.game_tape_pi_session import is_private_pi_step
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
     AgentCampaignIntent,
@@ -21,6 +23,11 @@ from oh_goon.core.models.agent_repair import (
 )
 from oh_goon.core.models.caller_input_file import CallerInputFileIdentity
 from oh_goon.core.models.execution_lock_models import ExecutionLock
+from oh_goon.core.models.fleet_plan import (
+    ResolvedAgentStep,
+    ResolvedNativeAgentWorkload,
+    ResolvedProviderAgentWorkload,
+)
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.scheduling import SchedulingPriority
 from oh_goon.core.models.target import FleetPlanTarget
@@ -35,7 +42,7 @@ if TYPE_CHECKING:
 class RepairRecoveryInspection:
     """A read-only next step. It conveys neither ownership nor execution permission."""
 
-    action: Literal["admit", "decide", "observe", "blocked", "terminal"]
+    action: Literal["admit", "decide", "observe", "blocked", "terminal", "paused"]
     reason: str
     next_phase: str | None
     remaining_runs: int
@@ -62,6 +69,9 @@ def inspect_recovery(
         return RepairRecoveryInspection("terminal", terminal.stop_reason.value, None, remaining)
     if not approved:
         return blocked("Campaign was not approved for automatic recovery")
+    control = retained.controls[-1] if retained.controls else None
+    if control and control.action == "cancel":
+        return blocked("Campaign cancellation is recorded. Inspect the original Run for cleanup.")
     if not retained.complete or len(details) != len(phases) or remaining < 0:
         return blocked("Campaign evidence is incomplete")
     if now >= intent.deadline_at:
@@ -124,7 +134,34 @@ def inspect_recovery(
     if not remaining:
         return blocked("Campaign Run budget is exhausted")
     phase_name = last.initial_phase if isinstance(last, AgentCampaignIntent) else last.next_phase
+    if control and control.action == "pause":
+        return RepairRecoveryInspection(
+            "paused", "Resume the original campaign before another admission", phase_name, remaining
+        )
     return RepairRecoveryInspection("admit", "Revalidate before admission", phase_name, remaining)
+
+
+def supervised_preview(
+    campaign: AgentReviewRepairCampaign,
+) -> tuple[str | None, str | None, tuple[str, ...]]:
+    """Keep approved, bounded task and route labels available before the first Agent Run."""
+    from oh_goon.integrations.fleet_plan_secret_redaction import redact_host_secret_text
+
+    step = next(s for s in campaign.original.steps if isinstance(s, ResolvedAgentStep))
+    summary = None
+    if step.task_summary and not is_private_pi_step(step):
+        summary = redact_diagnostic_text(redact_host_secret_text(step, step.task_summary))[:256]
+    routes = campaign.provider_connections
+    if not routes:
+        if isinstance(step.workload, ResolvedProviderAgentWorkload):
+            routes = (step.workload.connection,)
+        elif isinstance(step.workload, ResolvedNativeAgentWorkload):
+            native = step.workload.native_agent
+            if native.connection is None:
+                return summary, step.task_sha256, (native.agent,)
+            routes = (native.connection,)
+    labels = tuple(redact_diagnostic_text(f"{r.provider_name}:{r.profile}")[:144] for r in routes)
+    return summary, step.task_sha256, labels
 
 
 def recovery_digest(

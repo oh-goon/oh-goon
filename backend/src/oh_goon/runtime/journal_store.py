@@ -15,7 +15,7 @@ from oh_goon.core.time import utc_now
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.journal_cache import JournalCacheKey, JournalFileSignature, JournalReadCache
 from oh_goon.runtime.journal_codec import GENESIS_HASH, EncodedJournalFact, JournalFactCodec
-from oh_goon.runtime.journal_facts import CampaignController, JournalEntry
+from oh_goon.runtime.journal_facts import CampaignControl, CampaignController, JournalEntry
 from oh_goon.runtime.journal_view import JournalReadView
 
 
@@ -182,7 +182,9 @@ class JournalFactStore:
         return result
 
     def append_campaign(
-        self, connection: sqlite3.Connection, fact: AgentCampaignFact | CampaignController
+        self,
+        connection: sqlite3.Connection,
+        fact: AgentCampaignFact | CampaignController | CampaignControl,
     ) -> None:
         self._append_encoded(connection, JournalFactCodec.encode_campaign(fact))
 

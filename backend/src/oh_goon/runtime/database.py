@@ -363,6 +363,9 @@ class LocalDatabase:
         """Capture admitted authority in one verified cut for a fresh Run worker."""
         if self._read_only:
             raise RuntimeError("Observation-only LocalDatabase cannot admit a worker")
+        return self._capture_existing_context()
+
+    def _capture_existing_context(self) -> WorkerDatabaseContext:
         with self.transaction() as connection:
             admitted = self.capture_append_context(connection)
             return WorkerDatabaseContext(
@@ -378,6 +381,12 @@ class LocalDatabase:
             )
 
     @classmethod
+    def open_existing_for_control(cls, path: Path) -> LocalDatabase:
+        """Bind an explicit local control to current state without startup or initialization."""
+        existing = cls(path, read_only=True)
+        return cls._open_admitted(existing._capture_existing_context())
+
+    @classmethod
     def open_worker(cls, expected: WorkerDatabaseContext) -> LocalDatabase:
         """Reopen admitted canonical state with fresh process-local resources.
 
@@ -385,6 +394,10 @@ class LocalDatabase:
         acquire a write cut. No startup initialization, schema authoring, mode
         repair, recovery or domain reconciliation runs here.
         """
+        return cls._open_admitted(expected)
+
+    @classmethod
+    def _open_admitted(cls, expected: WorkerDatabaseContext) -> LocalDatabase:
         if expected.path.resolve() != expected.path:
             raise DatabasePathIdentityLost("Worker database path is no longer canonical")
         database = cls.__new__(cls)

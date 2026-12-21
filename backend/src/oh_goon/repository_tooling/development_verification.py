@@ -93,9 +93,11 @@ _MERGE_MARKER = "not certification and not slow and not daily"
 # admitted case its own ordinary batch without selecting any extra work.
 _CAMPAIGN_PROCESS_SUITES = frozenset(
     {
+        "backend/tests/integration/api/test_agent_campaign_controls.py",
         "backend/tests/integration/services/test_agent_goal_milestones.py",
         "backend/tests/integration/services/test_agent_provider_failover.py",
         "backend/tests/integration/services/test_agent_regression_recovery.py",
+        "backend/tests/integration/services/test_cli_campaign_control.py",
         "backend/tests/integration/services/test_cli_goal_milestones.py",
         "backend/tests/integration/services/test_cli_workflow_lifecycle.py",
         "backend/tests/integration/services/test_native_agent_regression_recovery.py",

@@ -13,4 +13,6 @@ export { gameTapeFlowGroups } from "@/features/game-tape/gameTapeFlowModel";
 
 export { statusSymbol } from "@/features/game-tape/gameTapeFormat";
 export { GameTapeCampaignJournal } from "@/features/game-tape/components/GameTapeCampaignJournal";
+export { CampaignStatus } from "@/features/game-tape/components/GameTapeCampaignStatus";
+export { useAgentCampaign } from "@/features/game-tape/hooks/useAgentCampaign";
 export { GameTapeRunFeedback } from "@/features/game-tape/components/GameTapeRunFeedback";

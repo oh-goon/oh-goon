@@ -11,6 +11,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from oh_goon.application import ApplicationRuntime
+from oh_goon.cli_runtime_state import existing_run_database_path
 from oh_goon.core.errors import FleetDomainError, FleetPlanInvalid, StateConflict
 from oh_goon.core.models.parallel_agent_work import (
     ParallelAgentWorkReadback,
@@ -40,13 +41,7 @@ def _read_request(path: Path) -> ParallelAgentWorkRequest:
 
 
 def _existing_database(*, write: bool = False) -> LocalDatabase:
-    from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
-
-    require_loaded_hashmarks_runtime()
-    path = default_database_path()
-    if not path.is_file():
-        raise StateConflict("Parallel work requires the existing selected runtime state")
-    return LocalDatabase(path, read_only=not write)
+    return LocalDatabase(existing_run_database_path(), read_only=not write)
 
 
 def _print_work(result: ParallelAgentWorkReadback, *, as_json: bool) -> None:

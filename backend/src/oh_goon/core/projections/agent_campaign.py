@@ -12,6 +12,7 @@ from oh_goon.core.models.fleet_observation import AgentReviewObservation, Native
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.run import FailedFleetRun, FleetRunDetail
 from oh_goon.core.models.target import FleetPlanTarget
+from oh_goon.core.projections.agent_campaign_operator import campaign_operator
 
 
 def project_agent_campaign(
@@ -389,6 +390,20 @@ def project_agent_campaign(
     return {
         "schema": "oh-goon.agent-campaign-result/v2",
         "campaign_id": campaign_id,
+        **(
+            {
+                "operator": campaign_operator(
+                    campaign,
+                    tuple(detail for _, detail, _ in members),
+                    final_candidate=decision.candidate_identity
+                    if decision and result == "converged"
+                    else None,
+                    cleanup_unresolved=cleanup_unresolved,
+                ).model_dump(mode="json")
+            }
+            if campaign and campaign.intent
+            else {}
+        ),
         "journal_revision": journal_revision,
         "result": result,
         "incomplete_reasons": reasons,

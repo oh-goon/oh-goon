@@ -19,6 +19,7 @@ import { GameTapePlayByPlay } from "@/features/game-tape/components/GameTapePlay
 import { GameTapeSearch } from "@/features/game-tape/components/GameTapeSearch";
 import { GameTapeSummary } from "@/features/game-tape/components/GameTapeSummary";
 import { GameTapeRunFeedback } from "@/features/game-tape/components/GameTapeRunFeedback";
+import { GameTapeCampaignStatus } from "@/features/game-tape/components/GameTapeCampaignStatus";
 import { GameTapeTimeline } from "@/features/game-tape/components/GameTapeTimeline";
 import { GameTapeVerification } from "@/features/game-tape/components/GameTapeVerification";
 import { statusTone } from "@/features/game-tape/gameTapeFormat";
@@ -39,6 +40,7 @@ export function isGameTapeView(value: string | null): value is GameTapeView { re
 
 interface GameTapeProps {
   detail: FleetRunDetail;
+  campaignHref?: string;
   compact?: boolean;
   comparisonOptions?: readonly GameTapeComparisonOption[];
   onOpenRunActions?: () => void;
@@ -77,6 +79,7 @@ export function GameTape(props: GameTapeProps) {
 
 function GameTapeRun({
   detail,
+  campaignHref,
   compact = false,
   comparisonOptions = [],
   onOpenRunActions,
@@ -204,6 +207,10 @@ function GameTapeRun({
       onOpenRecovery={onOpenRecovery}
     />
     <GameTapeAuthorityWhyNot tape={tape} />
+    {campaignHref && tape.campaign_journal ? <GameTapeCampaignStatus
+      campaignId={tape.campaign_journal.campaign_id}
+      campaignHref={campaignHref}
+    /> : null}
     <GameTapeRunFeedback feedback={detail.feedback} runId={detail.run.fleet_run_id} journalRevision={detail.journal_revision} status={detail.run.status} outcome={detail.outcome} />
     {hasIssues ? <GameTapeIssueOverview
       issues={tape.issue_focus ?? []}

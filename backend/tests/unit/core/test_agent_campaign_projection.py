@@ -12,6 +12,7 @@ from oh_goon.core.agent_campaign_settlement import (
     regression_feedback_context,
     regression_recovery,
 )
+from oh_goon.core.models.agent_campaign_control import AgentCampaignControlReceipt
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
     AgentCampaignIntent,
@@ -55,6 +56,7 @@ from oh_goon.core.models.run import CompletedFleetRun, FleetRunDetail, FleetRunP
 from oh_goon.core.models.run_admission import DirectFleetExecutionAdmission, fleet_repository_scope
 from oh_goon.core.models.target import AgentStepDeliveryReference, FleetPlanTarget
 from oh_goon.core.projections.agent_campaign import project_agent_campaign
+from oh_goon.core.projections.agent_campaign_operator import campaign_operator
 from oh_goon.core.time import utc_now
 from oh_goon.core.vocabulary import FleetRunStatus, OperationAction, Verdict
 from tests.factories.capabilities import capability_snapshot
@@ -204,7 +206,7 @@ def _phase(
         )
     else:
         base = structural_fleet_plan_target(plan)
-        target = FleetPlanTarget(**{**base.model_dump(), "agent_repair": context})
+        target = FleetPlanTarget.model_validate({**base.model_dump(), "agent_repair": context})
     repository = RepositoryIdentity.model_validate({"name": "repo", "path": Path(repository_path)})
     run = CompletedFleetRun(
         fleet_run_id=run_id,
@@ -473,6 +475,80 @@ def _reviews(
     )
 
 
+def test_campaign_operator_counts_observed_wait_once_and_keeps_unknown_time() -> None:
+    detail = _phase(1, "regression")
+    finished = _NOW + timedelta(seconds=7)
+    detail = detail.model_copy(
+        update={
+            "run": detail.run.model_copy(
+                update={
+                    "accepted_at": _NOW + timedelta(seconds=2),
+                    "started_at": _NOW + timedelta(seconds=4),
+                    "finished_at": finished,
+                }
+            )
+        }
+    )
+    history = _journal(_receipt((detail,)))
+    decision = history.terminal_decision
+    assert decision is not None
+    pending = decision.model_copy(
+        update={
+            "stop_reason": None,
+            "next_phase": "review",
+            "next_step_ids": ("review",),
+        }
+    )
+    control = AgentCampaignControlReceipt(
+        campaign_id="campaign",
+        request_id="wait",
+        action="pause",
+        expected_revision=2,
+        authority_token="9" * 64,
+        revision=3,
+        recorded_at=_NOW + timedelta(seconds=5),
+        active_run_id="campaign",
+    )
+    retained = history.model_copy(
+        update={
+            "controller_revision": 1,
+            "controls": (control,),
+            "records": (
+                *history.records[:-1],
+                history.records[-1].model_copy(update={"fact": pending, "revision": 4}),
+            ),
+        }
+    )
+    report = campaign_operator(
+        retained,
+        (detail,),
+        now=_NOW + timedelta(seconds=12),
+        final_candidate=None,
+        cleanup_unresolved=False,
+    )
+    assert report.state == "paused" and report.allowed_actions == ("resume", "cancel")
+    assert report.revision == 4 and report.authority_token == retained.operator_token
+    assert report.elapsed_seconds == 12 and report.active_seconds == 3
+    assert report.waiting_seconds == 7 and report.unknown_seconds == 2
+    assert report.last_milestone is None and report.last_gain_age_seconds is None
+    assert report.remaining_seconds == 48
+    # A clock reversal cannot create a negative busy interval or a pass.
+    incoherent = detail.model_copy(
+        update={"run": detail.run.model_copy(update={"finished_at": _NOW})}
+    )
+    unknown = campaign_operator(
+        retained,
+        (incoherent,),
+        now=_NOW + timedelta(seconds=12),
+        final_candidate=None,
+        cleanup_unresolved=True,
+    )
+    assert unknown.active_seconds is unknown.waiting_seconds is None
+    assert unknown.unknown_seconds == unknown.elapsed_seconds == 12
+    assert unknown.last_milestone is None
+    assert unknown.allowed_actions == ("cancel",)
+
+
 def test_campaign_projection_correlates_findings_candidates_and_native_results() -> None:
     adjudication = AgentAdjudicationRecord.model_validate(
         {
@@ -561,13 +637,15 @@ def test_nonterminal_run_is_incomplete_even_with_successful_step_claims() -> Non
     from oh_goon.core.models.run import RunningFleetRun
 
     detail = _phase(1, "review")
-    running = RunningFleetRun(
-        **{
+    running = RunningFleetRun.model_validate(
+        {
             **detail.run.model_dump(exclude={"finished_at"}, exclude_computed_fields=True),
             "status": FleetRunStatus.RUNNING,
         }
     )
-    detail = FleetRunDetail(**{**detail.model_dump(exclude_computed_fields=True), "run": running})
+    detail = FleetRunDetail.model_validate(
+        {**detail.model_dump(exclude_computed_fields=True), "run": running}
+    )
     result = project_agent_campaign("campaign", (detail,), campaign=_journal(_receipt((detail,))))
     assert result["result"] == "incomplete"
     assert any("terminal" in reason for reason in result["incomplete_reasons"])
