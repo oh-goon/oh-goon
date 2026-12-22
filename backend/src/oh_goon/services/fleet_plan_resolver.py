@@ -376,10 +376,14 @@ class FleetPlanResolver:
                     private_native_roots=private_native_roots,
                     provider_connection=provider_connection,
                 )
-                if (
+                if native_agent is None and (
                     repository_reference is not None
                     and source.repository_reference != repository_reference
                 ):
+                    # Native occurrences are bound to the one explicit
+                    # workspace; each may capture a different contained
+                    # evidence scope. Non-native occurrences keep one
+                    # shared candidate repository reference.
                     raise FleetPlanInvalid("Agent occurrences must share one candidate repository")
                 repository_reference = source.repository_reference
                 handoff = FrozenAgentStepHandoff(

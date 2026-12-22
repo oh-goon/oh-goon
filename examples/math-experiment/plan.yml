@@ -1,0 +1,30 @@
+goons:
+- import: math/review
+  from: ./goons
+  as: hypothesis-review
+  pass: [goal, acceptance]
+  with:
+    repo: local:modulo-maniac/experiments
+    skill: local:skills/hypothesis
+- import: math/command
+  from: ./goons
+  as: freeze
+  with:
+    command: scripts/oh-goon-freeze
+- import: math/command
+  from: ./goons
+  as: paired-run
+  with:
+    command: scripts/oh-goon-paired-run
+- import: math/command
+  from: ./goons
+  as: oracle-audit
+  with:
+    command: scripts/oh-goon-oracle-audit
+- import: math/review
+  from: ./goons
+  as: claim-review
+  pass: [goal, acceptance]
+  with:
+    repo: local:modulo-maniac/reports
+    skill: local:skills/claim-review

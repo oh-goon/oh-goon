@@ -1,0 +1,11 @@
+version: 2
+source: {kind: file-plan, path: plan.yml}
+target: {repository: REPOSITORY_PATH}
+inputs:
+  goal: Review and run one frozen paired math experiment.
+agent:
+  implementation: codex
+  profile: codex-service
+  acceptance: agentic-review
+  repository_root: /approved/repositories
+  skill_root: .

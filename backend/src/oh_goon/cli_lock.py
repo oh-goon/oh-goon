@@ -189,7 +189,16 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
                 if hasattr(args, "_run_configuration")
                 else args.native_workspace
             )
-            if repository != expected_repository:
+            if expected_repository.exists():
+                # `repository` is resolved; compare like with like so a
+                # symlinked target path cannot fail containment spuriously.
+                expected_repository = expected_repository.resolve(strict=True)
+            if repository != expected_repository and not repository.is_relative_to(
+                expected_repository
+            ):
+                # Scoped evidence may select a contained subdirectory of
+                # the target; capture containment is proven per occurrence
+                # during resolution. A scope outside the target is refused.
                 from oh_goon.core.errors import FleetPlanInvalid
 
                 raise FleetPlanInvalid(

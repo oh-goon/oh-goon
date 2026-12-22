@@ -362,3 +362,147 @@ def test_filtered_public_cache_does_not_bypass_native_workspace_privacy(
     )
     assert repeated["content_identity"] == native["content_identity"] == public["content_identity"]
     assert repeated["members"] == native["members"] == public["members"]
+
+
+def test_scoped_evidence_capture_captures_only_contained_subdirectory(tmp_path: Path) -> None:
+    from oh_goon.services.agent_authoring_sources import _snapshot_authorized_tree
+
+    _, _, options, repository, _ = _case(tmp_path)
+    evidence = repository / "experiments"
+    evidence.mkdir()
+    (evidence / "trial.py").write_text("print('trial')\n", encoding="utf-8")
+    (repository / "unrelated.txt").write_text("not evidence\n", encoding="utf-8")
+    captured: dict = {}
+    scoped = _snapshot_authorized_tree(
+        options["repository_root"],
+        "local:team/app/experiments",
+        label="repository",
+        max_bytes=4096,
+        captured=captured,
+        expected_directory=repository,
+    )
+    assert [member["path"] for member in scoped["members"]] == ["trial.py"]
+    assert [member.path for member in captured["repository"].members] == ["trial.py"]
+
+
+def test_scoped_evidence_capture_rejects_grader_material_outside_scope(
+    tmp_path: Path,
+) -> None:
+    from oh_goon.services.agent_authoring_sources import _snapshot_authorized_tree
+
+    _, _, options, repository, _ = _case(tmp_path)
+    evidence = repository / "experiments"
+    evidence.mkdir()
+    (evidence / "trial.py").write_text("print('trial')\n", encoding="utf-8")
+    private = repository / "docs/certification/answers"
+    private.mkdir(parents=True)
+    (private / "synthetic.json").write_text("SYNTHETIC_GRADER_ONLY_MATERIAL")
+    with pytest.raises(FleetPlanInvalid, match="Native Agent workspace contains grader-only"):
+        _snapshot_authorized_tree(
+            options["repository_root"],
+            "local:team/app/experiments",
+            label="repository",
+            max_bytes=4096,
+            captured={},
+            expected_directory=repository,
+        )
+
+
+def test_scoped_evidence_capture_rejects_live_dotenv_outside_scope(tmp_path: Path) -> None:
+    from oh_goon.services.agent_authoring_sources import _snapshot_authorized_tree
+
+    _, _, options, repository, _ = _case(tmp_path)
+    evidence = repository / "experiments"
+    evidence.mkdir()
+    (evidence / "trial.py").write_text("print('trial')\n", encoding="utf-8")
+    (repository / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    with pytest.raises(FleetPlanInvalid, match="grader-only|dotenv"):
+        _snapshot_authorized_tree(
+            options["repository_root"],
+            "local:team/app/experiments",
+            label="repository",
+            max_bytes=4096,
+            captured={},
+            expected_directory=repository,
+        )
+
+
+def test_scoped_evidence_capture_rejects_symlink_outside_scope(tmp_path: Path) -> None:
+    from oh_goon.services.agent_authoring_sources import _snapshot_authorized_tree
+
+    _, _, options, repository, _ = _case(tmp_path)
+    evidence = repository / "experiments"
+    evidence.mkdir()
+    (evidence / "trial.py").write_text("print('trial')\n", encoding="utf-8")
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (target / "secret.py").write_text("print('secret')\n", encoding="utf-8")
+    (repository / "alias.py").symlink_to(target / "secret.py")
+    with pytest.raises(FleetPlanInvalid, match="non-regular source"):
+        _snapshot_authorized_tree(
+            options["repository_root"],
+            "local:team/app/experiments",
+            label="repository",
+            max_bytes=4096,
+            captured={},
+            expected_directory=repository,
+        )
+
+
+def test_scoped_evidence_capture_reuses_cached_tree_without_rescan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from oh_goon.core.models.agent_source import FrozenSourceTree
+    from oh_goon.services.agent_authoring_sources import _snapshot_authorized_tree
+
+    _, _, options, repository, _ = _case(tmp_path)
+    evidence = repository / "experiments"
+    evidence.mkdir()
+    (evidence / "trial.py").write_text("print('trial')\n", encoding="utf-8")
+    cache: dict[tuple[str, str], FrozenSourceTree] = {}
+    first = _snapshot_authorized_tree(
+        options["repository_root"],
+        "local:team/app/experiments",
+        label="repository",
+        max_bytes=4096,
+        captured={},
+        tree_cache=cache,
+        expected_directory=repository,
+    )
+    assert [member["path"] for member in first["members"]] == ["trial.py"]
+
+    def no_repeat_open(*_args: Any, **_kwargs: Any) -> int:
+        pytest.fail("cached scoped capture repeated its source walk")
+
+    monkeypatch.setattr(os, "open", no_repeat_open)
+    repeated = _snapshot_authorized_tree(
+        options["repository_root"],
+        "local:team/app/experiments",
+        label="repository",
+        max_bytes=4096,
+        captured={},
+        tree_cache=cache,
+        expected_directory=repository,
+    )
+    assert repeated["content_identity"] == first["content_identity"]
+    assert repeated["members"] == first["members"]
+
+
+def test_scoped_evidence_capture_rejects_scope_outside_native_workspace(
+    tmp_path: Path,
+) -> None:
+    from oh_goon.services.agent_authoring_sources import _snapshot_authorized_tree
+
+    _, _, options, repository, _ = _case(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.py").write_text("print('secret')\n", encoding="utf-8")
+    with pytest.raises(FleetPlanInvalid, match="differs from the explicit native workspace"):
+        _snapshot_authorized_tree(
+            tmp_path,
+            "local:outside",
+            label="repository",
+            max_bytes=4096,
+            captured={},
+            expected_directory=repository,
+        )

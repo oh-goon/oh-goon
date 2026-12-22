@@ -1601,16 +1601,27 @@ class FleetPlanService:
                 raise FleetPlanInvalid("Agent Plan identity changed after review")
             from oh_goon.core.product_identity import repository_id
 
-            selected_handoff = (
-                next(iter(handoff.values())) if isinstance(handoff, dict) else handoff
-            )
-            repo_path = (
-                agent_repository_root
-                / selected_handoff.source.repository_reference.removeprefix("local:")
-            )
-            if native_workspace is not None and repo_path.resolve(strict=True) != native_workspace:
-                raise FleetPlanInvalid(
-                    "Captured Agent repository differs from the explicit native workspace"
+            handoffs = handoff.values() if isinstance(handoff, dict) else [handoff]
+            if native_workspace is not None:
+                # Every evidence scope must be contained in the one
+                # explicit native workspace; scopes may differ per
+                # occurrence. Identity is the workspace itself.
+                for h in handoffs:
+                    captured_path = (
+                        agent_repository_root
+                        / h.source.repository_reference.removeprefix("local:")
+                    ).resolve(strict=True)
+                    if captured_path != native_workspace and not captured_path.is_relative_to(
+                        native_workspace
+                    ):
+                        raise FleetPlanInvalid(
+                            "Captured Agent repository differs from the explicit native workspace"
+                        )
+                repo_path = native_workspace
+            else:
+                repo_path = (
+                    agent_repository_root
+                    / next(iter(handoffs)).source.repository_reference.removeprefix("local:")
                 )
             if native_agent is not None and native_workspace is not None:
                 assert isinstance(handoff, dict)
