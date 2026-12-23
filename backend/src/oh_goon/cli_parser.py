@@ -59,10 +59,15 @@ def _add_agent_commands[_Parser: argparse.ArgumentParser](
         "agent", help="Agent data operations, model providers and native service preparation"
     )
     commands = agent.add_subparsers(dest="agent_command", required=True)
-    from oh_goon.cli_agent_providers import add_native_setup_command, add_provider_commands
+    from oh_goon.cli_agent_providers import (
+        add_native_setup_command,
+        add_native_warmup_command,
+        add_provider_commands,
+    )
 
     add_provider_commands(commands)
     add_native_setup_command(commands)
+    add_native_warmup_command(commands)
     from oh_goon.cli_agent_services import add_service_commands
 
     add_service_commands(commands)

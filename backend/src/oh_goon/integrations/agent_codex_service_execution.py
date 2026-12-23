@@ -49,6 +49,10 @@ from oh_goon.integrations.agent_native_execution import NativeAgentEvents
 from oh_goon.integrations.fleet_plan_process_isolation import native_runtime_read_only_mounts
 from oh_goon.integrations.fleet_plan_step_output_observation import StepDiagnosticObserver
 
+# Only this exact Codex service build is qualified; setup and warmup
+# surface the same pin so an unqualified install is refused early.
+CODEX_SERVICE_QUALIFIED_VERSION = "0.164.0"
+
 if TYPE_CHECKING:
     from oh_goon.integrations.fleet_plan_step_execution import StepRuntime, _StepProcess
 
@@ -542,7 +546,7 @@ def execute_codex_service_run(
     version_outcome = from_command(version)
     if (
         version_outcome.returncode != 0
-        or version.stdout.strip() != "codex-cli 0.164.0"
+        or version.stdout.strip() != f"codex-cli {CODEX_SERVICE_QUALIFIED_VERSION}"
         or process_boundary_settled(version_outcome) is not True
     ):
         raise _execution_failure(

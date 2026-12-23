@@ -703,6 +703,11 @@ def _main(
 
         return run_native_setup_command(args)
 
+    if args.command == "agent" and args.agent_command == "warmup":
+        from oh_goon.cli_agent_providers import run_native_warmup_command
+
+        return run_native_warmup_command(args)
+
     if args.command == "agent" and args.agent_command == "service":
         from oh_goon.cli_agent_services import run_service_command
 

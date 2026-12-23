@@ -9,7 +9,7 @@ import re
 import sys
 from dataclasses import asdict
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from pydantic import ValidationError
 
@@ -139,6 +139,324 @@ def add_native_setup_command[_Parser: argparse.ArgumentParser](
     setup.add_argument("--make-default", action="store_true", help="Select this native default")
     setup.add_argument("--no-input", action="store_true", help="Refuse missing policy choices")
     setup.add_argument("--json", action="store_true", dest="as_json")
+
+
+def add_native_warmup_command[_Parser: argparse.ArgumentParser](
+    commands: argparse._SubParsersAction[_Parser],
+) -> None:
+    warmup = commands.add_parser(
+        "warmup",
+        help="Discover installed native agents and report what is usable, without model work",
+    )
+    warmup.add_argument("--config", type=Path, help="Provider catalog to inspect")
+    warmup.add_argument("--json", action="store_true", dest="as_json")
+
+
+def _bubblewrap_overlay_supported() -> tuple[str | None, bool]:
+    """Return (executable, supports --overlay-src) for the PATH bubblewrap.
+
+    Every sandboxed native run mounts its private configuration with
+    ``--overlay-src``/``--tmp-overlay``; older bubblewrap (e.g. 0.9.0)
+    lacks them and fails only at Run time. Probe once, bounded.
+    """
+    import shutil
+
+    executable = shutil.which("bwrap")
+    if executable is None:
+        return None, False
+    try:
+        from oh_goon.engine.command import run_command
+
+        result = run_command(
+            executable,
+            "--help",
+            timeout=10,
+            env=dict(os.environ),
+            require_process_group_quiescence=True,
+            parent_death_signal=True,
+            # --help output is long; --overlay-src appears past 4 KiB.
+            max_capture_bytes_per_stream=65536,
+        )
+        return executable, "--overlay-src" in result.stdout
+    except Exception:
+        return executable, False
+
+
+def _warmup_credential_status(provider: object) -> dict[str, Any]:
+    """Report whether a credential *reference* is present; never read its value."""
+    api_key_env = getattr(provider, "api_key_env", None)
+    api_key_file = getattr(provider, "api_key_file", None)
+    if api_key_env is not None:
+        return {"kind": "env", "reference": api_key_env, "present": api_key_env in os.environ}
+    if api_key_file is not None:
+        return {
+            "kind": "file",
+            "reference": api_key_file,
+            "present": Path(api_key_file).is_file(),
+        }
+    return {"kind": "none", "reference": None, "present": True}
+
+
+def _warmup_home_auth(home: str | None) -> dict[str, Any]:
+    """Report whether a native authentication home exists; never read its contents."""
+    if home is None:
+        return {
+            "kind": "native-home",
+            "home": None,
+            "home_exists": False,
+            "auth_file_present": False,
+        }
+    home_path = Path(home).expanduser()
+    return {
+        "kind": "native-home",
+        "home": str(home_path),
+        "home_exists": home_path.is_dir(),
+        "auth_file_present": (home_path / "auth.json").is_file(),
+    }
+
+
+def _warmup_profile_auth(catalog: Any, profile: Any) -> dict[str, Any]:
+    if profile.codex_service is not None:
+        return _warmup_home_auth(profile.codex_service.home)
+    if profile.codex_login is not None:
+        return _warmup_home_auth(profile.codex_login.home)
+    if profile.inference_profile is not None and catalog is not None:
+        model = catalog.models.get(profile.inference_profile)
+        if model is not None and model.provider in catalog.providers:
+            return {
+                "kind": "inference",
+                "model": profile.inference_profile,
+                "credential": _warmup_credential_status(catalog.providers[model.provider]),
+            }
+        return {"kind": "inference", "model": profile.inference_profile, "credential": None}
+    return {"kind": "native-owned"}
+
+
+def _warmup_profile_ready(profile: Any, *, catalog: Any, overlay_supported: bool) -> bool:
+    """Presence-only readiness for one profile; never qualification."""
+    if profile.backend == "bubblewrap" and not overlay_supported:
+        return False
+    if profile.codex_service is not None:
+        auth = _warmup_home_auth(profile.codex_service.home)
+        return bool(auth["home_exists"] and auth["auth_file_present"])
+    if profile.codex_login is not None:
+        auth = _warmup_home_auth(profile.codex_login.home)
+        return bool(auth["home_exists"] and auth["auth_file_present"])
+    if profile.inference_profile is not None:
+        auth = _warmup_profile_auth(catalog, profile)
+        credential = auth.get("credential") if isinstance(auth, dict) else None
+        return bool(credential is not None and credential.get("present") is True)
+    return True
+
+
+def _warmup_blockers(
+    harness: str, entry: dict[str, Any], profiles: Any, *, catalog: Any, overlay_supported: bool
+) -> list[str]:
+    """Human-readable reasons this harness is not ready; empty when ready."""
+    blockers: list[str] = []
+    if entry["status"] == "missing":
+        blockers.append(f"{harness} executable not found")
+        return blockers
+    if entry["status"] == "version-unavailable":
+        blockers.append(f"{harness} version probe failed")
+    own = [
+        (name, profile) for name, profile in profiles.items() if harness in profile.allowed_agents
+    ]
+    if not own:
+        blockers.append("no profile configured")
+        return blockers
+    for name, profile in own:
+        if profile.backend == "bubblewrap" and not overlay_supported:
+            blockers.append(f"profile {name} requires bubblewrap --overlay-src")
+        if profile.codex_service is not None or profile.codex_login is not None:
+            home = (profile.codex_service or profile.codex_login).home
+            auth = _warmup_home_auth(home)
+            if not auth["home_exists"]:
+                blockers.append(f"profile {name} native home missing")
+            elif not auth["auth_file_present"]:
+                blockers.append(f"profile {name} auth.json missing")
+        elif profile.inference_profile is not None:
+            auth = _warmup_profile_auth(catalog, profile)
+            credential = auth.get("credential") if isinstance(auth, dict) else None
+            if credential is None or credential.get("present") is not True:
+                blockers.append(f"profile {name} credential reference missing")
+    return blockers
+
+
+def _warmup_hardware() -> dict[str, Any]:
+    hardware: dict[str, Any] = {"cpu_count": os.cpu_count()}
+    try:
+        fields: dict[str, int] = {}
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] in {"MemTotal:", "MemAvailable:"}:
+                fields[parts[0][:-1]] = int(parts[1]) * 1024
+        hardware["memory_total_bytes"] = fields.get("MemTotal")
+        hardware["memory_available_bytes"] = fields.get("MemAvailable")
+    except (OSError, ValueError):
+        hardware["memory_total_bytes"] = None
+        hardware["memory_available_bytes"] = None
+    return hardware
+
+
+def run_native_warmup_command(args: argparse.Namespace) -> int:
+    """Read-only native-agent discovery: executables, versions, Bubblewrap, profiles.
+
+    Never submits a task, connects to a model, or admits execution. A
+    version observation is not qualification: every harness reports
+    NOT_QUALIFIED until an admitted Run proves its mode.
+    """
+    import shutil
+
+    from oh_goon.runtime.agent_providers import agent_providers_path, load_agent_providers
+
+    catalog_path = agent_providers_path(os.environ, explicit=getattr(args, "config", None))
+    catalog = None
+    catalog_error = None
+    if catalog_path.exists():
+        try:
+            catalog = load_agent_providers(catalog_path)
+        except (OSError, ValueError) as exc:
+            catalog_error = type(exc).__name__
+    definitions = catalog.native_agents if catalog is not None else {}
+    profiles = catalog.native_profiles if catalog is not None else {}
+    bwrap_executable, overlay_supported = _bubblewrap_overlay_supported()
+    bubblewrap: dict[str, Any] = {
+        "executable": bwrap_executable,
+        "overlay_supported": overlay_supported,
+    }
+    harnesses: dict[str, dict[str, Any]] = {}
+    for harness in ("codex", "pi", "opencode"):
+        definition = definitions.get(harness)
+        executable = (
+            Path(definition.executable)
+            if definition is not None and definition.executable
+            else None
+        )
+        if executable is None:
+            found = shutil.which(harness)
+            executable = Path(found) if found else None
+        entry: dict[str, Any] = {"executable": str(executable) if executable else None}
+        if executable is None or not executable.is_file():
+            entry["status"] = "missing"
+        else:
+            try:
+                entry["version"] = _native_setup_version(executable, harness)
+                entry["status"] = "present"
+            except AgentProviderError:
+                entry["status"] = "version-unavailable"
+        entry["profiles"] = [
+            {
+                "name": name,
+                "backend": profile.backend,
+                "inference_profile": profile.inference_profile,
+                "auth": _warmup_profile_auth(catalog, profile),
+            }
+            for name, profile in profiles.items()
+            if harness in profile.allowed_agents
+        ]
+        entry["qualification"] = "NOT_QUALIFIED"
+        if harness == "codex":
+            from oh_goon.integrations.agent_codex_service_execution import (
+                CODEX_SERVICE_QUALIFIED_VERSION,
+            )
+
+            entry["service_version_qualified"] = (
+                entry.get("version") == CODEX_SERVICE_QUALIFIED_VERSION
+            )
+        elif harness == "opencode":
+            from oh_goon.integrations.agent_opencode_service import _SUPPORTED_VERSION
+
+            entry["service_version_qualified"] = entry.get("version") == _SUPPORTED_VERSION
+        else:
+            entry["service_version_qualified"] = None
+        if entry["status"] == "missing":
+            entry["next_step"] = f"Install {harness} or select its executable with --executable"
+        elif entry["profiles"]:
+            entry["next_step"] = (
+                "Configured: prepare a workflow with one of these profiles to qualify it"
+            )
+        else:
+            inference = catalog.default_model if catalog is not None else None
+            entry["next_step"] = (
+                f"oh-goon agent setup {harness} --config {catalog_path}"
+                f" --profile {harness}-managed --executable {entry['executable']}"
+                " --workspace-root <workspace-root> --mode managed"
+                f" --inference-profile {inference or '<inference-profile>'}"
+            )
+        entry["modes"] = (
+            ["managed", "codex-login", "codex-service"] if harness == "codex" else ["managed"]
+        )
+        # Readiness: executable + observed version + at least one profile
+        # whose backend requirement (Bubblewrap overlay) and auth presence
+        # both check out. Presence only — never qualification.
+        entry["ready_profiles"] = [
+            name
+            for name, profile in profiles.items()
+            if harness in profile.allowed_agents
+            and _warmup_profile_ready(profile, catalog=catalog, overlay_supported=overlay_supported)
+        ]
+        entry["ready"] = entry["status"] == "present" and bool(entry["ready_profiles"])
+        entry["blockers"] = _warmup_blockers(
+            harness, entry, profiles, catalog=catalog, overlay_supported=overlay_supported
+        )
+        harnesses[harness] = entry
+    defaults: dict[str, Any] = {
+        "default_model": catalog.default_model if catalog is not None else None,
+        "default_native_profile": (catalog.default_native_profile if catalog is not None else None),
+        "model": None,
+    }
+    if catalog is not None and catalog.default_model in catalog.models:
+        model = catalog.models[catalog.default_model]
+        provider = catalog.providers.get(model.provider)
+        defaults["model"] = {
+            "name": catalog.default_model,
+            "provider": model.provider,
+            "model_id": model.model,
+            "base_url": provider.base_url if provider is not None else None,
+            "credential": _warmup_credential_status(provider) if provider is not None else None,
+        }
+    report: dict[str, Any] = {
+        "schema_version": "oh-goon.native-agent-warmup/v1",
+        "execution_admitted": False,
+        "catalog": str(catalog_path) if catalog is not None else None,
+        "catalog_error": catalog_error,
+        "defaults": defaults,
+        "hardware": {**_warmup_hardware(), "sandbox_ready": bool(bubblewrap["overlay_supported"])},
+        "bubblewrap": bubblewrap,
+        "harnesses": harnesses,
+        "qualification": "NOT_QUALIFIED",
+    }
+    if args.as_json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print("Native agent warmup (diagnostic only; nothing qualified or admitted)")
+        print(
+            f"  defaults: model={defaults['default_model']}"
+            f" native_profile={defaults['default_native_profile']}"
+        )
+        hardware = report["hardware"]
+        print(
+            f"  hardware: cpu={hardware['cpu_count']}"
+            f" memory_total={hardware['memory_total_bytes']}"
+            f" memory_available={hardware['memory_available_bytes']}"
+            f" sandbox_ready={hardware['sandbox_ready']}"
+        )
+        print(
+            f"  bubblewrap: {bubblewrap['executable'] or 'missing'}"
+            f" (overlay-src: {'yes' if bubblewrap['overlay_supported'] else 'no'})"
+        )
+        for name, entry in harnesses.items():
+            profiles_text = ", ".join(str(p["name"]) for p in entry["profiles"]) or "none"
+            print(
+                f"  {name}: {entry['status']} ready={entry['ready']}"
+                f" executable={entry['executable']}"
+                f" version={entry.get('version')}"
+                f" profiles=[{profiles_text}]"
+            )
+            for blocker in entry["blockers"]:
+                print(f"      blocked: {blocker}")
+    return 0
 
 
 def _setup_choice(args: argparse.Namespace, value: str | None, label: str) -> str:
@@ -285,6 +603,25 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
         version = _native_setup_version(executable, harness)
         if native_executable_sha256(executable) != selected.executable_sha256:
             raise AgentProviderError("Selected native executable changed during setup")
+        if mode == "managed":
+            # Managed profiles always run under Bubblewrap, whose private
+            # configuration mount needs --overlay-src. Refuse here, before
+            # writing the catalog, instead of failing at Run time.
+            bwrap_executable, overlay_supported = _bubblewrap_overlay_supported()
+            if bwrap_executable is None or not overlay_supported:
+                raise AgentProviderError(
+                    "Managed native setup requires a bubblewrap with --overlay-src support"
+                )
+        if mode == "codex-service":
+            from oh_goon.integrations.agent_codex_service_execution import (
+                CODEX_SERVICE_QUALIFIED_VERSION,
+            )
+
+            if version != CODEX_SERVICE_QUALIFIED_VERSION:
+                raise AgentProviderError(
+                    "Codex service setup requires the qualified "
+                    f"codex-cli {CODEX_SERVICE_QUALIFIED_VERSION} build"
+                )
         if harness not in config.native_agents:
             candidate = candidate.model_copy(
                 update={"native_agents": {**candidate.native_agents, harness: selected.definition}}
