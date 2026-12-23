@@ -38,6 +38,36 @@ only a managed model connection. A model profile name is not automatically a
 native profile name. The signed-in example below sets the native default once;
 the HTTP-only sample requires an explicit model profile.
 
+## Warm up: discover what is usable
+
+Before configuring anything, run a read-only discovery:
+
+```sh
+oh-goon agent warmup --json
+```
+
+It reports, for each of `codex`, `pi` and `opencode`: the executable
+(catalog definition first, then `PATH`), a bounded `--version`
+observation, configured profiles, and whether `bwrap` supports
+`--overlay-src` (required for every sandboxed native run). It also
+reports the configured defaults (`default_model` resolved to its
+provider and base URL, `default_native_profile`), per-profile auth
+*presence* — credential references (env var set, key file exists)
+and native-home `auth.json` existence, never values or contents —
+host hardware (CPU count, total/available memory), whether the
+observed version matches the service qualification pin
+(`service_version_qualified`; Codex service `0.164.0`, OpenCode
+service `2.1.2`), and a presence-only readiness verdict per harness:
+`ready` is true only when the executable and version are observed
+and at least one profile's backend requirement (Bubblewrap overlay)
+and auth presence check out. Each harness also lists its supported
+`modes` and explicit `blockers` (missing executable, no profile,
+overlay or auth gaps) so the next action is unambiguous. It never
+submits a task, connects to a model, or admits execution, and it
+never qualifies a harness — every entry reports `NOT_QUALIFIED`.
+Use it to pick a harness and mode, then configure with
+`oh-goon agent setup`.
+
 ## Set up a native execution profile
 
 `oh-goon agent setup <codex|pi|opencode>` authors one profile in the existing JSON
@@ -76,7 +106,10 @@ oh-goon agent setup pi --config managed-providers.json --profile company-pi \
 ```
 
 Managed setup uses the existing Bubblewrap profile and supported provider wire
-protocols. `--runtime-root` explicitly selects public runtime dependencies when
+protocols, and preflights Bubblewrap `--overlay-src` support before writing
+the catalog — an old bubblewrap (e.g. 0.9.0) is refused here instead of
+failing at Run time. `codex-service` setup likewise refuses any build
+other than the qualified `codex-cli 0.164.0`. `--runtime-root` explicitly selects public runtime dependencies when
 needed. Omit `--executable` to reuse the catalog's selection or native PATH lookup.
 Existing native definitions are reused without replacement; select a new profile
 name rather than overwriting one. Unrelated provider/model/profile values and the
