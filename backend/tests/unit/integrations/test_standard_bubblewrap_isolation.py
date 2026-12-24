@@ -192,7 +192,7 @@ def test_explicit_public_pi_release_mount_remains_available(
             read_only_mounts=(StandardReadOnlyMount(release, PurePosixPath(release)),),
         )
     )
-    assert len(calls) == 1
+    assert len(calls) == 2  # preflight, then prerequisite probe
 
 
 @pytest.mark.parametrize("hardlink_alias", [False, True])
@@ -286,7 +286,7 @@ def test_public_or_dangling_symlink_is_accepted_without_exposing_private_state(
 
     monkeypatch.setattr(module, "run_command", command)
     backend.require_standard_available(_request(backend, workspace, read_only_workspace=True))
-    assert len(calls) == 1 and calls[0][-1] == "/bin/true"
+    assert len(calls) == 2 and calls[0][-1] == "/bin/true"  # preflight, then probe
 
 
 @pytest.mark.parametrize("private_target", [False, True])
@@ -324,7 +324,7 @@ def test_long_symlink_chain_preserves_public_access_and_private_inode_rejection(
         assert not calls
     else:
         backend.require_standard_available(request)
-        assert len(calls) == 1 and calls[0][-1] == "/bin/true"
+        assert len(calls) == 2 and calls[0][-1] == "/bin/true"  # preflight, then probe
     assert target.read_text() == "target input"
 
 
@@ -393,7 +393,7 @@ def test_stale_directory_entry_hint_cannot_authorize_its_replacement(
     request = _request(backend, workspace, read_only_workspace=True)
     if replacement == "public-file":
         backend.require_standard_available(request)
-        assert len(calls) == 1 and calls[0][-1] == "/bin/true"
+        assert len(calls) == 2 and calls[0][-1] == "/bin/true"  # preflight, then probe
         assert selected.read_text() == "replacement public input"
     else:
         with pytest.raises(FleetPlanInvalid, match="IPC/special|private application file alias"):
@@ -456,7 +456,7 @@ def test_stale_symlink_hint_cannot_hide_ipc_in_its_replacement_directory(
     monkeypatch.setattr(module, "run_command", command)
     request = _request(backend, workspace, read_only_workspace=True)
     backend.require_standard_available(request)
-    assert len(calls) == 1 and calls[0][-1] == "/bin/true"
+    assert len(calls) == 2 and calls[0][-1] == "/bin/true"  # preflight, then probe
     replaced = False
 
     def replace_entry(entry: os.DirEntry[str]) -> os.DirEntry[str]:
@@ -472,7 +472,7 @@ def test_stale_symlink_hint_cannot_hide_ipc_in_its_replacement_directory(
     with pytest.raises(FleetPlanInvalid, match="IPC/special"):
         backend.require_standard_available(request)
     assert replaced
-    assert len(calls) == 1
+    assert len(calls) == 2  # rejection happens before any launch
     assert public.read_text() == "public input"
 
 
@@ -495,7 +495,7 @@ def test_many_public_symlinks_recheck_targets_without_exhausting_directory_budge
     monkeypatch.setattr(module, "run_command", command)
     request = _request(backend, workspace, read_only_workspace=True)
     backend.require_standard_available(request)
-    assert len(calls) == 1 and calls[0][-1] == "/bin/true"
+    assert len(calls) == 2 and calls[0][-1] == "/bin/true"  # preflight, then probe
     endpoint = tmp_path / "host-endpoint"
     os.mkfifo(endpoint)
     selected = workspace / "link-0000"
@@ -503,7 +503,7 @@ def test_many_public_symlinks_recheck_targets_without_exhausting_directory_budge
     selected.symlink_to(endpoint)
     with pytest.raises(FleetPlanInvalid, match="IPC/special"):
         backend.require_standard_available(request)
-    assert len(calls) == 1
+    assert len(calls) == 2  # rejection happens before any launch
     assert public.read_text() == "public input"
 
 
@@ -675,7 +675,7 @@ def test_sibling_database_and_private_state_do_not_exclude_approved_repository(
         cancel_requested=None,
     )
     assert result.stdout == "approved" and result.standard_isolation is not None
-    assert len(calls) == 2
+    assert len(calls) == 3  # namespace preflight, prerequisite probe, workload
     assert str(journal) not in calls[-1]
 
 
@@ -797,11 +797,11 @@ def test_pi_session_descriptor_binds_only_at_workload_birth(
         else:
             backend.execute(request, timeout=1, cancel_requested=None, process_observer=observe)
         assert workload_started == (before_launch == "current")
-        assert len(calls) == 2
+        assert len(calls) == 3  # namespace preflight, prerequisite probe, workload
         probe, probe_fds = calls[0]
         assert probe[-1] == "/bin/true"
         assert "--bind-fd" not in probe and descriptor not in probe_fds
-        launch, inherited = calls[1]
+        launch, inherited = calls[2]
         assert inherited.count(descriptor) == 1
         assert len(inherited) == len(set(inherited))
         assert workspace_fd not in inherited and git_fd not in inherited
@@ -912,7 +912,7 @@ def test_standard_launch_retains_namespace_cancellation_and_private_paths(
         calls.append((argv, kwargs))
         current_source = kwargs.get("input_source")
         if current_source is not None:
-            assert len(calls) == 2  # Workload, never the namespace capability probe.
+            assert len(calls) == 3  # Workload, after namespace and prerequisite probes.
             assert current_source.read_input(7) == b"input"
         _native_exec_ack(argv)
         return CommandResult(returncode=0, stdout="done", stderr="")
@@ -937,7 +937,7 @@ def test_standard_launch_retains_namespace_cancellation_and_private_paths(
     assert "private input-source contents" not in repr(request)
     result = backend.execute(request, timeout=4, cancel_requested=cancellation)
     assert result.stdout == "done"
-    assert len(calls) == 2  # Actual namespace preflight, then this workload.
+    assert len(calls) == 3  # namespace preflight, prerequisite probe, workload.
     argv, options = calls[-1]
     assert "--unshare-user" in argv and "--unshare-net" in argv and "--unshare-pid" in argv
     assert "--die-with-parent" in argv
@@ -1308,7 +1308,7 @@ def test_requested_caps_use_native_whole_workload_scope_for_preflight_and_launch
         resources=CicdResourcePolicy(cpu_millis=1250, memory_mib=64, max_processes=32),
     )
     backend.execute(request, timeout=4, cancel_requested=None)
-    assert len(calls) == 2
+    assert len(calls) == 3  # preflight, prerequisite probe, workload
     for argv in calls:
         assert argv[0] == str(resource_executable)
         assert "--scope" in argv and "--collect" in argv
@@ -1390,7 +1390,7 @@ def test_validated_native_resource_prefix_is_transported_without_rediscovery(
         timeout=4,
         cancel_requested=None,
     )
-    assert len(launched) == 2
+    assert len(launched) == 3  # preflight, prerequisite probe, workload
     assert all(prefix in resolved for prefix in launched)
 
 
@@ -2339,8 +2339,8 @@ def test_preflight_uses_and_keys_actual_workspace_write_mount_topology(
     backend.require_standard_available(request)
     backend.require_standard_available(request)
     backend.require_standard_available(replace(request, allowed_write_roots=(second,)))
-    assert len(calls) == 2
-    for argv, selected in zip(calls, (first, second), strict=True):
+    assert len(calls) == 4  # preflight + prerequisite probe per configuration
+    for argv, selected in zip((calls[0], calls[2]), (first, second), strict=True):
         triples = tuple(argv[i : i + 3] for i in range(len(argv) - 2))
         assert ("--ro-bind", str(workspace), "/workspace") in triples
         assert ("--ro-bind", str(workspace), str(workspace)) in triples
@@ -2366,8 +2366,8 @@ def test_successful_preflight_is_reused_across_interleaved_mount_topologies(
     write = replace(read, read_only_workspace=False)
     for request in (read, write, read, write):
         backend.require_standard_available(request)
-    assert len(calls) == 2
-    assert all(argv[-1] == "/bin/true" for argv in calls)
+    assert len(calls) == 4  # preflight + prerequisite probe per configuration
+    assert sum(1 for argv in calls if argv[-1] == "/bin/true") == 2
 
 
 def test_cached_topology_still_rejects_a_new_private_sidecar_alias(
@@ -2393,7 +2393,7 @@ def test_cached_topology_still_rejects_a_new_private_sidecar_alias(
     os.link(sidecar, workspace / "public-looking-input")
     with pytest.raises(FleetPlanInvalid, match="private application file alias"):
         backend.require_standard_available(read)
-    assert len(calls) == 2
+    assert len(calls) == 4  # preflight + prerequisite probe per configuration
 
 
 def test_successful_preflight_retention_is_bounded_to_eight_topologies(
@@ -2423,9 +2423,9 @@ def test_successful_preflight_retention_is_bounded_to_eight_topologies(
         requests.append(request)
         backend.require_standard_available(request)
     backend.require_standard_available(requests[0])
-    assert len(calls) == 9
+    assert len(calls) == 18  # preflight + prerequisite probe per topology
     backend.require_standard_available(requests[1])
-    assert len(calls) == 10
+    assert len(calls) == 20  # requests[0] cached; requests[1] evicted, re-probed
 
 
 def test_failed_preflight_is_retried_instead_of_retained(
@@ -2447,7 +2447,7 @@ def test_failed_preflight_is_retried_instead_of_retained(
         backend.require_standard_available(request)
     backend.require_standard_available(request)
     backend.require_standard_available(request)
-    assert calls == 2
+    assert calls == 3  # failed preflight, then preflight + prerequisite probe
 
 
 @pytest.mark.parametrize("launch", ["preflight", "workload"])
@@ -2716,7 +2716,7 @@ def test_protected_missing_exec_ack_is_a_setup_failure_with_bounded_facts(
         CapabilityUnavailable, match="native_workload_exec_ack.*child_exit=32"
     ) as caught:
         backend.execute(request, timeout=1, cancel_requested=None)
-    assert len(calls) == 2
+    assert len(calls) == 3  # namespace preflight, prerequisite probe, workload
     assert "PRIVATE" not in str(caught.value)
 
 

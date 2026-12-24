@@ -34,6 +34,8 @@ class AgentRepairBudget(ImmutableModel):
     # independent verification and settlement still need.
     verification_reserve_seconds: float = Field(default=0.0, ge=0, le=86400, allow_inf_nan=False)
     settlement_reserve_seconds: float = Field(default=0.0, ge=0, le=86400, allow_inf_nan=False)
+    # Diagnosis runs read-only and must not consume the repair budget.
+    diagnostic_budget_seconds: float = Field(default=0.0, ge=0, le=86400, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def validate_nested_deadlines(self) -> AgentRepairBudget:
@@ -50,6 +52,16 @@ class AgentRepairBudget(ImmutableModel):
             raise ValueError(
                 "step timeout plus verification and settlement reserves "
                 "must not exceed timeout_seconds"
+            )
+        if (
+            self.diagnostic_budget_seconds
+            + self.step_timeout_seconds
+            + self.verification_reserve_seconds
+            + self.settlement_reserve_seconds
+            > self.timeout_seconds
+        ):
+            raise ValueError(
+                "diagnostic budget plus step timeout and reserves must not exceed timeout_seconds"
             )
         return self
 

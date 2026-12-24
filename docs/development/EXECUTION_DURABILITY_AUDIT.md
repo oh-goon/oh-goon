@@ -37,15 +37,30 @@ audit; the two gaps found here were fixed in the same change.
 | Nested deadline compatibility | `AgentRepairBudget` now rejects `step_timeout_seconds > timeout_seconds` at validation. |
 | State writability preflight | `doctor --all` reports `state.writable` and requires it for `ready`. |
 
+## Implemented since this audit
+
+- Outer deadline binds in-flight iterations: `cli_loop` caps each
+  `_run_once` by `min(remaining_inner, remaining_outer)`.
+- In-isolation prerequisite preflight: the existing Bubblewrap
+  namespace preflight is extended with a request-derived probe
+  (working directory, absolute executable, write capability when
+  not read-only) executed inside the prepared namespace; failure
+  is a preflight refusal, not a workload failure.
+- Structured diagnosis contract (`core/models/diagnosis.py`):
+  `DiagnosisRecord` with strict disposition rules, plus the
+  controller gate `diagnosis_authorizes_repair` requiring a
+  confirmed, failure-bound, in-scope diagnosis.
+- Separate diagnostic budget: `AgentRepairBudget.diagnostic_budget_seconds`
+  is validated statically against the campaign deadline together
+  with the step timeout and both reserves.
+
 ## Still open (no owner yet)
 
-- In-isolation preflight (LOOP067): a probe executed through the
-  same isolation policy as the workload. Needs an owner decision
-  before implementation.
 - Verification baseline readiness distinction (LOOP068): classify
   "environment blocked" vs "candidate defect" before agent edits.
-- Verification-reserve budgets (LOOP082): reserve independent
-  verification time when allocating repair budgets.
+- Diagnosis-to-campaign wiring: the gate exists as a pure contract;
+  the campaign controller does not yet consume `DiagnosisRecord`
+  before authorizing a repair Run.
 - Short fault-injection qualification (LOOP084): hostile
   experiments for terminal loss, worker kill, and state denial
   remain to be scripted as repeatable tests.

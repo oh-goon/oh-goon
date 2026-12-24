@@ -137,6 +137,25 @@ class BubblewrapMountPreflightUnavailable(FleetPlanInvalid):
     """The selected ordinary mount/namespace probe could not establish the workload boundary."""
 
 
+def _prerequisite_probe_argv(request: StandardIsolatedProcessRequest) -> tuple[str, ...]:
+    """Bounded in-namespace prerequisite probe derived from the request.
+
+    Checks only what the resolved request itself declares: the working
+    directory exists, an absolute argv[0] is executable, and the
+    working directory is writable when the workspace is not read-only.
+    Relative argv[0] values are not claimed (PATH resolution is the
+    workload's own). Returns a /bin/sh argv for the preflight owner.
+    """
+    import shlex
+
+    checks = [f"test -d {shlex.quote(str(request.cwd))}"]
+    if request.argv and request.argv[0].startswith("/"):
+        checks.append(f"test -x {shlex.quote(request.argv[0])}")
+    if not request.read_only_workspace:
+        checks.append(f"test -w {shlex.quote(str(request.cwd))}")
+    return ("/bin/sh", "-c", " && ".join(checks))
+
+
 class BubblewrapProcessIsolation:
     """One Bubblewrap owner for ordinary namespaces and selected strict custody."""
 
@@ -419,6 +438,39 @@ class BubblewrapProcessIsolation:
             raise CapabilityUnavailable(
                 "Protected execution unavailable; backend=bubblewrap; phase=mount_namespace_preflight; "
                 "mechanism=process_tree_quiescence_unverified"
+            )
+        # Prerequisite probe: prove the declared working directory,
+        # executable and write capability inside the prepared namespace
+        # before any workload effect. Failure is a preflight refusal,
+        # not a workload failure.
+        try:
+            probe = self._execute_standard(
+                replace(
+                    request,
+                    argv=_prerequisite_probe_argv(request),
+                    terminal=None,
+                    input_data=None,
+                    input_source=None,
+                    pi_session_directory=None,
+                ),
+                timeout=10.0,
+                cancel_requested=None,
+                stream_output=None,
+                process_observer=None,
+                runtime_supervision=None,
+                _preflight=True,
+            )
+        except FleetPlanInvalid as exc:
+            if request.protected_execution:
+                raise
+            raise BubblewrapMountPreflightUnavailable(str(exc)) from exc
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise BubblewrapMountPreflightUnavailable(
+                "Selected Bubblewrap prerequisite probe could not be established"
+            ) from exc
+        if probe.returncode != 0:
+            raise BubblewrapMountPreflightUnavailable(
+                "Selected Bubblewrap prerequisite probe failed: " + probe.stderr.strip()[:1000]
             )
         with self._standard_capability_lock:
             self._standard_available_configurations[configuration] = None

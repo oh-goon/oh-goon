@@ -99,7 +99,13 @@ def run_loop_verify_command(args: argparse.Namespace) -> int:
     while True:
         elapsed_inner = time.monotonic() - started_inner
         remaining_inner = budget.inner_seconds - elapsed_inner
-        outcome = _run_once(executable, args.configuration, timeout=remaining_inner)
+        remaining_outer = budget.outer_seconds - (time.monotonic() - started_outer)
+        # The outer deadline binds every iteration, not only the decision
+        # between iterations: an in-flight Run must not outlive the
+        # campaign budget.
+        outcome = _run_once(
+            executable, args.configuration, timeout=min(remaining_inner, remaining_outer)
+        )
         fleet_run_id = outcome.get("fleet_run_id")
         if fleet_run_id is None and outcome.get("status") == "error":
             # Admission rejected or the CLI failed: an unchanged
