@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from oh_goon.cli import main
+from oh_goon.core.models.implementation_plan import (
+    ImplementationPlan,
+    implementation_plan_digest,
+)
+
+VALID_PLAN = """
+schema_version: oh-goon.implementation-plan/v1
+kind: implementation
+plan_id: example-campaign
+revision: 1
+objective: Deliver the example campaign.
+requirements:
+  - id: R1
+    statement: First requirement.
+    acceptance: Evidence A.
+  - id: R2
+    statement: Second requirement.
+    acceptance: Evidence B.
+phases:
+  - id: phase-1
+    title: Contract hardening
+    tasks:
+      - id: T1
+        title: Harden the contract
+        requirement_ids: [R1]
+        execution: {kind: plan, name: agents/agentic-review-repair-loop}
+        acceptance: Tests pass.
+    timeout_seconds: 3600
+  - id: phase-2
+    title: Verification
+    depends_on: [phase-1]
+    tasks:
+      - id: T2
+        title: Verify
+        requirement_ids: [R1, R2]
+        acceptance: Independent verification recorded.
+    timeout_seconds: 1800
+"""
+
+
+def _write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "plan.yml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_validate_accepts_valid_plan_and_reports_digest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["campaign", "plan", "validate", str(_write(tmp_path, VALID_PLAN))]) == 0
+    out = capsys.readouterr().out
+    assert "revision 1 (implementation) is valid" in out
+    assert "Digest: sha256:" in out
+    assert "Requirements: 2 · Phases: 2 · Tasks: 2" in out
+
+
+def test_show_renders_phases_and_coverage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["campaign", "plan", "show", str(_write(tmp_path, VALID_PLAN))]) == 0
+    out = capsys.readouterr().out
+    assert "phase-1 — Contract hardening" in out
+    assert "requires phase-1" in out
+    assert "Coverage: 2/2 requirements planned" in out
+    assert "does not establish verified implementation" in out
+
+
+def test_show_json_includes_digest(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["campaign", "plan", "show", str(_write(tmp_path, VALID_PLAN)), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["plan_id"] == "example-campaign"
+    assert payload["digest"].startswith("sha256:")
+
+
+@pytest.mark.parametrize(
+    "mutation,pattern",
+    [
+        ("  - id: R2\n", "requirements without any task"),
+        ("depends_on: [phase-1]\n", "depends on unknown phase"),
+        ("supersedes: 1\n", "supersedes must name an earlier revision"),
+    ],
+)
+def test_validate_rejects_structural_defects(tmp_path: Path, mutation: str, pattern: str) -> None:
+    text = VALID_PLAN.replace("revision: 1", "revision: 2" + mutation, 1)
+    if "depends_on" in mutation:
+        text = VALID_PLAN.replace("depends_on: [phase-1]", "depends_on: [phase-9]")
+    assert main(["campaign", "plan", "validate", str(_write(tmp_path, text))]) != 0
+
+
+def test_validate_rejects_duplicate_keys_and_cycles(tmp_path: Path) -> None:
+    assert (
+        main(["campaign", "plan", "validate", str(_write(tmp_path, VALID_PLAN + "plan_id: dup\n"))])
+        != 0
+    )
+    cyclic = VALID_PLAN.replace(
+        "  - id: phase-2", "  - id: phase-2\n    depends_on: [phase-1]"
+    ).replace("depends_on: [phase-1]", "depends_on: [phase-2]", 1)
+    cyclic = cyclic.replace("  - id: phase-1\n", "  - id: phase-1\n    depends_on: [phase-2]\n", 1)
+    assert main(["campaign", "plan", "validate", str(_write(tmp_path, cyclic))]) != 0
+
+
+def test_digest_is_deterministic() -> None:
+    plan = ImplementationPlan.model_validate(__import__("yaml").safe_load(VALID_PLAN))
+    assert implementation_plan_digest(plan) == implementation_plan_digest(plan)

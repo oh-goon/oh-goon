@@ -46,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor.add_argument("--json", action="store_true", dest="as_json")
     _add_loop_commands(subparsers)
+    _add_campaign_commands(subparsers)
     _add_agent_commands(subparsers)
     from oh_goon.cli_ai import add_ai_command
 
@@ -76,10 +77,29 @@ def _add_loop_commands[_Parser: argparse.ArgumentParser](
         "then start a fresh inner deadline inside the outer deadline",
     )
     verify.add_argument("configuration", type=Path)
-    verify.add_argument("--verify-step", required=True, help="Step whose PASSED status ends the loop")
+    verify.add_argument(
+        "--verify-step", required=True, help="Step whose PASSED status ends the loop"
+    )
     verify.add_argument("--outer-seconds", type=float, default=7200.0)
     verify.add_argument("--inner-seconds", type=float, default=360.0)
     verify.add_argument("--json", action="store_true", dest="as_json")
+
+
+def _add_campaign_commands[_Parser: argparse.ArgumentParser](
+    subparsers: argparse._SubParsersAction[_Parser],
+) -> None:
+    """Read-only inspection of structured implementation/repair plans."""
+    campaign = subparsers.add_parser(
+        "campaign", help="Inspect structured implementation and repair plans"
+    )
+    commands = campaign.add_subparsers(dest="campaign_command", required=True)
+    plan = commands.add_parser("plan", help="Validate or show one plan file")
+    actions = plan.add_subparsers(dest="plan_command", required=True)
+    validate = actions.add_parser("validate", help="Strictly validate a plan file")
+    validate.add_argument("plan_file", type=Path)
+    show = actions.add_parser("show", help="Show a validated plan file")
+    show.add_argument("plan_file", type=Path)
+    show.add_argument("--json", action="store_true", dest="as_json")
 
 
 def _add_agent_commands[_Parser: argparse.ArgumentParser](

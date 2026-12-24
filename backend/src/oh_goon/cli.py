@@ -742,6 +742,11 @@ def _main(
 
         return run_loop_verify_command(args)
 
+    if args.command == "campaign":
+        from oh_goon.cli_campaign_plan import run_campaign_plan_command
+
+        return run_campaign_plan_command(args)
+
     if args.command == "doctor":
         from oh_goon.cli_runtime_state import (
             run_basic_doctor,

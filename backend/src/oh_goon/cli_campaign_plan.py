@@ -1,0 +1,82 @@
+"""Read-only campaign plan inspection: validate and show, never execute."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import yaml
+
+from oh_goon.core.errors import InvalidRequest
+from oh_goon.core.models.implementation_plan import (
+    ImplementationPlan,
+    implementation_plan_digest,
+)
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that rejects duplicate mapping keys."""
+
+
+def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict[str, object]:
+    mapping: dict[str, object] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node)
+        if key in mapping:
+            raise ValueError(f"duplicate key in plan file: {key!r}")
+        mapping[key] = loader.construct_object(value_node)
+    return mapping
+
+
+_StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
+
+
+def load_implementation_plan(path: Path) -> ImplementationPlan:
+    """Load and strictly validate one plan file; no state is written."""
+    try:
+        raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
+        raise InvalidRequest(f"Plan file is not valid YAML: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise InvalidRequest("Plan file must contain a YAML mapping")
+    try:
+        return ImplementationPlan.model_validate(raw)
+    except Exception as exc:
+        raise InvalidRequest(f"Plan failed validation: {exc}") from exc
+
+
+def run_campaign_plan_command(args: argparse.Namespace) -> int:
+    plan = load_implementation_plan(args.plan_file)
+    digest = implementation_plan_digest(plan)
+    if args.plan_command == "validate":
+        print(f"Plan {plan.plan_id} revision {plan.revision} ({plan.kind}) is valid")
+        print(f"Digest: {digest}")
+        print(
+            f"Requirements: {len(plan.requirements)} · "
+            f"Phases: {len(plan.phases)} · "
+            f"Tasks: {sum(len(phase.tasks) for phase in plan.phases)}"
+        )
+        return 0
+    if args.as_json:
+        print(json.dumps({**plan.model_dump(mode="json"), "digest": digest}, sort_keys=True))
+        return 0
+    print(f"{plan.kind.capitalize()} plan {plan.plan_id} · revision {plan.revision}")
+    print(f"Objective: {plan.objective}")
+    print(f"Digest: {digest}")
+    if plan.supersedes is not None:
+        print(f"Supersedes revision {plan.supersedes}")
+    for phase in plan.phases:
+        dependencies = f" · requires {', '.join(phase.depends_on)}" if phase.depends_on else ""
+        print(
+            f"\n{phase.id} — {phase.title} "
+            f"({len(phase.tasks)} tasks{dependencies}, limit {phase.timeout_seconds:g}s)"
+        )
+        for task in phase.tasks:
+            execution = f" [{task.execution.kind}:{task.execution.name}]" if task.execution else ""
+            print(f"  {task.id} — {task.title}{execution} ({', '.join(task.requirement_ids)})")
+    print(
+        f"\nCoverage: {len(plan.requirements)}/{len(plan.requirements)} requirements planned "
+        "(planned coverage does not establish verified implementation)"
+    )
+    return 0
