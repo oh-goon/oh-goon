@@ -195,6 +195,30 @@ def test_explicit_public_pi_release_mount_remains_available(
     assert len(calls) == 2  # preflight, then prerequisite probe
 
 
+def test_missing_prerequisite_fails_preflight_before_workload_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = _backend(tmp_path, monkeypatch)
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    calls: list[tuple[str, ...]] = []
+
+    def command(*argv: str, **kwargs: Any) -> CommandResult:
+        calls.append(argv)
+        if argv[-1] == "/bin/true":
+            return CommandResult(0, "", "")
+        # The prerequisite probe reports a missing executable inside
+        # the prepared namespace: refuse before any workload launch.
+        return CommandResult(1, "", "probe failed")
+
+    monkeypatch.setattr(module, "run_command", command)
+    with pytest.raises(module.BubblewrapMountPreflightUnavailable, match="prerequisite probe"):
+        backend.require_standard_available(
+            _request(backend, workspace, argv=("/nonexistent/tool",))
+        )
+    assert len(calls) == 2  # namespace preflight + prerequisite probe only
+
+
 @pytest.mark.parametrize("hardlink_alias", [False, True])
 def test_late_sqlite_sidecar_mount_cannot_bypass_resolved_database_privacy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hardlink_alias: bool
