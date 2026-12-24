@@ -54,6 +54,25 @@ audit; the two gaps found here were fixed in the same change.
   is validated statically against the campaign deadline together
   with the step timeout and both reserves.
 
+## Detached campaign ownership
+
+- `oh-goon loop verify --detach` admits the loop under a named
+  `systemd --user` unit (`oh-goon-loop-<digest>`, `Restart=no`)
+  and returns immediately with status/log reconnect commands.
+  Admission is fail-closed: without `systemd-run` it refuses
+  rather than running foreground. The child runs the same
+  command without `--detach`; configuration pre-validation still
+  happens in the launching terminal (fail-fast), then custody
+  transfers to the service manager.
+- Mechanism qualified live: a `systemd-run --user` unit ran
+  independently of the launching shell and its journal retained
+  start/end output after completion. A live `--detach` Run proof
+  against a prepared target remains unverified; the shipped
+  example's unregistered target rejects at pre-validation.
+- The interrupted `self verify` process survived terminal
+  closure on its own; its final result is still pending under
+  its 900s wrapper timeout.
+
 ## Still open (no owner yet)
 
 - Verification baseline readiness distinction (LOOP068): classify
