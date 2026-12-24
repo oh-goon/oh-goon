@@ -246,6 +246,39 @@ def native_executable_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def native_agent_qualified_service_version(harness: str) -> str | None:
+    """The service qualification pin for a harness, or None when unpinned.
+
+    Protocol owners hold the pins; reporting and setup owners consume
+    this predicate instead of importing service modules directly.
+    """
+    if harness == "codex":
+        from oh_goon.integrations.agent_codex_service_execution import (
+            CODEX_SERVICE_QUALIFIED_VERSION,
+        )
+
+        return CODEX_SERVICE_QUALIFIED_VERSION
+    if harness == "opencode":
+        from oh_goon.integrations.agent_opencode_service import (
+            OPENCODE_SERVICE_SUPPORTED_VERSION,
+        )
+
+        return OPENCODE_SERVICE_SUPPORTED_VERSION
+    return None
+
+
+def native_agent_service_version_qualified(harness: str, version: str | None) -> bool | None:
+    """Whether an observed version matches the harness service pin.
+
+    Returns None for harnesses without a pin. Presence only; never
+    qualification of an execution mode.
+    """
+    pinned = native_agent_qualified_service_version(harness)
+    if pinned is None:
+        return None
+    return version == pinned
+
+
 def verify_native_agent_executable(selected: ResolvedNativeAgent) -> None:
     """Verify transported executable facts without another lookup or resolution."""
     try:

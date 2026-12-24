@@ -1,5 +1,0 @@
-inputs:
-  command: {type: repository_path}
-steps:
-- id: run
-  run: "'./${{ inputs.command }}'"

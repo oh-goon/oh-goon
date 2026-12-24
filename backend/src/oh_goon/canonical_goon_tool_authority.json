@@ -249,6 +249,9 @@
     "python/uv-audit": {
       "uv": []
     },
+    "python/verify-until-clean": {
+      "oh-goon-verify-clean": []
+    },
     "security/cve-combined": {},
     "security/trivy-audit": {
       "trivy": []

@@ -496,24 +496,13 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
             for name, profile, auth in own_profiles
         ]
         entry["qualification"] = "NOT_QUALIFIED"
-        if harness == "codex":
-            from oh_goon.integrations.agent_codex_service_execution import (
-                CODEX_SERVICE_QUALIFIED_VERSION,
-            )
+        from oh_goon.integrations.agent_native_execution import (
+            native_agent_service_version_qualified,
+        )
 
-            entry["service_version_qualified"] = (
-                entry.get("version") == CODEX_SERVICE_QUALIFIED_VERSION
-            )
-        elif harness == "opencode":
-            from oh_goon.integrations.agent_opencode_service import (
-                OPENCODE_SERVICE_SUPPORTED_VERSION,
-            )
-
-            entry["service_version_qualified"] = (
-                entry.get("version") == OPENCODE_SERVICE_SUPPORTED_VERSION
-            )
-        else:
-            entry["service_version_qualified"] = None
+        entry["service_version_qualified"] = native_agent_service_version_qualified(
+            harness, entry.get("version")
+        )
         if entry["status"] == "missing":
             entry["next_step"] = f"Install {harness} or select its executable with --executable"
         elif entry["profiles"]:
@@ -782,14 +771,14 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                     "Managed native setup requires a bubblewrap with --overlay-src support"
                 )
         if mode == "codex-service":
-            from oh_goon.integrations.agent_codex_service_execution import (
-                CODEX_SERVICE_QUALIFIED_VERSION,
+            from oh_goon.integrations.agent_native_execution import (
+                native_agent_qualified_service_version,
             )
 
-            if version != CODEX_SERVICE_QUALIFIED_VERSION:
+            qualified = native_agent_qualified_service_version("codex")
+            if version != qualified:
                 raise AgentProviderError(
-                    "Codex service setup requires the qualified "
-                    f"codex-cli {CODEX_SERVICE_QUALIFIED_VERSION} build"
+                    f"Codex service setup requires the qualified codex-cli {qualified} build"
                 )
         if harness not in config.native_agents:
             candidate = candidate.model_copy(
