@@ -168,6 +168,22 @@ def build_run_timeline(
             seconds = None
         failure = step.get("failure") or {}
         observation = (step.get("native_agent_observations") or [None])[0] or {}
+        attempt_details = []
+        for attempt in step.get("attempts", []):
+            retry = attempt.get("retry") or {}
+            attempt_details.append(
+                {
+                    "attempt": attempt.get("attempt"),
+                    "duration_seconds": (
+                        round(attempt["duration_ms"] / 1000, 3)
+                        if attempt.get("duration_ms") is not None
+                        else None
+                    ),
+                    "returncode": attempt.get("returncode"),
+                    "retry_disposition": retry.get("disposition"),
+                    "retry_next_attempt": retry.get("next_attempt"),
+                }
+            )
         step_rows.append(
             {
                 "step_id": step["step_id"],
@@ -178,6 +194,7 @@ def build_run_timeline(
                 "ended_at": finished,
                 "duration_seconds": seconds,
                 "attempts": step.get("attempt_count", len(step.get("attempts", []))),
+                "attempt_details": attempt_details,
                 "returncode": step.get("exit_code"),
                 "reason": failure.get("reason_code") or step.get("reason"),
                 "agent": (
@@ -228,7 +245,11 @@ def _clock(ts: str) -> str:
 
 
 def render_run_timeline(
-    timeline: dict[str, Any], *, show_all: bool, events: list[dict[str, Any]]
+    timeline: dict[str, Any],
+    *,
+    show_all: bool,
+    events: list[dict[str, Any]],
+    show_attempts: bool = False,
 ) -> str:
     """Render the vertical timeline (Temporal-style) as text."""
     header = (
@@ -279,6 +300,22 @@ def render_run_timeline(
             f"  {started}  ▶ {step['step_id']:<22} {step['status']:<10} {duration:<10} "
             f"rc={step['returncode']}  attempts={step['attempts']}{extras}{parallel}"
         )
+        if show_attempts:
+            for detail in step.get("attempt_details", []):
+                attempt_duration = (
+                    format_duration(detail["duration_seconds"])
+                    if detail["duration_seconds"] is not None
+                    else "—"
+                )
+                retry = ""
+                if detail.get("retry_disposition"):
+                    retry = f" · retry {detail['retry_disposition']}"
+                    if detail.get("retry_next_attempt"):
+                        retry += f" → attempt {detail['retry_next_attempt']}"
+                lines.append(
+                    f"      attempt {detail['attempt']}  {attempt_duration:<10} "
+                    f"rc={detail['returncode']}{retry}"
+                )
     remaining = sum(
         1 for step in timeline["steps"] if step["status"] in ("PLANNED", "ADMITTED", "NOT_RUN")
     )

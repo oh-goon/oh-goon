@@ -537,10 +537,26 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 lineage.get("readmitted_from_run_id") or lineage.get("rerun_from_run_id") or ""
             )
         chain.reverse()
+        summary = [
+            {
+                "fleet_run_id": timeline["fleet_run_id"],
+                "status": timeline["status"],
+                "duration_seconds": timeline["duration_seconds"],
+                "passed": sum(1 for step in timeline["steps"] if step["status"] == "PASSED"),
+                "failed": sum(
+                    1
+                    for step in timeline["steps"]
+                    if step["status"] in ("FAILED", "ATTENTION_REQUIRED")
+                ),
+                "steps": len(timeline["steps"]),
+            }
+            for timeline, _events in chain
+        ]
         if args.as_json:
             _print_json(
                 {
                     "schema": "oh-goon.run-timeline-chain/v1",
+                    "summary": summary,
                     "iterations": [
                         {**timeline, **({"events": events} if args.all_events else {})}
                         for timeline, events in chain
@@ -550,8 +566,22 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         else:
             for index, (timeline, events) in enumerate(chain, start=1):
                 print(f"Iteration {index}")
-                print(render_run_timeline(timeline, show_all=args.all_events, events=events))
+                print(
+                    render_run_timeline(
+                        timeline,
+                        show_all=args.all_events,
+                        events=events,
+                        show_attempts=args.attempts,
+                    )
+                )
                 print()
+            print("Chain summary:")
+            for entry in summary:
+                print(
+                    f"  {entry['fleet_run_id']}  {entry['status']}  "
+                    f"{entry['passed']} passed · {entry['failed']} failed · "
+                    f"{entry['steps']} steps"
+                )
         return 0
 
     if args.follow:
@@ -593,6 +623,7 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                             build(args.fleet_run_id, collected),
                             show_all=args.all_events,
                             events=collected,
+                            show_attempts=args.attempts,
                         )
                     )
                 if batch.next_sequence > after:
@@ -620,7 +651,11 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             timeline["events"] = collected
         _print_json(timeline)
     else:
-        print(render_run_timeline(timeline, show_all=args.all_events, events=collected))
+        print(
+            render_run_timeline(
+                timeline, show_all=args.all_events, events=collected, show_attempts=args.attempts
+            )
+        )
     return 0
 
 

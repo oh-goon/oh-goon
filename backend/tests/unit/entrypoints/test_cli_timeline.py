@@ -204,6 +204,36 @@ def test_render_shows_agent_identity_failure_reason_and_remaining() -> None:
     assert "1 step(s) not yet reached" in text
 
 
+def test_attempt_expansion_shows_durations_and_retry_decisions() -> None:
+    steps = [
+        _step(
+            "flaky.run",
+            1,
+            "PASSED",
+            "2026-12-23T10:00:00.000000Z",
+            "2026-12-23T10:00:20.000000Z",
+            attempts=2,
+        )
+    ]
+    steps[0]["attempts"] = [
+        {
+            "attempt": 1,
+            "duration_ms": 5000,
+            "returncode": 1,
+            "retry": {"disposition": "SCHEDULED", "next_attempt": 2},
+        },
+        {"attempt": 2, "duration_ms": 12000, "returncode": 0, "retry": None},
+    ]
+    events = [_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")]
+    timeline = build_run_timeline(steps, events)
+    assert timeline["steps"][0]["attempt_details"][0]["retry_disposition"] == "SCHEDULED"
+    expanded = render_run_timeline(timeline, show_all=False, events=events, show_attempts=True)
+    assert "attempt 1" in expanded and "retry SCHEDULED → attempt 2" in expanded
+    assert "attempt 2" in expanded
+    collapsed = render_run_timeline(timeline, show_all=False, events=events)
+    assert "attempt 1" not in collapsed
+
+
 def test_render_shows_vertical_steps_and_all_events() -> None:
     steps, events = _sequential()
     timeline = build_run_timeline(steps, events, run_status="COMPLETED")
@@ -289,6 +319,7 @@ def test_timeline_follow_rerenders_until_terminal_event(
         all_events=False,
         as_json=False,
         chain=False,
+        attempts=False,
     )
     assert _timeline(runtime, args) == 0
     output = capsys.readouterr().out
@@ -341,6 +372,7 @@ def test_timeline_chain_renders_linked_runs_oldest_first(
         all_events=False,
         as_json=False,
         chain=True,
+        attempts=False,
     )
     assert _timeline(runtime, args) == 0
     output = capsys.readouterr().out
@@ -380,6 +412,7 @@ def test_timeline_follow_retries_transport_failures_only(
         all_events=False,
         as_json=False,
         chain=False,
+        attempts=False,
     )
     assert _timeline(runtime, args) == 0
     captured = capsys.readouterr()
