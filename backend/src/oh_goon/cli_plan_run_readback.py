@@ -19,6 +19,7 @@ from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
 from oh_goon.cli_timeline import (
+    MAX_CHAIN_RUNS,
     MAX_RETAINED_EVENTS,
     TERMINAL_RUN_EVENTS,
     build_run_timeline,
@@ -498,15 +499,60 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         raise InvalidRequest("--follow cannot be combined with --event")
     if args.follow and args.as_json:
         raise InvalidRequest("--follow cannot be combined with --json")
+    if args.chain and (args.follow or args.event is not None):
+        raise InvalidRequest("--chain cannot be combined with --follow or --event")
 
-    def build(collected: list[dict[str, Any]]) -> dict[str, Any]:
-        steps, run_status, campaign_id, lineage = _timeline_steps(runtime, args.fleet_run_id)
+    def collect_events(fleet_run_id: str) -> list[dict[str, Any]]:
+        collected: list[dict[str, Any]] = []
+        after = 0
+        while True:
+            batch = runtime.runs.events(fleet_run_id, after=after, limit=100)
+            collected.extend(batch.model_dump(mode="json")["events"])
+            if not batch.has_more or batch.next_sequence <= after:
+                break
+            after = batch.next_sequence
+        return collected
+
+    def build(fleet_run_id: str, collected: list[dict[str, Any]]) -> dict[str, Any]:
+        steps, run_status, campaign_id, lineage = _timeline_steps(runtime, fleet_run_id)
         try:
             return build_run_timeline(
                 steps, collected, run_status=run_status, campaign_id=campaign_id, lineage=lineage
             )
         except ValueError as exc:
             raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
+
+    if args.chain:
+        # Walk the lineage backward (readmission/rerun links), bounded
+        # and cycle-guarded; render oldest first as iterations.
+        chain: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+        visited: set[str] = set()
+        current = args.fleet_run_id
+        while current not in visited and len(chain) < MAX_CHAIN_RUNS:
+            visited.add(current)
+            events = collect_events(current)
+            chain.append((build(current, events), events))
+            _, _, _, lineage = _timeline_steps(runtime, current)
+            current = (
+                lineage.get("readmitted_from_run_id") or lineage.get("rerun_from_run_id") or ""
+            )
+        chain.reverse()
+        if args.as_json:
+            _print_json(
+                {
+                    "schema": "oh-goon.run-timeline-chain/v1",
+                    "iterations": [
+                        {**timeline, **({"events": events} if args.all_events else {})}
+                        for timeline, events in chain
+                    ],
+                }
+            )
+        else:
+            for index, (timeline, events) in enumerate(chain, start=1):
+                print(f"Iteration {index}")
+                print(render_run_timeline(timeline, show_all=args.all_events, events=events))
+                print()
+        return 0
 
     if args.follow:
         collected: list[dict[str, Any]] = []
@@ -544,7 +590,9 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                         sys.stdout.write("\033[H\033[J")
                     print(
                         render_run_timeline(
-                            build(collected), show_all=args.all_events, events=collected
+                            build(args.fleet_run_id, collected),
+                            show_all=args.all_events,
+                            events=collected,
                         )
                     )
                 if batch.next_sequence > after:
@@ -559,21 +607,14 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             )
             return 143 if isinstance(exc, CliTermination) else 130
         return 0
-    collected = []
-    after = 0
-    while True:
-        batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
-        collected.extend(batch.model_dump(mode="json")["events"])
-        if not batch.has_more or batch.next_sequence <= after:
-            break
-        after = batch.next_sequence
+    collected = collect_events(args.fleet_run_id)
     if args.event is not None:
         for event in collected:
             if event.get("sequence") == args.event:
                 _print_json(event)
                 return 0
         raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
-    timeline = build(collected)
+    timeline = build(args.fleet_run_id, collected)
     if args.as_json:
         if args.all_events:
             timeline["events"] = collected

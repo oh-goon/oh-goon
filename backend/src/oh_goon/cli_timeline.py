@@ -41,6 +41,8 @@ _STEP_TERMINAL_TYPES = frozenset(
 # Observation bound for --follow retention; the durable Journal keeps
 # its original evidence regardless of this observer cap.
 MAX_RETAINED_EVENTS = 100_000
+# Lineage chain bound for --chain iteration rendering.
+MAX_CHAIN_RUNS = 20
 
 
 def _parse(ts: str) -> datetime:

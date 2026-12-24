@@ -457,6 +457,11 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
         action="store_true",
         help="Re-render the timeline as new journal events arrive until the Run completes",
     )
+    timeline.add_argument(
+        "--chain",
+        action="store_true",
+        help="Render the lineage chain (reruns/readmissions) as iterations, oldest first",
+    )
     timeline.add_argument("--json", action="store_true", dest="as_json")
     logs = plan_subparsers.add_parser(
         "logs", help="Read retained transient Game Tape output (not durable Run truth)"
