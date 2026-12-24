@@ -83,6 +83,12 @@ def _add_loop_commands[_Parser: argparse.ArgumentParser](
     verify.add_argument("--outer-seconds", type=float, default=7200.0)
     verify.add_argument("--inner-seconds", type=float, default=360.0)
     verify.add_argument("--json", action="store_true", dest="as_json")
+    verify.add_argument(
+        "--detach",
+        action="store_true",
+        help="Admit the loop under a systemd --user unit and return immediately; "
+        "the campaign survives terminal and shell closure",
+    )
 
 
 def _add_campaign_commands[_Parser: argparse.ArgumentParser](

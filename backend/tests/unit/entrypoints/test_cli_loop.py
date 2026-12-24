@@ -23,6 +23,39 @@ def _args(**overrides: object) -> argparse.Namespace:
     return argparse.Namespace(**values)
 
 
+def test_loop_unit_name_is_deterministic() -> None:
+    assert cli_loop._loop_unit_name(_args()) == cli_loop._loop_unit_name(_args())
+    assert cli_loop._loop_unit_name(_args()) != cli_loop._loop_unit_name(_args(inner_seconds=60.0))
+
+
+def test_detach_admits_named_systemd_user_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        captured.append(command)
+        return type("Result", (), {"returncode": 0, "stderr": ""})()
+
+    monkeypatch.setattr(cli_loop.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    monkeypatch.setattr(cli_loop.subprocess, "run", fake_run)
+    monkeypatch.setenv("OH_GOON_DB", "/state/runtime.sqlite")
+    assert cli_loop._detach_loop_verify(_args(detach=True), "/venv/bin/oh-goon") == 0
+    assert len(captured) == 1
+    command = captured[0]
+    assert command[:2] == ["/usr/bin/systemd-run", "--user"]
+    assert any(part.startswith("--unit=oh-goon-loop-") for part in command)
+    assert "--property=Restart=no" in command
+    assert "--setenv=OH_GOON_DB=/state/runtime.sqlite" in command
+    child = command[command.index("/venv/bin/oh-goon") :]
+    assert child[:3] == ["/venv/bin/oh-goon", "loop", "verify"]
+    assert "--detach" not in child
+    assert "--json" in child
+
+
+def test_detach_fails_closed_without_systemd_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_loop.shutil, "which", lambda name: None)
+    assert cli_loop._detach_loop_verify(_args(detach=True), "/venv/bin/oh-goon") == 2
+
+
 def test_run_once_timeout_kills_process_group(tmp_path: Path) -> None:
     marker = tmp_path / "child-survived"
     child = tmp_path / "child.py"

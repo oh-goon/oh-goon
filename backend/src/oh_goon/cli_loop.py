@@ -15,6 +15,7 @@ a native agent server cannot outlive its Step deadline.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -86,7 +87,89 @@ def _verify_step_passed(executable: str, fleet_run_id: str, verify_step: str) ->
     return False
 
 
+_DETACH_ENVIRONMENT = (
+    "PATH",
+    "HOME",
+    "OH_GOON_DB",
+    "OH_GOON_LEAGUE_FILE",
+    "OH_GOON_PROVIDERS_FILE",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+)
+
+
+def _loop_unit_name(args: argparse.Namespace) -> str:
+    """Deterministic unit identity for one detached loop admission."""
+    digest = hashlib.sha256(
+        f"{args.configuration}|{args.verify_step}|{args.outer_seconds}|{args.inner_seconds}".encode()
+    ).hexdigest()[:12]
+    return f"oh-goon-loop-{digest}"
+
+
+def _detach_loop_verify(args: argparse.Namespace, executable: str) -> int:
+    """Hand the loop to the user service manager; the terminal owns nothing.
+
+    The detached child runs the same command without ``--detach`` under
+    a named ``systemd --user`` unit, so closing the terminal, the
+    shell, or the observer cannot kill the campaign. Admission is
+    fail-closed: without ``systemd-run`` the loop is not started
+    foreground as a silent fallback.
+    """
+    systemd_run = shutil.which("systemd-run")
+    if systemd_run is None:
+        print(
+            "loop verify --detach requires systemd-run; refusing to run foreground as a fallback",
+            file=sys.stderr,
+        )
+        return 2
+    unit = _loop_unit_name(args)
+    child = [
+        executable,
+        "loop",
+        "verify",
+        str(args.configuration),
+        "--verify-step",
+        str(args.verify_step),
+        "--outer-seconds",
+        str(args.outer_seconds),
+        "--inner-seconds",
+        str(args.inner_seconds),
+    ]
+    if args.as_json:
+        child.append("--json")
+    command = [
+        systemd_run,
+        "--user",
+        f"--unit={unit}",
+        "--property=Restart=no",
+        f"--working-directory={Path.cwd()}",
+    ]
+    for name in _DETACH_ENVIRONMENT:
+        if name in os.environ:
+            command.append(f"--setenv={name}={os.environ[name]}")
+    command.extend(child)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"loop verify --detach failed to admit unit {unit}: {exc}", file=sys.stderr)
+        return 2
+    if result.returncode != 0:
+        print(
+            f"loop verify --detach failed to admit unit {unit}: {result.stderr.strip()[:1000]}",
+            file=sys.stderr,
+        )
+        return 2
+    print(f"detached unit: {unit}")
+    print(f"status: systemctl --user status {unit}")
+    print(f"logs: journalctl --user -u {unit} -f")
+    print("The campaign continues if this terminal closes.")
+    return 0
+
+
 def run_loop_verify_command(args: argparse.Namespace) -> int:
+    if getattr(args, "detach", False):
+        return _detach_loop_verify(args, _oh_goon_executable())
     budget = VerifyFixBudget(
         outer_seconds=float(args.outer_seconds), inner_seconds=float(args.inner_seconds)
     )
