@@ -99,6 +99,16 @@ def test_html_includes_retained_output_text() -> None:
     assert "<pre>" in document
 
 
+def test_html_has_search_filter_and_theme_toggle_without_external_resources() -> None:
+    document = render_timeline_html(_timeline())
+    assert "filterSteps" in document
+    assert "type='search'" in document
+    assert "toggleTheme" in document
+    assert "html.dark" in document
+    assert "http://" not in document and "https://" not in document
+    assert "src=" not in document.replace("id='timeline-data'", "")
+
+
 def test_publish_refuses_overwrite_without_force(tmp_path: Path) -> None:
     destination = tmp_path / "report.html"
     publish_html("<html/>", destination)

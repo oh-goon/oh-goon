@@ -39,20 +39,23 @@ def publish_html(document: str, destination: Path, *, force: bool = False) -> Pa
 
 
 _CSS = """
-body { font-family: ui-sans-system, system-ui, sans-serif; margin: 2rem; color: #1a1a1a; background: #fff; }
+:root { --bg: #fff; --fg: #1a1a1a; --muted: #555; --border: #ddd; --code-bg: #f6f6f6; }
+html.dark { --bg: #141414; --fg: #e8e8e8; --muted: #aaa; --border: #444; --code-bg: #1e1e1e; }
+body { font-family: ui-sans-system, system-ui, sans-serif; margin: 2rem; color: var(--fg); background: var(--bg); }
 h1 { font-size: 1.25rem; margin-bottom: .25rem; }
-.meta { color: #555; margin-bottom: 1.5rem; }
+.meta { color: var(--muted); margin-bottom: 1.5rem; }
 ol.steps { list-style: none; padding: 0; }
-li.step { border: 1px solid #ddd; border-radius: 6px; padding: .6rem .9rem; margin-bottom: .5rem; }
+li.step { border: 1px solid var(--border); border-radius: 6px; padding: .6rem .9rem; margin-bottom: .5rem; }
 li.step.failed { border-left: 4px solid #c0392b; }
 li.step.passed { border-left: 4px solid #27ae60; }
 li.step.running { border-left: 4px solid #2980b9; }
 summary { cursor: pointer; font-weight: 600; }
 details { margin-top: .5rem; }
-pre { background: #f6f6f6; padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+pre { background: var(--code-bg); padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
 .attempt, .output { margin-left: 1rem; }
 .toolbar { margin-bottom: 1rem; }
-footer { color: #555; margin-top: 1.5rem; font-size: .9rem; }
+.toolbar input { padding: .3rem .5rem; }
+footer { color: var(--muted); margin-top: 1.5rem; font-size: .9rem; }
 """
 
 _JS = """
@@ -66,6 +69,15 @@ function showFailuresOnly() {
 }
 function showAllSteps() {
   document.querySelectorAll('li.step').forEach(li => li.style.display = '');
+}
+function filterSteps(query) {
+  const needle = query.trim().toLowerCase();
+  document.querySelectorAll('li.step').forEach(li => {
+    li.style.display = !needle || li.textContent.toLowerCase().includes(needle) ? '' : 'none';
+  });
+}
+function toggleTheme() {
+  document.documentElement.classList.toggle('dark');
 }
 """
 
@@ -173,7 +185,9 @@ def render_timeline_html(
         "<button onclick='setAll(true)'>Expand all</button> "
         "<button onclick='setAll(false)'>Collapse all</button> "
         "<button onclick='showFailuresOnly()'>Failures only</button> "
-        "<button onclick='showAllSteps()'>Show all</button>"
+        "<button onclick='showAllSteps()'>Show all</button> "
+        "<button onclick='toggleTheme()'>Dark / light</button> "
+        "<input type='search' placeholder='Filter steps…' oninput='filterSteps(this.value)'>"
         "</div>"
         f"<ol class='steps'>{steps_html}</ol>"
         f"{events_html}"
@@ -207,7 +221,9 @@ def render_chain_html(
         "<button onclick='setAll(true)'>Expand all</button> "
         "<button onclick='setAll(false)'>Collapse all</button> "
         "<button onclick='showFailuresOnly()'>Failures only</button> "
-        "<button onclick='showAllSteps()'>Show all</button>"
+        "<button onclick='showAllSteps()'>Show all</button> "
+        "<button onclick='toggleTheme()'>Dark / light</button> "
+        "<input type='search' placeholder='Filter steps…' oninput='filterSteps(this.value)'>"
         "</div>",
     ]
     for index, timeline in enumerate(iterations, start=1):
