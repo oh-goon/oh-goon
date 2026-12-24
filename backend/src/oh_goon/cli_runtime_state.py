@@ -120,9 +120,20 @@ def collect_startup_report() -> dict[str, Any]:
                 "status": "invalid",
                 "error": type(exc).__name__,
             }
+    # Writability probe: read-only permission check on the state root.
+    # A read-only state directory makes every stateful operation fail
+    # later; reporting it at startup is the preflight's job. None means
+    # the root does not exist yet (first startup creates it).
+    from oh_goon.runtime.database import database_path_for_environment
+
+    state_root = ApplicationStatePathLayout.from_database(
+        database_path_for_environment(os.environ)
+    ).root
+    state_writable = os.access(state_root, os.W_OK) if state_root.is_dir() else None
     ready = (
         all(not tool.required or tool.status is ToolStatus.READY for tool in tools)
         and state.compatible
+        and state_writable is not False
         and native["hashmarks"]["status"] == "loaded"
     )
     return {
@@ -134,6 +145,7 @@ def collect_startup_report() -> dict[str, Any]:
             "path": str(state.path),
             "compatible": state.compatible,
             "status": state.status.value,
+            "writable": state_writable,
             "found_schema_version": state.found_schema_version,
             "expected_schema_version": state.expected_schema_version,
         },

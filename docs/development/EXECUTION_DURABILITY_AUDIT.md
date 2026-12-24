@@ -1,0 +1,58 @@
+# Execution durability audit (LOOP067–085)
+
+Audit of the current implementation against the durability,
+diagnosis, and budget requirements raised by the 60-minute
+verify-all experiment. Each item maps to its existing owner or is
+marked genuinely missing. No new subsystem is introduced by this
+audit; the two gaps found here were fixed in the same change.
+
+## Supported by existing owners
+
+| Requirement | Owner | Evidence |
+| --- | --- | --- |
+| Process-tree custody | `runtime/process_group.py`, `runtime/local_launch_supervisor.py` | Process-group/session quiescence before settlement |
+| Orphan settlement | `runtime/process_group.py`, execution supervisor | `DESCENDANTS_QUIESCENT` journal events |
+| Stalled-work detection | `AgentGoalPolicy` + campaign driver | `max_stalled_attempts`, `max_seconds_without_progress` |
+| Protected paths | `AgentGoalPolicy.protected_paths`, bubblewrap isolation | Live-checkout protected paths; goal-enforced exclusions |
+| Campaign checkpoints | `AgentCampaignRecord` / campaign journal | Revisioned durable records; `runs campaign` readback |
+| Structured failure evidence | Game Tape failure fingerprint, `runs explain` | Exit code, reason code, attempt, evidence stream identity |
+| Timeout diagnostic retention | Game Tape step projection | Timeout recorded as FAILED with exit 124; bounded retained streams |
+| Host interruption recovery | Journal + recovery owners (`dev reconcile-effect`, repair recovery) | Durable checkpoint recovery; uncertain effects reconciled |
+| Observer independence | `runs timeline --follow` | Observer is disposable; Ctrl-C exits without cancellation |
+| Baseline before repair | Campaign phase order | Review phases precede repair; verify precedes fix in the loop |
+
+## Partially supported
+
+| Requirement | Gap |
+| --- | --- |
+| Preflight inside isolation | `doctor --all` probes host tools and state compatibility, but does not execute inside the isolation policy. State writability is now probed (`state.writable`); tool availability inside the sandbox is not yet established. |
+| Separate diagnostic/repair budgets | `AgentRepairBudget` has one campaign timeout and one step timeout; phases do not carry separate investigation/planning/implementation limits. |
+| Root-cause acceptance before repair | Failure fingerprints exist, but there is no structured "confirmed cause" gate between diagnosis and repair authorization. |
+| Meaningful-progress observation | Stalled detection exists (attempts/time without progress); per-phase progress evidence is not surfaced in the timeline. |
+
+## Genuinely missing (fixed here)
+
+| Requirement | Fix |
+| --- | --- |
+| Nested deadline compatibility | `AgentRepairBudget` now rejects `step_timeout_seconds > timeout_seconds` at validation. |
+| State writability preflight | `doctor --all` reports `state.writable` and requires it for `ready`. |
+
+## Still open (no owner yet)
+
+- In-isolation preflight (LOOP067): a probe executed through the
+  same isolation policy as the workload. Needs an owner decision
+  before implementation.
+- Verification baseline readiness distinction (LOOP068): classify
+  "environment blocked" vs "candidate defect" before agent edits.
+- Verification-reserve budgets (LOOP082): reserve independent
+  verification time when allocating repair budgets.
+- Short fault-injection qualification (LOOP084): hostile
+  experiments for terminal loss, worker kill, and state denial
+  remain to be scripted as repeatable tests.
+
+## Rules preserved by this audit
+
+- The Journal and Game Tape remain the only execution authorities.
+- Workload-reported success never overrides native timeout or
+  completion evidence.
+- No new runtime, scheduler, or health-state authority was added.

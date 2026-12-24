@@ -443,6 +443,33 @@ def test_warmup_decision_setup_and_install(
     assert report["decision"]["harness"] is None
 
 
+def test_doctor_all_reports_read_only_state_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state_root = tmp_path / "state-root"
+    state_root.mkdir()
+    state_root.chmod(0o555)
+    try:
+        monkeypatch.setenv("XDG_STATE_HOME", str(state_root))
+        monkeypatch.setenv("OH_GOON_DB", str(state_root / "runtime.sqlite"))
+        assert main(["doctor", "--all", "--json"]) == 2
+        report = json.loads(capsys.readouterr().out)
+        assert report["state"]["writable"] is False
+        assert report["status"] == "setup_required"
+    finally:
+        state_root.chmod(0o755)
+
+
+def test_repair_budget_rejects_step_deadline_above_campaign_deadline() -> None:
+    from pydantic import ValidationError
+
+    from oh_goon.core.models.agent_repair import AgentRepairBudget
+
+    with pytest.raises(ValidationError, match="must not exceed"):
+        AgentRepairBudget(max_attempts=1, timeout_seconds=60.0, step_timeout_seconds=3600.0)
+    AgentRepairBudget(max_attempts=1, timeout_seconds=3600.0, step_timeout_seconds=3600.0)
+
+
 def test_doctor_all_is_one_generic_startup_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

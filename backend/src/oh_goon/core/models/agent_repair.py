@@ -31,6 +31,14 @@ class AgentRepairBudget(ImmutableModel):
     timeout_seconds: float = Field(strict=True, gt=0, le=86400, allow_inf_nan=False)
     step_timeout_seconds: float = Field(strict=True, gt=0, le=21600, allow_inf_nan=False)
 
+    @model_validator(mode="after")
+    def validate_nested_deadlines(self) -> AgentRepairBudget:
+        # A Step deadline larger than the campaign deadline can never
+        # be honored; reject the incompatible budget at admission.
+        if self.step_timeout_seconds > self.timeout_seconds:
+            raise ValueError("step_timeout_seconds must not exceed timeout_seconds")
+        return self
+
 
 class AgentRepairContext(ImmutableModel):
     """Frozen limits transported in each original admitted target, never model data."""
