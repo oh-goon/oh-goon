@@ -169,6 +169,41 @@ def test_missing_sequences_are_compact_ranges() -> None:
     assert timeline["incomplete_history"] is False
 
 
+def test_render_shows_agent_identity_failure_reason_and_remaining() -> None:
+    steps = [
+        _step(
+            "verify.run",
+            1,
+            "FAILED",
+            "2026-12-23T10:00:10.000000Z",
+            "2026-12-23T10:00:22.500000Z",
+            exit_code=1,
+        ),
+        _step(
+            "fix.agent", 2, "RUNNING", "2026-12-23T10:00:23.000000Z", "2026-12-23T10:02:02.000000Z"
+        ),
+        _step(
+            "final.run", 3, "PLANNED", "2026-12-23T10:00:00.000000Z", "2026-12-23T10:00:00.000000Z"
+        ),
+    ]
+    steps[0]["failure"] = {"reason_code": "REGRESSION_FAILURE", "exit_code": 1}
+    steps[1]["native_agent_observations"] = [{"agent": "opencode", "profile": "opencode-local"}]
+    events = [_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")]
+    timeline = build_run_timeline(
+        steps,
+        events,
+        run_status="RUNNING",
+        campaign_id="campaign-1",
+        lineage={"rerun_from_run_id": "fleet-parent"},
+    )
+    text = render_run_timeline(timeline, show_all=False, events=events)
+    assert "campaign campaign-1" in text
+    assert "rerun of fleet-parent" in text
+    assert "REGRESSION_FAILURE" in text
+    assert "opencode/opencode-local" in text
+    assert "1 step(s) not yet reached" in text
+
+
 def test_render_shows_vertical_steps_and_all_events() -> None:
     steps, events = _sequential()
     timeline = build_run_timeline(steps, events, run_status="COMPLETED")
@@ -218,6 +253,8 @@ def _fake_runtime(pages: list[SimpleNamespace]) -> SimpleNamespace:
                 ]
             ),
             run=SimpleNamespace(status=SimpleNamespace(value=next(statuses))),
+            execution=SimpleNamespace(rerun_from_run_id=None, readmitted_from_run_id=None),
+            campaign_journal=None,
         )
 
     return SimpleNamespace(
@@ -277,6 +314,8 @@ def test_timeline_follow_retries_transport_failures_only(
     detail = SimpleNamespace(
         game_tape=SimpleNamespace(repositories=[]),
         run=SimpleNamespace(status=SimpleNamespace(value="CANCELLED")),
+        execution=SimpleNamespace(rerun_from_run_id=None, readmitted_from_run_id=None),
+        campaign_journal=None,
     )
     runtime = SimpleNamespace(runs=SimpleNamespace(events=flaky_events, get=lambda *a, **k: detail))
     monkeypatch.setattr("oh_goon.cli_plan_run_readback.time.sleep", lambda *_: None)

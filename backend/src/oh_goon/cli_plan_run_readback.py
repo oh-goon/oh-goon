@@ -473,14 +473,20 @@ def _events(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
 
 def _timeline_steps(
     runtime: ApplicationRuntime, fleet_run_id: str
-) -> tuple[list[dict[str, Any]], str | None]:
-    """Canonical Game Tape step rows and Run status; no event re-pairing."""
+) -> tuple[list[dict[str, Any]], str | None, str | None, dict[str, str]]:
+    """Canonical Game Tape step rows, Run status, campaign and lineage."""
     detail = runtime.runs.get(fleet_run_id)
     steps: list[dict[str, Any]] = []
     for repository in detail.game_tape.repositories:
         for step in repository.steps:
             steps.append(step.model_dump(mode="json", exclude_computed_fields=True))
-    return steps, detail.run.status.value
+    lineage: dict[str, str] = {}
+    for key in ("rerun_from_run_id", "readmitted_from_run_id"):
+        value = getattr(detail.execution, key, None)
+        if value:
+            lineage[key] = value
+    campaign_id = detail.campaign_journal.campaign_id if detail.campaign_journal else None
+    return steps, detail.run.status.value, campaign_id, lineage
 
 
 def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
@@ -494,9 +500,11 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         raise InvalidRequest("--follow cannot be combined with --json")
 
     def build(collected: list[dict[str, Any]]) -> dict[str, Any]:
-        steps, run_status = _timeline_steps(runtime, args.fleet_run_id)
+        steps, run_status, campaign_id, lineage = _timeline_steps(runtime, args.fleet_run_id)
         try:
-            return build_run_timeline(steps, collected, run_status=run_status)
+            return build_run_timeline(
+                steps, collected, run_status=run_status, campaign_id=campaign_id, lineage=lineage
+            )
         except ValueError as exc:
             raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
 

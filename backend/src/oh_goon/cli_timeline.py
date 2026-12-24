@@ -121,6 +121,8 @@ def build_run_timeline(
     events: list[dict[str, Any]],
     *,
     run_status: str | None = None,
+    campaign_id: str | None = None,
+    lineage: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Project Game Tape steps and journal events into a vertical timeline."""
     ordered = validate_timeline_events(events)
@@ -162,16 +164,25 @@ def build_run_timeline(
             seconds = round((_parse(finished) - _parse(started)).total_seconds(), 3)
         else:
             seconds = None
+        failure = step.get("failure") or {}
+        observation = (step.get("native_agent_observations") or [None])[0] or {}
         step_rows.append(
             {
                 "step_id": step["step_id"],
                 "order": step.get("order"),
+                "kind": step.get("kind"),
                 "status": step["status"],
                 "started_at": started,
                 "ended_at": finished,
                 "duration_seconds": seconds,
                 "attempts": step.get("attempt_count", len(step.get("attempts", []))),
                 "returncode": step.get("exit_code"),
+                "reason": failure.get("reason_code") or step.get("reason"),
+                "agent": (
+                    f"{observation['agent']}/{observation['profile']}"
+                    if observation.get("agent") and observation.get("profile")
+                    else None
+                ),
                 "parallel_with": [],
             }
         )
@@ -194,6 +205,8 @@ def build_run_timeline(
         "schema": "oh-goon.run-timeline/v1",
         "fleet_run_id": ordered[0].get("fleet_run_id") if ordered else None,
         "status": status,
+        "campaign_id": campaign_id,
+        "lineage": lineage or {},
         "started_at": started_at,
         "ended_at": ended_at,
         "duration_seconds": duration,
@@ -223,6 +236,17 @@ def render_run_timeline(
         else f"Run {timeline['fleet_run_id']} — {timeline['status']}"
     )
     lines = [header]
+    context: list[str] = []
+    if timeline.get("campaign_id"):
+        context.append(f"campaign {timeline['campaign_id']}")
+    for key, label in (
+        ("rerun_from_run_id", "rerun of"),
+        ("readmitted_from_run_id", "readmitted from"),
+    ):
+        if timeline.get("lineage", {}).get(key):
+            context.append(f"{label} {timeline['lineage'][key]}")
+    if context:
+        lines.append(f"  {' · '.join(context)}")
     if show_all:
         for event in sorted(events, key=lambda item: item.get("sequence", 0)):
             detail = event.get("step_id") or ""
@@ -237,16 +261,27 @@ def render_run_timeline(
         return "\n".join(lines)
     for step in timeline["steps"]:
         parallel = f"  ∥ {', '.join(step['parallel_with'])}" if step["parallel_with"] else ""
-        duration = (
-            format_duration(step["duration_seconds"])
-            if step["duration_seconds"] is not None
-            else "running…"
-        )
+        if step["duration_seconds"] is not None:
+            duration = format_duration(step["duration_seconds"])
+        elif step["started_at"] and timeline["ended_at"]:
+            duration = f"elapsed {format_duration((_parse(timeline['ended_at']) - _parse(step['started_at'])).total_seconds())}"
+        else:
+            duration = "not reached"
         started = _clock(step["started_at"]) if step["started_at"] else "—"
+        extras = ""
+        if step.get("agent"):
+            extras += f" · {step['agent']}"
+        if step.get("reason"):
+            extras += f" · {step['reason']}"
         lines.append(
             f"  {started}  ▶ {step['step_id']:<22} {step['status']:<10} {duration:<10} "
-            f"rc={step['returncode']}  attempts={step['attempts']}{parallel}"
+            f"rc={step['returncode']}  attempts={step['attempts']}{extras}{parallel}"
         )
+    remaining = sum(
+        1 for step in timeline["steps"] if step["status"] in ("PLANNED", "ADMITTED", "NOT_RUN")
+    )
+    if remaining:
+        lines.append(f"  {remaining} step(s) not yet reached")
     lines.append(
         f"  {timeline['event_count']} events · "
         f"{timeline['collapsed_process_events']} process-lifecycle events collapsed"
