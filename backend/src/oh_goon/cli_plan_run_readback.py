@@ -467,10 +467,43 @@ def _events(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
 
 
 def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
-    # Presentation only: page the original journal cursor to completion,
-    # then project durations/parallelism from recorded timestamps.
+    # Presentation only: page the original journal cursor, then project
+    # durations/parallelism from recorded timestamps. --follow re-pages
+    # the same cursor until the Run reaches a terminal journal event;
+    # observing never cancels or replays work.
+    if args.follow and args.event is not None:
+        raise InvalidRequest("--follow cannot be combined with --event")
     collected: list[dict[str, Any]] = []
     after = 0
+    if args.follow:
+        try:
+            while True:
+                batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
+                page = batch.model_dump(mode="json")["events"]
+                if page:
+                    collected.extend(page)
+                    timeline = build_run_timeline(collected)
+                    if sys.stdout.isatty():
+                        sys.stdout.write("\033[H\033[J")
+                    print(
+                        render_run_timeline(
+                            timeline, show_all=args.all_events, events=collected
+                        )
+                    )
+                after = batch.next_sequence
+                if any(
+                    event["event_type"] in ("RUN_COMPLETED", "RUN_FAILED") for event in page
+                ):
+                    break
+                time.sleep(0.5)
+        except KeyboardInterrupt as exc:
+            print(
+                "Stopped following the Run timeline; this observer requested no "
+                "Run cancellation.",
+                file=sys.stderr,
+            )
+            return 143 if isinstance(exc, CliTermination) else 130
+        return 0
     while True:
         batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
         collected.extend(batch.model_dump(mode="json")["events"])
@@ -985,7 +1018,7 @@ def run_plan_readback(runtime: ApplicationRuntime, args: argparse.Namespace) -> 
     """Dispatch presentation only; do not interpret Run truth or start work."""
     try:
         command = args.runs_command if args.command == "runs" else args.plan_command
-        if command == "logs" and getattr(args, "follow", False) and args.as_json:
+        if command in ("logs", "timeline") and getattr(args, "follow", False) and args.as_json:
             raise InvalidRequest(
                 "--follow cannot be combined with --json; read bounded JSON snapshots with --after "
                 "and the original next_sequence cursor"

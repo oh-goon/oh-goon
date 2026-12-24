@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import argparse
+from types import SimpleNamespace
+
+import pytest
+
+from oh_goon.cli_plan_run_readback import _timeline
 from oh_goon.cli_timeline import build_run_timeline, render_run_timeline
 
 
@@ -144,3 +150,53 @@ def test_empty_event_list_is_unknown() -> None:
     timeline = build_run_timeline([])
     assert timeline["status"] == "UNKNOWN"
     assert timeline["steps"] == []
+
+
+def _fake_batch(events: list[dict], *, has_more: bool, next_sequence: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        events=events,
+        has_more=has_more,
+        next_sequence=next_sequence,
+        model_dump=lambda mode="json": {"events": events},
+    )
+
+
+def test_timeline_follow_rerenders_until_terminal_event(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pages = iter(
+        [
+            _fake_batch(
+                [
+                    _event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z"),
+                    _event(2, "STEP_STARTED", "2026-12-23T10:00:05.000000Z", step_id="a.run", attempt_number=1),
+                ],
+                has_more=True,
+                next_sequence=2,
+            ),
+            _fake_batch(
+                [
+                    _event(3, "STEP_SUCCEEDED", "2026-12-23T10:00:09.000000Z", step_id="a.run", attempt_number=1, returncode=0),
+                    _event(4, "RUN_COMPLETED", "2026-12-23T10:00:10.000000Z"),
+                ],
+                has_more=False,
+                next_sequence=4,
+            ),
+        ]
+    )
+    runtime = SimpleNamespace(runs=SimpleNamespace(events=lambda *a, **k: next(pages)))
+    monkeypatch.setattr("oh_goon.cli_plan_run_readback.time.sleep", lambda *_: None)
+    args = argparse.Namespace(
+        command="runs",
+        runs_command="timeline",
+        fleet_run_id="fleet-1",
+        follow=True,
+        event=None,
+        all_events=False,
+        as_json=False,
+    )
+    assert _timeline(runtime, args) == 0
+    output = capsys.readouterr().out
+    assert output.count("Run fleet-1") == 2
+    assert "IN_PROGRESS" in output
+    assert "COMPLETED" in output
