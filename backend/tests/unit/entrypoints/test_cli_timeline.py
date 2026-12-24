@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+from oh_goon.cli_timeline import build_run_timeline, render_run_timeline
+
+
+def _event(seq: int, kind: str, at: str, **extra: object) -> dict:
+    return {
+        "sequence": seq,
+        "event_type": kind,
+        "generated_at": at,
+        "fleet_run_id": "fleet-1",
+        **extra,
+    }
+
+
+def _sequential_events() -> list[dict]:
+    return [
+        _event(1, "RUN_ADMITTED", "2026-12-23T10:00:00.000000Z"),
+        _event(2, "RUN_STARTED", "2026-12-23T10:00:01.000000Z"),
+        _event(
+            3, "STEP_STARTED", "2026-12-23T10:00:10.000000Z", step_id="verify.run", attempt_number=1
+        ),
+        _event(
+            4,
+            "STEP_FAILED",
+            "2026-12-23T10:00:22.500000Z",
+            step_id="verify.run",
+            attempt_number=1,
+            returncode=1,
+        ),
+        _event(
+            5, "STEP_STARTED", "2026-12-23T10:00:23.000000Z", step_id="fix.agent", attempt_number=1
+        ),
+        _event(
+            6,
+            "STEP_SUCCEEDED",
+            "2026-12-23T10:02:02.000000Z",
+            step_id="fix.agent",
+            attempt_number=1,
+            returncode=0,
+        ),
+        _event(
+            7,
+            "STEP_STARTED",
+            "2026-12-23T10:02:03.000000Z",
+            step_id="verify-retry.run",
+            attempt_number=1,
+        ),
+        _event(
+            8,
+            "STEP_SUCCEEDED",
+            "2026-12-23T10:02:15.000000Z",
+            step_id="verify-retry.run",
+            attempt_number=1,
+            returncode=0,
+        ),
+        _event(9, "RUN_COMPLETED", "2026-12-23T10:02:16.000000Z"),
+    ]
+
+
+def test_timeline_pairs_steps_with_durations_and_status() -> None:
+    timeline = build_run_timeline(_sequential_events())
+    assert timeline["status"] == "COMPLETED"
+    assert timeline["duration_seconds"] == 136.0
+    rows = {row["step_id"]: row for row in timeline["steps"]}
+    assert rows["verify.run"]["status"] == "FAILED"
+    assert rows["verify.run"]["duration_seconds"] == 12.5
+    assert rows["verify.run"]["returncode"] == 1
+    assert rows["fix.agent"]["duration_seconds"] == 99.0
+    assert rows["verify-retry.run"]["status"] == "SUCCEEDED"
+    assert all(not row["parallel_with"] for row in timeline["steps"])
+
+
+def test_timeline_detects_parallel_steps() -> None:
+    events = [
+        _event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z"),
+        _event(2, "STEP_STARTED", "2026-12-23T10:00:10.000000Z", step_id="a.run", attempt_number=1),
+        _event(3, "STEP_STARTED", "2026-12-23T10:00:20.000000Z", step_id="b.run", attempt_number=1),
+        _event(
+            4,
+            "STEP_SUCCEEDED",
+            "2026-12-23T10:00:40.000000Z",
+            step_id="a.run",
+            attempt_number=1,
+            returncode=0,
+        ),
+        _event(
+            5,
+            "STEP_SUCCEEDED",
+            "2026-12-23T10:00:50.000000Z",
+            step_id="b.run",
+            attempt_number=1,
+            returncode=0,
+        ),
+        _event(6, "RUN_COMPLETED", "2026-12-23T10:00:51.000000Z"),
+    ]
+    timeline = build_run_timeline(events)
+    rows = {row["step_id"]: row for row in timeline["steps"]}
+    assert rows["a.run"]["parallel_with"] == ["b.run"]
+    assert rows["b.run"]["parallel_with"] == ["a.run"]
+
+
+def test_timeline_counts_retry_attempts_and_open_windows() -> None:
+    events = [
+        _event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z"),
+        _event(
+            2, "STEP_STARTED", "2026-12-23T10:00:05.000000Z", step_id="flaky.run", attempt_number=1
+        ),
+        _event(
+            3,
+            "STEP_FAILED",
+            "2026-12-23T10:00:06.000000Z",
+            step_id="flaky.run",
+            attempt_number=1,
+            returncode=1,
+        ),
+        _event(
+            4, "STEP_STARTED", "2026-12-23T10:00:07.000000Z", step_id="flaky.run", attempt_number=2
+        ),
+        _event(5, "PROCESS_STARTED", "2026-12-23T10:00:08.000000Z"),
+    ]
+    timeline = build_run_timeline(events)
+    assert timeline["status"] == "IN_PROGRESS"
+    assert timeline["collapsed_process_events"] == 1
+    row = timeline["steps"][0]
+    assert row["attempts"] == 2
+    assert row["status"] == "IN_PROGRESS"
+    assert row["ended_at"] is None
+
+
+def test_render_shows_vertical_steps_and_all_events() -> None:
+    events = _sequential_events()
+    timeline = build_run_timeline(events)
+    text = render_run_timeline(timeline, show_all=False, events=events)
+    assert "Run fleet-1 — COMPLETED" in text
+    assert "▶ verify.run" in text and "FAILED" in text
+    assert "9 events" in text
+    all_text = render_run_timeline(timeline, show_all=True, events=events)
+    assert "#1" in all_text and "RUN_ADMITTED" in all_text
+    assert "PROCESS" not in all_text  # no process events in fixture
+
+
+def test_empty_event_list_is_unknown() -> None:
+    timeline = build_run_timeline([])
+    assert timeline["status"] == "UNKNOWN"
+    assert timeline["steps"] == []

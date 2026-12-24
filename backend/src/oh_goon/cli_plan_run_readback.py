@@ -18,6 +18,7 @@ from typing import Any
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
+from oh_goon.cli_timeline import build_run_timeline, render_run_timeline
 from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetDomainError, InvalidRequest, RunNotFound
 from oh_goon.core.game_tape_pi_session import fleet_run_event_readback, private_pi_step_ids
@@ -462,6 +463,33 @@ def _events(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print(f"Next sequence: {batch.next_sequence}")
         print(f"More events: {'yes' if batch.has_more else 'no'}")
         print(f"Journal revision: {batch.journal_revision}")
+    return 0
+
+
+def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
+    # Presentation only: page the original journal cursor to completion,
+    # then project durations/parallelism from recorded timestamps.
+    collected: list[dict[str, Any]] = []
+    after = 0
+    while True:
+        batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
+        collected.extend(batch.model_dump(mode="json")["events"])
+        if not batch.has_more:
+            break
+        after = batch.next_sequence
+    if args.event is not None:
+        for event in collected:
+            if event.get("sequence") == args.event:
+                _print_json(event)
+                return 0
+        raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
+    timeline = build_run_timeline(collected)
+    if args.as_json:
+        if args.all_events:
+            timeline["events"] = collected
+        _print_json(timeline)
+    else:
+        print(render_run_timeline(timeline, show_all=args.all_events, events=collected))
     return 0
 
 
@@ -941,6 +969,7 @@ _READ_COMMANDS = {
     "explain": _explain,
     "status": _status,
     "events": _events,
+    "timeline": _timeline,
     "logs": _logs,
     "tape": _tape,
     "steps": _steps,

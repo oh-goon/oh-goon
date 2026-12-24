@@ -442,6 +442,17 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
         help="Maximum durable events per page (1–100; default 100)",
     )
     events.add_argument("--json", action="store_true", dest="as_json")
+    timeline = plan_subparsers.add_parser(
+        "timeline", help="Vertical Run timeline: step durations, parallelism and full history"
+    )
+    _add_run_selector(timeline)
+    timeline.add_argument(
+        "--all", action="store_true", dest="all_events", help="Show every journal event"
+    )
+    timeline.add_argument(
+        "--event", type=int, default=None, help="Inspect one journal event by sequence"
+    )
+    timeline.add_argument("--json", action="store_true", dest="as_json")
     logs = plan_subparsers.add_parser(
         "logs", help="Read retained transient Game Tape output (not durable Run truth)"
     )
