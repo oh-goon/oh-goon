@@ -548,7 +548,7 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         chain: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         visited: set[str] = set()
         current = args.fleet_run_id
-        while current not in visited and len(chain) < MAX_CHAIN_RUNS:
+        while current and current not in visited and len(chain) < MAX_CHAIN_RUNS:
             visited.add(current)
             events = collect_events(current)
             parts = _timeline_steps(runtime, current)

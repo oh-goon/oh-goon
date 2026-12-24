@@ -518,6 +518,59 @@ def test_timeline_chain_renders_linked_runs_oldest_first(
     assert output.index("fleet-parent") < output.index("fleet-child")
 
 
+def test_timeline_chain_single_run_without_lineage_renders_one_iteration(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def detail_for(fleet_run_id: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            game_tape=SimpleNamespace(
+                repositories=[
+                    SimpleNamespace(
+                        steps=[
+                            SimpleNamespace(
+                                model_dump=lambda mode="json", **kw: _step(
+                                    "verify.run",
+                                    1,
+                                    "PASSED",
+                                    "2026-12-23T10:00:00.000000Z",
+                                    "2026-12-23T10:00:09.000000Z",
+                                    exit_code=0,
+                                )
+                            )
+                        ]
+                    )
+                ]
+            ),
+            run=SimpleNamespace(status=SimpleNamespace(value="COMPLETED")),
+            execution=SimpleNamespace(rerun_from_run_id=None, readmitted_from_run_id=None),
+            campaign_journal=None,
+        )
+
+    def events_for(fleet_run_id: str, *a: object, **k: object) -> SimpleNamespace:
+        event = _event(1, "RUN_COMPLETED", "2026-12-23T10:00:10.000000Z")
+        event["fleet_run_id"] = fleet_run_id
+        return _fake_batch([event], has_more=False, next_sequence=1)
+
+    runtime = SimpleNamespace(runs=SimpleNamespace(events=events_for, get=detail_for))
+    args = argparse.Namespace(
+        command="runs",
+        runs_command="timeline",
+        fleet_run_id="fleet-single",
+        follow=False,
+        event=None,
+        all_events=False,
+        as_json=False,
+        chain=True,
+        attempts=False,
+        html=None,
+        open=False,
+        force=False,
+    )
+    assert _timeline(runtime, args) == 0
+    output = capsys.readouterr().out
+    assert "Iteration 1" in output and "Iteration 2" not in output
+
+
 def test_timeline_follow_retries_transport_failures_only(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
