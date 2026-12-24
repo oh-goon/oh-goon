@@ -72,6 +72,23 @@ audit; the two gaps found here were fixed in the same change.
 - The interrupted `self verify` process survived terminal
   closure on its own; its final result is still pending under
   its 900s wrapper timeout.
+- End-to-end qualification (2026-12-24, durable state under
+  `~/durability-proof`, no `/tmp`): a disposable registered Git
+  repository with a deterministic 10s-per-step Plan passed
+  foreground (`fleet-31248cd1…`, 29.4s) and detached
+  (`fleet-286eff79…`, 27.9s). The launching subshell was killed
+  3s after admission; the `systemd --user` unit continued and
+  completed `pass`. A fresh observer reconnected via
+  `runs timeline` (COMPLETED, both steps PASSED), `--chain`
+  (one iteration; fixed an empty-lineage chain-walk defect
+  found by this proof), and `--html`. Detached `--json`
+  admission emits one JSON value. Environment forwarding is an
+  explicit allowlist; unit collisions and missing `systemd-run`
+  fail closed.
+- Still unverified: logout survival, host reboot recovery,
+  worker-kill settlement, OpenCode termination mid-campaign,
+  and independent review. The historical verify-all outcome
+  remains `stop_incomplete / bound_scope_changed`.
 
 ## Still open (no owner yet)
 
