@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 import time
 from pathlib import Path
@@ -86,6 +87,17 @@ def test_detach_json_admission_is_one_json_value(
     report = json.loads(capsys.readouterr().out)
     assert report["detached"] is True
     assert report["unit"].startswith("oh-goon-loop-")
+
+
+def test_run_once_signal_death_is_interrupted_not_error(tmp_path: Path) -> None:
+    fake = tmp_path / "self-kill"
+    fake.write_text(
+        f"#!{sys.executable}\nimport os, signal; os.kill(os.getpid(), signal.SIGKILL)\n"
+    )
+    fake.chmod(0o755)
+    outcome = cli_loop._run_once(str(fake), Path("run.yml"), timeout=10.0)
+    assert outcome["status"] == "interrupted"
+    assert outcome["signal"] == signal.SIGKILL
 
 
 def test_detach_rejects_unit_collision(monkeypatch: pytest.MonkeyPatch) -> None:

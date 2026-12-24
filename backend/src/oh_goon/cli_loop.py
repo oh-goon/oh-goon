@@ -57,6 +57,15 @@ def _run_once(executable: str, configuration: Path, timeout: float) -> dict[str,
             process.kill()
         process.wait()
         return {"status": "timeout", "fleet_run_id": None}
+    if process.returncode is not None and process.returncode < 0:
+        # The Run process was killed by a signal: this is an
+        # interruption, not an admission rejection. The Run may
+        # remain unsettled in durable state until reconciled.
+        return {
+            "status": "interrupted",
+            "fleet_run_id": None,
+            "signal": -process.returncode,
+        }
     try:
         parsed = json.loads(stdout)
     except json.JSONDecodeError:
@@ -205,6 +214,10 @@ def run_loop_verify_command(args: argparse.Namespace) -> int:
             executable, args.configuration, timeout=min(remaining_inner, remaining_outer)
         )
         fleet_run_id = outcome.get("fleet_run_id")
+        if fleet_run_id is None and outcome.get("status") == "interrupted":
+            final_action = "stop_incomplete"
+            final_reason = "worker_interrupted"
+            break
         if fleet_run_id is None and outcome.get("status") == "error":
             # Admission rejected or the CLI failed: an unchanged
             # re-admission cannot succeed. Stop and report. After at
