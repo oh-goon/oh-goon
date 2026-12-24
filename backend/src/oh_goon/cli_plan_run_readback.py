@@ -513,8 +513,14 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             after = batch.next_sequence
         return collected
 
-    def build(fleet_run_id: str, collected: list[dict[str, Any]]) -> dict[str, Any]:
-        steps, run_status, campaign_id, lineage = _timeline_steps(runtime, fleet_run_id)
+    def build(
+        fleet_run_id: str,
+        collected: list[dict[str, Any]],
+        parts: tuple[list[dict[str, Any]], str | None, str | None, dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        if parts is None:
+            parts = _timeline_steps(runtime, fleet_run_id)
+        steps, run_status, campaign_id, lineage = parts
         try:
             return build_run_timeline(
                 steps, collected, run_status=run_status, campaign_id=campaign_id, lineage=lineage
@@ -531,10 +537,10 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         while current not in visited and len(chain) < MAX_CHAIN_RUNS:
             visited.add(current)
             events = collect_events(current)
-            chain.append((build(current, events), events))
-            _, _, _, lineage = _timeline_steps(runtime, current)
+            parts = _timeline_steps(runtime, current)
+            chain.append((build(current, events, parts=parts), events))
             current = (
-                lineage.get("readmitted_from_run_id") or lineage.get("rerun_from_run_id") or ""
+                parts[3].get("readmitted_from_run_id") or parts[3].get("rerun_from_run_id") or ""
             )
         chain.reverse()
         summary = [
@@ -547,6 +553,11 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                     1
                     for step in timeline["steps"]
                     if step["status"] in ("FAILED", "ATTENTION_REQUIRED")
+                ),
+                "other": sum(
+                    1
+                    for step in timeline["steps"]
+                    if step["status"] not in ("PASSED", "FAILED", "ATTENTION_REQUIRED")
                 ),
                 "steps": len(timeline["steps"]),
             }

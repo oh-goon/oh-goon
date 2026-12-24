@@ -103,9 +103,13 @@ def run_loop_verify_command(args: argparse.Namespace) -> int:
         fleet_run_id = outcome.get("fleet_run_id")
         if fleet_run_id is None and outcome.get("status") == "error":
             # Admission rejected or the CLI failed: an unchanged
-            # re-admission cannot succeed. Stop and report.
+            # re-admission cannot succeed. Stop and report. After at
+            # least one admitted iteration the rejection means the
+            # bound agent scope changed (an earlier fix edited it);
+            # re-preparation is a deliberate operator act, not a
+            # driver retry, because the lock pins captured evidence.
             final_action = "stop_incomplete"
-            final_reason = "admission_rejected"
+            final_reason = "bound_scope_changed" if iterations else "admission_rejected"
             break
         passed = bool(
             fleet_run_id and _verify_step_passed(executable, str(fleet_run_id), args.verify_step)

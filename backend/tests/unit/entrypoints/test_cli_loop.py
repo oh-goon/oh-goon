@@ -57,6 +57,27 @@ def test_rejected_admission_stops_loop(
     assert report["iterations"] == []
 
 
+def test_scope_change_after_iteration_reports_bound_scope_changed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli_loop, "_oh_goon_executable", lambda: "oh-goon")
+    calls = {"count": 0}
+
+    def fake_run_once(*a: object, **k: object) -> dict[str, object]:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return {"status": "ok", "fleet_run_id": "fleet-1"}
+        return {"status": "error", "fleet_run_id": None, "stderr": "goons_changed"}
+
+    monkeypatch.setattr(cli_loop, "_run_once", fake_run_once)
+    monkeypatch.setattr(cli_loop, "_verify_step_passed", lambda *a, **k: False)
+    assert cli_loop.run_loop_verify_command(_args()) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["action"] == "stop_incomplete"
+    assert report["reason"] == "bound_scope_changed"
+    assert len(report["iterations"]) == 1
+
+
 def test_passing_verify_ends_loop_with_single_json(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

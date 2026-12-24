@@ -164,6 +164,7 @@ def _step_execution(
         else cancellation.duration_ms
         if cancellation is not None
         else None,
+        timeout_seconds=getattr(step, "timeout_seconds", None),
         command=()
         if private_pi
         else execution.argv

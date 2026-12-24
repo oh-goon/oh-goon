@@ -128,6 +128,15 @@ def test_validation_rejects_unknown_types_malformed_and_conflicting() -> None:
         build_run_timeline(
             [], [_event(1, "STEP_FAILED", "2026-12-23T10:00:00.000000Z", step_id="a.run")]
         )
+    # Skipped/cancelled terminals canonically carry no returncode.
+    timeline = build_run_timeline(
+        [],
+        [
+            _event(1, "STEP_SKIPPED", "2026-12-23T10:00:00.000000Z", step_id="a.run"),
+            _event(2, "STEP_CANCELLED", "2026-12-23T10:00:01.000000Z", step_id="b.run"),
+        ],
+    )
+    assert timeline["event_count"] == 2
     with pytest.raises(ValueError, match="conflicting journal payloads"):
         build_run_timeline(
             [],
@@ -232,6 +241,27 @@ def test_attempt_expansion_shows_durations_and_retry_decisions() -> None:
     assert "attempt 2" in expanded
     collapsed = render_run_timeline(timeline, show_all=False, events=events)
     assert "attempt 1" not in collapsed
+
+
+def test_running_step_shows_elapsed_limit_and_remaining() -> None:
+    steps = [
+        _step(
+            "sweep.run", 1, "RUNNING", "2026-12-23T10:00:00.000000Z", "2026-12-23T10:00:00.000000Z"
+        )
+    ]
+    steps[0]["finished_at"] = None
+    steps[0]["duration_ms"] = None
+    steps[0]["timeout_seconds"] = 3600.0
+    events = [
+        _event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z"),
+        _event(2, "STEP_STARTED", "2026-12-23T10:00:00.000000Z", step_id="sweep.run"),
+        _event(3, "PROCESS_STARTED", "2026-12-23T10:59:42.000000Z"),
+    ]
+    timeline = build_run_timeline(steps, events, run_status="RUNNING")
+    text = render_run_timeline(timeline, show_all=False, events=events)
+    assert "elapsed 59m42.0s" in text
+    assert "limit 1h00m00.0s" in text
+    assert "remaining 18.0s" in text
 
 
 def test_render_shows_vertical_steps_and_all_events() -> None:

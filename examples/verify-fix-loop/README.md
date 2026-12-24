@@ -16,6 +16,13 @@ executes one admitted Step at a time. The loop driver is
 `oh-goon loop verify run.yml --verify-step verify-retry.run`, with
 `--inner-seconds` / `--outer-seconds` overrides.
 
+**Custody boundary:** the lock pins the exact captured agent scope.
+If an admitted iteration's fix edits that scope, the next fresh
+admission is rejected (`bound_scope_changed`) and the loop stops —
+re-preparation is a deliberate operator act, not a driver retry.
+Multi-iteration repair across edits belongs to the campaign driver,
+which re-captures with provenance.
+
 The Plan is content-agnostic: point `command` at any executable
 verify script and use the fix Skill. Draft only — no Run is
 established by this example.

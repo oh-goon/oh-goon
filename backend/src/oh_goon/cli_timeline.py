@@ -38,6 +38,9 @@ _STEP_EVENT_TYPES = frozenset(
 _STEP_TERMINAL_TYPES = frozenset(
     {"STEP_SUCCEEDED", "STEP_FAILED", "STEP_SKIPPED", "STEP_CANCELLED"}
 )
+# Only succeeded/failed terminals carry a process returncode in the
+# canonical models; skipped/cancelled terminals do not.
+_RETURNCODE_TERMINAL_TYPES = frozenset({"STEP_SUCCEEDED", "STEP_FAILED"})
 # Observation bound for --follow retention; the durable Journal keeps
 # its original evidence regardless of this observer cap.
 MAX_RETAINED_EVENTS = 100_000
@@ -89,7 +92,7 @@ def validate_timeline_events(events: list[dict[str, Any]]) -> list[dict[str, Any
         if kind in _STEP_EVENT_TYPES:
             if not isinstance(event.get("step_id"), str) or not event["step_id"]:
                 raise ValueError(f"{kind} event requires a step_id")
-        if kind in _STEP_TERMINAL_TYPES and type(event.get("returncode")) is not int:
+        if kind in _RETURNCODE_TERMINAL_TYPES and type(event.get("returncode")) is not int:
             raise ValueError(f"{kind} event requires an integer returncode")
         if kind in TERMINAL_RUN_EVENTS and event.get("step_id") is not None:
             raise ValueError(f"{kind} event must not carry a step_id")
@@ -193,6 +196,7 @@ def build_run_timeline(
                 "started_at": started,
                 "ended_at": finished,
                 "duration_seconds": seconds,
+                "timeout_seconds": step.get("timeout_seconds"),
                 "attempts": step.get("attempt_count", len(step.get("attempts", []))),
                 "attempt_details": attempt_details,
                 "returncode": step.get("exit_code"),
@@ -287,7 +291,16 @@ def render_run_timeline(
         if step["duration_seconds"] is not None:
             duration = format_duration(step["duration_seconds"])
         elif step["started_at"] and timeline["ended_at"]:
-            duration = f"elapsed {format_duration((_parse(timeline['ended_at']) - _parse(step['started_at'])).total_seconds())}"
+            elapsed = (_parse(timeline["ended_at"]) - _parse(step["started_at"])).total_seconds()
+            duration = f"elapsed {format_duration(elapsed)}"
+            if step.get("timeout_seconds"):
+                remaining = step["timeout_seconds"] - elapsed
+                duration += (
+                    f" · limit {format_duration(step['timeout_seconds'])}"
+                    f" · remaining {format_duration(max(0.0, remaining))}"
+                    if remaining > 0
+                    else f" · limit {format_duration(step['timeout_seconds'])} · limit reached"
+                )
         else:
             duration = "not reached"
         started = _clock(step["started_at"]) if step["started_at"] else "—"
