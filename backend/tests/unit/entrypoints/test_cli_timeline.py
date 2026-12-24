@@ -377,6 +377,50 @@ def test_window_detects_gaps_across_pages_and_dedupes_regressions() -> None:
         window.ingest([_event(6, "RUN_TELEPORTED", "2026-12-23T10:00:06.000000Z")])
 
 
+def test_window_rejects_conflicting_retained_duplicate_but_ignores_evicted() -> None:
+    window = TimelineWindow(max_events=2)
+    window.ingest([_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")])
+    window.ingest([_event(2, "STEP_STARTED", "2026-12-23T10:00:01.000000Z", step_id="a.run")])
+    window.ingest([_event(3, "STEP_STARTED", "2026-12-23T10:00:02.000000Z", step_id="a.run")])
+    # Sequence 2 is still retained; a different payload is a conflict.
+    with pytest.raises(ValueError, match="conflicting journal payloads"):
+        window.ingest([_event(2, "STEP_STARTED", "2026-12-23T10:00:09.000000Z", step_id="a.run")])
+    # Sequence 1 was evicted from the recent window; a re-delivery is
+    # ignored by cursor order (the observer cannot re-verify it).
+    assert window.ingest([_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")]) == []
+
+
+def test_window_missing_ranges_are_bounded_but_counted_exactly() -> None:
+    window = TimelineWindow()
+    window.ingest([_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")])
+    for seq in range(3, 400, 2):  # 199 separate one-sequence gaps
+        window.ingest([_event(seq, "PROCESS_STARTED", "2026-12-23T10:00:01.000000Z")])
+    _events, stats = window.snapshot()
+    assert len(stats["missing_ranges"]) <= 100
+    assert stats["missing_sequence_count"] == 199
+
+
+def test_follow_all_rejected(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from oh_goon.core.errors import InvalidRequest
+
+    runtime = SimpleNamespace(runs=SimpleNamespace(events=lambda *a, **k: None))
+    args = argparse.Namespace(
+        command="runs",
+        runs_command="timeline",
+        fleet_run_id="fleet-1",
+        follow=True,
+        event=None,
+        all_events=True,
+        as_json=False,
+        chain=False,
+        attempts=False,
+    )
+    with pytest.raises(InvalidRequest, match="--all"):
+        _timeline(runtime, args)
+
+
 def test_timeline_follow_rerenders_until_terminal_event(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

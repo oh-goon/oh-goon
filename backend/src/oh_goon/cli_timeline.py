@@ -41,6 +41,9 @@ _STEP_EVENT_TYPES = frozenset(
 _RETURNCODE_TERMINAL_TYPES = frozenset({"STEP_SUCCEEDED", "STEP_FAILED"})
 # Lineage chain bound for --chain iteration rendering.
 MAX_CHAIN_RUNS = 20
+# Bounded diagnostics for noncontiguous history: record at most this
+# many missing ranges; the total missing count is always exact.
+MAX_MISSING_RANGES = 100
 
 
 class TimelineWindow:
@@ -63,13 +66,27 @@ class TimelineWindow:
         self._last_sequence: int | None = None
 
     def ingest(self, page: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Validate and absorb one page; returns newly accepted events."""
+        """Validate and absorb one page; returns newly accepted events.
+
+        Overlapping pages are consumed only for new sequences. A
+        retained event re-delivered with a different payload is a
+        detected inconsistency; an evicted event cannot be
+        re-verified by the observer and is ignored by cursor order.
+        """
         fresh: list[dict[str, Any]] = []
         for event in validate_timeline_events(page):
             if self._last_sequence is not None and event["sequence"] <= self._last_sequence:
-                continue  # cursor regression; never double-count
+                retained = self._find_retained(event["sequence"])
+                if retained is not None and retained != event:
+                    raise ValueError(
+                        f"conflicting journal payloads for sequence {event['sequence']}"
+                    )
+                continue
             if self._last_sequence is not None and event["sequence"] > self._last_sequence + 1:
-                self._missing.append({"from": self._last_sequence + 1, "to": event["sequence"] - 1})
+                if len(self._missing) < MAX_MISSING_RANGES:
+                    self._missing.append(
+                        {"from": self._last_sequence + 1, "to": event["sequence"] - 1}
+                    )
                 self._missing_count += event["sequence"] - self._last_sequence - 1
             self._last_sequence = event["sequence"]
             fresh.append(event)
@@ -81,6 +98,16 @@ class TimelineWindow:
             self._last = event
             self._recent.append(event)
         return fresh
+
+    def _find_retained(self, sequence: int) -> dict[str, Any] | None:
+        if self._first is not None and self._first["sequence"] == sequence:
+            return self._first
+        for event in reversed(self._recent):
+            if event["sequence"] == sequence:
+                return event
+            if event["sequence"] < sequence:
+                break
+        return None
 
     def snapshot(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """(recent events, running history statistics) for one render."""

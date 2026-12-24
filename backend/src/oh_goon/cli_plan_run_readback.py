@@ -499,6 +499,11 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         raise InvalidRequest("--follow cannot be combined with --event")
     if args.follow and args.as_json:
         raise InvalidRequest("--follow cannot be combined with --json")
+    if args.follow and args.all_events:
+        raise InvalidRequest(
+            "--follow cannot be combined with --all; the live view shows the recent "
+            "window. Use one-shot --all for complete history."
+        )
     if args.chain and (args.follow or args.event is not None):
         raise InvalidRequest("--chain cannot be combined with --follow or --event")
 
