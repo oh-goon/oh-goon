@@ -40,7 +40,11 @@ def publish_html(document: str, destination: Path, *, force: bool = False) -> Pa
 
 _CSS = """
 :root { --bg: #fff; --fg: #1a1a1a; --muted: #555; --border: #ddd; --code-bg: #f6f6f6; }
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) { --bg: #141414; --fg: #e8e8e8; --muted: #aaa; --border: #444; --code-bg: #1e1e1e; }
+}
 html.dark { --bg: #141414; --fg: #e8e8e8; --muted: #aaa; --border: #444; --code-bg: #1e1e1e; }
+html.light { --bg: #fff; --fg: #1a1a1a; --muted: #555; --border: #ddd; --code-bg: #f6f6f6; }
 body { font-family: ui-sans-system, system-ui, sans-serif; margin: 2rem; color: var(--fg); background: var(--bg); }
 h1 { font-size: 1.25rem; margin-bottom: .25rem; }
 .meta { color: var(--muted); margin-bottom: 1.5rem; }
@@ -77,7 +81,29 @@ function filterSteps(query) {
   });
 }
 function toggleTheme() {
-  document.documentElement.classList.toggle('dark');
+  const root = document.documentElement;
+  root.classList.toggle('dark');
+  root.classList.toggle('light', !root.classList.contains('dark'));
+}
+function copyOutput(button) {
+  const pre = button.parentElement.querySelector('pre');
+  if (!pre) return;
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(pre.textContent);
+  } else {
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+}
+function jumpToFirstFailure() {
+  const failed = document.querySelector('li.step.failed');
+  if (!failed) return;
+  const details = failed.querySelector('details');
+  if (details) details.open = true;
+  failed.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 """
 
@@ -120,12 +146,26 @@ def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
                 f'<div class="attempt">attempt {detail["attempt"]} · '
                 f"{_duration(detail['duration_seconds'])} · rc={detail['returncode']}{retry}</div>"
             )
+    if not step.get("outputs"):
+        parts.append(
+            "<div class='output'>No retained diagnostic output for this Step "
+            "(none was declared for retention).</div>"
+        )
     for output in step.get("outputs", []):
         label = _esc(output.get("name") or "output")
+        if not output.get("available"):
+            parts.append(
+                f"<div class='output'>{label}: retained output unavailable "
+                "(not retained, or exceeds the 2048-byte retention bound). "
+                "Inspect via <code>oh-goon runs outputs</code>.</div>"
+            )
+            continue
         redacted = " (redacted)" if output.get("redacted") else ""
+        truncated = " · truncated — retained prefix only" if output.get("truncated") else ""
         parts.append(
-            f'<details class="output"><summary>{label}{redacted} · '
+            f'<details class="output"><summary>{label}{redacted}{truncated} · '
             f"{output.get('byte_count', '?')} bytes</summary>"
+            f"<button onclick='copyOutput(this)'>Copy</button>"
             f"<pre>{_esc(output['text'])}</pre></details>"
         )
     parts.append("</li>")
@@ -186,6 +226,7 @@ def render_timeline_html(
         "<button onclick='setAll(false)'>Collapse all</button> "
         "<button onclick='showFailuresOnly()'>Failures only</button> "
         "<button onclick='showAllSteps()'>Show all</button> "
+        "<button onclick='jumpToFirstFailure()'>First failure</button> "
         "<button onclick='toggleTheme()'>Dark / light</button> "
         "<input type='search' placeholder='Filter steps…' oninput='filterSteps(this.value)'>"
         "</div>"
@@ -222,6 +263,7 @@ def render_chain_html(
         "<button onclick='setAll(false)'>Collapse all</button> "
         "<button onclick='showFailuresOnly()'>Failures only</button> "
         "<button onclick='showAllSteps()'>Show all</button> "
+        "<button onclick='jumpToFirstFailure()'>First failure</button> "
         "<button onclick='toggleTheme()'>Dark / light</button> "
         "<input type='search' placeholder='Filter steps…' oninput='filterSteps(this.value)'>"
         "</div>",

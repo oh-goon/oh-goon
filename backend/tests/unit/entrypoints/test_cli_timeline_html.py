@@ -109,6 +109,33 @@ def test_html_has_search_filter_and_theme_toggle_without_external_resources() ->
     assert "src=" not in document.replace("id='timeline-data'", "")
 
 
+def test_html_reports_unavailable_and_truncated_output_explicitly() -> None:
+    timeline = _timeline(
+        outputs=[
+            {
+                "name": "stdout",
+                "retained_stream": {
+                    "text": "prefix only",
+                    "redacted": True,
+                    "byte_count": 11,
+                    "line_count": 1,
+                    "source": {"byte_count": 9000, "line_count": 120},
+                },
+            },
+            {"name": "stderr"},
+        ]
+    )
+    document = render_timeline_html(timeline)
+    assert "truncated — retained prefix only" in document
+    assert "(redacted)" in document
+    assert "retained output unavailable" in document
+
+
+def test_html_reports_no_retained_output_for_failed_step() -> None:
+    document = render_timeline_html(_timeline())
+    assert "No retained diagnostic output for this Step" in document
+
+
 def test_publish_refuses_overwrite_without_force(tmp_path: Path) -> None:
     destination = tmp_path / "report.html"
     publish_html("<html/>", destination)

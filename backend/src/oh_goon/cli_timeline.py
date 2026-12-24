@@ -292,16 +292,24 @@ def build_run_timeline(
         outputs = []
         for output in step.get("outputs", []):
             retained = output.get("retained_stream") or {}
-            if retained.get("text") is not None:
-                outputs.append(
-                    {
-                        "name": output.get("name"),
-                        "text": retained["text"],
-                        "redacted": retained.get("redacted", False),
-                        "byte_count": retained.get("byte_count"),
-                        "line_count": retained.get("line_count"),
-                    }
-                )
+            source = retained.get("source") or {}
+            outputs.append(
+                {
+                    "name": output.get("name"),
+                    "available": retained.get("text") is not None,
+                    "text": retained.get("text"),
+                    "redacted": retained.get("redacted", False),
+                    "byte_count": retained.get("byte_count"),
+                    "line_count": retained.get("line_count"),
+                    # Truncation is detectable only against the source
+                    # stream's original size; never reconstruct it.
+                    "truncated": (
+                        retained.get("byte_count") is not None
+                        and source.get("byte_count") is not None
+                        and retained["byte_count"] < source["byte_count"]
+                    ),
+                }
+            )
         attempt_details = []
         for attempt in step.get("attempts", []):
             retry = attempt.get("retry") or {}
