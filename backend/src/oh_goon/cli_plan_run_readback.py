@@ -18,7 +18,11 @@ from typing import Any
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
-from oh_goon.cli_timeline import build_run_timeline, render_run_timeline
+from oh_goon.cli_timeline import (
+    TERMINAL_RUN_EVENTS,
+    build_run_timeline,
+    render_run_timeline,
+)
 from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetDomainError, InvalidRequest, RunNotFound
 from oh_goon.core.game_tape_pi_session import fleet_run_event_readback, private_pi_step_ids
@@ -476,30 +480,42 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     collected: list[dict[str, Any]] = []
     after = 0
     if args.follow:
+        consecutive_failures = 0
         try:
             while True:
-                batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
+                try:
+                    batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
+                    consecutive_failures = 0
+                except (FleetDomainError, OSError) as exc:
+                    # A failed observation read is not an execution
+                    # failure: retry with bounded backoff, then give up.
+                    consecutive_failures += 1
+                    if consecutive_failures >= 5:
+                        raise
+                    print(
+                        f"Journal read failed ({type(exc).__name__}); "
+                        "observation continues, Run state unaffected.",
+                        file=sys.stderr,
+                    )
+                    time.sleep(min(0.5 * consecutive_failures, 2.0))
+                    continue
                 page = batch.model_dump(mode="json")["events"]
                 if page:
                     collected.extend(page)
-                    timeline = build_run_timeline(collected)
+                    try:
+                        timeline = build_run_timeline(collected)
+                    except ValueError as exc:
+                        raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
                     if sys.stdout.isatty():
                         sys.stdout.write("\033[H\033[J")
-                    print(
-                        render_run_timeline(
-                            timeline, show_all=args.all_events, events=collected
-                        )
-                    )
+                    print(render_run_timeline(timeline, show_all=args.all_events, events=collected))
                 after = batch.next_sequence
-                if any(
-                    event["event_type"] in ("RUN_COMPLETED", "RUN_FAILED") for event in page
-                ):
+                if any(event["event_type"] in TERMINAL_RUN_EVENTS for event in page):
                     break
                 time.sleep(0.5)
         except KeyboardInterrupt as exc:
             print(
-                "Stopped following the Run timeline; this observer requested no "
-                "Run cancellation.",
+                "Stopped following the Run timeline; this observer requested no Run cancellation.",
                 file=sys.stderr,
             )
             return 143 if isinstance(exc, CliTermination) else 130
@@ -516,7 +532,10 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 _print_json(event)
                 return 0
         raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
-    timeline = build_run_timeline(collected)
+    try:
+        timeline = build_run_timeline(collected)
+    except ValueError as exc:
+        raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
     if args.as_json:
         if args.all_events:
             timeline["events"] = collected

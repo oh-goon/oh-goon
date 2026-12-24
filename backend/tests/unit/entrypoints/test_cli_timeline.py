@@ -152,6 +152,81 @@ def test_empty_event_list_is_unknown() -> None:
     assert timeline["steps"] == []
 
 
+def test_cancelled_and_skipped_steps_are_terminal() -> None:
+    events = [
+        _event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z"),
+        _event(2, "STEP_STARTED", "2026-12-23T10:00:01.000000Z", step_id="a.run", attempt_number=1),
+        _event(
+            3, "STEP_CANCELLED", "2026-12-23T10:00:02.000000Z", step_id="a.run", attempt_number=1
+        ),
+        _event(4, "STEP_STARTED", "2026-12-23T10:00:03.000000Z", step_id="b.run", attempt_number=1),
+        _event(5, "STEP_SKIPPED", "2026-12-23T10:00:04.000000Z", step_id="b.run", attempt_number=1),
+        _event(6, "RUN_CANCELLED", "2026-12-23T10:00:05.000000Z"),
+    ]
+    timeline = build_run_timeline(events)
+    assert timeline["status"] == "CANCELLED"
+    rows = {row["step_id"]: row for row in timeline["steps"]}
+    assert rows["a.run"]["status"] == "CANCELLED"
+    assert rows["b.run"]["status"] == "SKIPPED"
+
+
+def test_validation_rejects_unknown_types_and_malformed_payloads() -> None:
+    with pytest.raises(ValueError, match="unknown journal event type"):
+        build_run_timeline([_event(1, "RUN_TELEPORTED", "2026-12-23T10:00:00.000000Z")])
+    with pytest.raises(ValueError, match="generated_at"):
+        build_run_timeline([_event(1, "RUN_STARTED", "not-a-timestamp")])
+    with pytest.raises(ValueError, match="sequence"):
+        build_run_timeline(
+            [
+                {
+                    "sequence": "1",
+                    "event_type": "RUN_STARTED",
+                    "generated_at": "2026-12-23T10:00:00.000000Z",
+                }
+            ]
+        )
+    with pytest.raises(ValueError, match="returncode"):
+        build_run_timeline(
+            [
+                _event(
+                    1,
+                    "STEP_SUCCEEDED",
+                    "2026-12-23T10:00:00.000000Z",
+                    step_id="a.run",
+                    returncode="0",
+                )
+            ]
+        )
+
+
+def test_duplicates_deduped_and_gaps_reported_in_sequence_order() -> None:
+    events = [
+        _event(
+            3,
+            "STEP_SUCCEEDED",
+            "2026-12-23T10:00:03.000000Z",
+            step_id="a.run",
+            attempt_number=1,
+            returncode=0,
+        ),
+        _event(1, "RUN_STARTED", "2026-12-23T10:00:01.000000Z"),
+        _event(1, "RUN_STARTED", "2026-12-23T10:00:01.000000Z"),
+        _event(2, "STEP_STARTED", "2026-12-23T10:00:02.000000Z", step_id="a.run", attempt_number=1),
+    ]
+    timeline = build_run_timeline(events)
+    assert timeline["event_count"] == 3
+    assert timeline["incomplete_history"] is False
+    gapped = build_run_timeline(
+        [
+            _event(1, "RUN_STARTED", "2026-12-23T10:00:01.000000Z"),
+            _event(4, "RUN_COMPLETED", "2026-12-23T10:00:04.000000Z"),
+        ]
+    )
+    assert gapped["incomplete_history"] is True
+    assert gapped["missing_sequences"] == [2, 3]
+    assert gapped["missing_sequence_count"] == 2
+
+
 def _fake_batch(events: list[dict], *, has_more: bool, next_sequence: int) -> SimpleNamespace:
     return SimpleNamespace(
         events=events,
@@ -169,14 +244,27 @@ def test_timeline_follow_rerenders_until_terminal_event(
             _fake_batch(
                 [
                     _event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z"),
-                    _event(2, "STEP_STARTED", "2026-12-23T10:00:05.000000Z", step_id="a.run", attempt_number=1),
+                    _event(
+                        2,
+                        "STEP_STARTED",
+                        "2026-12-23T10:00:05.000000Z",
+                        step_id="a.run",
+                        attempt_number=1,
+                    ),
                 ],
                 has_more=True,
                 next_sequence=2,
             ),
             _fake_batch(
                 [
-                    _event(3, "STEP_SUCCEEDED", "2026-12-23T10:00:09.000000Z", step_id="a.run", attempt_number=1, returncode=0),
+                    _event(
+                        3,
+                        "STEP_SUCCEEDED",
+                        "2026-12-23T10:00:09.000000Z",
+                        step_id="a.run",
+                        attempt_number=1,
+                        returncode=0,
+                    ),
                     _event(4, "RUN_COMPLETED", "2026-12-23T10:00:10.000000Z"),
                 ],
                 has_more=False,
@@ -200,3 +288,35 @@ def test_timeline_follow_rerenders_until_terminal_event(
     assert output.count("Run fleet-1") == 2
     assert "IN_PROGRESS" in output
     assert "COMPLETED" in output
+
+
+def test_timeline_follow_stops_on_run_cancelled_and_retries_read_failures(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    attempts = {"count": 0}
+
+    def flaky_events(*a: object, **k: object) -> SimpleNamespace:
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise OSError("transient journal read failure")
+        return _fake_batch(
+            [_event(1, "RUN_CANCELLED", "2026-12-23T10:00:01.000000Z")],
+            has_more=False,
+            next_sequence=1,
+        )
+
+    runtime = SimpleNamespace(runs=SimpleNamespace(events=flaky_events))
+    monkeypatch.setattr("oh_goon.cli_plan_run_readback.time.sleep", lambda *_: None)
+    args = argparse.Namespace(
+        command="runs",
+        runs_command="timeline",
+        fleet_run_id="fleet-1",
+        follow=True,
+        event=None,
+        all_events=False,
+        as_json=False,
+    )
+    assert _timeline(runtime, args) == 0
+    captured = capsys.readouterr()
+    assert "Run fleet-1 — CANCELLED" in captured.out
+    assert "Run state unaffected" in captured.err
