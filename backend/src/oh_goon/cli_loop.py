@@ -162,6 +162,19 @@ def _detach_loop_verify(args: argparse.Namespace, executable: str) -> int:
         return 2
     # Service admission only: the detached child still has to admit
     # its first Run; Run identities appear in the unit journal.
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "detached": True,
+                    "unit": unit,
+                    "status_command": f"systemctl --user status {unit}",
+                    "logs_command": f"journalctl --user -u {unit} -f",
+                },
+                sort_keys=True,
+            )
+        )
+        return 0
     print(f"service admitted: {unit} (Run admission is reported by the child)")
     print(f"status: systemctl --user status {unit}")
     print(f"logs: journalctl --user -u {unit} -f")

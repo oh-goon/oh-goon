@@ -74,6 +74,20 @@ def test_detach_forwards_only_explicit_environment(monkeypatch: pytest.MonkeyPat
     assert "--setenv=XDG_STATE_HOME=/state" in forwarded
 
 
+def test_detach_json_admission_is_one_json_value(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        return type("Result", (), {"returncode": 0, "stderr": ""})()
+
+    monkeypatch.setattr(cli_loop.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    monkeypatch.setattr(cli_loop.subprocess, "run", fake_run)
+    assert cli_loop._detach_loop_verify(_args(detach=True), "/venv/bin/oh-goon") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["detached"] is True
+    assert report["unit"].startswith("oh-goon-loop-")
+
+
 def test_detach_rejects_unit_collision(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_run(command: list[str], **kwargs: object) -> object:
         return type("Result", (), {"returncode": 1, "stderr": "Unit already exists"})()
