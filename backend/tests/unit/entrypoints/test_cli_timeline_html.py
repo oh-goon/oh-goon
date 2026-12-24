@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from oh_goon.cli_timeline import build_run_timeline
+from oh_goon.cli_timeline_html import publish_html, render_timeline_html
+
+
+def _timeline(**step_overrides: object) -> dict:
+    step: dict = {
+        "step_id": "verify.run",
+        "order": 1,
+        "kind": "command",
+        "status": "FAILED",
+        "started_at": "2026-12-23T10:00:10.000000Z",
+        "ended_at": "2026-12-23T10:00:22.500000Z",
+        "duration_ms": 12500,
+        "timeout_seconds": 3600.0,
+        "attempt_count": 1,
+        "exit_code": 1,
+        "attempts": [],
+        "native_agent_observations": [],
+        "outputs": [],
+        "failure": {"reason_code": "OPERATION_FAILED", "exit_code": 1},
+    }
+    step.update(step_overrides)
+    return build_run_timeline(
+        [step],
+        [
+            {
+                "sequence": 1,
+                "event_type": "RUN_STARTED",
+                "generated_at": "2026-12-23T10:00:00.000000Z",
+                "fleet_run_id": "fleet-1",
+            },
+            {
+                "sequence": 2,
+                "event_type": "RUN_COMPLETED",
+                "generated_at": "2026-12-23T10:00:23.000000Z",
+                "fleet_run_id": "fleet-1",
+            },
+        ],
+        run_status="COMPLETED",
+    )
+
+
+def test_html_escapes_untrusted_values_and_neutralizes_script_breakout() -> None:
+    timeline = _timeline(
+        step_id='<script>alert("x")</script>',
+        outputs=[
+            {
+                "name": "stdout",
+                "retained_stream": {
+                    "text": "</script><script>alert(1)</script>\nTraceback: boom",
+                    "redacted": False,
+                    "byte_count": 42,
+                    "line_count": 2,
+                },
+            }
+        ],
+    )
+    document = render_timeline_html(timeline)
+    assert "<script>alert" not in document
+    assert "&lt;script&gt;" in document
+    # The embedded JSON payload must not contain a literal closing tag.
+    payload = document.split("id='timeline-data'>", 1)[1].split("</script>", 1)[0]
+    assert "</script>" not in payload
+    assert json.loads(payload.replace("\\u003c", "<"))["steps"][0]["step_id"].startswith("<script>")
+
+
+def test_html_shows_same_steps_and_statuses_as_json_projection() -> None:
+    timeline = _timeline()
+    document = render_timeline_html(timeline)
+    assert "verify.run" in document
+    assert "FAILED" in document
+    assert "OPERATION_FAILED" in document
+    assert "12.5s" in document
+
+
+def test_html_includes_retained_output_text() -> None:
+    timeline = _timeline(
+        outputs=[
+            {
+                "name": "stderr",
+                "retained_stream": {
+                    "text": "AssertionError: invalid result",
+                    "redacted": False,
+                    "byte_count": 31,
+                    "line_count": 1,
+                },
+            }
+        ]
+    )
+    document = render_timeline_html(timeline)
+    assert "AssertionError: invalid result" in document
+    assert "<pre>" in document
+
+
+def test_publish_refuses_overwrite_without_force(tmp_path: Path) -> None:
+    destination = tmp_path / "report.html"
+    publish_html("<html/>", destination)
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        publish_html("<html/>", destination)
+    publish_html("<html/>", destination, force=True)
+    assert destination.read_text() == "<html/>"

@@ -1,0 +1,223 @@
+"""Standalone HTML rendering for the canonical run timeline projection.
+
+Self-contained snapshot: embedded CSS, native <details> expansion, no
+external resources, no execution controls. All untrusted values are
+rendered as escaped text; embedded JSON is neutralized against
+``</script>`` breakout. Data authority remains the validated
+projection produced from the Journal and Game Tape.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Any
+
+from oh_goon.cli_timeline import format_duration
+
+
+def publish_html(document: str, destination: Path, *, force: bool = False) -> Path:
+    """Publish a report atomically; refuse overwrite without ``force``."""
+    if destination.exists() and not force:
+        raise ValueError(f"refusing to overwrite existing file: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=destination.parent,
+        prefix=f".{destination.name}.",
+        suffix=".tmp",
+        delete=False,
+    ) as handle:
+        handle.write(document)
+        temp_name = handle.name
+    os.replace(temp_name, destination)
+    return destination
+
+
+_CSS = """
+body { font-family: ui-sans-system, system-ui, sans-serif; margin: 2rem; color: #1a1a1a; background: #fff; }
+h1 { font-size: 1.25rem; margin-bottom: .25rem; }
+.meta { color: #555; margin-bottom: 1.5rem; }
+ol.steps { list-style: none; padding: 0; }
+li.step { border: 1px solid #ddd; border-radius: 6px; padding: .6rem .9rem; margin-bottom: .5rem; }
+li.step.failed { border-left: 4px solid #c0392b; }
+li.step.passed { border-left: 4px solid #27ae60; }
+li.step.running { border-left: 4px solid #2980b9; }
+summary { cursor: pointer; font-weight: 600; }
+details { margin-top: .5rem; }
+pre { background: #f6f6f6; padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+.attempt, .output { margin-left: 1rem; }
+.toolbar { margin-bottom: 1rem; }
+footer { color: #555; margin-top: 1.5rem; font-size: .9rem; }
+"""
+
+_JS = """
+function setAll(open) {
+  document.querySelectorAll('details').forEach(d => d.open = open);
+}
+function showFailuresOnly() {
+  document.querySelectorAll('li.step').forEach(li => {
+    li.style.display = li.classList.contains('failed') ? '' : 'none';
+  });
+}
+function showAllSteps() {
+  document.querySelectorAll('li.step').forEach(li => li.style.display = '');
+}
+"""
+
+
+def _esc(value: Any) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def _status_class(status: str) -> str:
+    return {"FAILED": "failed", "PASSED": "passed", "RUNNING": "running"}.get(status, "")
+
+
+def _duration(value: Any) -> str:
+    return format_duration(value) if isinstance(value, (int, float)) else "—"
+
+
+def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
+    parts = [f'<li class="step {_status_class(step["status"])}" id="step-{_esc(step["step_id"])}">']
+    summary = (
+        f"{_esc(step['step_id'])} — {_esc(step['status'])} · "
+        f"{_duration(step.get('duration_seconds'))}"
+    )
+    if step.get("timeout_seconds") and step["duration_seconds"] is None:
+        summary += f" · limit {_duration(step['timeout_seconds'])}"
+    if step.get("returncode") is not None:
+        summary += f" · rc={step['returncode']}"
+    if step.get("agent"):
+        summary += f" · {_esc(step['agent'])}"
+    if step.get("reason"):
+        summary += f" · {_esc(step['reason'])}"
+    parts.append(f"<summary>{summary}</summary>")
+    if show_attempts:
+        for detail in step.get("attempt_details", []):
+            retry = ""
+            if detail.get("retry_disposition"):
+                retry = f" · retry {_esc(detail['retry_disposition'])}"
+                if detail.get("retry_next_attempt"):
+                    retry += f" → attempt {detail['retry_next_attempt']}"
+            parts.append(
+                f'<div class="attempt">attempt {detail["attempt"]} · '
+                f"{_duration(detail['duration_seconds'])} · rc={detail['returncode']}{retry}</div>"
+            )
+    for output in step.get("outputs", []):
+        label = _esc(output.get("name") or "output")
+        redacted = " (redacted)" if output.get("redacted") else ""
+        parts.append(
+            f'<details class="output"><summary>{label}{redacted} · '
+            f"{output.get('byte_count', '?')} bytes</summary>"
+            f"<pre>{_esc(output['text'])}</pre></details>"
+        )
+    parts.append("</li>")
+    return "".join(parts)
+
+
+def render_timeline_html(
+    timeline: dict[str, Any],
+    *,
+    show_attempts: bool = False,
+    events: list[dict[str, Any]] | None = None,
+) -> str:
+    """Render one validated timeline projection as a standalone document."""
+    header = (
+        f"<h1>OH-Goon Execution Viewer</h1>"
+        f"<p class='meta'>Run {_esc(timeline['fleet_run_id'])} — "
+        f"{_esc(timeline['status'])} · {_duration(timeline['duration_seconds'])}</p>"
+    )
+    context = []
+    if timeline.get("campaign_id"):
+        context.append(f"campaign {_esc(timeline['campaign_id'])}")
+    for key, label in (
+        ("rerun_from_run_id", "rerun of"),
+        ("readmitted_from_run_id", "readmitted from"),
+    ):
+        if timeline.get("lineage", {}).get(key):
+            context.append(f"{label} {_esc(timeline['lineage'][key])}")
+    if context:
+        header += f"<p class='meta'>{' · '.join(context)}</p>"
+    steps_html = "".join(
+        _step_html(step, show_attempts=show_attempts) for step in timeline["steps"]
+    )
+    events_html = ""
+    if events:
+        rows = "".join(
+            f"<tr><td>#{_esc(event.get('sequence'))}</td>"
+            f"<td>{_esc(event.get('generated_at'))}</td>"
+            f"<td>{_esc(event.get('event_type'))}</td>"
+            f"<td>{_esc(event.get('step_id') or '')}</td></tr>"
+            for event in events[:2000]
+        )
+        omitted = len(events) - 2000 if len(events) > 2000 else 0
+        note = (
+            f"<p class='meta'>Showing first 2000 of {len(events)} events; "
+            "the rest remain in the durable Journal.</p>"
+            if omitted
+            else ""
+        )
+        events_html = f"<h2>Journal events</h2>{note}<table><tbody>{rows}</tbody></table>"
+    payload = json.dumps(timeline, sort_keys=True, ensure_ascii=True).replace("<", "\\u003c")
+    return (
+        "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
+        f"<title>OH-Goon Execution Viewer — {_esc(timeline['fleet_run_id'])}</title>"
+        f"<style>{_CSS}</style></head><body>"
+        f"{header}"
+        "<div class='toolbar'>"
+        "<button onclick='setAll(true)'>Expand all</button> "
+        "<button onclick='setAll(false)'>Collapse all</button> "
+        "<button onclick='showFailuresOnly()'>Failures only</button> "
+        "<button onclick='showAllSteps()'>Show all</button>"
+        "</div>"
+        f"<ol class='steps'>{steps_html}</ol>"
+        f"{events_html}"
+        f"<footer>{timeline['event_count']} events · "
+        f"{timeline['collapsed_process_events']} process-lifecycle events collapsed"
+        + (
+            f" · incomplete history: {timeline['missing_sequence_count']} missing sequences"
+            if timeline.get("incomplete_history")
+            else ""
+        )
+        + "</footer>"
+        f"<script type='application/json' id='timeline-data'>{payload}</script>"
+        f"<script>{_JS}</script>"
+        "</body></html>\n"
+    )
+
+
+def render_chain_html(
+    iterations: list[dict[str, Any]],
+    *,
+    show_attempts: bool = False,
+) -> str:
+    """Render a lineage chain as one document with iteration sections."""
+    parts = [
+        "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
+        "<title>OH-Goon Execution Viewer — campaign chain</title>"
+        f"<style>{_CSS}</style></head><body>"
+        "<h1>OH-Goon Execution Viewer</h1>"
+        "<p class='meta'>Linked Run lineage, oldest first.</p>"
+        "<div class='toolbar'>"
+        "<button onclick='setAll(true)'>Expand all</button> "
+        "<button onclick='setAll(false)'>Collapse all</button> "
+        "<button onclick='showFailuresOnly()'>Failures only</button> "
+        "<button onclick='showAllSteps()'>Show all</button>"
+        "</div>",
+    ]
+    for index, timeline in enumerate(iterations, start=1):
+        steps_html = "".join(
+            _step_html(step, show_attempts=show_attempts) for step in timeline["steps"]
+        )
+        parts.append(
+            f"<h2>Iteration {index} — {_esc(timeline['fleet_run_id'])} · "
+            f"{_esc(timeline['status'])} · {_duration(timeline['duration_seconds'])}</h2>"
+            f"<ol class='steps'>{steps_html}</ol>"
+        )
+    parts.append(f"<script>{_JS}</script></body></html>\n")
+    return "".join(parts)

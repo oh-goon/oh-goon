@@ -9,10 +9,12 @@ import argparse
 import json
 import shlex
 import sys
+import tempfile
 import time
+import webbrowser
 from collections.abc import Iterator
 from itertools import islice
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from oh_goon.application import ApplicationRuntime
@@ -24,6 +26,11 @@ from oh_goon.cli_timeline import (
     TimelineWindow,
     build_run_timeline,
     render_run_timeline,
+)
+from oh_goon.cli_timeline_html import (
+    publish_html,
+    render_chain_html,
+    render_timeline_html,
 )
 from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetDomainError, InvalidRequest, RunNotFound
@@ -499,6 +506,8 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         raise InvalidRequest("--follow cannot be combined with --event")
     if args.follow and args.as_json:
         raise InvalidRequest("--follow cannot be combined with --json")
+    if args.follow and (args.html or args.open):
+        raise InvalidRequest("--follow cannot be combined with --html or --open")
     if args.follow and args.all_events:
         raise InvalidRequest(
             "--follow cannot be combined with --all; the live view shows the recent "
@@ -548,6 +557,11 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 parts[3].get("readmitted_from_run_id") or parts[3].get("rerun_from_run_id") or ""
             )
         chain.reverse()
+        if args.html or args.open:
+            document = render_chain_html(
+                [timeline for timeline, _events in chain], show_attempts=args.attempts
+            )
+            return _publish_timeline_html(args, document)
         summary = [
             {
                 "fleet_run_id": timeline["fleet_run_id"],
@@ -676,6 +690,13 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 return 0
         raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
     timeline = build(args.fleet_run_id, collected)
+    if args.html or args.open:
+        document = render_timeline_html(
+            timeline,
+            show_attempts=args.attempts,
+            events=collected if args.all_events else None,
+        )
+        return _publish_timeline_html(args, document)
     if args.as_json:
         if args.all_events:
             timeline["events"] = collected
@@ -686,6 +707,25 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 timeline, show_all=args.all_events, events=collected, show_attempts=args.attempts
             )
         )
+    return 0
+
+
+def _publish_timeline_html(args: argparse.Namespace, document: str) -> int:
+    """Publish an HTML snapshot atomically; --open launches the browser."""
+    if args.html is not None:
+        try:
+            destination = publish_html(document, args.html, force=args.force)
+        except ValueError as exc:
+            raise InvalidRequest(str(exc)) from exc
+        print(f"HTML report: {destination}")
+        return 0
+    destination = Path(tempfile.gettempdir()) / f"oh-goon-timeline-{args.fleet_run_id}.html"
+    try:
+        publish_html(document, destination, force=True)
+    except ValueError as exc:
+        raise InvalidRequest(str(exc)) from exc
+    print(f"HTML report: {destination}")
+    webbrowser.open(destination.as_uri())
     return 0
 
 

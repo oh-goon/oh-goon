@@ -289,6 +289,19 @@ def build_run_timeline(
             seconds = None
         failure = step.get("failure") or {}
         observation = (step.get("native_agent_observations") or [None])[0] or {}
+        outputs = []
+        for output in step.get("outputs", []):
+            retained = output.get("retained_stream") or {}
+            if retained.get("text") is not None:
+                outputs.append(
+                    {
+                        "name": output.get("name"),
+                        "text": retained["text"],
+                        "redacted": retained.get("redacted", False),
+                        "byte_count": retained.get("byte_count"),
+                        "line_count": retained.get("line_count"),
+                    }
+                )
         attempt_details = []
         for attempt in step.get("attempts", []):
             retry = attempt.get("retry") or {}
@@ -318,6 +331,7 @@ def build_run_timeline(
                 "attempts": step.get("attempt_count", len(step.get("attempts", []))),
                 "attempt_details": attempt_details,
                 "returncode": step.get("exit_code"),
+                "outputs": outputs,
                 "reason": failure.get("reason_code") or step.get("reason"),
                 "agent": (
                     f"{observation['agent']}/{observation['profile']}"

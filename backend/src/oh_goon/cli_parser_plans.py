@@ -467,6 +467,22 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
         action="store_true",
         help="Expand per-attempt durations, return codes and retry decisions",
     )
+    timeline.add_argument(
+        "--html",
+        type=Path,
+        default=None,
+        help="Write a standalone HTML execution report to PATH",
+    )
+    timeline.add_argument(
+        "--open",
+        action="store_true",
+        help="Generate an HTML report and open it in the default browser",
+    )
+    timeline.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow --html to overwrite an existing file",
+    )
     timeline.add_argument("--json", action="store_true", dest="as_json")
     logs = plan_subparsers.add_parser(
         "logs", help="Read retained transient Game Tape output (not durable Run truth)"

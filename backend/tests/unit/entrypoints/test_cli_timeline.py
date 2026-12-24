@@ -416,6 +416,9 @@ def test_follow_all_rejected(
         as_json=False,
         chain=False,
         attempts=False,
+        html=None,
+        open=False,
+        force=False,
     )
     with pytest.raises(InvalidRequest, match="--all"):
         _timeline(runtime, args)
@@ -449,6 +452,9 @@ def test_timeline_follow_rerenders_until_terminal_event(
         as_json=False,
         chain=False,
         attempts=False,
+        html=None,
+        open=False,
+        force=False,
     )
     assert _timeline(runtime, args) == 0
     output = capsys.readouterr().out
@@ -502,6 +508,9 @@ def test_timeline_chain_renders_linked_runs_oldest_first(
         as_json=False,
         chain=True,
         attempts=False,
+        html=None,
+        open=False,
+        force=False,
     )
     assert _timeline(runtime, args) == 0
     output = capsys.readouterr().out
@@ -542,6 +551,9 @@ def test_timeline_follow_retries_transport_failures_only(
         as_json=False,
         chain=False,
         attempts=False,
+        html=None,
+        open=False,
+        force=False,
     )
     assert _timeline(runtime, args) == 0
     captured = capsys.readouterr()
