@@ -470,6 +470,28 @@ def test_repair_budget_rejects_step_deadline_above_campaign_deadline() -> None:
     AgentRepairBudget(max_attempts=1, timeout_seconds=3600.0, step_timeout_seconds=3600.0)
 
 
+def test_repair_budget_reserves_must_fit_inside_campaign_deadline() -> None:
+    from pydantic import ValidationError
+
+    from oh_goon.core.models.agent_repair import AgentRepairBudget
+
+    with pytest.raises(ValidationError, match="reserves"):
+        AgentRepairBudget(
+            max_attempts=1,
+            timeout_seconds=3600.0,
+            step_timeout_seconds=1800.0,
+            verification_reserve_seconds=1800.0,
+            settlement_reserve_seconds=60.0,
+        )
+    AgentRepairBudget(
+        max_attempts=1,
+        timeout_seconds=3600.0,
+        step_timeout_seconds=1800.0,
+        verification_reserve_seconds=1500.0,
+        settlement_reserve_seconds=300.0,
+    )
+
+
 def test_doctor_all_is_one_generic_startup_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

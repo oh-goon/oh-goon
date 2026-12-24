@@ -1608,8 +1608,7 @@ class FleetPlanService:
                 # occurrence. Identity is the workspace itself.
                 for h in handoffs:
                     captured_path = (
-                        agent_repository_root
-                        / h.source.repository_reference.removeprefix("local:")
+                        agent_repository_root / h.source.repository_reference.removeprefix("local:")
                     ).resolve(strict=True)
                     if captured_path != native_workspace and not captured_path.is_relative_to(
                         native_workspace
@@ -1619,10 +1618,9 @@ class FleetPlanService:
                         )
                 repo_path = native_workspace
             else:
-                repo_path = (
-                    agent_repository_root
-                    / next(iter(handoffs)).source.repository_reference.removeprefix("local:")
-                )
+                repo_path = agent_repository_root / next(
+                    iter(handoffs)
+                ).source.repository_reference.removeprefix("local:")
             if native_agent is not None and native_workspace is not None:
                 assert isinstance(handoff, dict)
                 require_native_workspace_runtime_separation(
@@ -2458,6 +2456,19 @@ class FleetPlanService:
             validated_control: int | None = None
             while len(attempts) < maximum_runs:
                 ordinal = len(attempts) + 1
+                # Admission must preserve the declared verification and
+                # settlement reserves: never start a Step that would
+                # consume time independent verification still needs.
+                reserve_needed = (
+                    budget.step_timeout_seconds
+                    + budget.verification_reserve_seconds
+                    + budget.settlement_reserve_seconds
+                )
+                if deadline - time.monotonic() < reserve_needed:
+                    return result(
+                        RepairStop.TIMED_OUT,
+                        "Campaign deadline would consume verification/settlement reserve",
+                    )
                 if (stop := stop_requested()) is not None:
                     return result(stop)
                 if automatic_recovery:
