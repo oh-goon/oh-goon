@@ -20,6 +20,7 @@ from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
 from oh_goon.cli_timeline import (
     MAX_CHAIN_RUNS,
+    MAX_RETAINED_BYTES,
     MAX_RETAINED_EVENTS,
     TERMINAL_RUN_EVENTS,
     build_run_timeline,
@@ -597,6 +598,7 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
 
     if args.follow:
         collected: list[dict[str, Any]] = []
+        retained_bytes = 0
         after = 0
         consecutive_failures = 0
         try:
@@ -620,7 +622,8 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 page = batch.model_dump(mode="json")["events"]
                 if page:
                     collected.extend(page)
-                    if len(collected) > MAX_RETAINED_EVENTS:
+                    retained_bytes += len(json.dumps(page))
+                    if len(collected) > MAX_RETAINED_EVENTS or retained_bytes > MAX_RETAINED_BYTES:
                         print(
                             "Observation bound reached; stopping follow. The durable "
                             "Journal retains the full history.",

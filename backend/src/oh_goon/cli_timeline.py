@@ -35,15 +35,15 @@ _STEP_EVENT_TYPES = frozenset(
         "STEP_CANCELLED",
     }
 )
-_STEP_TERMINAL_TYPES = frozenset(
-    {"STEP_SUCCEEDED", "STEP_FAILED", "STEP_SKIPPED", "STEP_CANCELLED"}
-)
 # Only succeeded/failed terminals carry a process returncode in the
 # canonical models; skipped/cancelled terminals do not.
 _RETURNCODE_TERMINAL_TYPES = frozenset({"STEP_SUCCEEDED", "STEP_FAILED"})
-# Observation bound for --follow retention; the durable Journal keeps
-# its original evidence regardless of this observer cap.
+# Observation bounds for --follow retention; the durable Journal keeps
+# its original evidence regardless of this observer cap. Measured on
+# real payloads: typical events ~0.5 KiB (100k ≈ 48 MiB), but large
+# admission payloads ~13 KiB, so a byte bound is required as well.
 MAX_RETAINED_EVENTS = 100_000
+MAX_RETAINED_BYTES = 256 * 1024 * 1024
 # Lineage chain bound for --chain iteration rendering.
 MAX_CHAIN_RUNS = 20
 

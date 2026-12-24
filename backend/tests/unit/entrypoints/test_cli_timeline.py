@@ -264,6 +264,32 @@ def test_running_step_shows_elapsed_limit_and_remaining() -> None:
     assert "remaining 18.0s" in text
 
 
+def test_every_canonical_event_type_validates_with_minimal_payload() -> None:
+    from oh_goon.core.vocabulary.run import FleetRunEventType
+
+    step_types = {
+        "STEP_REACHED",
+        "STEP_STARTED",
+        "STEP_ATTEMPT_CREATED",
+        "STEP_SUCCEEDED",
+        "STEP_FAILED",
+        "STEP_SKIPPED",
+        "STEP_CANCELLED",
+    }
+    for member in FleetRunEventType:
+        event: dict = {
+            "sequence": 1,
+            "event_type": member.value,
+            "generated_at": "2026-12-23T10:00:00.000000Z",
+        }
+        if member.value in step_types:
+            event["step_id"] = "a.run"
+        if member.value in ("STEP_SUCCEEDED", "STEP_FAILED"):
+            event["returncode"] = 0
+        timeline = build_run_timeline([], [event])
+        assert timeline["event_count"] == 1, member.value
+
+
 def test_render_shows_vertical_steps_and_all_events() -> None:
     steps, events = _sequential()
     timeline = build_run_timeline(steps, events, run_status="COMPLETED")
