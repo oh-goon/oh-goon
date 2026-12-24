@@ -1,0 +1,13 @@
+inputs:
+  repo: {type: repository_reference}
+  goal: Follow the selected Skill.
+  acceptance: {type: acceptance_profile, default: agentic-review}
+  skill: {type: skill_reference, default: local:skills/fix}
+steps:
+- uses: agent
+  harness: native
+  role: report
+  task: ${{ inputs.goal }}
+  requested_effects:
+    repository_access: write
+    recipients: [configured_model]

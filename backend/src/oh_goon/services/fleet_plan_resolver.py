@@ -313,6 +313,7 @@ class FleetPlanResolver:
                 connection = cache(connection)
             deliveries: dict[str, FrozenAgentStepHandoff] = {}
             trees: dict[tuple[str, str], FrozenSourceTree] = {}
+            blind_scans: dict[str, tuple[int, int, int, int]] = {}
             repository_reference: str | None = None
 
             def capture(
@@ -375,6 +376,7 @@ class FleetPlanResolver:
                     tree_cache=trees,
                     private_native_roots=private_native_roots,
                     provider_connection=provider_connection,
+                    blind_scan_cache=blind_scans,
                 )
                 if native_agent is None and (
                     repository_reference is not None

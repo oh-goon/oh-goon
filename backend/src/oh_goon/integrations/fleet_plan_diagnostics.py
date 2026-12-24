@@ -106,7 +106,7 @@ def _plan_files(root: Path) -> tuple[Path, ...]:
         return (root,)
     if not root.is_dir():
         raise FleetPlanInvalid(f"Plan path does not exist: {root}")
-    files = tuple(sorted({*root.rglob("*.yml"), *root.rglob("*.yaml")}))
+    files = tuple(sorted(path for path in root.rglob("*") if path.suffix in {".yml", ".yaml"}))
     if not files:
         raise FleetPlanInvalid(f"Plan directory contains no YAML files: {root}")
     return files

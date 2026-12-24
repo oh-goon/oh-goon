@@ -54,7 +54,13 @@ reports the configured defaults (`default_model` resolved to its
 provider and base URL, `default_native_profile`), per-profile auth
 *presence* — credential references (env var set, key file exists)
 and native-home `auth.json` existence, never values or contents —
-host hardware (CPU count, total/available memory), whether the
+host hardware (CPU count, total/available memory), the loaded
+Hashmarks version and producer identity (startup gates on it), the
+identity-daemon status for the current workspace (pid, generation,
+capabilities, socket) and — when the daemon is down — the
+daemon-backed capabilities that are missing (`find`, `refs`,
+`affected`, `tests`, `verification-relevance`, `map`) with the exact
+start/sync commands, whether the
 observed version matches the service qualification pin
 (`service_version_qualified`; Codex service `0.164.0`, OpenCode
 service `2.1.2`), and a presence-only readiness verdict per harness:
@@ -62,11 +68,21 @@ service `2.1.2`), and a presence-only readiness verdict per harness:
 and at least one profile's backend requirement (Bubblewrap overlay)
 and auth presence check out. Each harness also lists its supported
 `modes` and explicit `blockers` (missing executable, no profile,
-overlay or auth gaps) so the next action is unambiguous. It never
+overlay or auth gaps) so the next action is unambiguous. Both
+commands lead with a single `DECISION` verdict — `run`, `fix`,
+`setup`, or `install` — naming the harness, profile, and exact
+next command. It never
 submits a task, connects to a model, or admits execution, and it
 never qualifies a harness — every entry reports `NOT_QUALIFIED`.
 Use it to pick a harness and mode, then configure with
-`oh-goon agent setup`.
+`oh-goon agent setup`. For one generic startup report — tools, local
+state, provider catalog, and the native warmup above — use
+`oh-goon doctor --all`; it calls the same owners and adds no new
+checks. The same report is available from startup:
+`oh-goon doctor --native` adds the native-agent section (plus
+Hashmarks) to the basic tool check without initializing state;
+harnesses are optional, so only a missing Hashmarks runtime blocks
+its readiness.
 
 ## Set up a native execution profile
 

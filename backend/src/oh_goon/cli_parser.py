@@ -33,7 +33,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Observe existing runtime health without initializing, repairing or recovering state",
     )
+    doctor.add_argument(
+        "--native",
+        action="store_true",
+        help="Also report native-agent warmup (discovery, readiness, Hashmarks); read-only",
+    )
+    doctor.add_argument(
+        "--all",
+        action="store_true",
+        dest="all_checks",
+        help="One generic startup report: tools, local state, provider catalog, native warmup",
+    )
     doctor.add_argument("--json", action="store_true", dest="as_json")
+    _add_loop_commands(subparsers)
     _add_agent_commands(subparsers)
     from oh_goon.cli_ai import add_ai_command
 
@@ -49,6 +61,25 @@ def build_parser() -> argparse.ArgumentParser:
     _add_developer_commands(subparsers)
     _add_self_commands(subparsers)
     return parser
+
+
+def _add_loop_commands[_Parser: argparse.ArgumentParser](
+    subparsers: argparse._SubParsersAction[_Parser],
+) -> None:
+    loop = subparsers.add_parser(
+        "loop", help="Nested verify-fix loop over fresh oh-goon admissions"
+    )
+    actions = loop.add_subparsers(dest="loop_command", required=True)
+    verify = actions.add_parser(
+        "verify",
+        help="Run a verify Plan; fix and rerun inside the inner deadline, "
+        "then start a fresh inner deadline inside the outer deadline",
+    )
+    verify.add_argument("configuration", type=Path)
+    verify.add_argument("--verify-step", required=True, help="Step whose PASSED status ends the loop")
+    verify.add_argument("--outer-seconds", type=float, default=7200.0)
+    verify.add_argument("--inner-seconds", type=float, default=360.0)
+    verify.add_argument("--json", action="store_true", dest="as_json")
 
 
 def _add_agent_commands[_Parser: argparse.ArgumentParser](

@@ -737,9 +737,20 @@ def _main(
 
         return run_stateless_lock(args)
 
-    if args.command == "doctor":
-        from oh_goon.cli_runtime_state import run_basic_doctor, run_runtime_doctor
+    if args.command == "loop":
+        from oh_goon.cli_loop import run_loop_verify_command
 
+        return run_loop_verify_command(args)
+
+    if args.command == "doctor":
+        from oh_goon.cli_runtime_state import (
+            run_basic_doctor,
+            run_runtime_doctor,
+            run_startup_doctor,
+        )
+
+        if getattr(args, "all_checks", False):
+            return run_startup_doctor(args)
         return run_runtime_doctor(args) if args.runtime else run_basic_doctor(args)
 
     if args.command == "app":

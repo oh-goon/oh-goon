@@ -6,7 +6,7 @@ import os
 import sqlite3
 import sys
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from oh_goon import __version__
 from oh_goon.application import ApplicationRuntime
@@ -84,30 +84,145 @@ def _print_doctor_context(context: _DoctorContext) -> None:
             print(f"{name:<17} {configured}")
 
 
+def collect_startup_report() -> dict[str, Any]:
+    """One generic startup report: every existing check, one call.
+
+    Sections reuse their original owners (tool probes, local-state
+    inspection, offline catalog validation, native warmup). Read-only:
+    no initialization, repair, connection, or admission.
+    """
+    from oh_goon.cli_agent_providers import collect_native_agent_warmup
+    from oh_goon.runtime.agent_providers import load_agent_providers
+    from oh_goon.runtime.database import DATABASE_SCHEMA_VERSION, inspect_local_database
+    from oh_goon.services.system_health import SystemHealthService
+
+    tools = SystemHealthService.inspect_tools()
+    native = collect_native_agent_warmup()
+    state = inspect_local_database(
+        expected_schema_version=DATABASE_SCHEMA_VERSION, quick_check=True, foreign_key_check=True
+    )
+    providers_path = agent_providers_path(os.environ)
+    providers: dict[str, object] = {"config": str(providers_path), "status": "absent"}
+    if providers_path.exists():
+        try:
+            catalog = load_agent_providers(providers_path)
+            providers = {
+                "config": str(providers_path),
+                "status": "valid",
+                "default_model": catalog.default_model,
+                "default_native_profile": catalog.default_native_profile,
+                "providers": sorted(catalog.providers),
+                "models": sorted(catalog.models),
+            }
+        except (OSError, ValueError) as exc:
+            providers = {
+                "config": str(providers_path),
+                "status": "invalid",
+                "error": type(exc).__name__,
+            }
+    ready = (
+        all(not tool.required or tool.status is ToolStatus.READY for tool in tools)
+        and state.compatible
+        and native["hashmarks"]["status"] == "loaded"
+    )
+    return {
+        "schema": "oh-goon.startup-report/v1",
+        "status": "ready" if ready else "setup_required",
+        "execution_admitted": False,
+        "tools": [tool.model_dump(mode="json") for tool in tools],
+        "state": {
+            "path": str(state.path),
+            "compatible": state.compatible,
+            "status": state.status.value,
+            "found_schema_version": state.found_schema_version,
+            "expected_schema_version": state.expected_schema_version,
+        },
+        "providers": providers,
+        "native_agents": native,
+        "decision": native["decision"],
+    }
+
+
+def run_startup_doctor(args: argparse.Namespace) -> int:
+    report = collect_startup_report()
+    if args.as_json:
+        print(json.dumps(report, sort_keys=True))
+    else:
+        print(f"STARTUP: {report['status'].upper()}")
+        for tool in report["tools"]:
+            print(f"  {tool['name']:<8} {tool['status']}")
+        state = report["state"]
+        print(f"  state: compatible={state['compatible']} path={state['path']}")
+        print(f"  providers: {report['providers']['status']} ({report['providers']['config']})")
+        native = report["native_agents"]
+        print(
+            f"  hashmarks: {native['hashmarks']['status']} version={native['hashmarks'].get('version')}"
+            f" daemon={native['hashmarks']['daemon']['status']}"
+        )
+        decision = report["decision"]
+        print(
+            f"  DECISION: {decision['action']} harness={decision['harness']}"
+            f" profile={decision['profile']}"
+        )
+        print(f"  next: {decision['command']}")
+    return 0 if report["status"] == "ready" else 2
+
+
 def run_basic_doctor(args: argparse.Namespace) -> int:
     from oh_goon.services.system_health import SystemHealthService
 
     tools = SystemHealthService.inspect_tools()
     context = _doctor_context()
     ready = all(not tool.required or tool.status is ToolStatus.READY for tool in tools)
+    native = None
+    if getattr(args, "native", False):
+        from oh_goon.cli_agent_providers import collect_native_agent_warmup
+
+        native = collect_native_agent_warmup()
+        # Hashmarks is required for startup; harnesses themselves are
+        # optional, so only a missing Hashmarks runtime blocks readiness.
+        if native["hashmarks"]["status"] != "loaded":
+            ready = False
     if args.as_json:
-        print(
-            json.dumps(
-                {
-                    "schema": "oh-goon.doctor/v1",
-                    "scope": "tools",
-                    "status": "ready" if ready else "setup_required",
-                    "tools": [tool.model_dump(mode="json") for tool in tools],
-                    **context,
-                },
-                sort_keys=True,
-            )
-        )
+        payload: dict[str, object] = {
+            "schema": "oh-goon.doctor/v1",
+            "scope": "tools+native" if native is not None else "tools",
+            "status": "ready" if ready else "setup_required",
+            "tools": [tool.model_dump(mode="json") for tool in tools],
+            **context,
+        }
+        if native is not None:
+            payload["native_agents"] = native
+        print(json.dumps(payload, sort_keys=True))
     else:
         for tool in tools:
             version = f" ({tool.version})" if tool.version else ""
             print(f"{tool.name:<8} {tool.status}{version}")
         _print_doctor_context(context)
+        if native is not None:
+            decision = native["decision"]
+            print(
+                f"DECISION: {decision['action']}"
+                f" harness={decision['harness']} profile={decision['profile']}"
+            )
+            print(f"  next: {decision['command']}")
+            print(
+                f"hashmarks: {native['hashmarks']['status']} version={native['hashmarks'].get('version')}"
+                f" daemon={native['hashmarks']['daemon']['status']}"
+                f" codemap={native['hashmarks']['codemap']}"
+            )
+            if native["hashmarks"]["missing_capabilities"]:
+                print(
+                    f"  missing (daemon down): {', '.join(native['hashmarks']['missing_capabilities'])}"
+                )
+                print(f"  next: {native['hashmarks']['next_step']}")
+            for name, entry in native["harnesses"].items():
+                print(
+                    f"{name:<8} {entry['status']} ready={entry['ready']}"
+                    f" version={entry.get('version')}"
+                )
+                for blocker in entry["blockers"]:
+                    print(f"  blocked: {blocker}")
         print("Use oh-goon doctor --runtime for explicit application runtime diagnostics.")
     return 0 if ready else 2
 

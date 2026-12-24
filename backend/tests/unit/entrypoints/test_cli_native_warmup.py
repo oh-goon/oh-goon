@@ -280,6 +280,186 @@ def test_warmup_blockers_name_overlay_and_auth_gaps(
     assert report["harnesses"]["codex"]["blockers"] == ["profile codex-signed auth.json missing"]
 
 
+def test_warmup_reports_loaded_hashmarks_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from oh_goon.integrations.hashmarks import loaded_hashmarks_version
+
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    assert main(["agent", "warmup", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["hashmarks"]["status"] == "loaded"
+    assert report["hashmarks"]["version"] == loaded_hashmarks_version()
+    assert report["hashmarks"]["producer_identity"].startswith("sha256:")
+    assert report["hashmarks"]["daemon"]["status"] in {"running", "unavailable"}
+    assert "codemap" in report["hashmarks"]
+    if report["hashmarks"]["daemon"]["status"] == "running":
+        assert report["hashmarks"]["missing_capabilities"] == []
+    else:
+        assert "find" in report["hashmarks"]["missing_capabilities"]
+        assert "daemon start" in report["hashmarks"]["next_step"]
+
+
+def test_warmup_hashmarks_daemon_down_lists_missing_capabilities(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    assert main(["agent", "warmup", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["hashmarks"]["status"] == "loaded"
+    assert report["hashmarks"]["daemon"] == {"status": "unavailable"}
+    assert report["hashmarks"]["codemap"] == "local-fallback"
+    assert report["hashmarks"]["missing_capabilities"] == [
+        "find",
+        "refs",
+        "affected",
+        "tests",
+        "verification-relevance",
+        "map",
+    ]
+
+
+def test_warmup_hashmarks_daemon_nonzero_is_not_running_not_parse_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = tmp_path / "bin" / "hashmarks"
+    fake.parent.mkdir(parents=True)
+    fake.write_text(f"#!{sys.executable}\nimport sys; sys.exit(1)\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    assert main(["agent", "warmup", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["hashmarks"]["daemon"] == {
+        "status": "unavailable",
+        "error": "daemon not running",
+    }
+    assert report["hashmarks"]["codemap"] == "local-fallback"
+
+
+def test_warmup_decision_prefers_version_qualified_harness() -> None:
+    from oh_goon.cli_agent_providers import _warmup_decision
+
+    harnesses = {
+        "codex": {
+            "status": "present",
+            "profiles": [],
+            "ready": False,
+            "service_version_qualified": False,
+            "next_step": "oh-goon agent setup codex",
+            "blockers": ["no profile configured"],
+        },
+        "opencode": {
+            "status": "present",
+            "profiles": [],
+            "ready": False,
+            "service_version_qualified": True,
+            "next_step": "oh-goon agent setup opencode",
+            "blockers": ["no profile configured"],
+        },
+    }
+    decision = _warmup_decision(harnesses, {"default_native_profile": None})
+    assert decision["action"] == "setup"
+    assert decision["harness"] == "opencode"
+
+
+def test_doctor_native_includes_warmup_without_admitting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{__import__('os').environ['PATH']}")
+    monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    assert main(["doctor", "--native", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["scope"] == "tools+native"
+    assert report["native_agents"]["harnesses"]["opencode"]["status"] == "present"
+    assert report["native_agents"]["hashmarks"]["status"] == "loaded"
+    assert report["native_agents"]["execution_admitted"] is False
+
+
+def test_warmup_decision_prefers_ready_profile_and_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
+    _fake_executable(tmp_path, "bwrap", "bubblewrap 0.11.2\n--overlay-src SRC")
+    catalog = tmp_path / "providers.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "default_native_profile": "opencode-local",
+                "providers": {
+                    "direct": {
+                        "api": "openai-chat-completions",
+                        "base_url": "https://models.example/v1",
+                    }
+                },
+                "models": {"glimmer": {"provider": "direct", "model": "muse-glimmer-1-5"}},
+                "native_profiles": {
+                    "opencode-local": {
+                        "backend": "bubblewrap",
+                        "allowed_agents": ["opencode"],
+                        "inference_profile": "glimmer",
+                    }
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    assert main(["agent", "warmup", "--config", str(catalog), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["decision"] == {
+        "action": "run",
+        "harness": "opencode",
+        "profile": "opencode-local",
+        "command": "oh-goon run <run.yml> (native profile opencode-local)",
+        "blockers": [],
+    }
+
+
+def test_warmup_decision_setup_and_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    assert main(["agent", "warmup", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["decision"]["action"] == "setup"
+    assert report["decision"]["harness"] == "opencode"
+    assert report["decision"]["command"].startswith("oh-goon agent setup opencode")
+
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    assert main(["agent", "warmup", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["decision"]["action"] == "install"
+    assert report["decision"]["harness"] is None
+
+
+def test_doctor_all_is_one_generic_startup_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{__import__('os').environ['PATH']}")
+    monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    monkeypatch.setenv("OH_GOON_LEAGUE_FILE", str(tmp_path / "never-created-league.yml"))
+    main(["doctor", "--all", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["schema"] == "oh-goon.startup-report/v1"
+    assert report["execution_admitted"] is False
+    assert {
+        section for section in ("tools", "state", "providers", "native_agents", "decision")
+    } <= set(report)
+    assert report["native_agents"]["hashmarks"]["status"] == "loaded"
+    assert report["decision"]["action"] in {"run", "fix", "setup", "install"}
+
+
 def test_warmup_reports_default_model_credential_and_native_home_auth(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

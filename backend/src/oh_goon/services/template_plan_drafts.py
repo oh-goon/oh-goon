@@ -263,10 +263,13 @@ def initialize_run_configuration(
         if values:
             payload["inputs"] = values
         if "repair" in phases:
+            # Long-running loops are the norm: one hour per Step and two
+            # hours per campaign by default. Short loops lower these
+            # explicitly; the campaign model allows 86400/21600.
             payload["repair"] = {
                 "review_passes": 5,
-                "timeout_seconds": 1800,
-                "step_timeout_seconds": 300,
+                "timeout_seconds": 7200,
+                "step_timeout_seconds": 3600,
             }
             missing.append("repair.write_roots")
         if missing and not draft:

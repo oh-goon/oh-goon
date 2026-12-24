@@ -152,6 +152,14 @@ def add_native_warmup_command[_Parser: argparse.ArgumentParser](
     warmup.add_argument("--json", action="store_true", dest="as_json")
 
 
+# Setup modes each harness supports; one source for warmup reporting.
+_HARNESS_MODES: dict[str, list[str]] = {
+    "codex": ["managed", "codex-login", "codex-service"],
+    "pi": ["managed"],
+    "opencode": ["managed"],
+}
+
+
 def _bubblewrap_overlay_supported() -> tuple[str | None, bool]:
     """Return (executable, supports --overlay-src) for the PATH bubblewrap.
 
@@ -232,25 +240,24 @@ def _warmup_profile_auth(catalog: Any, profile: Any) -> dict[str, Any]:
     return {"kind": "native-owned"}
 
 
-def _warmup_profile_ready(profile: Any, *, catalog: Any, overlay_supported: bool) -> bool:
+def _warmup_profile_ready(profile: Any, auth: dict[str, Any], *, overlay_supported: bool) -> bool:
     """Presence-only readiness for one profile; never qualification."""
     if profile.backend == "bubblewrap" and not overlay_supported:
         return False
-    if profile.codex_service is not None:
-        auth = _warmup_home_auth(profile.codex_service.home)
+    if auth["kind"] == "native-home":
         return bool(auth["home_exists"] and auth["auth_file_present"])
-    if profile.codex_login is not None:
-        auth = _warmup_home_auth(profile.codex_login.home)
-        return bool(auth["home_exists"] and auth["auth_file_present"])
-    if profile.inference_profile is not None:
-        auth = _warmup_profile_auth(catalog, profile)
-        credential = auth.get("credential") if isinstance(auth, dict) else None
+    if auth["kind"] == "inference":
+        credential = auth.get("credential")
         return bool(credential is not None and credential.get("present") is True)
     return True
 
 
 def _warmup_blockers(
-    harness: str, entry: dict[str, Any], profiles: Any, *, catalog: Any, overlay_supported: bool
+    harness: str,
+    entry: dict[str, Any],
+    own_profiles: list[tuple[str, Any, dict[str, Any]]],
+    *,
+    overlay_supported: bool,
 ) -> list[str]:
     """Human-readable reasons this harness is not ready; empty when ready."""
     blockers: list[str] = []
@@ -259,28 +266,74 @@ def _warmup_blockers(
         return blockers
     if entry["status"] == "version-unavailable":
         blockers.append(f"{harness} version probe failed")
-    own = [
-        (name, profile) for name, profile in profiles.items() if harness in profile.allowed_agents
-    ]
-    if not own:
+    if not own_profiles:
         blockers.append("no profile configured")
         return blockers
-    for name, profile in own:
+    for name, profile, auth in own_profiles:
         if profile.backend == "bubblewrap" and not overlay_supported:
             blockers.append(f"profile {name} requires bubblewrap --overlay-src")
-        if profile.codex_service is not None or profile.codex_login is not None:
-            home = (profile.codex_service or profile.codex_login).home
-            auth = _warmup_home_auth(home)
+        if auth["kind"] == "native-home":
             if not auth["home_exists"]:
                 blockers.append(f"profile {name} native home missing")
             elif not auth["auth_file_present"]:
                 blockers.append(f"profile {name} auth.json missing")
-        elif profile.inference_profile is not None:
-            auth = _warmup_profile_auth(catalog, profile)
-            credential = auth.get("credential") if isinstance(auth, dict) else None
+        elif auth["kind"] == "inference":
+            credential = auth.get("credential")
             if credential is None or credential.get("present") is not True:
                 blockers.append(f"profile {name} credential reference missing")
     return blockers
+
+
+def _warmup_decision(
+    harnesses: dict[str, dict[str, Any]], defaults: dict[str, Any]
+) -> dict[str, Any]:
+    """One actionable verdict from warmup facts; never qualification.
+
+    Version-qualified harnesses are preferred within each tier so an
+    unqualified harness installed first (e.g. an old Codex) does not
+    shadow a qualified one; insertion order breaks remaining ties.
+    """
+    ordered = sorted(
+        harnesses.items(),
+        key=lambda item: 0 if item[1].get("service_version_qualified") else 1,
+    )
+    default_profile = defaults.get("default_native_profile")
+    for name, entry in ordered:
+        if entry.get("ready"):
+            ready = entry["ready_profiles"]
+            profile = default_profile if default_profile in ready else ready[0]
+            return {
+                "action": "run",
+                "harness": name,
+                "profile": profile,
+                "command": f"oh-goon run <run.yml> (native profile {profile})",
+                "blockers": [],
+            }
+    for name, entry in ordered:
+        if entry["status"] == "present" and entry["profiles"]:
+            return {
+                "action": "fix",
+                "harness": name,
+                "profile": entry["profiles"][0]["name"],
+                "command": entry["next_step"],
+                "blockers": entry["blockers"],
+            }
+    for name, entry in ordered:
+        if entry["status"] == "present":
+            return {
+                "action": "setup",
+                "harness": name,
+                "profile": None,
+                "command": entry["next_step"],
+                "blockers": entry["blockers"],
+            }
+    return {
+        "action": "install",
+        "harness": None,
+        "profile": None,
+        "command": "Install codex, pi, or opencode, then run: oh-goon agent warmup",
+        "blockers": [f"{name}: executable not found" for name in harnesses],
+    }
 
 
 def _warmup_hardware() -> dict[str, Any]:
@@ -299,8 +352,89 @@ def _warmup_hardware() -> dict[str, Any]:
     return hardware
 
 
-def run_native_warmup_command(args: argparse.Namespace) -> int:
-    """Read-only native-agent discovery: executables, versions, Bubblewrap, profiles.
+def _warmup_hashmarks_report() -> dict[str, Any]:
+    """Package identity plus daemon/CodeMap status for the current workspace.
+
+    The package check uses the public integration export; the daemon is
+    probed through Hashmarks' own CLI, never its internals. A stopped
+    daemon does not block Oh-Goon execution, but daemon-backed
+    navigation (find/refs/affected/tests/verification relevance) is
+    unavailable until it is started and the CodeMap is synced.
+    """
+    import shutil
+
+    report: dict[str, Any] = {"status": "unavailable"}
+    try:
+        from oh_goon.integrations.hashmarks import (
+            loaded_hashmarks_version,
+            require_loaded_hashmarks_runtime,
+        )
+
+        report = {
+            "status": "loaded",
+            "version": loaded_hashmarks_version(),
+            "producer_identity": require_loaded_hashmarks_runtime(),
+        }
+    except Exception as exc:
+        report["error"] = type(exc).__name__
+    daemon: dict[str, Any] = {"status": "unavailable"}
+    executable = shutil.which("hashmarks")
+    if executable is not None:
+        try:
+            from oh_goon.engine.command import run_command
+
+            result = run_command(
+                executable,
+                "daemon",
+                "status",
+                "--workspace",
+                str(Path.cwd()),
+                timeout=10,
+                env=dict(os.environ),
+                require_process_group_quiescence=True,
+                parent_death_signal=True,
+                max_capture_bytes_per_stream=65536,
+            )
+            if result.returncode != 0:
+                # A stopped daemon exits non-zero without a status payload;
+                # that is "not running", not a parse failure.
+                daemon["error"] = "daemon not running"
+            else:
+                parsed = json.loads(result.stdout)
+                if isinstance(parsed, dict) and parsed.get("ok") is True:
+                    daemon = {
+                        "status": "running",
+                        "pid": parsed.get("pid"),
+                        "generation": parsed.get("generation"),
+                        "capabilities": parsed.get("capabilities", []),
+                        "socket": parsed.get("socket"),
+                        "state_dir": parsed.get("state_dir"),
+                    }
+                else:
+                    daemon["error"] = "daemon status did not report ok"
+        except Exception as exc:
+            daemon["error"] = type(exc).__name__
+    report["daemon"] = daemon
+    report["codemap"] = "daemon-backed" if daemon["status"] == "running" else "local-fallback"
+    if daemon["status"] == "running":
+        report["missing_capabilities"] = []
+    else:
+        report["missing_capabilities"] = [
+            "find",
+            "refs",
+            "affected",
+            "tests",
+            "verification-relevance",
+            "map",
+        ]
+        report["next_step"] = (
+            "hashmarks daemon start --workspace . && hashmarks --workspace . map sync"
+        )
+    return report
+
+
+def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
+    """Read-only native-agent discovery report, shared by warmup and doctor.
 
     Never submits a task, connects to a model, or admits execution. A
     version observation is not qualification: every harness reports
@@ -310,7 +444,7 @@ def run_native_warmup_command(args: argparse.Namespace) -> int:
 
     from oh_goon.runtime.agent_providers import agent_providers_path, load_agent_providers
 
-    catalog_path = agent_providers_path(os.environ, explicit=getattr(args, "config", None))
+    catalog_path = agent_providers_path(os.environ, explicit=config)
     catalog = None
     catalog_error = None
     if catalog_path.exists():
@@ -345,15 +479,21 @@ def run_native_warmup_command(args: argparse.Namespace) -> int:
                 entry["status"] = "present"
             except AgentProviderError:
                 entry["status"] = "version-unavailable"
+        # One auth observation per profile, reused by the entry, the
+        # readiness verdict and the blockers below.
+        own_profiles = [
+            (name, profile, _warmup_profile_auth(catalog, profile))
+            for name, profile in profiles.items()
+            if harness in profile.allowed_agents
+        ]
         entry["profiles"] = [
             {
                 "name": name,
                 "backend": profile.backend,
                 "inference_profile": profile.inference_profile,
-                "auth": _warmup_profile_auth(catalog, profile),
+                "auth": auth,
             }
-            for name, profile in profiles.items()
-            if harness in profile.allowed_agents
+            for name, profile, auth in own_profiles
         ]
         entry["qualification"] = "NOT_QUALIFIED"
         if harness == "codex":
@@ -365,9 +505,13 @@ def run_native_warmup_command(args: argparse.Namespace) -> int:
                 entry.get("version") == CODEX_SERVICE_QUALIFIED_VERSION
             )
         elif harness == "opencode":
-            from oh_goon.integrations.agent_opencode_service import _SUPPORTED_VERSION
+            from oh_goon.integrations.agent_opencode_service import (
+                OPENCODE_SERVICE_SUPPORTED_VERSION,
+            )
 
-            entry["service_version_qualified"] = entry.get("version") == _SUPPORTED_VERSION
+            entry["service_version_qualified"] = (
+                entry.get("version") == OPENCODE_SERVICE_SUPPORTED_VERSION
+            )
         else:
             entry["service_version_qualified"] = None
         if entry["status"] == "missing":
@@ -384,21 +528,18 @@ def run_native_warmup_command(args: argparse.Namespace) -> int:
                 " --workspace-root <workspace-root> --mode managed"
                 f" --inference-profile {inference or '<inference-profile>'}"
             )
-        entry["modes"] = (
-            ["managed", "codex-login", "codex-service"] if harness == "codex" else ["managed"]
-        )
+        entry["modes"] = _HARNESS_MODES[harness]
         # Readiness: executable + observed version + at least one profile
         # whose backend requirement (Bubblewrap overlay) and auth presence
         # both check out. Presence only — never qualification.
         entry["ready_profiles"] = [
             name
-            for name, profile in profiles.items()
-            if harness in profile.allowed_agents
-            and _warmup_profile_ready(profile, catalog=catalog, overlay_supported=overlay_supported)
+            for name, profile, auth in own_profiles
+            if _warmup_profile_ready(profile, auth, overlay_supported=overlay_supported)
         ]
         entry["ready"] = entry["status"] == "present" and bool(entry["ready_profiles"])
         entry["blockers"] = _warmup_blockers(
-            harness, entry, profiles, catalog=catalog, overlay_supported=overlay_supported
+            harness, entry, own_profiles, overlay_supported=overlay_supported
         )
         harnesses[harness] = entry
     defaults: dict[str, Any] = {
@@ -416,6 +557,7 @@ def run_native_warmup_command(args: argparse.Namespace) -> int:
             "base_url": provider.base_url if provider is not None else None,
             "credential": _warmup_credential_status(provider) if provider is not None else None,
         }
+    hashmarks = _warmup_hashmarks_report()
     report: dict[str, Any] = {
         "schema_version": "oh-goon.native-agent-warmup/v1",
         "execution_admitted": False,
@@ -424,13 +566,30 @@ def run_native_warmup_command(args: argparse.Namespace) -> int:
         "defaults": defaults,
         "hardware": {**_warmup_hardware(), "sandbox_ready": bool(bubblewrap["overlay_supported"])},
         "bubblewrap": bubblewrap,
+        "hashmarks": hashmarks,
         "harnesses": harnesses,
+        "decision": _warmup_decision(harnesses, defaults),
         "qualification": "NOT_QUALIFIED",
     }
+    return report
+
+
+def run_native_warmup_command(args: argparse.Namespace) -> int:
+    report = collect_native_agent_warmup(getattr(args, "config", None))
+    defaults = report["defaults"]
+    bubblewrap = report["bubblewrap"]
+    hashmarks = report["hashmarks"]
+    harnesses = report["harnesses"]
     if args.as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         print("Native agent warmup (diagnostic only; nothing qualified or admitted)")
+        decision = report["decision"]
+        print(
+            f"  DECISION: {decision['action']}"
+            f" harness={decision['harness']} profile={decision['profile']}"
+        )
+        print(f"  next: {decision['command']}")
         print(
             f"  defaults: model={defaults['default_model']}"
             f" native_profile={defaults['default_native_profile']}"
@@ -446,6 +605,16 @@ def run_native_warmup_command(args: argparse.Namespace) -> int:
             f"  bubblewrap: {bubblewrap['executable'] or 'missing'}"
             f" (overlay-src: {'yes' if bubblewrap['overlay_supported'] else 'no'})"
         )
+        print(
+            f"  hashmarks: {hashmarks['status']}"
+            f" version={hashmarks.get('version')}"
+            f" producer_identity={str(hashmarks.get('producer_identity', ''))[:16]}"
+            f" daemon={hashmarks['daemon']['status']}"
+            f" codemap={hashmarks['codemap']}"
+        )
+        if hashmarks["missing_capabilities"]:
+            print(f"      missing (daemon down): {', '.join(hashmarks['missing_capabilities'])}")
+            print(f"      next: {hashmarks['next_step']}")
         for name, entry in harnesses.items():
             profiles_text = ", ".join(str(p["name"]) for p in entry["profiles"]) or "none"
             print(
@@ -761,6 +930,33 @@ def add_provider_commands[_Parser: argparse.ArgumentParser](
             )
 
 
+def _provider_config_report(config: AgentProvidersConfig, path: Path) -> dict[str, object]:
+    """Offline catalog report; never connects or reads credentials."""
+    report: dict[str, object] = {
+        "status": "configured_not_connected",
+        "config": str(path),
+        "default_model": config.default_model,
+        "providers": {
+            name: {
+                "api": provider.api,
+                "base_url": provider.base_url,
+                "api_key_env": provider.api_key_env,
+                "api_key_file": provider.api_key_file,
+                "header_names": list(provider.headers),
+                "headers_from_env": provider.headers_from_env,
+            }
+            for name, provider in config.providers.items()
+        },
+        "models": {
+            name: {"provider": model.provider, "model": model.model}
+            for name, model in config.models.items()
+        },
+    }
+    if config.default_native_profile is not None:
+        report["default_native_profile"] = config.default_native_profile
+    return report
+
+
 def run_provider_command(args: argparse.Namespace) -> int:
     path = agent_providers_path(os.environ, args.config)
     report: dict[str, object]
@@ -807,28 +1003,7 @@ def run_provider_command(args: argparse.Namespace) -> int:
                 else:
                     print(reply.text)
                 return 0
-            report = {
-                "status": "configured_not_connected",
-                "config": str(path),
-                "default_model": config.default_model,
-                "providers": {
-                    name: {
-                        "api": provider.api,
-                        "base_url": provider.base_url,
-                        "api_key_env": provider.api_key_env,
-                        "api_key_file": provider.api_key_file,
-                        "header_names": list(provider.headers),
-                        "headers_from_env": provider.headers_from_env,
-                    }
-                    for name, provider in config.providers.items()
-                },
-                "models": {
-                    name: {"provider": model.provider, "model": model.model}
-                    for name, model in config.models.items()
-                },
-            }
-            if config.default_native_profile is not None:
-                report["default_native_profile"] = config.default_native_profile
+            report = _provider_config_report(config, path)
     except (FleetDomainError, OSError, ValueError) as exc:
         _print_provider_refusal(args, exc, native=False)
         return 2

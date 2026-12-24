@@ -57,6 +57,7 @@ def capture_agent_sources(
     expected_repository: Path | None = None,
     private_native_roots: tuple[Path, ...] = (),
     provider_connection: AgentConnection | None = None,
+    blind_scan_cache: dict[str, tuple[int, int, int, int]] | None = None,
 ) -> agent_source.FrozenAgentSourceCapture:
     """Capture bytes ONCE via the existing AG-01 reader, without effects.
 
@@ -92,6 +93,7 @@ def capture_agent_sources(
         expected_repository=expected_repository,
         private_native_roots=private_native_roots,
         provider_connection=provider_connection,
+        blind_scan_cache=blind_scan_cache,
     )
     frozen = agent_source.FrozenAgentSourceCapture(
         plan_source_sha256=plan_source_sha256,
@@ -166,6 +168,7 @@ def explain_agent_sources(
     expected_repository: Path | None = None,
     private_native_roots: tuple[Path, ...] = (),
     provider_connection: AgentConnection | None = None,
+    blind_scan_cache: dict[str, tuple[int, int, int, int]] | None = None,
 ) -> dict[str, object]:
     """Project immutable read-only identities without admitting or executing work."""
     repo_ref, authored_skill_ref, accepted = agent_source_references(definitions, values)
@@ -228,6 +231,7 @@ def explain_agent_sources(
         tree_cache=tree_cache,
         expected_directory=expected_repository,
         private_native_roots=private_native_roots,
+        blind_scan_cache=blind_scan_cache,
     )
     skill = _snapshot_authorized_tree(
         prepared.root if prepared else skill_root,
@@ -356,16 +360,19 @@ def _require_blind_native_workspace(
                 raise FleetPlanInvalid(
                     "Native Agent workspace contains grader-only material; select a blind checkout"
                 )
-            before = os.stat(entry.name, dir_fd=dir_fd, follow_symlinks=False)
-            if stat.S_ISDIR(before.st_mode):
-                if entry.name == ".git":
+            # DirEntry type checks use the cached d_type when available;
+            # a stat is only needed for entries whose type is unknown.
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name in {".git", ".venv"}:
+                    # VCS metadata and generated virtualenvs are not
+                    # workspace source, matching capture's exclusions.
                     continue
                 next_fd = os.open(entry.name, dir_flags, dir_fd=dir_fd)
                 try:
                     read_dir(next_fd, rel, depth + 1)
                 finally:
                     os.close(next_fd)
-            elif not stat.S_ISREG(before.st_mode):
+            elif not entry.is_file(follow_symlinks=False):
                 raise FleetPlanInvalid(
                     f"Native Agent workspace contains non-regular source: {rel.as_posix()}"
                 )
@@ -388,6 +395,7 @@ def _snapshot_authorized_tree(
     tree_cache: dict[tuple[str, str], agent_source.FrozenSourceTree] | None = None,
     expected_directory: Path | None = None,
     private_native_roots: tuple[Path, ...] = (),
+    blind_scan_cache: dict[str, tuple[int, int, int, int]] | None = None,
 ) -> dict[str, Any]:
     """Read exactly once from an fd-anchored authorized tree.
 
@@ -449,8 +457,19 @@ def _snapshot_authorized_tree(
         # Scoped evidence does not weaken the blind-workspace guarantee:
         # the capture below proves the selected scope only, so prove the
         # rest of the native workspace separately, by name, before any
-        # member bytes are read.
-        _require_blind_native_workspace(workspace, cancel_requested=cancel_requested)
+        # member bytes are read. One scan per workspace root identity
+        # per capture session: a changed root re-scans.
+        root_stat = os.stat(workspace)
+        root_identity = (
+            root_stat.st_dev,
+            root_stat.st_ino,
+            root_stat.st_mtime_ns,
+            root_stat.st_ctime_ns,
+        )
+        if blind_scan_cache is None or blind_scan_cache.get(str(workspace)) != root_identity:
+            _require_blind_native_workspace(workspace, cancel_requested=cancel_requested)
+            if blind_scan_cache is not None:
+                blind_scan_cache[str(workspace)] = root_identity
     if root.is_symlink() or not root.is_dir():
         raise FleetPlanInvalid(f"AG-01 {label} authorized root must be a regular directory")
 

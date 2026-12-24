@@ -28,8 +28,8 @@ agent:
 repair:
   review_passes: 5
   write_roots: [src, tests]
-  timeout_seconds: 1800
-  step_timeout_seconds: 300
+  timeout_seconds: 7200
+  step_timeout_seconds: 3600
 ```
 
 ```sh
@@ -40,5 +40,16 @@ oh-goon run ./workflow/run.yml --authorize-repair
 ```
 
 **Expected outputs:** Linked Run/candidate records, native regression results and final verification; model CLEAN/repair claims alone do not prove success.
+
+**Loop ownership and long runs:** Oh-Goon owns the loop — passes,
+deadlines, re-runs, and candidate identity live in the campaign
+driver, one linked Run per phase. The native harness only executes
+one admitted Step at a time, in a fresh private server/config, never
+the parent session. Defaults allow one hour per Step and two hours
+per campaign (`timeout_seconds: 7200`, `step_timeout_seconds: 3600`);
+the model allows up to 86400/21600. Lower them explicitly for short
+loops; raise them for long-running experiments. A failed Step stops
+the phase rather than being retried implicitly — re-runs are fresh
+admissions, never silent replays.
 
 The [Agent example](../../../../examples/agentic-review-repair-loop/README.md) explains Skill capture and bounded repair. A stored selection never grants fresh write consent.

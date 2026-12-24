@@ -14,5 +14,5 @@ agent:
 repair:
   review_passes: 3
   write_roots: [src, tests]
-  timeout_seconds: 1800
-  step_timeout_seconds: 300
+  timeout_seconds: 7200
+  step_timeout_seconds: 3600

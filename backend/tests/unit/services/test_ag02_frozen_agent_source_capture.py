@@ -488,6 +488,39 @@ def test_scoped_evidence_capture_reuses_cached_tree_without_rescan(
     assert repeated["members"] == first["members"]
 
 
+def test_blind_scan_runs_once_per_workspace_identity_in_capture_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import oh_goon.services.agent_authoring_sources as sources
+    from oh_goon.services.agent_authoring_sources import _snapshot_authorized_tree
+
+    _, _, options, repository, _ = _case(tmp_path)
+    for scope in ("experiments", "reports"):
+        directory = repository / scope
+        directory.mkdir()
+        (directory / "trial.py").write_text("print('trial')\n", encoding="utf-8")
+    scans: list[object] = []
+    original = sources._require_blind_native_workspace
+
+    def counting(workspace: object, **kwargs: object) -> None:
+        scans.append(workspace)
+        return original(workspace, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(sources, "_require_blind_native_workspace", counting)
+    cache: dict[str, tuple[int, int, int, int]] = {}
+    for scope in ("experiments", "reports"):
+        _snapshot_authorized_tree(
+            options["repository_root"],
+            f"local:team/app/{scope}",
+            label="repository",
+            max_bytes=4096,
+            captured={},
+            expected_directory=repository,
+            blind_scan_cache=cache,
+        )
+    assert len(scans) == 1
+
+
 def test_scoped_evidence_capture_rejects_scope_outside_native_workspace(
     tmp_path: Path,
 ) -> None:

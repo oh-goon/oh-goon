@@ -19,6 +19,7 @@ Use [the template first-run guide](../templates/README.md) to register a target 
 | [Recurring Iris training](scheduled-iris/README.md) | Runnable with prerequisites | Existing wall-clock Schedules, the foreground product process and original per-occurrence Run/model evidence. |
 | [Independent application](independent-application/README.md) | Runnable with prerequisites | Separately maintained Atomic Goon selecting local or pinned Git application bytes, native commands and original Run readback; actual registered target required. |
 | [Math experiment](math-experiment/README.md) | Preview-only fixture (draft) | Project-owned freeze → paired-run → post-run oracle-audit Plan for modulo-maniac, delegating stdin/`RLIMIT` custody to the native runners; no model or solver run is established by this draft. |
+| [Verify-fix loop](verify-fix-loop/README.md) | Preview-only fixture (draft) | Generic nested loop: inner verify (default 6 min) × outer campaign (default 2 h), each iteration a fresh `oh-goon run`; no model run is established by this draft. |
 
 The per-domain Plan READMEs contain small configurations for Python, OCI, Kubernetes, security, ML and advanced teaching workflows. Native tools and services retain their command/session semantics beneath the admitted Step; they do not own Oh-Goon Run admission, recovery or results. Replace placeholder repository paths, endpoint addresses and provider/model selections deliberately; configuration inspection is not an external qualification receipt.
 

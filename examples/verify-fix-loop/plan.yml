@@ -1,0 +1,18 @@
+goons:
+- import: verify-fix/command-tolerant
+  from: ./goons
+  as: verify
+  with:
+    command: scripts/verify
+- import: verify-fix/fix
+  from: ./goons
+  as: fix
+  pass: [goal, acceptance]
+  with:
+    repo: local:repo
+    skill: local:skills/fix
+- import: verify-fix/command-tolerant
+  from: ./goons
+  as: verify-retry
+  with:
+    command: scripts/verify
