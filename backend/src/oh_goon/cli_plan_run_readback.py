@@ -19,6 +19,7 @@ from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
 from oh_goon.cli_timeline import (
+    MAX_RETAINED_EVENTS,
     TERMINAL_RUN_EVENTS,
     build_run_timeline,
     render_run_timeline,
@@ -470,25 +471,47 @@ def _events(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
+def _timeline_steps(
+    runtime: ApplicationRuntime, fleet_run_id: str
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Canonical Game Tape step rows and Run status; no event re-pairing."""
+    detail = runtime.runs.get(fleet_run_id)
+    steps: list[dict[str, Any]] = []
+    for repository in detail.game_tape.repositories:
+        for step in repository.steps:
+            steps.append(step.model_dump(mode="json", exclude_computed_fields=True))
+    return steps, detail.run.status.value
+
+
 def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
-    # Presentation only: page the original journal cursor, then project
-    # durations/parallelism from recorded timestamps. --follow re-pages
-    # the same cursor until the Run reaches a terminal journal event;
+    # Presentation only: step rows come from the Game Tape projection;
+    # journal events supply the Run spine, counts and full history.
+    # --follow re-pages the same cursor until a terminal journal event;
     # observing never cancels or replays work.
     if args.follow and args.event is not None:
         raise InvalidRequest("--follow cannot be combined with --event")
-    collected: list[dict[str, Any]] = []
-    after = 0
+    if args.follow and args.as_json:
+        raise InvalidRequest("--follow cannot be combined with --json")
+
+    def build(collected: list[dict[str, Any]]) -> dict[str, Any]:
+        steps, run_status = _timeline_steps(runtime, args.fleet_run_id)
+        try:
+            return build_run_timeline(steps, collected, run_status=run_status)
+        except ValueError as exc:
+            raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
+
     if args.follow:
+        collected: list[dict[str, Any]] = []
+        after = 0
         consecutive_failures = 0
         try:
             while True:
                 try:
                     batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
                     consecutive_failures = 0
-                except (FleetDomainError, OSError) as exc:
-                    # A failed observation read is not an execution
-                    # failure: retry with bounded backoff, then give up.
+                except OSError as exc:
+                    # Transport failures only: domain refusals are
+                    # permanent and must not be retried here.
                     consecutive_failures += 1
                     if consecutive_failures >= 5:
                         raise
@@ -502,14 +525,22 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 page = batch.model_dump(mode="json")["events"]
                 if page:
                     collected.extend(page)
-                    try:
-                        timeline = build_run_timeline(collected)
-                    except ValueError as exc:
-                        raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
+                    if len(collected) > MAX_RETAINED_EVENTS:
+                        print(
+                            "Observation bound reached; stopping follow. The durable "
+                            "Journal retains the full history.",
+                            file=sys.stderr,
+                        )
+                        return 0
                     if sys.stdout.isatty():
                         sys.stdout.write("\033[H\033[J")
-                    print(render_run_timeline(timeline, show_all=args.all_events, events=collected))
-                after = batch.next_sequence
+                    print(
+                        render_run_timeline(
+                            build(collected), show_all=args.all_events, events=collected
+                        )
+                    )
+                if batch.next_sequence > after:
+                    after = batch.next_sequence
                 if any(event["event_type"] in TERMINAL_RUN_EVENTS for event in page):
                     break
                 time.sleep(0.5)
@@ -520,10 +551,12 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             )
             return 143 if isinstance(exc, CliTermination) else 130
         return 0
+    collected = []
+    after = 0
     while True:
         batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
         collected.extend(batch.model_dump(mode="json")["events"])
-        if not batch.has_more:
+        if not batch.has_more or batch.next_sequence <= after:
             break
         after = batch.next_sequence
     if args.event is not None:
@@ -532,10 +565,7 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 _print_json(event)
                 return 0
         raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
-    try:
-        timeline = build_run_timeline(collected)
-    except ValueError as exc:
-        raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
+    timeline = build(collected)
     if args.as_json:
         if args.all_events:
             timeline["events"] = collected

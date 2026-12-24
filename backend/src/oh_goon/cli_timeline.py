@@ -1,9 +1,9 @@
-"""Vertical Run timeline projection over durable journal events.
+"""Vertical Run timeline presentation over canonical owners.
 
-Pure presentation: pair ``STEP_STARTED`` with its terminal event,
-compute durations and parallelism from recorded timestamps, and
-collapse process-lifecycle noise. No Run truth is decided here —
-the Journal remains the only authority.
+Step rows come from the Game Tape projection (one identity reused by
+Flow, Timeline, Logs and the inspector); journal events supply only
+the Run spine, event counts and full history. No lifecycle meaning
+is re-derived from raw events here.
 """
 
 from __future__ import annotations
@@ -21,58 +21,30 @@ _PROCESS_EVENT_TYPES = frozenset(
         "DESCENDANTS_QUIESCENT",
     }
 )
-_TERMINAL = {
-    "STEP_SUCCEEDED": "SUCCEEDED",
-    "STEP_FAILED": "FAILED",
-    "STEP_SKIPPED": "SKIPPED",
-    "STEP_CANCELLED": "CANCELLED",
-}
 # Canonical Run terminal events; the only states that end observation.
 TERMINAL_RUN_EVENTS = frozenset({"RUN_COMPLETED", "RUN_CANCELLED", "RUN_FAILED"})
-_RUN_STATUS = {"RUN_COMPLETED": "COMPLETED", "RUN_CANCELLED": "CANCELLED", "RUN_FAILED": "FAILED"}
 _KNOWN_EVENT_TYPES = frozenset(member.value for member in FleetRunEventType)
+_STEP_EVENT_TYPES = frozenset(
+    {
+        "STEP_REACHED",
+        "STEP_STARTED",
+        "STEP_ATTEMPT_CREATED",
+        "STEP_SUCCEEDED",
+        "STEP_FAILED",
+        "STEP_SKIPPED",
+        "STEP_CANCELLED",
+    }
+)
+_STEP_TERMINAL_TYPES = frozenset(
+    {"STEP_SUCCEEDED", "STEP_FAILED", "STEP_SKIPPED", "STEP_CANCELLED"}
+)
+# Observation bound for --follow retention; the durable Journal keeps
+# its original evidence regardless of this observer cap.
+MAX_RETAINED_EVENTS = 100_000
 
 
 def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
-
-
-def validate_timeline_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Strictly validate event dicts before projection; reject, never guess.
-
-    The control plane already types journal events; this guards the
-    presentation contract against malformed payloads. Returns the
-    events deduplicated by sequence in canonical journal order.
-    """
-    seen: set[int] = set()
-    unique: list[dict[str, Any]] = []
-    for event in events:
-        if not isinstance(event, dict):
-            raise ValueError("journal event is not an object")
-        sequence = event.get("sequence")
-        if type(sequence) is not int:
-            raise ValueError("journal event sequence must be an integer")
-        kind = event.get("event_type")
-        if not isinstance(kind, str) or kind not in _KNOWN_EVENT_TYPES:
-            raise ValueError(f"unknown journal event type: {kind!r}")
-        generated_at = event.get("generated_at")
-        if not isinstance(generated_at, str):
-            raise ValueError("journal event generated_at must be an ISO timestamp string")
-        try:
-            _parse(generated_at)
-        except ValueError as exc:
-            raise ValueError(f"journal event generated_at is not ISO: {generated_at!r}") from exc
-        for field in ("step_id",):
-            if field in event and event[field] is not None and not isinstance(event[field], str):
-                raise ValueError(f"journal event {field} must be a string or null")
-        for field in ("returncode", "attempt_number"):
-            if field in event and event[field] is not None and type(event[field]) is not int:
-                raise ValueError(f"journal event {field} must be an integer or null")
-        if sequence in seen:
-            continue
-        seen.add(sequence)
-        unique.append(event)
-    return sorted(unique, key=lambda item: item["sequence"])
 
 
 def format_duration(seconds: float) -> str:
@@ -85,141 +57,154 @@ def format_duration(seconds: float) -> str:
     return f"{hours}h{minutes:02d}m{remainder:04.1f}s"
 
 
-def build_run_timeline(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """Project journal event dicts (``model_dump(mode="json")``) into a timeline."""
-    ordered = validate_timeline_events(events)
-    if not ordered:
-        return {
-            "schema": "oh-goon.run-timeline/v1",
-            "fleet_run_id": None,
-            "status": "UNKNOWN",
-            "started_at": None,
-            "ended_at": None,
-            "duration_seconds": None,
-            "steps": [],
-            "event_count": 0,
-            "collapsed_process_events": 0,
-            "incomplete_history": False,
-            "missing_sequences": [],
-        }
-    first, last = ordered[0], ordered[-1]
-    started_at = _parse(first["generated_at"])
-    ended_at = _parse(last["generated_at"])
-    types = {event["event_type"] for event in ordered}
-    terminal = next(
-        (kind for kind in ("RUN_COMPLETED", "RUN_CANCELLED", "RUN_FAILED") if kind in types), None
-    )
-    status = _RUN_STATUS[terminal] if terminal else "IN_PROGRESS"
-    present = {event["sequence"] for event in ordered}
-    missing = [seq for seq in range(first["sequence"], last["sequence"] + 1) if seq not in present]
+def validate_timeline_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Strictly validate event dicts before projection; reject, never guess.
 
-    # One open window per step_id: STEP_STARTED/STEP_ATTEMPT_CREATED carry
-    # attempt_number inconsistently (creation events only), so attempt
-    # counts come from STEP_ATTEMPT_CREATED, not from window keys.
-    open_windows: dict[str, dict[str, Any]] = {}
-    steps: dict[str, dict[str, Any]] = {}
-    attempt_counts: dict[str, int] = {}
-    for event in ordered:
-        kind = event["event_type"]
-        step_id = event.get("step_id")
-        if kind == "STEP_ATTEMPT_CREATED" and step_id:
-            attempt_counts[step_id] = attempt_counts.get(step_id, 0) + 1
-        if kind == "STEP_STARTED" and step_id and step_id not in open_windows:
-            open_windows[step_id] = {
-                "step_id": step_id,
-                "started_at": event["generated_at"],
-                "started": _parse(event["generated_at"]),
-                "first_sequence": event.get("sequence"),
-                "last_sequence": event.get("sequence"),
-                "status": "IN_PROGRESS",
-                "returncode": None,
-            }
-        elif kind in _TERMINAL and step_id:
-            window = open_windows.pop(step_id, None)
-            if window is None:
-                window = {
-                    "step_id": step_id,
-                    "started_at": event["generated_at"],
-                    "started": _parse(event["generated_at"]),
-                    "first_sequence": event.get("sequence"),
-                    "last_sequence": event.get("sequence"),
-                    "status": "IN_PROGRESS",
-                    "returncode": None,
-                }
-            window["ended_at"] = event["generated_at"]
-            window["ended"] = _parse(event["generated_at"])
-            window["status"] = _TERMINAL[kind]
-            window["returncode"] = event.get("returncode")
-            window["last_sequence"] = event.get("sequence")
-            steps.setdefault(step_id, {"windows": []})["windows"].append(window)
-    for step_id, window in open_windows.items():
-        window["ended_at"] = None
-        window["ended"] = ended_at
-        steps.setdefault(step_id, {"windows": []})["windows"].append(window)
+    The control plane already types journal events; this guards the
+    presentation contract against malformed payloads. Returns the
+    events deduplicated by sequence in canonical journal order.
+    Conflicting payloads sharing one sequence are rejected.
+    """
+    by_sequence: dict[int, dict[str, Any]] = {}
+    for event in events:
+        if not isinstance(event, dict):
+            raise ValueError("journal event is not an object")
+        sequence = event.get("sequence")
+        if type(sequence) is not int or sequence < 1:
+            raise ValueError("journal event sequence must be a positive integer")
+        kind = event.get("event_type")
+        if not isinstance(kind, str) or kind not in _KNOWN_EVENT_TYPES:
+            raise ValueError(f"unknown journal event type: {kind!r}")
+        generated_at = event.get("generated_at")
+        if not isinstance(generated_at, str):
+            raise ValueError("journal event generated_at must be an ISO timestamp string")
+        try:
+            parsed = _parse(generated_at)
+        except ValueError as exc:
+            raise ValueError(f"journal event generated_at is not ISO: {generated_at!r}") from exc
+        if parsed.tzinfo is None:
+            raise ValueError("journal event generated_at must carry a timezone offset")
+        if kind in _STEP_EVENT_TYPES:
+            if not isinstance(event.get("step_id"), str) or not event["step_id"]:
+                raise ValueError(f"{kind} event requires a step_id")
+        if kind in _STEP_TERMINAL_TYPES and type(event.get("returncode")) is not int:
+            raise ValueError(f"{kind} event requires an integer returncode")
+        if kind in TERMINAL_RUN_EVENTS and event.get("step_id") is not None:
+            raise ValueError(f"{kind} event must not carry a step_id")
+        for field in ("returncode", "attempt_number"):
+            if field in event and event[field] is not None and type(event[field]) is not int:
+                raise ValueError(f"journal event {field} must be an integer or null")
+        previous = by_sequence.get(sequence)
+        if previous is not None:
+            if previous != event:
+                raise ValueError(f"conflicting journal payloads for sequence {sequence}")
+            continue
+        by_sequence[sequence] = event
+    return [by_sequence[sequence] for sequence in sorted(by_sequence)]
+
+
+def _missing_ranges(present: set[int], first: int, last: int) -> list[dict[str, int]]:
+    """Compact missing-sequence ranges without enumerating huge gaps."""
+    ranges: list[dict[str, int]] = []
+    cursor = first
+    for sequence in sorted(present):
+        if sequence > cursor:
+            ranges.append({"from": cursor, "to": sequence - 1})
+        cursor = max(cursor, sequence + 1)
+    if cursor <= last:
+        ranges.append({"from": cursor, "to": last})
+    return ranges
+
+
+def build_run_timeline(
+    steps: list[dict[str, Any]],
+    events: list[dict[str, Any]],
+    *,
+    run_status: str | None = None,
+) -> dict[str, Any]:
+    """Project Game Tape steps and journal events into a vertical timeline."""
+    ordered = validate_timeline_events(events)
+    terminal = next(
+        (event for event in reversed(ordered) if event["event_type"] in TERMINAL_RUN_EVENTS),
+        None,
+    )
+    if terminal is not None and any(
+        event["event_type"] in TERMINAL_RUN_EVENTS and event["event_type"] != terminal["event_type"]
+        for event in ordered
+    ):
+        raise ValueError("contradictory terminal Run events in journal history")
+    if ordered:
+        started_at = ordered[0]["generated_at"]
+        ended_at = ordered[-1]["generated_at"]
+        duration = round((_parse(ended_at) - _parse(started_at)).total_seconds(), 3)
+        present = {event["sequence"] for event in ordered}
+        missing = _missing_ranges(present, ordered[0]["sequence"], ordered[-1]["sequence"])
+    else:
+        started_at = ended_at = None
+        duration = None
+        missing = []
+    status = run_status or (
+        {"RUN_COMPLETED": "COMPLETED", "RUN_CANCELLED": "CANCELLED", "RUN_FAILED": "FAILED"}.get(
+            terminal["event_type"], "IN_PROGRESS"
+        )
+        if terminal
+        else ("UNKNOWN" if not ordered else "IN_PROGRESS")
+    )
 
     step_rows: list[dict[str, Any]] = []
-    windows: list[dict[str, Any]] = []
-    for step_id, aggregate in steps.items():
-        step_windows = sorted(
-            aggregate["windows"],
-            key=lambda w: (w["started"], w["first_sequence"] or 0),
-        )
-        windows.extend(step_windows)
-        first_window, last_window = step_windows[0], step_windows[-1]
+    for step in sorted(steps, key=lambda item: item.get("order", 0)):
+        started = step.get("started_at")
+        finished = step.get("finished_at")
+        duration_ms = step.get("duration_ms")
+        if duration_ms is not None:
+            seconds = round(duration_ms / 1000, 3)
+        elif started and finished:
+            seconds = round((_parse(finished) - _parse(started)).total_seconds(), 3)
+        else:
+            seconds = None
         step_rows.append(
             {
-                "step_id": step_id,
-                "status": last_window["status"],
-                "started_at": first_window["started_at"],
-                "ended_at": last_window.get("ended_at"),
-                "duration_seconds": round(
-                    (last_window["ended"] - first_window["started"]).total_seconds(), 3
-                ),
-                "attempts": attempt_counts.get(step_id, len(step_windows)),
-                "returncode": last_window.get("returncode"),
-                "first_sequence": first_window["first_sequence"],
-                "last_sequence": last_window["last_sequence"],
+                "step_id": step["step_id"],
+                "order": step.get("order"),
+                "status": step["status"],
+                "started_at": started,
+                "ended_at": finished,
+                "duration_seconds": seconds,
+                "attempts": step.get("attempt_count", len(step.get("attempts", []))),
+                "returncode": step.get("exit_code"),
                 "parallel_with": [],
             }
         )
-    step_rows.sort(key=lambda row: row["first_sequence"] or 0)
-
-    # Parallelism: overlapping windows belonging to different steps.
-    for index, left in enumerate(windows):
-        for right in windows[index + 1 :]:
-            if left["step_id"] == right["step_id"]:
+    # Parallelism: overlapping windows across different steps.
+    for index, left in enumerate(step_rows):
+        if not left["started_at"] or not left["ended_at"]:
+            continue
+        for right in step_rows[index + 1 :]:
+            if not right["started_at"] or not right["ended_at"]:
                 continue
             overlap = (
-                min(left["ended"], right["ended"]) - max(left["started"], right["started"])
+                min(_parse(left["ended_at"]), _parse(right["ended_at"]))
+                - max(_parse(left["started_at"]), _parse(right["started_at"]))
             ).total_seconds()
             if overlap > 0:
-                for row in step_rows:
-                    if (
-                        row["step_id"] == left["step_id"]
-                        and right["step_id"] not in row["parallel_with"]
-                    ):
-                        row["parallel_with"].append(right["step_id"])
-                    if (
-                        row["step_id"] == right["step_id"]
-                        and left["step_id"] not in row["parallel_with"]
-                    ):
-                        row["parallel_with"].append(left["step_id"])
+                left["parallel_with"].append(right["step_id"])
+                right["parallel_with"].append(left["step_id"])
 
     return {
         "schema": "oh-goon.run-timeline/v1",
-        "fleet_run_id": first.get("fleet_run_id"),
+        "fleet_run_id": ordered[0].get("fleet_run_id") if ordered else None,
         "status": status,
-        "started_at": first["generated_at"],
-        "ended_at": last["generated_at"],
-        "duration_seconds": round((ended_at - started_at).total_seconds(), 3),
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "duration_seconds": duration,
         "steps": step_rows,
         "event_count": len(ordered),
         "collapsed_process_events": sum(
             1 for event in ordered if event["event_type"] in _PROCESS_EVENT_TYPES
         ),
         "incomplete_history": bool(missing),
-        "missing_sequences": missing[:100],
-        "missing_sequence_count": len(missing),
+        "missing_ranges": missing,
+        "missing_sequence_count": sum(item["to"] - item["from"] + 1 for item in missing),
     }
 
 
@@ -231,12 +216,13 @@ def render_run_timeline(
     timeline: dict[str, Any], *, show_all: bool, events: list[dict[str, Any]]
 ) -> str:
     """Render the vertical timeline (Temporal-style) as text."""
-    lines = [
+    header = (
         f"Run {timeline['fleet_run_id']} — {timeline['status']} · "
         f"{format_duration(timeline['duration_seconds'])}"
         if timeline["duration_seconds"] is not None
         else f"Run {timeline['fleet_run_id']} — {timeline['status']}"
-    ]
+    )
+    lines = [header]
     if show_all:
         for event in sorted(events, key=lambda item: item.get("sequence", 0)):
             detail = event.get("step_id") or ""
@@ -251,19 +237,24 @@ def render_run_timeline(
         return "\n".join(lines)
     for step in timeline["steps"]:
         parallel = f"  ∥ {', '.join(step['parallel_with'])}" if step["parallel_with"] else ""
+        duration = (
+            format_duration(step["duration_seconds"])
+            if step["duration_seconds"] is not None
+            else "running…"
+        )
+        started = _clock(step["started_at"]) if step["started_at"] else "—"
         lines.append(
-            f"  {_clock(step['started_at'])}  ▶ {step['step_id']:<22} "
-            f"{step['status']:<10} {format_duration(step['duration_seconds'])}"
-            f"  rc={step['returncode']}  attempts={step['attempts']}"
-            f"  [#{step['first_sequence']}–#{step['last_sequence']}]{parallel}"
+            f"  {started}  ▶ {step['step_id']:<22} {step['status']:<10} {duration:<10} "
+            f"rc={step['returncode']}  attempts={step['attempts']}{parallel}"
         )
     lines.append(
         f"  {timeline['event_count']} events · "
         f"{timeline['collapsed_process_events']} process-lifecycle events collapsed"
     )
     if timeline.get("incomplete_history"):
+        ranges = ", ".join(f"{item['from']}–{item['to']}" for item in timeline["missing_ranges"])
         lines.append(
             f"  ⚠ incomplete history: {timeline['missing_sequence_count']} missing "
-            f"sequence(s) {timeline['missing_sequences']}"
+            f"sequence(s) [{ranges}]"
         )
     return "\n".join(lines)
