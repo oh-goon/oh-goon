@@ -56,6 +56,33 @@ def test_detach_fails_closed_without_systemd_run(monkeypatch: pytest.MonkeyPatch
     assert cli_loop._detach_loop_verify(_args(detach=True), "/venv/bin/oh-goon") == 2
 
 
+def test_detach_forwards_only_explicit_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        captured.append(command)
+        return type("Result", (), {"returncode": 0, "stderr": ""})()
+
+    monkeypatch.setattr(cli_loop.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    monkeypatch.setattr(cli_loop.subprocess, "run", fake_run)
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "must-not-leak")
+    monkeypatch.setenv("OH_GOON_UNRELATED", "must-not-leak")
+    monkeypatch.setenv("XDG_STATE_HOME", "/state")
+    assert cli_loop._detach_loop_verify(_args(detach=True), "/venv/bin/oh-goon") == 0
+    forwarded = [part for part in captured[0] if part.startswith("--setenv=")]
+    assert all("must-not-leak" not in part for part in forwarded)
+    assert "--setenv=XDG_STATE_HOME=/state" in forwarded
+
+
+def test_detach_rejects_unit_collision(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        return type("Result", (), {"returncode": 1, "stderr": "Unit already exists"})()
+
+    monkeypatch.setattr(cli_loop.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    monkeypatch.setattr(cli_loop.subprocess, "run", fake_run)
+    assert cli_loop._detach_loop_verify(_args(detach=True), "/venv/bin/oh-goon") == 2
+
+
 def test_run_once_timeout_kills_process_group(tmp_path: Path) -> None:
     marker = tmp_path / "child-survived"
     child = tmp_path / "child.py"

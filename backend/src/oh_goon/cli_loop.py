@@ -160,7 +160,9 @@ def _detach_loop_verify(args: argparse.Namespace, executable: str) -> int:
             file=sys.stderr,
         )
         return 2
-    print(f"detached unit: {unit}")
+    # Service admission only: the detached child still has to admit
+    # its first Run; Run identities appear in the unit journal.
+    print(f"service admitted: {unit} (Run admission is reported by the child)")
     print(f"status: systemctl --user status {unit}")
     print(f"logs: journalctl --user -u {unit} -f")
     print("The campaign continues if this terminal closes.")
