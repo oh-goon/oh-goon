@@ -20,9 +20,8 @@ from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
 from oh_goon.cli_timeline import (
     MAX_CHAIN_RUNS,
-    MAX_RETAINED_BYTES,
-    MAX_RETAINED_EVENTS,
     TERMINAL_RUN_EVENTS,
+    TimelineWindow,
     build_run_timeline,
     render_run_timeline,
 )
@@ -597,8 +596,7 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         return 0
 
     if args.follow:
-        collected: list[dict[str, Any]] = []
-        retained_bytes = 0
+        window = TimelineWindow()
         after = 0
         consecutive_failures = 0
         try:
@@ -621,25 +619,38 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                     continue
                 page = batch.model_dump(mode="json")["events"]
                 if page:
-                    collected.extend(page)
-                    retained_bytes += len(json.dumps(page))
-                    if len(collected) > MAX_RETAINED_EVENTS or retained_bytes > MAX_RETAINED_BYTES:
+                    try:
+                        fresh = window.ingest(page)
+                    except ValueError as exc:
+                        raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
+                    if fresh:
+                        events, stats = window.snapshot()
+                        steps, run_status, campaign_id, lineage = _timeline_steps(
+                            runtime, args.fleet_run_id
+                        )
+                        try:
+                            timeline = build_run_timeline(
+                                steps,
+                                events,
+                                run_status=run_status,
+                                campaign_id=campaign_id,
+                                lineage=lineage,
+                                history_stats=stats,
+                            )
+                        except ValueError as exc:
+                            raise InvalidRequest(
+                                f"Journal events failed validation: {exc}"
+                            ) from exc
+                        if sys.stdout.isatty():
+                            sys.stdout.write("\033[H\033[J")
                         print(
-                            "Observation bound reached; stopping follow. The durable "
-                            "Journal retains the full history.",
-                            file=sys.stderr,
+                            render_run_timeline(
+                                timeline,
+                                show_all=args.all_events,
+                                events=events,
+                                show_attempts=args.attempts,
+                            )
                         )
-                        return 0
-                    if sys.stdout.isatty():
-                        sys.stdout.write("\033[H\033[J")
-                    print(
-                        render_run_timeline(
-                            build(args.fleet_run_id, collected),
-                            show_all=args.all_events,
-                            events=collected,
-                            show_attempts=args.attempts,
-                        )
-                    )
                 if batch.next_sequence > after:
                     after = batch.next_sequence
                 if any(event["event_type"] in TERMINAL_RUN_EVENTS for event in page):

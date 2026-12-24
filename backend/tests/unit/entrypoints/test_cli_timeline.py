@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from oh_goon.cli_plan_run_readback import _timeline
-from oh_goon.cli_timeline import build_run_timeline, render_run_timeline
+from oh_goon.cli_timeline import TimelineWindow, build_run_timeline, render_run_timeline
 
 
 def _event(seq: int, kind: str, at: str, **extra: object) -> dict:
@@ -346,6 +346,35 @@ def _fake_runtime(pages: list[SimpleNamespace]) -> SimpleNamespace:
     return SimpleNamespace(
         runs=SimpleNamespace(events=lambda *a, **k: next(iterator), get=get_detail)
     )
+
+
+def test_window_retains_bounded_recent_history_with_running_counts() -> None:
+    window = TimelineWindow(max_events=200)
+    for start in range(0, 1000, 100):
+        window.ingest(
+            [
+                _event(seq, "PROCESS_STARTED", "2026-12-23T10:00:00.000000Z")
+                for seq in range(start + 1, start + 101)
+            ]
+        )
+    events, stats = window.snapshot()
+    assert len(events) <= 201  # first event plus recent window
+    assert stats["event_count"] == 1000
+    assert stats["collapsed_process_events"] == 1000
+    assert stats["incomplete_history"] is False
+
+
+def test_window_detects_gaps_across_pages_and_dedupes_regressions() -> None:
+    window = TimelineWindow()
+    window.ingest([_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")])
+    window.ingest([_event(5, "RUN_COMPLETED", "2026-12-23T10:00:05.000000Z")])
+    _events, stats = window.snapshot()
+    assert stats["missing_ranges"] == [{"from": 2, "to": 4}]
+    assert stats["missing_sequence_count"] == 3
+    assert window.ingest([_event(5, "RUN_COMPLETED", "2026-12-23T10:00:05.000000Z")]) == []
+    assert stats["event_count"] == 2
+    with pytest.raises(ValueError, match="unknown journal event type"):
+        window.ingest([_event(6, "RUN_TELEPORTED", "2026-12-23T10:00:06.000000Z")])
 
 
 def test_timeline_follow_rerenders_until_terminal_event(

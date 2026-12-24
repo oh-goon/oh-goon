@@ -8,6 +8,7 @@ is re-derived from raw events here.
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime
 from typing import Any
 
@@ -38,14 +39,81 @@ _STEP_EVENT_TYPES = frozenset(
 # Only succeeded/failed terminals carry a process returncode in the
 # canonical models; skipped/cancelled terminals do not.
 _RETURNCODE_TERMINAL_TYPES = frozenset({"STEP_SUCCEEDED", "STEP_FAILED"})
-# Observation bounds for --follow retention; the durable Journal keeps
-# its original evidence regardless of this observer cap. Measured on
-# real payloads: typical events ~0.5 KiB (100k ≈ 48 MiB), but large
-# admission payloads ~13 KiB, so a byte bound is required as well.
-MAX_RETAINED_EVENTS = 100_000
-MAX_RETAINED_BYTES = 256 * 1024 * 1024
 # Lineage chain bound for --chain iteration rendering.
 MAX_CHAIN_RUNS = 20
+
+
+class TimelineWindow:
+    """Bounded recent-history window for --follow observation.
+
+    Retains only the first event, the last ``max_events`` events and
+    running counters, so observation memory stays constant regardless
+    of Run length. Pages are validated on ingest; older history is
+    always available from the durable Journal on demand.
+    """
+
+    def __init__(self, max_events: int = 200) -> None:
+        self._recent: deque[dict[str, Any]] = deque(maxlen=max_events)
+        self._first: dict[str, Any] | None = None
+        self._last: dict[str, Any] | None = None
+        self._event_count = 0
+        self._collapsed = 0
+        self._missing: list[dict[str, int]] = []
+        self._missing_count = 0
+        self._last_sequence: int | None = None
+
+    def ingest(self, page: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Validate and absorb one page; returns newly accepted events."""
+        fresh: list[dict[str, Any]] = []
+        for event in validate_timeline_events(page):
+            if self._last_sequence is not None and event["sequence"] <= self._last_sequence:
+                continue  # cursor regression; never double-count
+            if self._last_sequence is not None and event["sequence"] > self._last_sequence + 1:
+                self._missing.append({"from": self._last_sequence + 1, "to": event["sequence"] - 1})
+                self._missing_count += event["sequence"] - self._last_sequence - 1
+            self._last_sequence = event["sequence"]
+            fresh.append(event)
+            self._event_count += 1
+            if event["event_type"] in _PROCESS_EVENT_TYPES:
+                self._collapsed += 1
+            if self._first is None:
+                self._first = event
+            self._last = event
+            self._recent.append(event)
+        return fresh
+
+    def snapshot(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """(recent events, running history statistics) for one render."""
+        events: list[dict[str, Any]] = []
+        seen: set[int] = set()
+        candidates = ([self._first] if self._first else []) + list(self._recent)
+        for event in candidates:
+            if event["sequence"] in seen:
+                continue
+            seen.add(event["sequence"])
+            events.append(event)
+        stats: dict[str, Any] = {
+            "event_count": self._event_count,
+            "collapsed_process_events": self._collapsed,
+            "incomplete_history": bool(self._missing),
+            "missing_ranges": list(self._missing),
+            "missing_sequence_count": self._missing_count,
+            "started_at": self._first["generated_at"] if self._first else None,
+            "ended_at": self._last["generated_at"] if self._last else None,
+            "duration_seconds": (
+                round(
+                    (
+                        _parse(self._last["generated_at"]) - _parse(self._first["generated_at"])
+                    ).total_seconds(),
+                    3,
+                )
+                if self._first and self._last
+                else None
+            ),
+            "fleet_run_id": self._first.get("fleet_run_id") if self._first else None,
+            "windowed": True,
+        }
+        return events, stats
 
 
 def _parse(ts: str) -> datetime:
@@ -128,8 +196,14 @@ def build_run_timeline(
     run_status: str | None = None,
     campaign_id: str | None = None,
     lineage: dict[str, str] | None = None,
+    history_stats: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Project Game Tape steps and journal events into a vertical timeline."""
+    """Project Game Tape steps and journal events into a vertical timeline.
+
+    ``history_stats`` (from a TimelineWindow) supplies spine, counts and
+    gap facts computed incrementally; otherwise they are computed from
+    the supplied full event list.
+    """
     ordered = validate_timeline_events(events)
     terminal = next(
         (event for event in reversed(ordered) if event["event_type"] in TERMINAL_RUN_EVENTS),
@@ -140,16 +214,33 @@ def build_run_timeline(
         for event in ordered
     ):
         raise ValueError("contradictory terminal Run events in journal history")
-    if ordered:
+    if history_stats is not None:
+        started_at = history_stats["started_at"]
+        ended_at = history_stats["ended_at"]
+        duration = history_stats["duration_seconds"]
+        missing = history_stats["missing_ranges"]
+        event_count = history_stats["event_count"]
+        collapsed = history_stats["collapsed_process_events"]
+        missing_count = history_stats["missing_sequence_count"]
+        fleet_run_id = history_stats["fleet_run_id"]
+    elif ordered:
         started_at = ordered[0]["generated_at"]
         ended_at = ordered[-1]["generated_at"]
         duration = round((_parse(ended_at) - _parse(started_at)).total_seconds(), 3)
         present = {event["sequence"] for event in ordered}
         missing = _missing_ranges(present, ordered[0]["sequence"], ordered[-1]["sequence"])
+        event_count = len(ordered)
+        collapsed = sum(1 for event in ordered if event["event_type"] in _PROCESS_EVENT_TYPES)
+        missing_count = sum(item["to"] - item["from"] + 1 for item in missing)
+        fleet_run_id = ordered[0].get("fleet_run_id")
     else:
         started_at = ended_at = None
         duration = None
         missing = []
+        event_count = 0
+        collapsed = 0
+        missing_count = 0
+        fleet_run_id = None
     status = run_status or (
         {"RUN_COMPLETED": "COMPLETED", "RUN_CANCELLED": "CANCELLED", "RUN_FAILED": "FAILED"}.get(
             terminal["event_type"], "IN_PROGRESS"
@@ -226,7 +317,7 @@ def build_run_timeline(
 
     return {
         "schema": "oh-goon.run-timeline/v1",
-        "fleet_run_id": ordered[0].get("fleet_run_id") if ordered else None,
+        "fleet_run_id": fleet_run_id,
         "status": status,
         "campaign_id": campaign_id,
         "lineage": lineage or {},
@@ -234,13 +325,12 @@ def build_run_timeline(
         "ended_at": ended_at,
         "duration_seconds": duration,
         "steps": step_rows,
-        "event_count": len(ordered),
-        "collapsed_process_events": sum(
-            1 for event in ordered if event["event_type"] in _PROCESS_EVENT_TYPES
-        ),
+        "event_count": event_count,
+        "collapsed_process_events": collapsed,
         "incomplete_history": bool(missing),
         "missing_ranges": missing,
-        "missing_sequence_count": sum(item["to"] - item["from"] + 1 for item in missing),
+        "missing_sequence_count": missing_count,
+        "windowed": history_stats is not None,
     }
 
 
@@ -284,6 +374,11 @@ def render_run_timeline(
             lines.append(
                 f"  #{event.get('sequence')}  {_clock(event['generated_at'])}  "
                 f"{event['event_type']:<24} {detail}"
+            )
+        if timeline.get("windowed"):
+            lines.append(
+                f"  (recent window only — {timeline['event_count']} events observed; "
+                "full history: runs timeline --all without --follow)"
             )
         return "\n".join(lines)
     for step in timeline["steps"]:
