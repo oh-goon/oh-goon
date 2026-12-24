@@ -85,10 +85,26 @@ audit; the two gaps found here were fixed in the same change.
   admission emits one JSON value. Environment forwarding is an
   explicit allowlist; unit collisions and missing `systemd-run`
   fail closed.
+- Worker termination (2026-12-24, same fixture, `sleep 45`
+  workload): SIGKILL of the `oh-goon run` process left no
+  orphaned descendants (namespace `die-with-parent` custody),
+  produced no false success and no duplicate Run; the loop
+  stopped incomplete. Defect found: the interrupted Run
+  (`fleet-a7b0e96a…`) remains `IN_PROGRESS` — no existing owner
+  reconciles a killed Run to a settled outcome. The loop driver
+  now classifies signal deaths as `worker_interrupted` instead
+  of `admission_rejected`; Run-level reconciliation is still
+  open.
+- Durable evidence: with the workflow source removed entirely,
+  `runs timeline` and `runs list` still read the completed Run
+  from durable state alone.
+- Isolation preflight: a missing absolute executable now has
+  regression proof that the prerequisite probe refuses before
+  any workload launch.
 - Still unverified: logout survival, host reboot recovery,
-  worker-kill settlement, OpenCode termination mid-campaign,
-  and independent review. The historical verify-all outcome
-  remains `stop_incomplete / bound_scope_changed`.
+  interrupted-Run reconciliation, OpenCode termination
+  mid-campaign, and independent review. The historical
+  verify-all outcome remains `stop_incomplete / bound_scope_changed`.
 
 ## Still open (no owner yet)
 
