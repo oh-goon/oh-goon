@@ -271,29 +271,46 @@ class FleetPlanRunner:
     def execute(self, request: CapabilityExecutionRequest) -> OperationExecution:
         attempt = request.attempt
         target = cast(FleetPlanTarget, attempt.target)
-        execution = self._steps.execute_direct_run(
-            attempt.repository.path,
-            target.plan,
-            cancel_requested=request.cancel_requested,
-            repository_admission=request.repository_admission,
-            termination_requested=request.termination_requested,
-            output_observer=self._output_observer(request),
-            fleet_run_id=attempt.fleet_run_id,
-            repository_id=attempt.repository.repository_id,
-            lifecycle_observer=self._lifecycle_observer(request),
-            agent_delivery_for=self._agent_delivery_for(
-                target,
-                attempt.repository.repository_id,
+        try:
+            execution = self._steps.execute_direct_run(
+                attempt.repository.path,
+                target.plan,
+                cancel_requested=request.cancel_requested,
+                repository_admission=request.repository_admission,
+                termination_requested=request.termination_requested,
+                output_observer=self._output_observer(request),
+                fleet_run_id=attempt.fleet_run_id,
+                repository_id=attempt.repository.repository_id,
+                lifecycle_observer=self._lifecycle_observer(request),
+                agent_delivery_for=self._agent_delivery_for(
+                    target,
+                    attempt.repository.repository_id,
+                )
+                if target.agent_deliveries
+                else None,
+                pi_session_writer=request.pi_session_writer,
+                repair_context=target.agent_repair,
+                execution_target=target,
+                execution_limits=target.agent_repair.limits
+                if target.agent_repair is not None
+                else None,
             )
-            if target.agent_deliveries
-            else None,
-            pi_session_writer=request.pi_session_writer,
-            repair_context=target.agent_repair,
-            execution_target=target,
-            execution_limits=target.agent_repair.limits
-            if target.agent_repair is not None
-            else None,
-        )
+        except BaseException as error:
+            partial = error.__dict__.get("partial_plan_outcome")
+            if partial is not None:
+                try:
+                    after = self._steps.observe_repository(
+                        attempt.repository.path,
+                        target.plan,
+                        request.cancel_requested,
+                        termination_requested=request.termination_requested,
+                    ).fingerprint
+                    error.__dict__["partial_operation_execution"] = self._operation_execution(
+                        request, partial, after=after
+                    )
+                except Exception:
+                    pass
+            raise
         after = self._steps.observe_repository(
             attempt.repository.path,
             target.plan,

@@ -434,6 +434,15 @@ class FleetPlanRunExecutor:
                 )
             return outcome
         except BaseException as error:
+            # Preserve completed Step outcomes for interruption settlement:
+            # a cancelled Run must not lose valid results from Steps that
+            # already completed. The partial outcome is evidence only;
+            # settlement still decides the Run's terminal disposition.
+            if "sequence" in locals() and sequence is not None and sequence.results:
+                try:
+                    error.__dict__["partial_plan_outcome"] = self._outcome(sequence)
+                except Exception:
+                    pass
             if retain_package_scratch or uv_preparation_requires_retained_scratch(error):
                 retain_package_scratch = True
                 retained_note = (
