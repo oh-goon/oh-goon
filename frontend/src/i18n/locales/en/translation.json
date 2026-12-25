@@ -1000,6 +1000,8 @@
       "resourcesChanged": "resource policy changed",
       "failureChanged": "failure signature changed",
       "previousComparable": "Compare previous comparable run",
+      "notComparablePlan": "Timing is not compared: these runs use different plans. Per-run facts are shown without duration deltas.",
+      "notComparableReceipt": "Timing is not compared: one run has no recorded receipt duration. Per-run facts are shown without duration deltas.",
       "sharedScaleTitle": "Shared duration scale",
       "sharedScaleRange": "0–{{duration}}",
       "sharedScaleTruth": "Baseline and current use exactly the same X-axis scale. Neither bar is independently stretched to fill the chart.",

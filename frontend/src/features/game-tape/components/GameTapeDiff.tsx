@@ -26,16 +26,26 @@ export function GameTapeDiff({
   onBaselineChange(runId: string | null): void;
 }) {
   const { t } = useTranslation();
-  const sharedScale = diff ? gameTapeSharedElapsedScale([diff.base_duration_ms, diff.compared_duration_ms]) : null;
-  const stepSharedScale = diff ? gameTapeSharedElapsedScale((diff.repositories ?? []).flatMap((repository) => (repository.steps ?? []).flatMap((step) => [step.base_duration_ms, step.compared_duration_ms]))) : null;
+  // Timing comparison is eligible only for the same admitted plan with a
+  // recorded receipt duration on both sides (backend suppresses the deltas
+  // otherwise). Ineligible pairs still show per-run facts, never a delta.
+  const timingComparable = diff !== null
+    && diff.base_plan_id !== null && diff.base_plan_id !== undefined
+    && diff.compared_plan_id !== null && diff.compared_plan_id !== undefined
+    && !diff.plan_changed
+    && diff.base_duration_ms !== null && diff.base_duration_ms !== undefined
+    && diff.compared_duration_ms !== null && diff.compared_duration_ms !== undefined;
+  const sharedScale = diff && timingComparable ? gameTapeSharedElapsedScale([diff.base_duration_ms, diff.compared_duration_ms]) : null;
+  const stepSharedScale = diff && timingComparable ? gameTapeSharedElapsedScale((diff.repositories ?? []).flatMap((repository) => (repository.steps ?? []).flatMap((step) => [step.base_duration_ms, step.compared_duration_ms]))) : null;
   return <div className="game-tape-diff">
     <div className="game-tape-diff__controls"><label className="game-tape-diff__selector"><span>{t("gameTape.diff.compareWith")}</span><select value={baselineRunId ?? ""} onChange={(event) => onBaselineChange(event.target.value || null)}><option value="">{t("gameTape.diff.choose")}</option>{options.map((option) => <option key={option.runId} value={option.runId}>{option.label}</option>)}</select></label>{previousComparableRunId ? <button type="button" onClick={() => onBaselineChange(previousComparableRunId)}>{t("gameTape.diff.previousComparable")}</button> : null}</div>
     {loading ? <p className="muted">{t("gameTape.diff.loading")}</p> : null}
     {diff ? <>
+      {!timingComparable ? <p className="muted" role="status">{t(diff.plan_changed || diff.base_plan_id == null || diff.compared_plan_id == null ? "gameTape.diff.notComparablePlan" : "gameTape.diff.notComparableReceipt")}</p> : null}
       <dl className="game-tape-diff__summary">
         <div><dt>{t("gameTape.diff.base")}</dt><dd>{diff.base_run_id}<small>{shortSha(diff.base_plan_id)}</small></dd></div>
         <div><dt>{t("gameTape.diff.current")}</dt><dd>{diff.compared_run_id}<small>{shortSha(diff.compared_plan_id)}</small></dd></div>
-        <div><dt>{t("gameTape.diff.total")}</dt><dd>{duration(diff.base_duration_ms)} → {duration(diff.compared_duration_ms)}<small>{signedDuration(diff.duration_delta_ms)}</small></dd></div>
+        <div><dt>{t("gameTape.diff.total")}</dt><dd>{duration(diff.base_duration_ms)} → {duration(diff.compared_duration_ms)}{timingComparable ? <small>{signedDuration(diff.duration_delta_ms)}</small> : null}</dd></div>
         <div><dt>{t("gameTape.diff.plan")}</dt><dd>{diff.plan_changed ? t("gameTape.diff.changed") : t("gameTape.diff.same")}</dd></div>
       </dl>
       {sharedScale ? <section className="compact-card" aria-label={t("gameTape.diff.sharedScaleTitle")}>
@@ -60,7 +70,7 @@ export function GameTapeDiff({
             <strong>{step.step_id}</strong>
             <StepDurationCell status={step.base_status} value={step.base_duration_ms} spanMs={stepSharedScale?.spanMs ?? null} />
             <StepDurationCell status={step.compared_status} value={step.compared_duration_ms} spanMs={stepSharedScale?.spanMs ?? null} />
-            <DurationDelta value={step.duration_delta_ms} />
+            {timingComparable ? <DurationDelta value={step.duration_delta_ms} /> : <span aria-hidden="true">—</span>}
             <span>{[
               step.command_changed ? t("gameTape.diff.commandChanged") : null,
               step.provenance_changed ? t("gameTape.diff.provenanceChanged") : null,

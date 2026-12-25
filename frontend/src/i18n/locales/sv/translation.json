@@ -1000,6 +1000,8 @@
       "resourcesChanged": "resurspolicy ändrad",
       "failureChanged": "felsignatur ändrad",
       "previousComparable": "Jämför med föregående jämförbara körning",
+      "notComparablePlan": "Tiden jämförs inte: körningarna använder olika planer. Per-körningsfakta visas utan tidsdifferenser.",
+      "notComparableReceipt": "Tiden jämförs inte: en körning saknar registrerad kvittotid. Per-körningsfakta visas utan tidsdifferenser.",
       "sharedScaleTitle": "Gemensam varaktighetsskala",
       "sharedScaleRange": "0–{{duration}}",
       "sharedScaleTruth": "Baslinje och aktuell körning använder exakt samma X-axelskala. Ingen stapel sträcks självständigt för att fylla diagrammet.",

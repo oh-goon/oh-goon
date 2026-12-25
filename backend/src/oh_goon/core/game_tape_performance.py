@@ -47,10 +47,20 @@ def project_game_tape_performance(
 
 
 def _previous_comparable_run_id(current: GameTape, prior: tuple[GameTape, ...]) -> str | None:
+    """Newest prior run eligible for run-total timing, per ``_run_comparison``.
+
+    ``prior`` is already restricted to the same plan. A failed or
+    receipt-less run has no timing baseline, so it must not be offered as
+    the previous comparable run even though its repository set matches.
+    """
     repository_ids = frozenset(item.repository.repository_id for item in current.repositories)
     for tape in prior:
         candidate_ids = frozenset(item.repository.repository_id for item in tape.repositories)
-        if candidate_ids == repository_ids:
+        if (
+            candidate_ids == repository_ids
+            and tape.status is GameTapeStatus.PASSED
+            and tape.receipt.duration_ms is not None
+        ):
             return tape.fleet_run_id
     return None
 

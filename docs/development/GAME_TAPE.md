@@ -216,6 +216,8 @@ The browser localizes and renders these facts but does not choose comparison run
 
 `compare_game_tapes()` compares exactly two canonical Game Tape projections. It is deliberately narrow: run/plan identity and duration, repository commit/branch, per-step status/duration, exact-command change, and safe provenance-source change. The API does not expose a generic arbitrary JSON diff framework, and the browser does not recreate execution semantics to compare runs.
 
+Timing deltas are comparable only when both tapes carry the same admitted `plan_id` and a recorded receipt duration; otherwise `duration_delta_ms` is `null` at run and step level (per-run facts are still shown) and the browser suppresses the shared duration scale and delta badges. The Performance baseline applies the same eligibility to its "previous comparable run": same plan, same repository set, `PASSED`, and a recorded receipt duration.
+
 ### Search
 
 Run-level Search filters the backend Game Tape projection in memory. It covers step identity/kind/status, exact commands, safe environment source names, declared outputs, `why` facts, failure fingerprints, and repository requirements. It also searches currently retained bounded transient output chunks in the active or sealed process-local window. There is no persisted search index or second cache/source of truth. Raw-log text is absent from durable history; the sealed debugging window expires after its ten-minute handoff or is lost on process restart.

@@ -151,7 +151,9 @@ def test_performance_uses_newest_successful_same_plan_repository_samples(tmp_pat
 
     assert report.history_candidates_considered == 6
     assert report.comparable_plan_runs == 5
-    assert report.previous_comparable_run_id == "run-failed"
+    # run-failed and run-other-repo precede run-3 but are not timing-eligible
+    # (failed outcome / different repository set); the newest eligible run wins.
+    assert report.previous_comparable_run_id == "run-3"
     assert report.run_timing.baseline.sample_run_ids == ("run-3", "run-2", "run-1")
     assert report.run_timing.baseline.median_duration_ms == 1200
     assert report.run_timing.delta_ms == 800
@@ -165,6 +167,64 @@ def test_performance_uses_newest_successful_same_plan_repository_samples(tmp_pat
     assert step.timing.baseline.minimum_duration_ms == 1000
     assert step.timing.baseline.maximum_duration_ms == 1400
     assert step.timing.baseline.sample_count == 3
+
+
+def test_previous_comparable_run_skips_receipt_less_passed_run(tmp_path: Path) -> None:
+    repository = RepositoryIdentity(path=tmp_path / "repo")
+    plan = _plan()
+    current = _detail("run-current", repository, plan, 2000)
+    receipt_less_tape = _detail("run-receipt-less", repository, plan, 1100).game_tape
+    receipt_less = receipt_less_tape.model_copy(
+        update={"receipt": receipt_less_tape.receipt.model_copy(update={"finished_at": None})}
+    )
+    assert receipt_less.receipt.duration_ms is None
+    eligible = _detail("run-eligible", repository, plan, 1000)
+
+    report = project_game_tape_performance(
+        current.game_tape, (receipt_less, eligible.game_tape), sample_limit=10
+    )
+
+    assert report.previous_comparable_run_id == "run-eligible"
+    assert report.run_timing.baseline.sample_run_ids == ("run-eligible",)
+
+
+def test_compare_game_tapes_suppresses_timing_deltas_for_different_plans(
+    tmp_path: Path,
+) -> None:
+    from oh_goon.core.game_tape_comparison import compare_game_tapes
+
+    repository = RepositoryIdentity(path=tmp_path / "repo")
+    base = _detail("run-base", repository, _plan(), 1000)
+    compared = _detail("run-compared", repository, _plan("other-plan"), 2500)
+
+    diff = compare_game_tapes(base.game_tape, compared.game_tape)
+
+    assert diff.plan_changed is True
+    assert diff.duration_delta_ms is None
+    # Per-run facts remain, but no step timing delta is presented.
+    assert diff.repositories[0].steps[0].duration_delta_ms is None
+    assert diff.repositories[0].steps[0].base_duration_ms == 1000
+    assert diff.repositories[0].steps[0].compared_duration_ms == 2500
+
+
+def test_compare_game_tapes_suppresses_timing_deltas_without_receipt(
+    tmp_path: Path,
+) -> None:
+    from oh_goon.core.game_tape_comparison import compare_game_tapes
+
+    repository = RepositoryIdentity(path=tmp_path / "repo")
+    plan = _plan()
+    base_tape = _detail("run-base", repository, plan, 1000).game_tape
+    base = base_tape.model_copy(
+        update={"receipt": base_tape.receipt.model_copy(update={"finished_at": None})}
+    )
+    compared = _detail("run-compared", repository, plan, 2500)
+
+    diff = compare_game_tapes(base, compared.game_tape)
+
+    assert diff.plan_changed is False
+    assert diff.duration_delta_ms is None
+    assert diff.repositories[0].steps[0].duration_delta_ms is None
 
 
 def test_performance_reports_no_baseline_without_prior_successful_timing(tmp_path: Path) -> None:

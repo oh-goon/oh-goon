@@ -12,7 +12,15 @@ from oh_goon.core.models.game_tape import (
 
 
 def compare_game_tapes(base_tape: GameTape, compared_tape: GameTape) -> GameTapeRunDiff:
-    """Compare two already-projected canonical Game Tapes."""
+    """Compare two already-projected canonical Game Tapes.
+
+    Timing deltas are comparable only when both tapes carry the same admitted
+    plan identity and a recorded receipt duration. Incompatible executions
+    still expose per-run facts (status, command, provenance), but no duration
+    delta is computed for them, so a different plan or a missing receipt
+    cannot be presented as a timing regression or improvement.
+    """
+    timing_comparable = _timing_comparable(base_tape, compared_tape)
     base_repositories = {item.repository.repository_id: item for item in base_tape.repositories}
     compared_repositories = {
         item.repository.repository_id: item for item in compared_tape.repositories
@@ -26,19 +34,36 @@ def compare_game_tapes(base_tape: GameTape, compared_tape: GameTape) -> GameTape
         plan_changed=base_tape.plan_id != compared_tape.plan_id,
         base_duration_ms=base_tape.receipt.duration_ms,
         compared_duration_ms=compared_tape.receipt.duration_ms,
-        duration_delta_ms=_delta(base_tape.receipt.duration_ms, compared_tape.receipt.duration_ms),
+        duration_delta_ms=(
+            _delta(base_tape.receipt.duration_ms, compared_tape.receipt.duration_ms)
+            if timing_comparable
+            else None
+        ),
         repositories=tuple(
             _repository_diff(
-                base_repositories.get(repository_id), compared_repositories.get(repository_id)
+                base_repositories.get(repository_id),
+                compared_repositories.get(repository_id),
+                timing_comparable=timing_comparable,
             )
             for repository_id in repository_ids
         ),
     )
 
 
+def _timing_comparable(base_tape: GameTape, compared_tape: GameTape) -> bool:
+    return (
+        base_tape.plan_id is not None
+        and base_tape.plan_id == compared_tape.plan_id
+        and base_tape.receipt.duration_ms is not None
+        and compared_tape.receipt.duration_ms is not None
+    )
+
+
 def _repository_diff(
     base: GameTapeRepositoryExecution | None,
     compared: GameTapeRepositoryExecution | None,
+    *,
+    timing_comparable: bool,
 ) -> GameTapeRepositoryDiff:
     representative = compared or base
     assert representative is not None
@@ -59,7 +84,12 @@ def _repository_diff(
         toolchain_changed=_toolchain_identity(base) != _toolchain_identity(compared),
         isolation_changed=_isolation_identity(base) != _isolation_identity(compared),
         steps=tuple(
-            _step_diff(base_steps.get(step_id), compared_steps.get(step_id)) for step_id in step_ids
+            _step_diff(
+                base_steps.get(step_id),
+                compared_steps.get(step_id),
+                timing_comparable=timing_comparable,
+            )
+            for step_id in step_ids
         ),
     )
 
@@ -75,6 +105,8 @@ def _steps_by_id(
 def _step_diff(
     base: GameTapeStepExecution | None,
     compared: GameTapeStepExecution | None,
+    *,
+    timing_comparable: bool,
 ) -> GameTapeStepDiff:
     representative = compared or base
     assert representative is not None
@@ -84,9 +116,13 @@ def _step_diff(
         compared_status=compared.status if compared is not None else None,
         base_duration_ms=base.duration_ms if base is not None else None,
         compared_duration_ms=compared.duration_ms if compared is not None else None,
-        duration_delta_ms=_delta(
-            base.duration_ms if base is not None else None,
-            compared.duration_ms if compared is not None else None,
+        duration_delta_ms=(
+            _delta(
+                base.duration_ms if base is not None else None,
+                compared.duration_ms if compared is not None else None,
+            )
+            if timing_comparable
+            else None
         ),
         command_changed=_command(base) != _command(compared),
         provenance_changed=_provenance(base) != _provenance(compared),

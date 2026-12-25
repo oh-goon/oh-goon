@@ -103,3 +103,11 @@ Every new metric must define source, unit, aggregation and missing-data semantic
 `GET /fleet/runs/observations` is a bounded read projection over canonical Run/Game Tape facts. It accepts one common `day | week | month` bucketing path plus optional Plan/repository filters and repository pagination. Cells contain counts of existing `GameTapeStatus` values. The browser does not aggregate raw Runs itself.
 
 Grid drill-down reuses `GET /fleet/runs` with repository/time/Plan filters and then the normal Run → Game Tape → Goon → Step → evidence path. No grid-specific detail model exists.
+
+Phase O (O02) assessed the grid for a repeated-failure identification gap and
+rejected a change: each cell already renders one chip per recorded status with
+a symbol, count and status text (`ExecutionTimelineGrid`), cells are keyboard
+buttons with an accessible run/status label, and the bounded/filterable
+drill-down is covered by `frontend/e2e/fleet-scale.spec.ts` and
+`frontend/e2e/accessibility.spec.ts`. No concrete repeated-failure gap was
+demonstrated, so no grid change was made.
