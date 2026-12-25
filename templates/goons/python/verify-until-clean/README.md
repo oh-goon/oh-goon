@@ -42,3 +42,5 @@ unresolved callers, call-limit truncations, previews — never block clean.
 Each fix round receives the issue report bound to the producing packet's
 evidence identity and freshness. Native diagnostics and exit codes are
 recorded in the Run; no host-specific output format is imposed.
+
+Artifact retention follows the [retention contract](../../../../docs/development/TEMPLATE_ARTIFACT_RETENTION.md).

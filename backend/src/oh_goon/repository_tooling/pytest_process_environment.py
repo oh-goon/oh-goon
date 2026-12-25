@@ -121,8 +121,17 @@ def resolve_pytest_invocation(
     if any(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is None for name in resume_environment):
         raise ValueError("resume-env requires an environment variable name")
     cwd = Path.cwd().resolve()
-    config = (cwd / pytest_config).resolve()
     selected_source = ROOT if source_root is None else source_root.resolve(strict=True)
+    # Relative config paths resolve against the caller's CWD when
+    # present there (the batch CLI passes backend-relative configs),
+    # else against the source root (library callers use the default
+    # backend/pyproject.toml from any CWD).
+    if pytest_config.is_absolute():
+        config = pytest_config.resolve()
+    elif (cwd / pytest_config).is_file():
+        config = (cwd / pytest_config).resolve()
+    else:
+        config = (selected_source / pytest_config).resolve()
     if source_root is not None and (
         not selected_source.is_dir()
         or not cwd.is_relative_to(selected_source)

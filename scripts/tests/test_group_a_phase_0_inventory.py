@@ -22,6 +22,7 @@ EXPECTED_MUTATION_ROUTES = {
             "cancel_fleet_run",
             "export_run_artifact",
             "continue_agent_campaign",
+            "control_agent_campaign",
         }
     ),
     "fleet_executors": frozenset(

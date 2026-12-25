@@ -83,9 +83,15 @@ def _backend_version() -> str:
 def _frontend_version() -> str:
     _require_regular(FRONTEND_PACKAGE, "frontend/package.json")
     payload = _run(("npm", "pkg", "get", "version"), cwd=ROOT / "frontend")
-    value = json.loads(payload)
+    try:
+        value = json.loads(payload)
+    except ValueError:
+        value = None
     if not isinstance(value, str):
-        raise RuntimeError("npm pkg get version did not return a string")
+        # Newer npm prints the bare version without JSON quoting.
+        if re.fullmatch(r"\d+\.\d+\.\d+", payload):
+            return payload
+        raise RuntimeError("npm pkg get version did not return a version string")
     return value
 
 

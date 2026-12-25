@@ -1,6 +1,6 @@
 # Verify-fix loop
 
-Classification: preview-only fixture (draft)
+Classification: preview-only-fixture
 
 A generic nested loop for "run a check, fix it, rerun":
 
