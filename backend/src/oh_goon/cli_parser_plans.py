@@ -476,6 +476,13 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
         help="Re-render the timeline as new journal events arrive until the Run completes",
     )
     timeline.add_argument(
+        "--duration-seconds",
+        type=float,
+        default=None,
+        help="With --follow, exit after this many seconds of observation "
+        "(Run keeps running); terminal settlement exits earlier",
+    )
+    timeline.add_argument(
         "--chain",
         action="store_true",
         help="Render the lineage chain (reruns/readmissions) as iterations, oldest first",

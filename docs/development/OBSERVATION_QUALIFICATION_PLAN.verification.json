@@ -1,0 +1,70 @@
+{
+  "O01": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "justification": null,
+    "phase": "O01",
+    "phase_digest": "sha256:ff953103ad572b4807005d2dcd9e3dfeb91caad0d154433136bf07cd1171ef91",
+    "plan_id": "observation-progress-qualification",
+    "recorded_at": "2026-12-25T16:32:05.428879+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted"
+  },
+  "O02": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "justification": null,
+    "phase": "O02",
+    "phase_digest": "sha256:20200057a43d56946161d5b766d65358d95d9bfb551b752b914b6973053f9c23",
+    "plan_id": "observation-progress-qualification",
+    "recorded_at": "2026-12-25T16:32:07.074997+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted"
+  },
+  "O03": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "justification": null,
+    "phase": "O03",
+    "phase_digest": "sha256:b453b002387177a74d69230f173753a709134d327b338dacf5de0f037e0616a7",
+    "plan_id": "observation-progress-qualification",
+    "recorded_at": "2026-12-25T16:32:08.703758+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted"
+  },
+  "O04": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "justification": null,
+    "phase": "O04",
+    "phase_digest": "sha256:da2b20f581c4be4a5f07ebefc4f8c5d4bc7cc4ddd6bd86ac634594f870aa42a3",
+    "plan_id": "observation-progress-qualification",
+    "recorded_at": "2026-12-25T16:32:10.375291+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted"
+  }
+}

@@ -402,14 +402,32 @@ def render_run_timeline(
     show_all: bool,
     events: list[dict[str, Any]],
     show_attempts: bool = False,
+    observed_at: datetime | None = None,
 ) -> str:
-    """Render the vertical timeline (Temporal-style) as text."""
-    header = (
-        f"Run {timeline['fleet_run_id']} — {timeline['status']} · "
-        f"{format_duration(timeline['duration_seconds'])}"
-        if timeline["duration_seconds"] is not None
-        else f"Run {timeline['fleet_run_id']} — {timeline['status']}"
-    )
+    """Render the vertical timeline (Temporal-style) as text.
+
+    For a non-terminal Run, elapsed and remaining time are measured
+    against the observation instant, not the last Journal event:
+    native agent steps emit no events while working, so anchoring
+    to ``ended_at`` would freeze the clock. Terminal Runs render
+    only recorded timestamps, so their timing is immutable.
+    """
+    from datetime import UTC
+
+    active = timeline["status"] not in {"COMPLETED", "CANCELLED", "FAILED"}
+    observed = observed_at or datetime.now(UTC)
+    if active and timeline.get("started_at"):
+        header = (
+            f"Run {timeline['fleet_run_id']} — {timeline['status']} · "
+            f"{format_duration((observed - _parse(timeline['started_at'])).total_seconds())}"
+        )
+    elif timeline["duration_seconds"] is not None:
+        header = (
+            f"Run {timeline['fleet_run_id']} — {timeline['status']} · "
+            f"{format_duration(timeline['duration_seconds'])}"
+        )
+    else:
+        header = f"Run {timeline['fleet_run_id']} — {timeline['status']}"
     lines = [header]
     context: list[str] = []
     if timeline.get("campaign_id"):
@@ -443,8 +461,9 @@ def render_run_timeline(
         parallel = f"  ∥ {', '.join(step['parallel_with'])}" if step["parallel_with"] else ""
         if step["duration_seconds"] is not None:
             duration = format_duration(step["duration_seconds"])
-        elif step["started_at"] and timeline["ended_at"]:
-            elapsed = (_parse(timeline["ended_at"]) - _parse(step["started_at"])).total_seconds()
+        elif step["started_at"] and (active or timeline["ended_at"]):
+            end_ref = observed if active else _parse(timeline["ended_at"])
+            elapsed = (end_ref - _parse(step["started_at"])).total_seconds()
             duration = f"elapsed {format_duration(elapsed)}"
             if step.get("timeout_seconds"):
                 remaining = step["timeout_seconds"] - elapsed

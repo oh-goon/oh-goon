@@ -615,11 +615,26 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         return 0
 
     if args.follow:
+        if getattr(args, "duration_seconds", None) is not None and not (
+            isinstance(args.duration_seconds, (int, float)) and args.duration_seconds > 0
+        ):
+            raise InvalidRequest("--duration-seconds requires a positive number")
         window = TimelineWindow()
         after = 0
         consecutive_failures = 0
+        observation_started = time.monotonic()
         try:
             while True:
+                duration_seconds = getattr(args, "duration_seconds", None)
+                if duration_seconds is not None and (
+                    time.monotonic() - observation_started >= duration_seconds
+                ):
+                    print(
+                        "Observation window elapsed; the Run continues "
+                        "independently of this observer.",
+                        file=sys.stderr,
+                    )
+                    return 0
                 try:
                     batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
                     consecutive_failures = 0

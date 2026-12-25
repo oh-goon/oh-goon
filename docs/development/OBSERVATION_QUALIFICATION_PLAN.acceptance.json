@@ -1,0 +1,12 @@
+{
+  "accepted_at": "2026-12-25T16:32:06.218144+00:00",
+  "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+  "phases": [
+    "O01",
+    "O02",
+    "O03",
+    "O04"
+  ],
+  "plan_id": "observation-progress-qualification",
+  "revision": 1
+}

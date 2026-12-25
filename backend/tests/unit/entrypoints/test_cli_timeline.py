@@ -196,6 +196,61 @@ def test_missing_sequences_are_compact_ranges() -> None:
     assert timeline["incomplete_history"] is False
 
 
+def test_running_step_elapsed_uses_observation_time_not_last_event() -> None:
+    """O01: a running step's elapsed must advance with the observation
+    instant even when no new Journal events arrive."""
+    from datetime import UTC, datetime
+
+    running_step = _step(
+        "agent.work",
+        1,
+        "RUNNING",
+        "2026-12-23T10:00:00.000000Z",
+        "2026-12-23T10:00:00.000000Z",
+    )
+    running_step["finished_at"] = None
+    running_step["duration_ms"] = None
+    running_step["timeout_seconds"] = 3600
+    steps = [running_step]
+    events = [_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")]
+    timeline = build_run_timeline(steps, events, run_status="RUNNING")
+    early = render_run_timeline(
+        timeline, show_all=False, events=events,
+        observed_at=datetime(2026, 12, 23, 10, 10, 0, tzinfo=UTC),
+    )
+    late = render_run_timeline(
+        timeline, show_all=False, events=events,
+        observed_at=datetime(2026, 12, 23, 10, 30, 0, tzinfo=UTC),
+    )
+    assert "elapsed 10m00.0s" in early and "remaining 50m00.0s" in early
+    assert "elapsed 30m00.0s" in late and "remaining 30m00.0s" in late
+
+
+def test_terminal_run_timing_is_immutable_to_observation_time() -> None:
+    from datetime import UTC, datetime
+
+    steps = [
+        _step(
+            "agent.work",
+            1,
+            "PASSED",
+            "2026-12-23T10:00:00.000000Z",
+            "2026-12-23T10:05:00.000000Z",
+        )
+    ]
+    events = [
+        _event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z"),
+        _event(2, "RUN_COMPLETED", "2026-12-23T10:05:00.000000Z"),
+    ]
+    timeline = build_run_timeline(steps, events, run_status="COMPLETED")
+    text = render_run_timeline(
+        timeline, show_all=False, events=events,
+        observed_at=datetime(2026, 12, 23, 12, 0, 0, tzinfo=UTC),
+    )
+    assert "5m00.0s" in text
+    assert "elapsed" not in text
+
+
 def test_render_shows_agent_identity_failure_reason_and_remaining() -> None:
     steps = [
         _step(
@@ -276,7 +331,14 @@ def test_running_step_shows_elapsed_limit_and_remaining() -> None:
         _event(3, "PROCESS_STARTED", "2026-12-23T10:59:42.000000Z"),
     ]
     timeline = build_run_timeline(steps, events, run_status="RUNNING")
-    text = render_run_timeline(timeline, show_all=False, events=events)
+    from datetime import UTC, datetime
+
+    text = render_run_timeline(
+        timeline,
+        show_all=False,
+        events=events,
+        observed_at=datetime(2026, 12, 23, 10, 59, 42, tzinfo=UTC),
+    )
     assert "elapsed 59m42.0s" in text
     assert "limit 1h00m00.0s" in text
     assert "remaining 18.0s" in text
@@ -440,6 +502,44 @@ def test_follow_all_rejected(
     )
     with pytest.raises(InvalidRequest, match="--all"):
         _timeline(runtime, args)
+
+
+def test_timeline_follow_duration_window_exits_without_terminal_event(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """O03: --duration-seconds bounds observation; the Run is not terminal
+    and the exit reason is distinct from settlement or cancellation."""
+    runtime = _fake_runtime(
+        [
+            _fake_batch(
+                [_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")],
+                has_more=True,
+                next_sequence=1,
+            ),
+        ]
+    )
+    monkeypatch.setattr("oh_goon.cli_plan_run_readback.time.sleep", lambda *_: None)
+    readings = iter([0.0, 10.0])
+    monkeypatch.setattr(
+        "oh_goon.cli_plan_run_readback.time.monotonic", lambda: next(readings, 10.0)
+    )
+    args = argparse.Namespace(
+        command="runs",
+        runs_command="timeline",
+        fleet_run_id="fleet-1",
+        follow=True,
+        duration_seconds=5.0,
+        event=None,
+        all_events=False,
+        as_json=False,
+        chain=False,
+        attempts=False,
+        html=None,
+        open=False,
+        force=False,
+    )
+    assert _timeline(runtime, args) == 0
+    assert "Observation window elapsed" in capsys.readouterr().err
 
 
 def test_timeline_follow_rerenders_until_terminal_event(

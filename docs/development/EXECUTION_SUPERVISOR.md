@@ -34,6 +34,15 @@ sleep-polling):
    was verified independently — candidate acceptance and Run outcome
    remain separate facts.
 
+Liveness and progress are separate facts. During a native agent Step,
+liveness is process supervision (the harness process is alive); progress
+is explicitly unknown unless the harness reports tool activity, which
+arrives only as an untrusted claim (`NativeAgentObservation`). The
+timeline therefore shows advancing elapsed time and deadline remaining
+for active Steps, but never infers productive progress from CPU use or
+process presence. Native harnesses own their configuration and
+authentication; OH-Goon never reconstructs harness progress streams.
+
 ## Run submission and durable authority
 
 [`FleetRunControlPlane`](../../backend/src/oh_goon/services/fleet_run_control_plane.py)
