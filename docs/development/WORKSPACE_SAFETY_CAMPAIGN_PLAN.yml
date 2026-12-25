@@ -1,0 +1,265 @@
+schema_version: oh-goon.implementation-plan/v1
+kind: implementation
+plan_id: workspace-safety-blind-verification
+revision: 1
+objective: >-
+  Make native agentic verification safe and low-orchestration: evidence-bound
+  milestone acceptance, genuinely blind verification preparation, workspace
+  authorization independent of harness duplication, and native Git worktree
+  compatibility where provably safe, reusing existing owners throughout.
+requirements:
+  - id: R-M01
+    statement: Milestone acceptance requires current verification evidence; acceptance, evidence admission and execution are unambiguous.
+    acceptance: Accepting a phase without current phase-digest evidence is refused; status distinguishes accepted, admitted and verified.
+  - id: R-M02
+    statement: Blind verification isolation requirements are explicit, testable and fail closed where unenforceable.
+    acceptance: Threat model recorded with exposure paths and enforcement; tests prove history/objects exposure is closed or blocked.
+  - id: R-M03
+    statement: Workspace authorization is separable from harness and model configuration; authorized temporary roots need no duplicated profile configuration.
+    acceptance: A workspace root can be added to an existing profile reusing its inference profile and harness definition.
+  - id: R-M04
+    statement: Authorized native linked worktrees operate safely without weakening workspace authority.
+    acceptance: Linked worktrees are either admitted with metadata-scoped mounts proven by tests, or the restriction remains with a recorded proof of safety rationale.
+  - id: R-M05
+    statement: Destructive workspace cleanup cannot destroy unrelated user work.
+    acceptance: Native retirement remains identity-pinned and dirty-refusing; no new destructive path is introduced.
+  - id: R-M06
+    statement: Blind verification preparation produces a genuinely blind, candidate-bound environment from existing owners.
+    acceptance: A prepared blind target exposes no excluded answers through working tree, Git history, objects, refs or symlinks, and remains attributable to the original candidate.
+  - id: R-M07
+    statement: Verification input and output requirements are declarative and enforced through existing owners.
+    acceptance: Declared inputs are validated before execution and outputs before acceptance; invalid inputs block, invalid outputs enter correction.
+  - id: R-M08
+    statement: Workspace preparation and verification are ordinary capabilities of the existing native execution loop.
+    acceptance: An equivalent Phase O verification runs without manual profile, clone, answer-removal or venv orchestration outside the GOON lifecycle.
+  - id: R-M09
+    statement: Evidence is reused incrementally; unchanged valid evidence is not re-executed.
+    acceptance: Phase-digest applicability is honored; unaffected scopes are not re-verified on iteration.
+  - id: R-M10
+    statement: Improvements are general capabilities, not Phase O special cases.
+    acceptance: Extension review covers ordinary, worktree, read-only, blind, benchmark and held-out scenarios without new loops or authorities.
+  - id: R-M11
+    statement: Phase O is requalified under the improved mechanism with limitations recorded.
+    acceptance: Phase O verification re-executed in a genuinely blind environment; prior evidence validity reassessed.
+  - id: R-M12
+    statement: Final architecture review accounts for every requirement.
+    acceptance: All requirements accepted, deferred with justification, or blocked with evidence; no duplicated responsibilities.
+phases:
+  - id: M01
+    title: Admission, verification and acceptance semantics
+    owner: backend campaign plan owner
+    timeout_seconds: 3600
+    verification: Focused campaign-plan tests pass; acceptance without current evidence is refused in recorded evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [campaign plan accept, verify, status semantics]
+    non_scope: [new lifecycle state machine, execution changes]
+    stop_conditions: [evidence model cannot distinguish admission from execution]
+    tasks:
+      - id: M01.1
+        title: Gate phase acceptance on current phase-digest evidence
+        requirement_ids: [R-M01]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Accept refuses phases whose evidence is missing or stale; existing acceptance records for verified phases unaffected.
+      - id: M01.2
+        title: Clarify acceptance versus campaign qualification in status output
+        requirement_ids: [R-M01]
+        acceptance: Status distinguishes accepted, evidence-admitted and verified; tests pass.
+  - id: M02
+    title: Blind verification threat model
+    owner: backend agent authoring sources
+    depends_on: [M01]
+    timeout_seconds: 3600
+    verification: Threat model recorded; focused tests pass proving Git-history exposure paths are detected or blocked.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [blind capture threat model, exposure-path tests]
+    non_scope: [preparation implementation, new sandbox engine]
+    stop_conditions: [exposure path cannot be tested in a fixture]
+    tasks:
+      - id: M02.1
+        title: Record blind verification threat model with exposure paths
+        requirement_ids: [R-M02]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Working tree, HEAD, history, objects, refs, symlinks, inherited context and network paths each have an enforcement statement.
+      - id: M02.2
+        title: Add fixture tests proving history exposure is detectable
+        requirement_ids: [R-M02]
+        acceptance: Tests show answers reachable via Git history in a plain clone and that the blind scan does not cover objects.
+  - id: M03
+    title: Workspace authorization separation
+    owner: backend native setup owner
+    depends_on: [M01]
+    timeout_seconds: 3600
+    verification: Focused setup tests pass; root extension reuses inference profile and harness definition.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [agent setup workspace root extension]
+    non_scope: [new profile manager, authorization weakening]
+    stop_conditions: [root extension would bypass profile identity checks]
+    tasks:
+      - id: M03.1
+        title: Allow adding a workspace root to an existing native profile
+        requirement_ids: [R-M03]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Setup can extend workspace_roots of an existing profile without duplicating inference or harness configuration; idempotent.
+  - id: M04
+    title: Native Git worktree compatibility
+    owner: backend process isolation owner
+    depends_on: [M02, M03]
+    timeout_seconds: 7200
+    verification: Focused isolation tests pass for the admitted worktree shape; shared-metadata masking proven or restriction re-proven.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [linked worktree Git layout validation, metadata-scoped mounts]
+    non_scope: [general external path access, shared repository mutation]
+    stop_conditions: [shared commondir cannot be masked without weakening authority]
+    tasks:
+      - id: M04.1
+        title: Admit authorized linked worktrees with metadata-scoped mounts
+        requirement_ids: [R-M04]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: A linked worktree with contained gitdir mounts only its own metadata; shared commondir is never mounted; forged metadata rejected in tests.
+      - id: M04.2
+        title: Record worktree safety rationale and limitations
+        requirement_ids: [R-M04]
+        acceptance: Accepted shape and remaining restrictions documented at the isolation owner.
+  - id: M05
+    title: Safe workspace lifecycle and cleanup
+    owner: backend workspace authority
+    depends_on: [M03]
+    timeout_seconds: 3600
+    verification: Focused workspace tests pass; dirty and identity-race refusals recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [worktree retirement guards]
+    non_scope: [new lifecycle engine, forced removal paths]
+    stop_conditions: [retirement guard demonstrably insufficient]
+    tasks:
+      - id: M05.1
+        title: Confirm native retirement guards cover dirty and identity races
+        requirement_ids: [R-M05]
+        acceptance: Existing identity-pinned, dirty-refusing retirement proven by focused tests; no code change if already sufficient.
+  - id: M06
+    title: Enforceable blind verification preparation
+    owner: backend agent authoring sources
+    depends_on: [M02, M04]
+    timeout_seconds: 7200
+    verification: Focused preparation tests pass; prepared blind target exposes no excluded answers via any tested path and binds to candidate identity.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [sanitized source snapshot preparation, candidate binding]
+    non_scope: [new sandbox engine, certification-specific orchestrator]
+    stop_conditions: [candidate identity cannot be bound to sanitized representation]
+    tasks:
+      - id: M06.1
+        title: Prepare sanitized blind snapshots from candidate capture
+        requirement_ids: [R-M06]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Prepared target contains captured members only, no .git history, no excluded paths; digest binds snapshot to candidate.
+      - id: M06.2
+        title: Verify blindness of prepared targets with adversarial tests
+        requirement_ids: [R-M06]
+        acceptance: Tests attempt recovery via history, objects, symlinks and parent paths and fail closed.
+  - id: M07
+    title: Native input and output verification contracts
+    owner: backend plan and Goon owners
+    depends_on: [M01]
+    timeout_seconds: 7200
+    verification: Focused contract tests pass; invalid inputs block execution and invalid outputs enter correction.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [declarative verification inputs and outputs, output validation]
+    non_scope: [parallel verification authority, DAG execution]
+    stop_conditions: [contract requires a second verification owner]
+    tasks:
+      - id: M07.1
+        title: Declare verification inputs and outputs on phases and Goons
+        requirement_ids: [R-M07]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Inputs validated before execution; outputs validated before acceptance through existing owners.
+      - id: M07.2
+        title: Route output-contract failures into existing correction
+        requirement_ids: [R-M07]
+        acceptance: Invalid outputs are recorded as failures, not silent passes, in tests.
+  - id: M08
+    title: Native agentic loop integration
+    owner: backend fleet plan owners
+    depends_on: [M03, M06, M07]
+    timeout_seconds: 7200
+    verification: End-to-end focused integration proof passes without manual profile, clone or venv orchestration.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [readiness checks, workspace preparation, verification environment preparation]
+    non_scope: [new loop, scheduler, daemon]
+    stop_conditions: [integration requires a competing execution authority]
+    tasks:
+      - id: M08.1
+        title: Prepare verification environments inside the existing loop
+        requirement_ids: [R-M08]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Verification prerequisites (environment, tools, blind target) are prepared by existing owners before the verification Step.
+  - id: M09
+    title: Evidence reuse and incremental verification
+    owner: backend campaign plan owner
+    depends_on: [M01, M08]
+    timeout_seconds: 3600
+    verification: Focused tests pass; unchanged phase evidence is reused and stale evidence is re-verified.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [phase-digest evidence applicability]
+    non_scope: [new evidence store, blanket re-verification]
+    stop_conditions: [applicability cannot be proven from digests]
+    tasks:
+      - id: M09.1
+        title: Honor phase-digest evidence reuse across iterations
+        requirement_ids: [R-M09]
+        acceptance: Current evidence is not re-executed; stale evidence is re-verified; tests pass.
+  - id: M10
+    title: Extension-point review
+    owner: backend architecture owners
+    depends_on: [M08]
+    timeout_seconds: 3600
+    verification: Extension review recorded; each scenario maps to an existing owner.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [extension scenarios review]
+    non_scope: [new frameworks, new loops]
+    stop_conditions: [scenario requires a new authority]
+    tasks:
+      - id: M10.1
+        title: Review extension scenarios against existing owners
+        requirement_ids: [R-M10]
+        acceptance: Ordinary, worktree, read-only, blind, benchmark and held-out scenarios each map to existing owners without new loops.
+  - id: M11
+    title: Requalify Phase O
+    owner: backend verification owners
+    depends_on: [M06, M08]
+    timeout_seconds: 3600
+    verification: Phase O verification re-executed in a genuinely blind environment; limitations recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [Phase O requalification]
+    non_scope: [rewriting historical evidence]
+    stop_conditions: [blind preparation cannot establish isolation]
+    tasks:
+      - id: M11.1
+        title: Re-execute Phase O verification in a blind environment
+        requirement_ids: [R-M11]
+        acceptance: Prior evidence reassessed; missing or invalidated scopes re-verified; limitations recorded.
+  - id: M12
+    title: Final architecture and qualification review
+    owner: backend architecture owners
+    depends_on: [M09, M10, M11]
+    timeout_seconds: 3600
+    verification: Final review recorded; every requirement accounted for.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [final review]
+    non_scope: [new features]
+    stop_conditions: [unaccounted requirement]
+    tasks:
+      - id: M12.1
+        title: Close the campaign with an accounted requirement review
+        requirement_ids: [R-M12]
+        acceptance: Every requirement accepted, deferred with justification, or blocked with evidence.
