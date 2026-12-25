@@ -318,9 +318,7 @@ def repair_plan_from_adjudication(
         for reference in entry.findings:
             finding = findings.get((reference.reviewer, reference.finding_id))
             if finding is None or not finding.requirement_id:
-                raise FleetPlanInvalid(
-                    "repair queue references an unbound or unreviewed finding"
-                )
+                raise FleetPlanInvalid("repair queue references an unbound or unreviewed finding")
             requirements.setdefault(
                 finding.requirement_id,
                 PlanRequirement(

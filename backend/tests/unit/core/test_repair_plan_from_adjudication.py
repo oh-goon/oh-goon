@@ -26,9 +26,7 @@ def _review(finding_id: str, requirement_id: str | None) -> AgentReviewRecord:
                 {
                     "finding_id": finding_id,
                     "explanation": "Defect.",
-                    "evidence": [
-                        {"path": "src/x.py", "sha256": "a" * 64, "line": 3}
-                    ],
+                    "evidence": [{"path": "src/x.py", "sha256": "a" * 64, "line": 3}],
                     "requirement_id": requirement_id,
                 }
             ],
