@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, Field, model_validator
 from oh_goon.core.models.agent_campaign_control import AgentCampaignControlReceipt, CampaignAction
 from oh_goon.core.models.agent_goal import AgentGoalIntent, AgentGoalProgress, AgentGoalProposal
 from oh_goon.core.models.base import ImmutableModel
+from oh_goon.core.models.diagnosis import DiagnosisRecord
 from oh_goon.core.models.fleet_plan_execution_policy import FleetPlanRunLimits
 from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 from oh_goon.core.product_identity import stable_id
@@ -90,6 +91,9 @@ class AgentRepairContext(ImmutableModel):
         default=None, ge=1, exclude_if=lambda value: value is None
     )
     control_revision: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
+    # Repair write authority requires an accepted diagnosis bound to
+    # the failed Run; review/adjudicate phases carry none.
+    diagnosis: DiagnosisRecord | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_attempt(self) -> AgentRepairContext:

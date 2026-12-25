@@ -416,6 +416,26 @@ class AgentReviewRepairCampaign:
             or admission.write_roots != self.write_roots
         ):
             raise FleetPlanInvalid("Campaign context differs from its selected phase")
+        if admission.phase == "repair":
+            # Write authority requires an accepted diagnosis bound to
+            # the failed Run and inside the authorized write roots.
+            # An agent's explanation alone never authorizes repair.
+            from oh_goon.core.models.diagnosis import diagnosis_authorizes_repair
+
+            if (
+                admission.diagnosis is None
+                or admission.previous_run_id is None
+                or not (
+                    diagnosis_authorizes_repair(
+                        admission.diagnosis,
+                        failure_ref=admission.previous_run_id,
+                        authorized_scope=admission.write_roots,
+                    )
+                )
+            ):
+                raise FleetPlanInvalid(
+                    "Repair phase requires an accepted diagnosis bound to the failed Run"
+                )
         self.plan = self._select_phase(admission)
         return self.plan
 
