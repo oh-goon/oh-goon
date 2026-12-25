@@ -143,3 +143,33 @@ def test_publish_refuses_overwrite_without_force(tmp_path: Path) -> None:
         publish_html("<html/>", destination)
     publish_html("<html/>", destination, force=True)
     assert destination.read_text() == "<html/>"
+
+
+def test_chronological_history_shows_offsets_and_highlights_failures() -> None:
+    timeline = _timeline()
+    events = [
+        {
+            "sequence": 1,
+            "event_type": "RUN_STARTED",
+            "generated_at": "2026-12-23T10:00:00.000000Z",
+            "fleet_run_id": "fleet-1",
+        },
+        {
+            "sequence": 2,
+            "event_type": "STEP_FAILED",
+            "generated_at": "2026-12-23T10:00:12.500000Z",
+            "fleet_run_id": "fleet-1",
+            "step_id": "verify.run",
+        },
+        {
+            "sequence": 3,
+            "event_type": "RUN_COMPLETED",
+            "generated_at": "2026-12-23T10:00:23.000000Z",
+            "fleet_run_id": "fleet-1",
+        },
+    ]
+    document = render_timeline_html(timeline, events=events)
+    assert "Journal events (chronological)" in document
+    assert "+12.500s" in document
+    assert "+23.000s" in document
+    assert "<tr class='failure' data-failure='1'>" in document

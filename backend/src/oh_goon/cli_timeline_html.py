@@ -206,13 +206,31 @@ def render_timeline_html(
     )
     events_html = ""
     if events:
-        rows = "".join(
-            f"<tr><td>#{_esc(event.get('sequence'))}</td>"
-            f"<td>{_esc(event.get('generated_at'))}</td>"
-            f"<td>{_esc(event.get('event_type'))}</td>"
-            f"<td>{_esc(event.get('step_id') or '')}</td></tr>"
-            for event in events[:2000]
-        )
+        from datetime import datetime
+
+        def _offset(event: dict[str, Any]) -> str:
+            try:
+                start = datetime.fromisoformat(str(events[0]["generated_at"]))
+                moment = datetime.fromisoformat(str(event["generated_at"]))
+                return f"+{(moment - start).total_seconds():.3f}s"
+            except (KeyError, TypeError, ValueError):
+                return ""
+
+        def _row(event: dict[str, Any]) -> str:
+            opening = (
+                "<tr class='failure' data-failure='1'>"
+                if event.get("event_type") in {"STEP_FAILED", "RUN_FAILED", "PROCESS_EXITED"}
+                else "<tr>"
+            )
+            return (
+                opening + f"<td>#{_esc(event.get('sequence'))}</td>"
+                f"<td>{_esc(event.get('generated_at'))}</td>"
+                f"<td>{_esc(_offset(event))}</td>"
+                f"<td>{_esc(event.get('event_type'))}</td>"
+                f"<td>{_esc(event.get('step_id') or '')}</td></tr>"
+            )
+
+        rows = "".join(_row(event) for event in events[:2000])
         omitted = len(events) - 2000 if len(events) > 2000 else 0
         note = (
             f"<p class='meta'>Showing first 2000 of {len(events)} events; "
@@ -220,7 +238,9 @@ def render_timeline_html(
             if omitted
             else ""
         )
-        events_html = f"<h2>Journal events</h2>{note}<table><tbody>{rows}</tbody></table>"
+        events_html = (
+            f"<h2>Journal events (chronological)</h2>{note}<table><tbody>{rows}</tbody></table>"
+        )
     payload = json.dumps(timeline, sort_keys=True, ensure_ascii=True).replace("<", "\\u003c")
     return (
         "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
