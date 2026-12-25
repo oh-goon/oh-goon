@@ -1,0 +1,19 @@
+{
+  "O": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:647080b4f3ace68b9dc2482cec1d1405e0b770ff9c349da146fd98078a88b549",
+    "justification": null,
+    "phase": "O",
+    "phase_digest": "sha256:859f6ca588766e8f06a2f668ccff935ca2910f9de65ed84314ed8db696924ad3",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T13:57:13.940804+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted"
+  }
+}
