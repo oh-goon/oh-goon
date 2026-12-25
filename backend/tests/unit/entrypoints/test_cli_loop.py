@@ -368,6 +368,126 @@ def test_detach_run_text_admission_reports_unit_and_logs_without_success_claim(
     assert "passed" not in out.lower()
 
 
+# --- R03: detached admission returns a durable discovery handle ---
+
+
+def _write_configuration(
+    root: Path,
+    *,
+    source: str = "source: {kind: catalog-plan, name: python/quality}",
+    target: str = "target: {repository: repository}",
+    relative: Path = Path("run.yml"),
+) -> Path:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"version: 2\n{source}\n{target}\n", encoding="utf-8")
+    return path
+
+
+def _expected_repository_id(path: Path) -> str:
+    from oh_goon.core.product_identity import repository_id
+
+    return repository_id(path)
+
+
+def test_detach_run_json_admission_includes_discovery_handle(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _fake_systemd_run(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    _write_configuration(tmp_path)
+    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
+    report = json.loads(capsys.readouterr().out)
+    expected_repository = _expected_repository_id(tmp_path / "repository")
+    assert report["repository_id"] == expected_repository
+    assert report["plan_id"] == "python/quality"
+    assert report["configuration"] == "run.yml"
+    assert report["discovery_command"] == (
+        "oh-goon runs timeline --last "
+        f"--repository-id {expected_repository} --plan-id python/quality"
+    )
+    assert report["detached"] is True
+    assert report["unit"].startswith("oh-goon-run-")
+
+
+def test_detach_run_text_admission_includes_discovery_command(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _fake_systemd_run(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    _write_configuration(tmp_path)
+    assert cli_loop._detach_run(_run_args(as_json=False), "/venv/bin/oh-goon") == 0
+    out = capsys.readouterr().out
+    expected_repository = _expected_repository_id(tmp_path / "repository")
+    assert (
+        f"discovery: oh-goon runs timeline --last "
+        f"--repository-id {expected_repository} --plan-id python/quality"
+    ) in out
+    assert f"repository_id: {expected_repository}" in out
+    assert "plan_id: python/quality" in out
+    assert "succeeded" not in out.lower()
+
+
+def test_discovery_handle_resolves_relative_target_from_configuration_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_configuration(
+        tmp_path,
+        target="target: {repository: ../repository}",
+        relative=Path("work/run.yml"),
+    )
+    handle = cli_loop._discovery_handle(_run_args(configuration=Path("work/run.yml")))
+    assert handle is not None
+    assert handle["repository_id"] == _expected_repository_id(tmp_path / "repository")
+    assert handle["plan_id"] == "python/quality"
+    assert handle["configuration"] == "work/run.yml"
+
+
+def test_discovery_handle_preserves_file_plan_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_configuration(
+        tmp_path,
+        source="source: {kind: file-plan, path: plan.yml}",
+        target=f"target: {{repository: {tmp_path / 'repository'}}}",
+    )
+    handle = cli_loop._discovery_handle(_run_args())
+    assert handle is not None
+    assert handle["plan_id"] == "plan.yml"
+    assert handle["repository_id"] == _expected_repository_id(tmp_path / "repository")
+
+
+def test_discovery_handle_omitted_for_multi_repository_and_repository_goon(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_configuration(
+        tmp_path,
+        target="target: {repositories: [repository-a, repository-b]}",
+    )
+    assert cli_loop._discovery_handle(_run_args()) is None
+    _write_configuration(tmp_path, source="source: {kind: repository-goon}")
+    assert cli_loop._discovery_handle(_run_args()) is None
+
+
+def test_detach_run_admission_without_discoverable_configuration_omits_handle(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _fake_systemd_run(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    # Missing configuration: detachment still admits; the child reports.
+    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert set(report) == {"detached", "unit", "status_command", "logs_command"}
+    # Invalid configuration: same best-effort omission, no admission failure.
+    (tmp_path / "run.yml").write_text("not: [valid\n", encoding="utf-8")
+    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert "discovery_command" not in report
+
+
 def test_run_parser_accepts_detach_defaulting_off() -> None:
     from oh_goon.cli_parser import build_parser
 

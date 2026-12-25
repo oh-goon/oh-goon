@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -116,6 +117,71 @@ def _loop_unit_name(args: argparse.Namespace) -> str:
     return f"oh-goon-loop-{digest}"
 
 
+def _discovery_handle(args: argparse.Namespace) -> dict[str, str] | None:
+    """Derive a durable discovery handle from the run configuration alone.
+
+    Pre-runtime and best-effort: the configuration is parsed with the
+    original run-configuration owner, but no runtime, registry or
+    journal is consulted. A single-repository Plan selection yields
+    the stable ``repository_id`` for its canonical target path and
+    the authored Plan identity (catalog name, file path or Git Plan
+    locator). Multi-repository selections and ``repository-goon``
+    selections have no single ``--last`` scope, and a missing or
+    invalid configuration has no derivable handle; all of those
+    return ``None`` so admission still proceeds and the detached
+    child reports any rejection itself. The handle never claims
+    execution success: it only names the scope ``runs timeline
+    --last`` searches once the child admits its Run.
+    """
+    try:
+        from oh_goon.core.models.run_configuration import (
+            CatalogPlanSelection,
+            FilePlanSelection,
+            GitPlanSelection,
+        )
+        from oh_goon.core.product_identity import repository_id
+        from oh_goon.services.run_configuration import load_run_configuration
+
+        configuration = Path(args.configuration)
+        snapshot = load_run_configuration(configuration)
+        selection = snapshot.selection
+        if selection.target.repository is None:
+            return None
+        source = selection.source
+        if isinstance(source, CatalogPlanSelection):
+            plan_id = source.name
+        elif isinstance(source, FilePlanSelection):
+            plan_id = source.path
+        elif isinstance(source, GitPlanSelection):
+            plan_id = f"{source.git}@{source.ref}:{source.path}/{source.plan}"
+        else:
+            return None
+        target = Path(selection.target.repository)
+        resolved = target if target.is_absolute() else snapshot.root / target
+        repository = repository_id(resolved)
+    except Exception:
+        # Discovery is advisory: admission already succeeded and the
+        # child owns configuration rejection, so never fail here.
+        return None
+    return {
+        "repository_id": repository,
+        "plan_id": plan_id,
+        "configuration": str(configuration),
+        "discovery_command": shlex.join(
+            [
+                "oh-goon",
+                "runs",
+                "timeline",
+                "--last",
+                "--repository-id",
+                repository,
+                "--plan-id",
+                plan_id,
+            ]
+        ),
+    }
+
+
 def _admit_detached_unit(
     *,
     unit: str,
@@ -123,6 +189,7 @@ def _admit_detached_unit(
     as_json: bool,
     label: str,
     continuation: str,
+    discovery: dict[str, str] | None = None,
 ) -> int:
     """Admit one detached child under a named ``systemd --user`` unit.
 
@@ -132,7 +199,10 @@ def _admit_detached_unit(
     fallback. A successful ``systemd-run`` proves only service
     admission; the detached child still has to admit its Run, and Run
     identities appear in the unit journal. The report therefore never
-    claims execution success.
+    claims execution success. An optional pre-runtime discovery
+    handle (see ``_discovery_handle``) is attached unchanged: it
+    names the ``runs timeline --last`` scope for the admitted Run
+    without waiting for completion.
     """
     systemd_run = shutil.which("systemd-run")
     if systemd_run is None:
@@ -164,21 +234,23 @@ def _admit_detached_unit(
         )
         return 2
     if as_json:
-        print(
-            json.dumps(
-                {
-                    "detached": True,
-                    "unit": unit,
-                    "status_command": f"systemctl --user status {unit}",
-                    "logs_command": f"journalctl --user -u {unit} -f",
-                },
-                sort_keys=True,
-            )
-        )
+        report: dict[str, object] = {
+            "detached": True,
+            "unit": unit,
+            "status_command": f"systemctl --user status {unit}",
+            "logs_command": f"journalctl --user -u {unit} -f",
+        }
+        if discovery is not None:
+            report.update(discovery)
+        print(json.dumps(report, sort_keys=True))
         return 0
     print(f"service admitted: {unit} (Run admission is reported by the child)")
     print(f"status: systemctl --user status {unit}")
     print(f"logs: journalctl --user -u {unit} -f")
+    if discovery is not None:
+        print(f"discovery: {discovery['discovery_command']}")
+        print(f"repository_id: {discovery['repository_id']}")
+        print(f"plan_id: {discovery['plan_id']}")
     print(continuation)
     return 0
 
@@ -287,6 +359,7 @@ def _detach_run(args: argparse.Namespace, executable: str) -> int:
         as_json=bool(getattr(args, "as_json", False)),
         label="run",
         continuation="The Run continues if this terminal closes.",
+        discovery=_discovery_handle(args),
     )
 
 
