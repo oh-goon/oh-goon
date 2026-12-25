@@ -960,7 +960,14 @@ def _derive_opencode_inference(
         # credential, endpoint or pinned default changes.
         profile_name = f"{provider_name}-{discovered['model']}"
         if profile_name in config.models:
-            return config, profile_name
+            # The generated name is taken by a different provider/model
+            # (the match loop above would have returned it otherwise);
+            # never bind the new profile to that unrelated entry.
+            raise AgentProviderError(
+                f"Derived profile name {profile_name!r} already exists for "
+                "a different provider/model; select --inference-profile "
+                "explicitly or rename the existing catalog entry."
+            )
         return config.model_copy(
             update={
                 "models": {
@@ -978,6 +985,15 @@ def _derive_opencode_inference(
             "--api-key-env <ENV> naming an environment variable that holds the key."
         )
     profile_name = f"{provider_name}-{discovered['model']}"
+    existing_model = config.models.get(profile_name)
+    if existing_model is not None and (
+        existing_model.provider != provider_name or existing_model.model != discovered["model"]
+    ):
+        raise AgentProviderError(
+            f"Derived profile name {profile_name!r} already exists for a "
+            "different provider/model; select --inference-profile "
+            "explicitly or rename the existing catalog entry."
+        )
     updated = config.model_copy(
         update={
             "providers": {

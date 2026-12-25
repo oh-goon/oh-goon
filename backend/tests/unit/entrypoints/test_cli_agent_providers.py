@@ -565,6 +565,71 @@ def test_setup_refreshes_derived_model_when_harness_default_changes(
     assert catalog["default_model"] == "blv-direct-calls-muse-glimmer-1-5"
 
 
+def test_setup_refuses_endpoint_drift_and_inline_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NS03/credential boundary: a changed harness endpoint refuses
+    (network trust boundary), and an inline key is never copied — both
+    fail before any catalog write."""
+    import oh_goon.cli_agent_providers as providers_cli
+
+    home = tmp_path / "home"
+    (home / ".opencode").mkdir(parents=True)
+    config_file = home / ".opencode" / "opencode.json"
+
+    def harness_config(base_url: str, *, inline_key: bool = False) -> None:
+        settings: dict[str, object] = {"baseURL": base_url}
+        if inline_key:
+            settings["apiKey"] = "secret-value"
+        config_file.write_text(
+            json.dumps(
+                {
+                    "model": "blv-direct-calls/muse-glimmer-1-5",
+                    "providers": {
+                        "blv-direct-calls": {
+                            "settings": settings,
+                            "models": {"muse-glimmer-1-5": {}},
+                        }
+                    },
+                }
+            )
+        )
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(
+        providers_cli, "_bubblewrap_overlay_supported", lambda: ("/usr/bin/bwrap", False)
+    )
+    monkeypatch.setattr(providers_cli, "_warmup_hashmarks_report", lambda: {"status": "loaded"})
+    executable = _fake_opencode(tmp_path, monkeypatch)
+    config_path = tmp_path / "providers.json"
+
+    def setup(profile: str, *, with_executable: bool) -> int:
+        argv = [
+            "agent", "setup", "opencode", "--config", str(config_path),
+            "--profile", profile,
+        ]
+        if with_executable:
+            argv += ["--executable", str(executable)]
+        argv += [
+            "--workspace-root", str(tmp_path), "--mode", "managed",
+            "--no-input", "--json",
+        ]
+        return main(argv)
+
+    # Inline key: refused, and no catalog is written.
+    harness_config("https://inference.example/v1", inline_key=True)
+    assert setup("opencode-first", with_executable=True) != 0
+    assert not config_path.exists()
+    # Keyless: derives cleanly.
+    harness_config("https://inference.example/v1")
+    assert setup("opencode-first", with_executable=True) == 0
+    # Endpoint drift: refused before writing a second profile.
+    harness_config("https://other.example/v1")
+    assert setup("opencode-second", with_executable=False) != 0
+    catalog = json.loads(config_path.read_text())
+    assert "opencode-second" not in catalog["native_profiles"]
+
+
 def test_warmup_bubblewrap_backend_ready_without_overlay_src(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
