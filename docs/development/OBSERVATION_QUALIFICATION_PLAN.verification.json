@@ -66,5 +66,39 @@
     "revision": 1,
     "scope": "milestone",
     "status": "admitted"
+  },
+  "O05": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "justification": null,
+    "phase": "O05",
+    "phase_digest": "sha256:233c6ecebf1c7e98ee3f261e48ea793a81fbbf958fbebf96dbce2aafe77122f0",
+    "plan_id": "observation-progress-qualification",
+    "recorded_at": "2026-12-25T16:33:54.153940+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted"
+  },
+  "O06": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "justification": null,
+    "phase": "O06",
+    "phase_digest": "sha256:9a09f5110ea1e150cacfadffd377c2b19fb90ad637d8f19522d370f44741e588",
+    "plan_id": "observation-progress-qualification",
+    "recorded_at": "2026-12-25T16:33:55.906748+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted"
   }
 }
