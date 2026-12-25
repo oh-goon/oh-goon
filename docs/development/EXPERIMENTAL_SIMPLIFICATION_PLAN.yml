@@ -1,0 +1,262 @@
+schema_version: oh-goon.implementation-plan/v1
+kind: implementation
+plan_id: experimental-simplification
+revision: 1
+objective: >-
+  Simplify OH-Goon toward the best current architecture: remove
+  unnecessary compatibility complexity, make identity and evidence
+  dependencies accurate, and keep native execution, observation and
+  verification in their existing owners. Breaking changes permitted.
+requirements:
+  - id: R-A00
+    statement: Current campaigns, owners and retained evidence are inventoried.
+    acceptance: Inventory recorded with completed, open and in-flight work identified.
+  - id: R-A01
+    statement: Unnecessary compatibility mechanisms are removed.
+    acceptance: One current implementation per responsibility; focused tests pass.
+  - id: R-A02
+    statement: Execution identity is minimal and current.
+    acceptance: Incompatible implementations fail clearly; no compatibility negotiation.
+  - id: R-A03
+    statement: Evidence validity depends on real dependencies, not broad digests.
+    acceptance: Unaffected evidence stays valid; affected evidence invalidates with a clear reason.
+  - id: R-A04
+    statement: Native verification reuse distinguishes applicable, checkable and invalid evidence.
+    acceptance: Unchanged valid evidence reused; stale evidence never silently accepted.
+  - id: R-A05
+    statement: "Native observation is simple: admit, identify, observe bounded, disconnect, reconnect, settle."
+    acceptance: No shell supervision or temporary-file polling required.
+  - id: R-A06
+    statement: Native harness activity is exposed accurately with explicit limitations.
+    acceptance: Liveness, phase, activity and unknown progress are distinguished.
+  - id: R-A07
+    statement: Execution and observation independence is qualified across failure modes.
+    acceptance: Observer and owner failures settle accurately with no zombies or false success.
+  - id: R-A08
+    statement: Workspace preparation enforces the declared isolation contract.
+    acceptance: Access paths audited against the threat model; limitations explicit.
+  - id: R-A09
+    statement: Milestones are small, independently verifiable and distinguish implementation from acceptance.
+    acceptance: Each milestone defines outcome, owner, scope, dependencies, readiness, acceptance and verification.
+  - id: R-A10
+    statement: An independent agent qualifies the lifecycle without implementation-specific instructions.
+    acceptance: Native capabilities discovered and used; observer interruption handled natively.
+  - id: R-A11
+    statement: Accumulated architecture is reduced; every abstraction has a current responsibility.
+    acceptance: Obsolete paths removed; no unnecessary infrastructure remains.
+  - id: R-A12
+    statement: The visualization campaign resumes from valid evidence.
+    acceptance: Phase Q candidate reviewed; remaining phases continue without restart.
+phases:
+  - id: A00
+    title: Repository and campaign inventory
+    owner: backend architecture owners
+    timeout_seconds: 3600
+    verification: Inventory recorded with focused inspection evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [campaign inventory, owner map]
+    non_scope: [implementation]
+    stop_conditions: [state unresolvable]
+    tasks:
+      - id: A00.1
+        title: Inventory campaigns, owners and retained evidence
+        requirement_ids: [R-A00]
+        acceptance: Completed, open, in-flight and unreviewed work identified.
+  - id: A01
+    title: Remove unnecessary compatibility complexity
+    owner: backend CLI and timeline owners
+    depends_on: [A00]
+    timeout_seconds: 7200
+    verification: Focused tests pass for affected owners and current consumers.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [legacy branches, aliases, duplicate paths]
+    non_scope: [security validation, runtime resilience]
+    stop_conditions: [removal weakens a security boundary]
+    tasks:
+      - id: A01.1
+        title: Remove obsolete compatibility paths at existing owners
+        requirement_ids: [R-A01]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: One current implementation per responsibility; consumers updated.
+  - id: A02
+    title: Simplify execution identity
+    owner: backend lock owners
+    depends_on: [A01]
+    timeout_seconds: 3600
+    verification: Focused lock tests pass; incompatible implementations fail clearly.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [lock implementation identity]
+    non_scope: [compatibility negotiation]
+    stop_conditions: [identity coupling harms unrelated functionality]
+    tasks:
+      - id: A02.1
+        title: Reduce identity to the minimum needed for clear refusal
+        requirement_ids: [R-A02]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Stale environments fail clearly; digest computation exercised by integrated verification.
+  - id: A03
+    title: Evidence dependency ownership
+    owner: backend campaign plan owners
+    depends_on: [A01]
+    timeout_seconds: 7200
+    verification: Focused tests pass; unrelated model changes do not stale evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [phase digest and evidence applicability]
+    non_scope: [dependency engine]
+    stop_conditions: [validity cannot be proven from digests]
+    tasks:
+      - id: A03.1
+        title: Scope phase digests to phase-relevant declarations
+        requirement_ids: [R-A03]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Unaffected evidence stays valid; affected evidence invalidates with a clear reason.
+  - id: A04
+    title: Native verification reuse
+    owner: backend campaign plan owners
+    depends_on: [A03]
+    timeout_seconds: 3600
+    verification: Focused tests pass; reuse decisions are visible and explainable.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [evidence applicability states]
+    non_scope: [second verification engine]
+    stop_conditions: [applicability unprovable]
+    tasks:
+      - id: A04.1
+        title: Distinguish applicable, checkable and invalid evidence
+        requirement_ids: [R-A04]
+        acceptance: Unchanged valid evidence reused; stale evidence never silently accepted.
+  - id: A05
+    title: Simplify native observation
+    owner: backend timeline owners
+    depends_on: [A01]
+    timeout_seconds: 7200
+    verification: Focused timeline tests pass; bounded observation qualified live.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [admit, identify, observe, reconnect]
+    non_scope: [new authorities]
+    stop_conditions: [identity not durable at admission]
+    tasks:
+      - id: A05.1
+        title: Make the observation lifecycle one simple native path
+        requirement_ids: [R-A05]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Admit, identify, observe bounded, disconnect, reconnect and settle without shell supervision.
+  - id: A06
+    title: Native harness progress
+    owner: backend native step owners
+    depends_on: [A05]
+    timeout_seconds: 3600
+    verification: Progress semantics recorded; focused inspection recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [harness activity exposure]
+    non_scope: [progress reconstruction]
+    stop_conditions: [progress fabricated]
+    tasks:
+      - id: A06.1
+        title: Expose available native activity accurately
+        requirement_ids: [R-A06]
+        acceptance: Liveness, phase, activity and unknown progress distinguished.
+  - id: A07
+    title: Execution and observation independence
+    owner: backend execution owners
+    depends_on: [A05, A06]
+    timeout_seconds: 3600
+    verification: Focused deterministic failure tests pass.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [failure-mode qualification]
+    non_scope: [repeating expensive executions]
+    stop_conditions: [zombie or false-success state]
+    tasks:
+      - id: A07.1
+        title: Qualify failure modes with deterministic workflows
+        requirement_ids: [R-A07]
+        acceptance: Observer and owner failures settle accurately; no unsafe duplicate admission.
+  - id: A08
+    title: Workspace preparation and blind verification
+    owner: backend workspace owners
+    depends_on: [A00]
+    timeout_seconds: 7200
+    verification: Access paths audited against the threat model with focused tests.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [snapshot isolation contract]
+    non_scope: [duplicate sandbox]
+    stop_conditions: [isolation unprovable]
+    tasks:
+      - id: A08.1
+        title: Audit snapshot access paths against the threat model
+        requirement_ids: [R-A08]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Parent, symlink, environment and harness-session paths assessed; limitations explicit.
+  - id: A09
+    title: Native milestone authoring and qualification
+    owner: backend campaign owners
+    depends_on: [A00]
+    timeout_seconds: 3600
+    verification: Authoring contract reviewed against implemented phases with recorded evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [milestone authoring contract]
+    non_scope: [new frameworks]
+    stop_conditions: [contract contradicts implementation]
+    tasks:
+      - id: A09.1
+        title: Align milestone authoring with native acceptance
+        requirement_ids: [R-A09]
+        acceptance: Implementation success distinguished from milestone acceptance and campaign qualification.
+  - id: A10
+    title: Independent dogfood qualification
+    owner: backend execution owners
+    depends_on: [A02, A03, A05, A06, A07]
+    timeout_seconds: 7200
+    verification: Independent agent completes a real objective natively with recorded evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [independent native qualification]
+    non_scope: [full qualification]
+    stop_conditions: [shell supervision required]
+    tasks:
+      - id: A10.1
+        title: Qualify with an independent agent and a real objective
+        requirement_ids: [R-A10]
+        acceptance: Native capabilities discovered and used; observer interruption handled natively.
+  - id: A11
+    title: Architecture reduction review
+    owner: backend architecture owners
+    depends_on: [A01, A02, A03, A05, A08, A09]
+    timeout_seconds: 3600
+    verification: Reduction review recorded; obsolete paths removed.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [architecture reduction]
+    non_scope: [new features]
+    stop_conditions: [abstraction responsibility unclear]
+    tasks:
+      - id: A11.1
+        title: Remove obsolete paths and confirm current responsibilities
+        requirement_ids: [R-A11]
+        acceptance: Every remaining abstraction has a clear current responsibility.
+  - id: A12
+    title: Resume visualization campaign
+    owner: backend campaign owners
+    depends_on: [A11]
+    timeout_seconds: 3600
+    verification: Phase Q candidate reviewed; remaining phases continue from valid evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [visualization resume]
+    non_scope: [restarting completed phases]
+    stop_conditions: [Phase Q evidence invalidated]
+    tasks:
+      - id: A12.1
+        title: Resume visualization from valid evidence
+        requirement_ids: [R-A12]
+        acceptance: Phase Q reviewed; remaining phases continue without restart.
