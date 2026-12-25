@@ -6,7 +6,7 @@ import { CampaignControlPanel } from "@/app/pages/CampaignControlPanel";
 import { ErrorBanner } from "@/components/common/ErrorBanner";
 import { PageHeading } from "@/components/common/PageHeading";
 import { CampaignContinuationPanel } from "@/app/pages/CampaignContinuationPanel";
-import { CampaignStatus, GameTapeCampaignJournal, GameTapeRunFeedback, useAgentCampaign } from "@/features/game-tape/GameTapeFeature";
+import { CampaignStatus, GameTapeCampaignJournal, GameTapeCampaignOverview, GameTapeRunFeedback, useAgentCampaign } from "@/features/game-tape/GameTapeFeature";
 
 export function CampaignPage() {
   const { t } = useTranslation();
@@ -28,6 +28,7 @@ export function CampaignPage() {
     {loading ? <p role="status">{t("gameTape.campaign.loading")}</p> : null}
     {read.resource.failure ? <ErrorBanner message={read.resource.failure.message} /> : null}
     {result ? <section className="panel">
+      <GameTapeCampaignOverview result={result} />
       {result.operator ? <CampaignStatus operator={result.operator} activeRunHref={result.operator.active_run_id ? appLocationHash("runs", { run: result.operator.active_run_id }) : undefined} /> : null}
       {result.operator && result.intent ? <CampaignControlPanel intent={result.intent} operator={result.operator}
         fresh={result.complete && read.resource.status === "read-fresh" && draft.trim() === result.campaign_id} /> : null}

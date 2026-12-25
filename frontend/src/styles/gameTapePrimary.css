@@ -83,6 +83,14 @@ button.game-tape-issue-overview__item:hover{border-color:var(--border-subtle);ba
 .game-tape-play-by-play label.game-tape-search span{color:var(--text-muted);font-size:.68rem;font-weight:800}
 .game-tape-play-by-play label.game-tape-search input{width:100%;padding:9px 10px;border:1px solid var(--border-subtle);border-radius:var(--radius-small);color:var(--text-primary);background:var(--surface-panel)}
 .game-tape-event--failure{border-left:3px solid var(--status-danger-border);background:var(--status-danger-surface)}
+.campaign-overview{display:grid;gap:var(--space-medium)}
+.campaign-overview>header{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-medium)}
+.campaign-overview__facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0}
+.campaign-overview__facts>div{min-width:0;padding:9px 10px;border:1px solid var(--border-subtle);border-radius:var(--radius-small);background:var(--surface-subtle)}
+.campaign-overview__facts dt{color:var(--text-muted);font-size:.62rem;font-weight:800;text-transform:uppercase}
+.campaign-overview__facts dd{margin:3px 0 0;overflow-wrap:anywhere}
+.campaign-overview__wide{grid-column:span 2}
+.campaign-overview__candidates ul,.campaign-overview section ul{display:grid;gap:4px;margin:6px 0 0;padding-left:18px}
 .game-tape-timeline-focus{padding:9px 10px;border-width:0 0 0 3px;border-radius:0;background:linear-gradient(90deg,var(--action-primary-soft),transparent 82%)}
 .game-tape-flowchart{padding:14px;border-color:var(--border-subtle);background:var(--surface-panel);box-shadow:none}
 .game-tape-flowchart__plan{box-shadow:none}

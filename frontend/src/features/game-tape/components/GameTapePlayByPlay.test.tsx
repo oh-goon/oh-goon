@@ -47,6 +47,16 @@ describe("GameTapePlayByPlay", () => {
     expect(row.getAttribute("data-status")).toBe("FAILED");
   });
 
+  it("searches all loaded events, including beyond the first rendered page", () => {
+    const events = Array.from({ length: 55 }, (_, index) => event(index + 1));
+    events[54] = event(55, { message: "needle beyond first page" });
+    render(<GameTapePlayByPlay tape={tapeWith(events)} onSelect={vi.fn()} />);
+    expect(screen.queryByText("needle beyond first page")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search events"), { target: { value: "needle" } });
+    expect(screen.getByText("needle beyond first page")).toBeTruthy();
+    expect(screen.getByText(/Showing 1–1 of 1 events \(55 recorded\)/)).toBeTruthy();
+  });
+
   it("bounds rendering to one page and paginates the remainder", () => {
     const events = Array.from({ length: 55 }, (_, index) => event(index + 1));
     render(<GameTapePlayByPlay tape={tapeWith(events)} onSelect={vi.fn()} />);

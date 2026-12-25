@@ -758,7 +758,7 @@
       "statusLegend": "Statusar som finns i den här körningen",
       "fixedScale": "X-axelns skala: 0–{{duration}} · fast diagrambredd",
       "axisScaleEnd": "Skala +{{duration}}",
-      "waitingBefore": "Väntan före detta steg"
+      "waitingBefore": "Förflutet före detta steg"
     },
     "performance": {
       "title": "Prestanda",
@@ -1518,6 +1518,29 @@
       "result": "Kampanjresultat",
       "noRuns": "Inga Runs antogs för denna kampanj.",
       "structuredResult": "Strukturerat kampanjresultat"
+    },
+    "campaignOverview": {
+      "title": "Körningsöversikt",
+      "eyebrow": "Kampanj",
+      "results": {
+        "converged": "Konvergerad",
+        "test_passed": "Test godkänt",
+        "failed": "Misslyckad",
+        "incomplete": "Ofullständig"
+      },
+      "recordedPhases": "Registrerade faser",
+      "recordedRuns": "Registrerade körningar",
+      "currentPhase": "Aktuell fas",
+      "activeRun": "Aktiv körning",
+      "nextPhase": "Nästa fas",
+      "stopReason": "Stoppskäl",
+      "attempt": "försök {{attempt}}",
+      "candidates": "Kandidatutveckling",
+      "initialCandidate": "Initial kandidat",
+      "lastAdmittedCandidate": "Senast antagna kandidat",
+      "finalCandidate": "Slutlig kandidat",
+      "blockers": "Bristande blockeringar",
+      "acceptanceRule": "En slutförd körning visar inte kampanjacceptans. Endast åtagna kampanjbeslut och kampanjresultatet visar acceptans; full produktkvalifikation är separat och antyds inte här."
     }
   },
   "attention": {

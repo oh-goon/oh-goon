@@ -758,7 +758,7 @@
       "statusLegend": "Statuses present in this run",
       "fixedScale": "X-axis scale: 0–{{duration}} · fixed chart width",
       "axisScaleEnd": "Scale +{{duration}}",
-      "waitingBefore": "Waiting before this Step"
+      "waitingBefore": "Elapsed before this Step"
     },
     "performance": {
       "title": "Performance",
@@ -1518,6 +1518,29 @@
       "result": "Campaign result",
       "noRuns": "No Runs were admitted for this campaign.",
       "structuredResult": "Structured campaign result"
+    },
+    "campaignOverview": {
+      "title": "Execution overview",
+      "eyebrow": "Campaign",
+      "results": {
+        "converged": "Converged",
+        "test_passed": "Test passed",
+        "failed": "Failed",
+        "incomplete": "Incomplete"
+      },
+      "recordedPhases": "Recorded phases",
+      "recordedRuns": "Recorded Runs",
+      "currentPhase": "Current phase",
+      "activeRun": "Active Run",
+      "nextPhase": "Next phase",
+      "stopReason": "Stop reason",
+      "attempt": "attempt {{attempt}}",
+      "candidates": "Candidate progression",
+      "initialCandidate": "Initial candidate",
+      "lastAdmittedCandidate": "Last admitted candidate",
+      "finalCandidate": "Final candidate",
+      "blockers": "Outstanding blockers",
+      "acceptanceRule": "A completed Run does not establish campaign acceptance. Only committed campaign decisions and the campaign result establish acceptance; full product qualification is separate and not implied here."
     }
   },
   "attention": {
