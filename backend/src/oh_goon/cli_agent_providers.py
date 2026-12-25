@@ -866,6 +866,12 @@ def _strip_jsonc_comments(text: str) -> str:
             while index < len(text) and text[index] != "\n":
                 index += 1
             continue
+        if char == "/" and index + 1 < len(text) and text[index + 1] == "*":
+            index += 2
+            while index + 1 < len(text) and text[index : index + 2] != "*/":
+                index += 1
+            index += 2
+            continue
         out.append(char)
         index += 1
     return "".join(out)
@@ -949,11 +955,22 @@ def _derive_opencode_inference(
         for name, model in config.models.items():
             if model.provider == provider_name and model.model == discovered["model"]:
                 return config, name
-        raise AgentProviderError(
-            f"OpenCode default model {discovered['model']!r} is not in "
-            f"the catalog for provider {provider_name!r}; select "
-            "--inference-profile explicitly or update the catalog."
-        )
+        # Same provider and endpoint, new harness default model: a valid
+        # derived change. Refresh by adding the model entry only — no
+        # credential, endpoint or pinned default changes.
+        profile_name = f"{provider_name}-{discovered['model']}"
+        if profile_name in config.models:
+            return config, profile_name
+        return config.model_copy(
+            update={
+                "models": {
+                    **config.models,
+                    profile_name: AgentModel(
+                        provider=provider_name, model=discovered["model"]
+                    ),
+                }
+            }
+        ), profile_name
     if discovered["has_inline_key"] and not getattr(args, "api_key_env", None):
         raise AgentProviderError(
             f"OpenCode provider {provider_name!r} uses an inline key in its own "
@@ -975,7 +992,8 @@ def _derive_opencode_inference(
                 **config.models,
                 profile_name: AgentModel(provider=provider_name, model=discovered["model"]),
             },
-            "default_model": profile_name,
+            # First derivation only: never displace an existing pin.
+            **({"default_model": profile_name} if config.default_model is None else {}),
         }
     )
     return updated, profile_name
@@ -1043,23 +1061,19 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                 "Native agent definition already exists; reuse it without --executable or --runtime-root"
             )
         if mode == "managed":
-            if (
-                args.inference_profile is None
-                and config.default_model is None
-                and args.harness == "opencode"
-            ):
-                # Native-first: derive the managed inference profile
-                # from OpenCode's own global configuration instead of
-                # requiring a hand-authored OH-Goon catalog.
+            derived_inference: str | None = None
+            if args.inference_profile is None and args.harness == "opencode":
+                # Native-first: derive (or refresh) the managed
+                # inference profile from OpenCode's own global
+                # configuration instead of requiring a hand-authored
+                # OH-Goon catalog. Explicit --inference-profile wins.
                 derived = _derive_opencode_inference(args, config)
                 if derived is not None:
-                    config, _derived_inference = derived
+                    config, derived_inference = derived
             try:
                 inference = _setup_choice(
                     args,
-                    args.inference_profile
-                    if args.inference_profile is not None
-                    else config.default_model,
+                    args.inference_profile or derived_inference or config.default_model,
                     "--inference-profile from the provider catalog",
                 )
             except AgentProviderError as exc:

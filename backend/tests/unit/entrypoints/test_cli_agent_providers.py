@@ -468,6 +468,101 @@ def test_warmup_prefers_opencode_then_pi_then_codex() -> None:
     harnesses["opencode"] = entry([])
     decision = providers_cli._warmup_decision(harnesses, {"default_native_profile": None})
     assert decision["harness"] == "pi"
+    harnesses["pi"] = entry([])
+    decision = providers_cli._warmup_decision(harnesses, {"default_native_profile": None})
+    assert decision["harness"] == "codex"
+    # No usable harness: actionable install guidance, not a guess.
+    for name in harnesses:
+        harnesses[name] = {**entry([]), "status": "missing"}
+    decision = providers_cli._warmup_decision(harnesses, {"default_native_profile": None})
+    assert decision["action"] == "install"
+    assert decision["harness"] is None
+
+
+def test_warmup_qualification_never_outranks_preference() -> None:
+    """NS06: qualification is eligibility/tiebreaker only. A qualified
+    Codex must not outrank a usable, unqualified OpenCode."""
+    import oh_goon.cli_agent_providers as providers_cli
+
+    def entry(ready_profiles: list[str], qualified: bool) -> dict:
+        return {
+            "status": "present",
+            "ready": bool(ready_profiles),
+            "ready_profiles": ready_profiles,
+            "profiles": [],
+            "blockers": [],
+            "next_step": "setup",
+            "service_version_qualified": qualified,
+        }
+
+    decision = providers_cli._warmup_decision(
+        {
+            "codex": entry(["codex-managed"], qualified=True),
+            "opencode": entry(["opencode-managed"], qualified=False),
+        },
+        {"default_native_profile": None},
+    )
+    assert decision["harness"] == "opencode"
+
+
+def test_setup_refreshes_derived_model_when_harness_default_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NS03: changing only the harness default model refreshes the
+    derived entry at the next preparation; endpoint and credentials
+    stay pinned and no manual catalog edit is needed."""
+    import oh_goon.cli_agent_providers as providers_cli
+
+    home = tmp_path / "home"
+    (home / ".opencode").mkdir(parents=True)
+    config_file = home / ".opencode" / "opencode.json"
+
+    def harness_config(model: str) -> None:
+        config_file.write_text(
+            json.dumps(
+                {
+                    "model": f"blv-direct-calls/{model}",
+                    "providers": {
+                        "blv-direct-calls": {
+                            "settings": {"baseURL": "https://inference.example/v1"},
+                            "models": {"muse-glimmer-1-5": {}, "muse-glimmer-2-0": {}},
+                        }
+                    },
+                }
+            )
+        )
+
+    harness_config("muse-glimmer-1-5")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(
+        providers_cli, "_bubblewrap_overlay_supported", lambda: ("/usr/bin/bwrap", False)
+    )
+    monkeypatch.setattr(providers_cli, "_warmup_hashmarks_report", lambda: {"status": "loaded"})
+    executable = _fake_opencode(tmp_path, monkeypatch)
+    config_path = tmp_path / "providers.json"
+
+    def setup(profile: str, *, with_executable: bool) -> int:
+        argv = [
+            "agent", "setup", "opencode", "--config", str(config_path),
+            "--profile", profile,
+        ]
+        if with_executable:
+            argv += ["--executable", str(executable)]
+        argv += [
+            "--workspace-root", str(tmp_path), "--mode", "managed",
+            "--no-input", "--json",
+        ]
+        return main(argv)
+
+    assert setup("opencode-first", with_executable=True) == 0
+    harness_config("muse-glimmer-2-0")
+    assert setup("opencode-second", with_executable=False) == 0
+    catalog = json.loads(config_path.read_text())
+    assert catalog["native_profiles"]["opencode-second"]["inference_profile"] == (
+        "blv-direct-calls-muse-glimmer-2-0"
+    )
+    # Pinned default from first derivation is not displaced.
+    assert catalog["default_model"] == "blv-direct-calls-muse-glimmer-1-5"
 
 
 def test_warmup_bubblewrap_backend_ready_without_overlay_src(

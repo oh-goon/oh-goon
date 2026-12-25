@@ -207,5 +207,43 @@
     "status": "admitted",
     "verification_inputs": [],
     "verification_outputs": []
+  },
+  "A11": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A11",
+    "phase_digest": "sha256:96390d0cda337e12c31420b949cbe1f172ec15dcc25dbebb3ed2795a9651773c",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T18:19:42.006659+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "A12": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A12",
+    "phase_digest": "sha256:b753bbe778191512088838cc6aef26f3020340f854c1586d279d14b4b7621ecd",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T18:19:43.520335+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
