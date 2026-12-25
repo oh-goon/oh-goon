@@ -40,6 +40,7 @@ from oh_goon.engine.command import (
 )
 from oh_goon.engine.command_supervision import CommandRuntimeSupervision
 from oh_goon.engine.errors import OperationCancelledError
+from oh_goon.engine.git import workspace_metadata_git_environment
 from oh_goon.integrations.agent_provider_client import require_provider_key_file_separation
 from oh_goon.integrations.fleet_plan_environment import direct_plan_environment
 from oh_goon.integrations.fleet_plan_lace_policy import require_policy_aware_lace_backend
@@ -494,9 +495,191 @@ def require_native_workspace_scope(workspace: Path, native_agent: ResolvedNative
         raise FleetPlanInvalid("Native workload differs from its resolved agent/workspace policy")
 
 
+@dataclass(frozen=True, slots=True)
+class LinkedWorktreeDiscovery:
+    """Native Git proof that a workspace is a registered linked worktree.
+
+    Discovery is a necessary condition for any future linked-worktree
+    admission, never a sufficient one: it proves only that native Git
+    resolves the ``.git`` file, the per-worktree gitdir and the shared
+    commondir consistently and that ``git worktree list`` registers the
+    workspace exactly once. It does not mount, or authorize mounting, any
+    metadata. See ``_require_standard_git_layout`` for the M04 deferral.
+    """
+
+    workspace: Path
+    git_dir: Path
+    common_dir: Path
+
+
+def _read_git_pointer(path: Path, *, base: Path, prefix: str | None) -> Path | None:
+    """Read one bounded Git pointer file (``gitdir:``/``commondir``) or return ``None``."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        if path.stat().st_size > 4096:
+            return None
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeError):
+        return None
+    lines = text.splitlines()
+    if len(lines) != 1 or "\x00" in lines[0]:
+        return None
+    value = lines[0]
+    if prefix is not None:
+        if not value.startswith(prefix):
+            return None
+        value = value[len(prefix) :]
+    value = value.strip()
+    if not value:
+        return None
+    candidate = Path(value) if Path(value).is_absolute() else base / value
+    try:
+        return candidate.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+
+
+def _git_metadata_layout(workspace: Path) -> tuple[Path, Path, Path] | None:
+    """Ask native Git for toplevel/gitdir/commondir, or return ``None`` if unproven."""
+    try:
+        result = run_command(
+            "git",
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--git-common-dir",
+            cwd=workspace,
+            timeout=10.0,
+            env=workspace_metadata_git_environment(),
+            max_capture_bytes_per_stream=8192,
+        )
+    except Exception:
+        return None
+    if result.returncode != 0 or result.stdout_truncated or result.stderr:
+        return None
+    lines = result.stdout.splitlines()
+    if len(lines) != 3:
+        return None
+    try:
+        toplevel, git_dir, common_dir = (Path(line).resolve(strict=True) for line in lines)
+    except (OSError, RuntimeError):
+        return None
+    return toplevel, git_dir, common_dir
+
+
+def _is_registered_worktree(workspace: Path) -> bool:
+    """Whether native ``git worktree list`` registers the workspace exactly once."""
+    try:
+        result = run_command(
+            "git",
+            "worktree",
+            "list",
+            "--porcelain",
+            "-z",
+            cwd=workspace,
+            timeout=10.0,
+            env=workspace_metadata_git_environment(),
+            max_capture_bytes_per_stream=8192,
+        )
+    except Exception:
+        return False
+    if result.returncode != 0 or result.stdout_truncated or result.stderr:
+        return False
+    try:
+        selected = workspace.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    entries = [
+        Path(item.removeprefix("worktree ")).resolve(strict=False)
+        for item in result.stdout.split("\0")
+        if item.startswith("worktree ")
+    ]
+    return entries.count(selected) == 1
+
+
+def _discover_linked_worktree(workspace: Path) -> LinkedWorktreeDiscovery | None:
+    """Prove a genuine registered linked worktree with native Git, or return ``None``.
+
+    Every cross-check must agree: the ``.git`` file, ``rev-parse``
+    discovery, the per-worktree ``gitdir`` back-pointer, the ``commondir``
+    pointer and ``git worktree list`` registration. Any mismatch, missing
+    file or Git failure is unproven (forged or unregistered metadata).
+    Discovery runs only on the host, under the metadata-only Git
+    environment (no hooks, fsmonitor, global config or optional locks),
+    and never admits the workspace by itself.
+    """
+    git = workspace / ".git"
+    if git.is_symlink() or not git.is_file():
+        return None
+    marker_target = _read_git_pointer(git, base=workspace, prefix="gitdir: ")
+    layout = _git_metadata_layout(workspace)
+    if marker_target is None or layout is None:
+        return None
+    toplevel, git_dir, common_dir = layout
+    try:
+        selected = workspace.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if (
+        toplevel != selected
+        or marker_target != git_dir
+        or git_dir == common_dir
+        or git_dir.parent.name != "worktrees"
+        or git_dir.parent.parent != common_dir
+        or git_dir.is_symlink()
+        or common_dir.is_symlink()
+        or not git_dir.is_dir()
+        or not common_dir.is_dir()
+    ):
+        return None
+    if (
+        _read_git_pointer(git_dir / "gitdir", base=git_dir, prefix=None)
+        != selected / ".git"
+        or _read_git_pointer(git_dir / "commondir", base=git_dir, prefix=None) != common_dir
+        or not _is_registered_worktree(workspace)
+    ):
+        return None
+    return LinkedWorktreeDiscovery(workspace=selected, git_dir=git_dir, common_dir=common_dir)
+
+
 def _require_standard_git_layout(
     workspace: Path, materialization: ExecutionMaterialization | None = None
 ) -> None:
+    """Require repository-local Git metadata for a standard sandbox.
+
+    M04 deferral (workspace-safety-blind-verification, revision 1):
+    linked worktrees are *not* admitted, even when native Git discovery
+    proves a genuine registered worktree whose gitdir and commondir are
+    both under an authorized workspace root. The restriction is
+    fail-closed for a proven reason, not a shape guess:
+
+    - Native Git requires the shared commondir for a linked worktree:
+      binding only the per-worktree gitdir makes every ``git`` command
+      fail (``fatal: not a git repository``) because the ``commondir``
+      pointer cannot be resolved, and masking ``commondir`` fails the
+      same way. Only mounting the shared commondir makes Git work.
+    - Mounting the shared commondir would expose every shared ref,
+      object, config and hook to the sandboxed workload and, for a
+      writable workspace, allow mutation of the main repository. The
+      campaign plan forbids mounting a shared commondir as a general
+      external path and forbids weakening workspace authority, so no
+      metadata-scoped mount is proven safe. Containment under an
+      authorized root does not change this: the commondir is still
+      shared, mutable repository authority outside the workspace bind.
+
+    Remaining restrictions: a symlinked ``.git``, a ``.git`` directory
+    carrying a ``commondir`` pointer, and any ``.git`` file other than
+    the ``native_namespace_scope`` candidate shape are rejected. The
+    candidate exception is not an admission of linked worktrees: the
+    original candidate owner re-proves its exact Git marker and the
+    Bubblewrap backend masks the marker instead of mounting shared
+    metadata. A ``.git`` file is classified with native Git discovery
+    (``_discover_linked_worktree``) only to distinguish a genuine
+    registered worktree from forged or unregistered metadata in the
+    refusal; both are rejected.
+    """
     git = workspace / ".git"
     if git.is_symlink() or (git.exists() and not git.is_dir()) or (git / "commondir").exists():
         if (
@@ -508,6 +691,21 @@ def _require_standard_git_layout(
             # The original candidate owner re-proves its exact Git marker.
             # The selected backend masks it; shared metadata is never mounted.
             return
+        if git.is_file() and not git.is_symlink():
+            discovery = _discover_linked_worktree(workspace)
+            if discovery is not None:
+                raise FleetPlanInvalid(
+                    "Native sandbox requires repository-local Git metadata; genuine registered "
+                    f"linked worktree gitdir={discovery.git_dir} and shared commondir="
+                    f"{discovery.common_dir} are outside the workspace and no metadata-scoped "
+                    "mount can expose the per-worktree gitdir without also mounting the shared "
+                    "commondir, which is never mounted (M04 deferral)"
+                )
+            raise FleetPlanInvalid(
+                "Native sandbox requires repository-local Git metadata; .git file is forged or "
+                "unregistered linked-worktree metadata (native Git discovery did not prove "
+                "registration)"
+            )
         raise FleetPlanInvalid(
             "Native sandbox requires repository-local Git metadata; external linked-worktree "
             "metadata has no scoped workspace-authority mount"

@@ -588,8 +588,19 @@ The existing owners enforce these contracts:
   with a read-only workspace, including repository-configured fsmonitor hooks.
   The native-service profile keeps its existing trusted-local command/Git
   authority; native tool read-only policy protects its reasoning phases.
-  External linked-worktree metadata is rejected before work until the workspace
-  authority exposes a supported scoped binding.
+  External linked-worktree metadata is rejected before work. M04
+  (workspace-safety-blind-verification, revision 1) decided this as a
+  proven deferral, not a temporary gap: native Git discovery
+  (`_discover_linked_worktree` in `fleet_plan_process_isolation.py`)
+  proves genuine registered worktrees, including ones contained under
+  an authorized root, but a metadata-scoped mount of only the
+  per-worktree gitdir cannot run Git without the shared commondir, and
+  mounting the shared commondir would expose shared refs, objects,
+  config and hooks (and, writable, mutate the main repository). The
+  shared commondir is therefore never mounted; forged or unregistered
+  `.git` files are rejected by the same guard. The only admitted
+  `.git`-file shape is the `native_namespace_scope` candidate, whose
+  marker the candidate owner re-proves and the backend masks.
 - **Native configuration and tools.** Codex/OpenCode reject explicit
   `configuration_directory` inputs before resolving the path. Pi retains its public,
   non-secret configuration-directory contract. Personal native auth/config stores

@@ -247,6 +247,206 @@ def test_external_git_metadata_is_refused_before_git_or_hook_invocation(
         )
 
 
+def _commit_all(repository: Path, message: str = "init") -> None:
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.email=m04@example.invalid",
+            "-c",
+            "user.name=M04",
+            "commit",
+            "-qm",
+            message,
+        ],
+        cwd=repository,
+        check=True,
+        capture_output=True,
+    )
+
+
+def _init_main_repository(main: Path) -> None:
+    subprocess.run(["git", "init", "-q", "-b", "main", str(main)], check=True, capture_output=True)
+    (main / "tracked").write_text("source\n")
+    subprocess.run(["git", "add", "tracked"], cwd=main, check=True, capture_output=True)
+    _commit_all(main)
+
+
+def test_real_linked_worktree_is_deferred_even_when_contained_and_registered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # M04 deferral: native Git discovery proves a genuine registered
+    # linked worktree contained under the authorized root, but no
+    # metadata-scoped mount can expose its gitdir without the shared
+    # commondir, so admission still fails before any backend launch.
+    main = tmp_path / "main"
+    main.mkdir()
+    _init_main_repository(main)
+    linked = tmp_path / "linked"
+    subprocess.run(
+        ["git", "worktree", "add", "-q", str(linked), "HEAD"],
+        cwd=main,
+        check=True,
+        capture_output=True,
+    )
+    discovery = process_isolation._discover_linked_worktree(linked)
+    assert discovery is not None
+    assert discovery.workspace == linked.resolve()
+    assert discovery.common_dir == (main / ".git").resolve()
+    assert discovery.git_dir.parent.parent == discovery.common_dir
+    assert discovery.git_dir != discovery.common_dir
+
+    backend = _fake_backend(tmp_path)
+    selected = replace(
+        _selection(backend),
+        profile=NativeAgentProfile(backend="bubblewrap", workspace_roots=(str(tmp_path),)),
+    )
+    monkeypatch.setattr(
+        backend, "execute", lambda *a, **kw: pytest.fail("deferred worktree reached backend")
+    )
+    with pytest.raises(FleetPlanInvalid, match="genuine registered linked worktree"):
+        native_profile_command_runner(
+            linked,
+            selected,
+            backend,
+            RepositoryWorkspaceAuthority.pin_repository_subject,
+        )
+
+
+@pytest.mark.parametrize("forged", ["missing", "relative", "fabricated"])
+def test_forged_or_unregistered_gitfile_metadata_is_rejected(tmp_path: Path, forged: str) -> None:
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    if forged == "missing":
+        (repository / ".git").write_text(f"gitdir: {tmp_path / 'absent.git'}\n")
+    elif forged == "relative":
+        (repository / ".git").write_text("gitdir: relative/worktrees/forged\n")
+    else:
+        main = tmp_path / "main"
+        main.mkdir()
+        _init_main_repository(main)
+        fabricated = tmp_path / "fabricated"
+        fabricated.mkdir()
+        (fabricated / "commondir").write_text(str(main / ".git") + "\n")
+        (fabricated / "gitdir").write_text(f"{repository / '.git'}\n")
+        (fabricated / "HEAD").write_text("ref: refs/heads/main\n")
+        (repository / ".git").write_text(f"gitdir: {fabricated}\n")
+    assert process_isolation._discover_linked_worktree(repository) is None
+    backend = _fake_backend(tmp_path)
+    with pytest.raises(FleetPlanInvalid, match="forged or unregistered"):
+        native_profile_command_runner(
+            repository,
+            _selection(backend),
+            backend,
+            RepositoryWorkspaceAuthority.pin_repository_subject,
+        )
+
+
+def test_standard_git_directory_layout_is_still_admitted(tmp_path: Path) -> None:
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    subprocess.run(
+        ["git", "init", "-q", "-b", "main", str(repository)], check=True, capture_output=True
+    )
+    backend = _fake_backend(tmp_path)
+    runner = native_profile_command_runner(
+        repository,
+        _selection(backend),
+        backend,
+        RepositoryWorkspaceAuthority.pin_repository_subject,
+    )
+    assert runner.repository == repository
+
+
+@pytest.mark.process
+def test_gitdir_only_mount_cannot_run_git_but_shared_commondir_mount_can(tmp_path: Path) -> None:
+    # Deferral evidence for M04: a metadata-scoped mount of only the
+    # per-worktree gitdir cannot run Git, because the commondir pointer
+    # cannot be resolved; only mounting the shared commondir works.
+    bwrap = shutil.which("bwrap")
+    git_executable = shutil.which("git")
+    if bwrap is None or git_executable is None:
+        pytest.skip("native bwrap and git are required for the M04 deferral proof")
+    main = tmp_path / "main"
+    main.mkdir()
+    _init_main_repository(main)
+    linked = tmp_path / "linked"
+    subprocess.run(
+        ["git", "worktree", "add", "-q", str(linked), "HEAD"],
+        cwd=main,
+        check=True,
+        capture_output=True,
+    )
+    git_dir = Path(
+        subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--absolute-git-dir"],
+            cwd=linked,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    )
+    common_dir = main / ".git"
+
+    def run_git(extra: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                bwrap,
+                "--unshare-user",
+                "--unshare-pid",
+                "--unshare-net",
+                "--die-with-parent",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind",
+                "/bin",
+                "/bin",
+                "--ro-bind",
+                "/lib",
+                "/lib",
+                "--ro-bind",
+                "/lib64",
+                "/lib64",
+                "--ro-bind",
+                "/etc",
+                "/etc",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--bind",
+                str(linked),
+                "/workspace",
+                *extra,
+                "--chdir",
+                "/workspace",
+                "--",
+                git_executable,
+                "status",
+                "--porcelain=v2",
+                "--branch",
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    gitdir_only = run_git(["--ro-bind", str(git_dir), str(git_dir)])
+    assert gitdir_only.returncode != 0
+    assert "not a git repository" in gitdir_only.stderr
+    with_common = run_git(
+        [
+            "--ro-bind",
+            str(git_dir),
+            str(git_dir),
+            "--ro-bind",
+            str(common_dir),
+            str(common_dir),
+        ]
+    )
+    assert with_common.returncode == 0, with_common.stderr
+
+
 def test_cancelled_followup_does_not_enter_workspace_or_backend(tmp_path: Path) -> None:
     backend = _fake_backend(tmp_path)
 

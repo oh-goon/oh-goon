@@ -127,7 +127,12 @@ agent that merely avoids the obvious path.
   removal while any ref or reflog still reaches the object. The fixture
   proves a tagged/branched pre-deletion commit keeps the answer blob
   reachable via `rev-list --all --objects` and `cat-file` after the
-  deletion is committed to the main branch.
+  deletion is committed to the main branch. M04 decided (proven
+  deferral, recorded at the process-isolation owner) that linked
+  worktrees stay rejected: native Git discovery proves genuine
+  registered worktrees, but only mounting the shared commondir makes
+  Git run, and that mount would expose the shared objects, refs and
+  config described here — so the shared commondir is never mounted.
 
 ### 5. Original repository
 
@@ -268,9 +273,13 @@ on every path above) when preparation lands.
 
 ## Relationship to later phases
 
-- M04 (native Git worktree compatibility) decides whether linked
-  worktrees' shared Git metadata may be admitted; until then the
-  standard-layout restriction is the control, not a blindness proof.
+- M04 (native Git worktree compatibility) decided linked worktrees'
+  shared Git metadata may not be admitted: native Git discovery proves
+  genuine registered worktrees, but no metadata-scoped mount can run
+  Git without mounting the shared commondir, so the
+  standard-layout restriction remains the control (not a blindness
+  proof) and forged/unregistered metadata is rejected by native
+  discovery at the process-isolation owner.
 - M06 (enforceable blind verification preparation) is the phase that
   must close paths 2–5 and bind the prepared target to the candidate.
   This document records the requirement; it does not implement it.
