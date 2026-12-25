@@ -347,8 +347,17 @@ def build_run_timeline(
                     else None
                 ),
                 "parallel_with": [],
+                "wait_seconds": None,
             }
         )
+    # Waiting: gap between the previous step's recorded end and this
+    # step's recorded start. Only recorded timestamps produce a gap;
+    # missing or non-positive gaps stay None (never fabricated).
+    for previous, current in zip(step_rows, step_rows[1:], strict=False):
+        if previous.get("ended_at") and current.get("started_at"):
+            gap = (_parse(current["started_at"]) - _parse(previous["ended_at"])).total_seconds()
+            if gap > 0:
+                current["wait_seconds"] = round(gap, 3)
     # Parallelism: overlapping windows across different steps.
     for index, left in enumerate(step_rows):
         if not left["started_at"] or not left["ended_at"]:
@@ -453,6 +462,8 @@ def render_run_timeline(
             extras += f" · {step['agent']}"
         if step.get("reason"):
             extras += f" · {step['reason']}"
+        if step.get("wait_seconds") is not None:
+            extras += f" · waited {format_duration(step['wait_seconds'])}"
         lines.append(
             f"  {started}  ▶ {step['step_id']:<22} {step['status']:<10} {duration:<10} "
             f"rc={step['returncode']}  attempts={step['attempts']}{extras}{parallel}"

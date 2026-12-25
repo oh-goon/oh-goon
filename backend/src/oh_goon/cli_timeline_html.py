@@ -134,6 +134,10 @@ def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
         summary += f" · {_esc(step['agent'])}"
     if step.get("reason"):
         summary += f" · {_esc(step['reason'])}"
+    if step.get("wait_seconds") is not None:
+        summary += f" · waited {_duration(step['wait_seconds'])}"
+    if step.get("parallel_with"):
+        summary += f" · ∥ {_esc(', '.join(step['parallel_with']))}"
     parts.append(f"<summary>{summary}</summary>")
     if show_attempts:
         for detail in step.get("attempt_details", []):

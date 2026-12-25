@@ -186,3 +186,44 @@ def test_attempts_have_stable_canonical_anchors() -> None:
     assert 'id="attempt-verify.run-1"' in document
     assert 'id="attempt-verify.run-2"' in document
     assert 'data-step="verify.run"' in document
+
+
+def test_html_shows_wait_and_overlap_from_projection() -> None:
+    from oh_goon.cli_timeline import build_run_timeline
+
+    steps = [
+        {
+            "step_id": "verify.run",
+            "order": 1,
+            "status": "FAILED",
+            "started_at": "2026-12-23T10:00:10.000000Z",
+            "finished_at": "2026-12-23T10:00:40.000000Z",
+            "duration_ms": 30000,
+            "attempt_count": 1,
+            "exit_code": 1,
+        },
+        {
+            "step_id": "fix.agent",
+            "order": 2,
+            "status": "SUCCEEDED",
+            "started_at": "2026-12-23T10:00:52.500000Z",
+            "finished_at": "2026-12-23T10:01:10.000000Z",
+            "duration_ms": 17500,
+            "attempt_count": 1,
+            "exit_code": 0,
+        },
+    ]
+    timeline = build_run_timeline(
+        steps,
+        [
+            {
+                "sequence": 1,
+                "event_type": "RUN_STARTED",
+                "generated_at": "2026-12-23T10:00:00.000000Z",
+                "fleet_run_id": "fleet-1",
+            }
+        ],
+        run_status="COMPLETED",
+    )
+    document = render_timeline_html(timeline, show_attempts=False)
+    assert "waited" in document and "12.5" in document

@@ -97,6 +97,24 @@ def test_timeline_detects_parallel_steps_from_game_tape_windows() -> None:
     assert rows["b.run"]["parallel_with"] == ["a.run"]
 
 
+def test_timeline_projects_waiting_gap_only_from_recorded_timestamps() -> None:
+    steps = [
+        _step(
+            "a.run", 1, "SUCCEEDED", "2026-12-23T10:00:10.000000Z", "2026-12-23T10:00:40.000000Z"
+        ),
+        _step(
+            "b.run", 2, "SUCCEEDED", "2026-12-23T10:01:15.000000Z", "2026-12-23T10:01:20.000000Z"
+        ),
+        _step("c.run", 3, "SUCCEEDED", None, "2026-12-23T10:02:00.000000Z"),
+    ]
+    timeline = build_run_timeline(steps, [_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")])
+    rows = {row["step_id"]: row for row in timeline["steps"]}
+    assert rows["a.run"]["wait_seconds"] is None
+    assert rows["b.run"]["wait_seconds"] == 35.0
+    assert rows["c.run"]["wait_seconds"] is None  # no recorded start: no fabricated gap
+    assert "waited" in render_run_timeline(timeline, show_all=False, events=[])
+
+
 def test_timeline_status_falls_back_to_terminal_event() -> None:
     timeline = build_run_timeline([], [_event(1, "RUN_CANCELLED", "2026-12-23T10:00:01.000000Z")])
     assert timeline["status"] == "CANCELLED"
