@@ -202,6 +202,7 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
             git_service=git,
             locked_skills=existing.skill_sources if existing else None,
             update_skills=args.update_skills,
+            blind_snapshot=getattr(args, "blind_snapshot", None) is not None,
             require_review_phases=bool(args.review_passes),
             source_graph=getattr(args, "_source_graph", None),
         )

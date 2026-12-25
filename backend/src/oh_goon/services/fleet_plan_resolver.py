@@ -239,6 +239,7 @@ class FleetPlanResolver:
         git_service: GitService | None = None,
         root_expected_name: str | None = None,
         locked_sources: tuple[LockedExecutionSource, ...] = (),
+        blind_snapshot: bool = False,
     ) -> tuple[ResolvedFleetPlan, dict[str, FrozenAgentStepHandoff], str]:
         """Freeze each occurrence while the canonical compiler binds its inputs.
 
@@ -392,6 +393,7 @@ class FleetPlanResolver:
                     private_native_roots=private_native_roots,
                     provider_connection=provider_connection,
                     blind_scan_cache=blind_scans,
+                    blind=blind_snapshot,
                 )
                 if native_agent is None and (
                     repository_reference is not None

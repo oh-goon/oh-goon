@@ -62,6 +62,7 @@ def capture_agent_sources(
     private_native_roots: tuple[Path, ...] = (),
     provider_connection: AgentConnection | None = None,
     blind_scan_cache: dict[str, tuple[int, int, int, int]] | None = None,
+    blind: bool = False,
 ) -> agent_source.FrozenAgentSourceCapture:
     """Capture bytes ONCE via the existing AG-01 reader, without effects.
 
@@ -98,6 +99,7 @@ def capture_agent_sources(
         private_native_roots=private_native_roots,
         provider_connection=provider_connection,
         blind_scan_cache=blind_scan_cache,
+        blind=blind,
     )
     frozen = agent_source.FrozenAgentSourceCapture(
         plan_source_sha256=plan_source_sha256,
@@ -173,6 +175,7 @@ def explain_agent_sources(
     private_native_roots: tuple[Path, ...] = (),
     provider_connection: AgentConnection | None = None,
     blind_scan_cache: dict[str, tuple[int, int, int, int]] | None = None,
+    blind: bool = False,
 ) -> dict[str, object]:
     """Project immutable read-only identities without admitting or executing work."""
     repo_ref, authored_skill_ref, accepted = agent_source_references(definitions, values)
@@ -236,6 +239,7 @@ def explain_agent_sources(
         expected_directory=expected_repository,
         private_native_roots=private_native_roots,
         blind_scan_cache=blind_scan_cache,
+        blind=blind,
     )
     skill = _snapshot_authorized_tree(
         prepared.root if prepared else skill_root,
@@ -400,6 +404,7 @@ def _snapshot_authorized_tree(
     expected_directory: Path | None = None,
     private_native_roots: tuple[Path, ...] = (),
     blind_scan_cache: dict[str, tuple[int, int, int, int]] | None = None,
+    blind: bool = False,
 ) -> dict[str, Any]:
     """Read exactly once from an fd-anchored authorized tree.
 
@@ -528,11 +533,14 @@ def _snapshot_authorized_tree(
             rel = subpath / entry.name
             _require_no_live_dotenv_source_path(rel)
             if is_grader_private_source_path(rel):
-                if label == "repository" and expected_directory is not None:
+                if label == "repository" and expected_directory is not None and not blind:
                     raise FleetPlanInvalid(
                         "Native Agent workspace contains grader-only material; "
                         "select a blind checkout"
                     )
+                # Blind mode: grader-private paths are excluded from the
+                # capture (and therefore from any blind snapshot built
+                # from it); never read or disclose them.
                 continue
             if ".git" in rel.parts or (label == "repository" and is_transient_source_path(rel)):
                 continue

@@ -254,6 +254,24 @@ def test_published_output_evidence_identifies_the_canonical_consumed_value(tmp_p
     assert evidence[0].byte_count == len(b"sha256:abc")
 
 
+def test_non_empty_published_output_rejects_empty_result(tmp_path: Path) -> None:
+    """ENS: a successful Step producing an empty required output fails
+    publication instead of being accepted."""
+    from oh_goon.core.errors import FleetPlanInvalid
+
+    repository = tmp_path / "repo"
+    repository.mkdir()
+    (repository / "value.txt").write_bytes(b"  \n")
+    step = ResolvedCommandStep(
+        timeout_seconds=60,
+        step_id="producer",
+        argv=("true",),
+        outputs=(PlanPublishedOutput(name="VALUE", path="value.txt", non_empty=True),),
+    )
+    with pytest.raises(FleetPlanInvalid, match="must be non-empty"):
+        collect_published_outputs(repository, step)
+
+
 def test_published_workspace_is_an_explicit_filesystem_edge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
