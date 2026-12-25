@@ -4,7 +4,8 @@
   "phases": [
     "M01",
     "M03",
-    "M02"
+    "M02",
+    "M05"
   ],
   "plan_id": "workspace-safety-blind-verification",
   "revision": 1
