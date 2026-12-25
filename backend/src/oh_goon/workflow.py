@@ -662,7 +662,24 @@ def run_app_for_deployment(
     )
 
 
-def run_self_verify() -> int:
+def run_self_verify(*, as_json: bool = False) -> int:
+    if as_json:
+        # The presentation contract admits one JSON value on stdout;
+        # all human progress belongs on stderr while executing.
+        import contextlib
+
+        with contextlib.redirect_stdout(sys.stderr):
+            rc = _run_self_plan("verify")
+        print(
+            json.dumps(
+                {
+                    "status": "COMPLETE" if rc == 0 else "INCOMPLETE",
+                    "exit_code": rc,
+                },
+                sort_keys=True,
+            )
+        )
+        return rc
     rc = _run_self_plan("verify")
     if rc == 0:
         print("OH_GOON_SELF_VERIFICATION_STATUS=COMPLETE")

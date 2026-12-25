@@ -49,7 +49,7 @@ def run_self_command(args: argparse.Namespace) -> int | None:
                 print("Pipeline      " + " -> ".join(descriptor["pipeline"]))
             return 0
         if args.self_command == "verify":
-            return run_self_verify()
+            return run_self_verify(as_json=bool(getattr(args, "as_json", False)))
         if args.self_command == "certify":
             return run_app()
         return 2

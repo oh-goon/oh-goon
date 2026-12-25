@@ -99,3 +99,21 @@ def test_self_parser_rejects_removed_run_unit_escape_hatch() -> None:
         assert exc.code == 2
     else:
         raise AssertionError("--run-unit must not remain a public self-verification execution path")
+
+
+def test_self_verify_json_emits_one_json_value(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import oh_goon.workflow as workflow
+
+    def fake_run(command: str) -> int:
+        print("Starting canonical Self-Verification Plan...")
+        print("progress noise")
+        return 1
+
+    monkeypatch.setattr(workflow, "_run_self_plan", fake_run)
+    assert workflow.run_self_verify(as_json=True) == 1
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)  # exactly one JSON value on stdout
+    assert payload == {"exit_code": 1, "status": "INCOMPLETE"}
+    assert "Starting canonical" in captured.err
