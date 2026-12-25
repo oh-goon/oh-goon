@@ -1,0 +1,19 @@
+{
+  "L01": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:3e7293a15cd0e6668ee69296eefa11c54decc6ec2ee83067391b1791ea947d2e",
+    "justification": null,
+    "phase": "L01",
+    "phase_digest": "sha256:c08e8e94d7722ec5f562a30b8e2410973c0f868d25fe1d769175f5133f6bdcba",
+    "plan_id": "native-lifecycle-qualification",
+    "recorded_at": "2026-12-25T16:12:32.904005+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "accepted_at": "2026-12-25T16:12:33.696746+00:00",
+  "digest": "sha256:3e7293a15cd0e6668ee69296eefa11c54decc6ec2ee83067391b1791ea947d2e",
+  "phases": [
+    "L01"
+  ],
+  "plan_id": "native-lifecycle-qualification",
+  "revision": 1
+}

@@ -1,0 +1,181 @@
+schema_version: oh-goon.implementation-plan/v1
+kind: implementation
+plan_id: native-lifecycle-qualification
+revision: 1
+objective: >-
+  Qualify OH-Goon's native detached execution lifecycle across admission,
+  observation, interruption, reconnection, verification and settlement,
+  using real failure evidence and existing owners only.
+requirements:
+  - id: R-L01
+    statement: M06 interruption is classified from native evidence without duplicate admission.
+    acceptance: Canonical run identity, liveness, phase, deadlines, effects and candidate state recorded; failure domain established.
+  - id: R-L02
+    statement: Runtime identity is validated so incompatible executables cannot silently invalidate preparation or verification.
+    acceptance: Preparation, admission, execution and verification executables are identified; mismatch is refused or recorded.
+  - id: R-L03
+    statement: Detached admission survives caller termination and is rediscoverable unambiguously.
+    acceptance: Detached Run completes after caller interruption; identity unique across repeated admissions.
+  - id: R-L04
+    statement: Observation is independent of execution ownership.
+    acceptance: Observer termination does not affect execution; observation reconnects and preserves bounded memory.
+  - id: R-L05
+    statement: Interrupted execution settles accurately through existing reconciliation and quarantine owners.
+    acceptance: Interrupted Runs settle as interrupted; uncertain effects quarantine; no zombie state or false success.
+  - id: R-L06
+    statement: Recovered candidates bind to verification evidence without rewriting execution history.
+    acceptance: Execution outcome, effect settlement, candidate identity, verification and acceptance recorded separately.
+  - id: R-L07
+    statement: Agents discover native lifecycle interfaces from existing documentation and help.
+    acceptance: Guidance and help direct agents to detach, discovery, follow and reconcile without shell supervision.
+  - id: R-L08
+    statement: A real milestone executes end-to-end using only native lifecycle interfaces.
+    acceptance: Milestone admitted detached, observed, interrupted observer-side, reconnected and closed verified.
+  - id: R-L09
+    statement: The original campaign resumes from valid evidence without restart.
+    acceptance: M06 and subsequent milestones resume reusing valid candidate and evidence records.
+phases:
+  - id: L01
+    title: Recover current execution state
+    owner: backend execution owners
+    timeout_seconds: 1800
+    verification: Recovery recorded with native evidence; focused inspection recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [M06 state recovery]
+    non_scope: [duplicate admission, cancellation]
+    stop_conditions: [run identity unresolvable]
+    tasks:
+      - id: L01.1
+        title: Classify the M06 interruption from native evidence
+        requirement_ids: [R-L01]
+        acceptance: Failure domain established; execution, observer and unit states recorded.
+  - id: L02
+    title: Audit runtime identity
+    owner: backend CLI owners
+    depends_on: [L01]
+    timeout_seconds: 3600
+    verification: Focused tests pass; stale-executable preparation is refused or recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [executable identity for prepare, run, verify]
+    non_scope: [new identity authority]
+    stop_conditions: [identity not observable]
+    tasks:
+      - id: L02.1
+        title: Bind preparation and admission to one runtime identity
+        requirement_ids: [R-L02]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Stale-executable preparation cannot silently invalidate a Run; mismatch refused with a named cause.
+  - id: L03
+    title: Qualify detached admission
+    owner: backend CLI owners
+    depends_on: [L02]
+    timeout_seconds: 3600
+    verification: Focused tests pass; detached Run survives caller interruption in a disposable proof.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [run --detach survival and uniqueness]
+    non_scope: [new supervisor]
+    stop_conditions: [systemd unavailable; fail closed]
+    tasks:
+      - id: L03.1
+        title: Prove detached survival and unambiguous rediscovery
+        requirement_ids: [R-L03]
+        acceptance: Caller interruption after admission does not affect the Run; discovery resolves exactly one Run.
+  - id: L04
+    title: Qualify observation independence
+    owner: backend timeline owners
+    depends_on: [L03]
+    timeout_seconds: 3600
+    verification: Focused follow tests pass; observer interruption leaves execution unchanged.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [runs timeline --follow]
+    non_scope: [polling framework]
+    stop_conditions: [follow cannot reconnect]
+    tasks:
+      - id: L04.1
+        title: Prove observer termination does not affect execution
+        requirement_ids: [R-L04]
+        acceptance: Follow can be interrupted and resumed; bounded-memory behavior preserved.
+  - id: L05
+    title: Qualify interrupted execution recovery
+    owner: backend reconciliation owners
+    depends_on: [L01]
+    timeout_seconds: 3600
+    verification: Focused reconciliation tests pass for the exercised failure modes.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [reconcile, quarantine, settlement]
+    non_scope: [automatic replay]
+    stop_conditions: [terminal state unprovable]
+    tasks:
+      - id: L05.1
+        title: Qualify interrupted settlement and effect quarantine
+        requirement_ids: [R-L05]
+        acceptance: Interrupted Runs settle accurately; uncertain effects quarantine; no false success.
+  - id: L06
+    title: Qualify candidate preservation
+    owner: backend campaign plan owners
+    depends_on: [L05]
+    timeout_seconds: 3600
+    verification: Focused tests pass; recovered candidate acceptance is separate from Run outcome.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [recovered candidate evidence binding]
+    non_scope: [rewriting history]
+    stop_conditions: [candidate identity unbindable]
+    tasks:
+      - id: L06.1
+        title: Bind recovered candidates to verification evidence
+        requirement_ids: [R-L06]
+        acceptance: Recovered candidate verified before acceptance; interrupted outcome preserved.
+  - id: L07
+    title: Review agent discoverability
+    owner: backend documentation owners
+    depends_on: [L02, L03, L04]
+    timeout_seconds: 3600
+    verification: Focused documentation tests pass; help and guidance name native lifecycle flows.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [CLI help and lifecycle guidance]
+    non_scope: [new mechanisms]
+    stop_conditions: [guidance contradicts implementation]
+    tasks:
+      - id: L07.1
+        title: Make native lifecycle discoverable from help and guidance
+        requirement_ids: [R-L07]
+        acceptance: An agent finds detach, discovery, follow and reconcile without shell supervision.
+  - id: L08
+    title: Independent lifecycle qualification
+    owner: backend execution owners
+    depends_on: [L02, L03, L04, L05, L06, L07]
+    timeout_seconds: 7200
+    verification: Real milestone closed using only native lifecycle interfaces with verified evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [end-to-end native lifecycle qualification]
+    non_scope: [full qualification]
+    stop_conditions: [external supervision required]
+    tasks:
+      - id: L08.1
+        title: Execute a real milestone with native-only lifecycle
+        requirement_ids: [R-L08]
+        acceptance: Admitted detached, observed, observer interrupted, reconnected and closed verified.
+  - id: L09
+    title: Resume original campaign
+    owner: backend campaign owners
+    depends_on: [L08]
+    timeout_seconds: 3600
+    verification: Campaign resumes from valid evidence; focused status recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [resume M06 and subsequent milestones]
+    non_scope: [restarting completed phases]
+    stop_conditions: [valid evidence invalidated]
+    tasks:
+      - id: L09.1
+        title: Resume M06 and subsequent milestones from valid evidence
+        requirement_ids: [R-L09]
+        acceptance: Campaign continues reusing valid candidate and evidence records.
