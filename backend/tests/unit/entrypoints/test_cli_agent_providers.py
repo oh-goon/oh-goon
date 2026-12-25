@@ -340,3 +340,114 @@ def test_invalid_setup_cannot_create_files_or_print_accidental_credentials(
     )
     assert "PRIVATE_SECRET" not in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
+
+
+def _fake_opencode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Install a version-reporting fake opencode on PATH for warmup probes."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    executable = bin_dir / "opencode"
+    executable.write_text('#!/bin/sh\necho "opencode 9.9.9"\n')
+    executable.chmod(0o755)
+    import os
+
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+    return executable
+
+
+def test_warmup_bubblewrap_backend_ready_without_overlay_src(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bubblewrap 0.9.0 hosts stay ready: isolation falls back to a
+    private copy in attempt-owned scratch, so overlay support is a
+    reported capability, not a readiness gate."""
+    import oh_goon.cli_agent_providers as providers_cli
+
+    _fake_opencode(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        providers_cli, "_bubblewrap_overlay_supported", lambda: ("/usr/bin/bwrap", False)
+    )
+    monkeypatch.setattr(providers_cli, "_warmup_hashmarks_report", lambda: {"status": "loaded"})
+    monkeypatch.setenv("MY_KEY", "present")
+    path = tmp_path / "providers.json"
+    path.write_text(
+        json.dumps(
+            {
+                "default_model": "review",
+                "providers": {
+                    "gateway": {
+                        "api": "openai-chat-completions",
+                        "base_url": "https://gateway.example/v1",
+                        "api_key_env": "MY_KEY",
+                    }
+                },
+                "models": {"review": {"provider": "gateway", "model": "selected-model"}},
+                "native_profiles": {
+                    "opencode-managed": {
+                        "backend": "bubblewrap",
+                        "allowed_agents": ["opencode"],
+                        "workspace_roots": [str(tmp_path)],
+                        "inference_profile": "review",
+                    }
+                },
+            }
+        )
+    )
+    report = providers_cli.collect_native_agent_warmup(path)
+    entry = report["harnesses"]["opencode"]
+    assert entry["ready"] is True
+    assert entry["ready_profiles"] == ["opencode-managed"]
+    assert entry["blockers"] == []
+    assert report["hardware"]["sandbox_ready"] is True
+    assert report["bubblewrap"]["overlay_supported"] is False
+    assert report["decision"]["action"] == "run"
+
+
+def test_warmup_next_step_names_providers_setup_without_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import oh_goon.cli_agent_providers as providers_cli
+
+    _fake_opencode(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        providers_cli, "_bubblewrap_overlay_supported", lambda: ("/usr/bin/bwrap", True)
+    )
+    monkeypatch.setattr(providers_cli, "_warmup_hashmarks_report", lambda: {"status": "loaded"})
+    report = providers_cli.collect_native_agent_warmup(tmp_path / "providers.json")
+    assert "agent providers setup" in report["harnesses"]["opencode"]["next_step"]
+
+
+def test_setup_without_inference_profile_names_providers_setup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Fresh managed setup without a catalog must point at the existing
+    providers owner instead of a bare refusal."""
+    executable = _fake_opencode(tmp_path, monkeypatch)
+    path = tmp_path / "providers.json"
+    assert (
+        main(
+            [
+                "agent",
+                "setup",
+                "opencode",
+                "--config",
+                str(path),
+                "--profile",
+                "opencode-managed",
+                "--executable",
+                str(executable),
+                "--workspace-root",
+                str(tmp_path),
+                "--mode",
+                "managed",
+                "--no-input",
+                "--json",
+            ]
+        )
+        == 2
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert "agent providers setup" in report["safe_next_action"]
+    assert not path.exists()

@@ -80,6 +80,10 @@ def _print_provider_refusal(args: argparse.Namespace, error: Exception, *, nativ
     code = _provider_error_code(error)
     if code == "UNSUPPORTED_CATALOG_FORMAT":
         action = "Use --config with a .json path, or manually author the existing TOML catalog."
+    elif native and isinstance(error, AgentProviderError) and "agent providers setup" in str(error):
+        # Preserve the specific prerequisite guidance (e.g. create an
+        # inference profile first) instead of a generic refusal.
+        action = str(error)
     elif native:
         action = (
             "Inspect the public executable, a new profile name, --workspace-root and --mode; "
@@ -163,9 +167,10 @@ _HARNESS_MODES: dict[str, list[str]] = {
 def _bubblewrap_overlay_supported() -> tuple[str | None, bool]:
     """Return (executable, supports --overlay-src) for the PATH bubblewrap.
 
-    Every sandboxed native run mounts its private configuration with
-    ``--overlay-src``/``--tmp-overlay``; older bubblewrap (e.g. 0.9.0)
-    lacks them and fails only at Run time. Probe once, bounded.
+    Older bubblewrap (e.g. 0.9.0) lacks ``--overlay-src``; the isolation
+    owner then binds a private copy in attempt-owned scratch instead,
+    so overlay support is a reported capability, not a readiness gate.
+    Probe once, bounded.
     """
     import shutil
 
@@ -240,10 +245,13 @@ def _warmup_profile_auth(catalog: Any, profile: Any) -> dict[str, Any]:
     return {"kind": "native-owned"}
 
 
-def _warmup_profile_ready(profile: Any, auth: dict[str, Any], *, overlay_supported: bool) -> bool:
-    """Presence-only readiness for one profile; never qualification."""
-    if profile.backend == "bubblewrap" and not overlay_supported:
-        return False
+def _warmup_profile_ready(profile: Any, auth: dict[str, Any]) -> bool:
+    """Presence-only readiness for one profile; never qualification.
+
+    Bubblewrap backends stay ready without ``--overlay-src``: the
+    isolation owner falls back to a private copy in attempt-owned
+    scratch, preserving the same private-writes guarantee.
+    """
     if auth["kind"] == "native-home":
         return bool(auth["home_exists"] and auth["auth_file_present"])
     if auth["kind"] == "inference":
@@ -256,8 +264,6 @@ def _warmup_blockers(
     harness: str,
     entry: dict[str, Any],
     own_profiles: list[tuple[str, Any, dict[str, Any]]],
-    *,
-    overlay_supported: bool,
 ) -> list[str]:
     """Human-readable reasons this harness is not ready; empty when ready."""
     blockers: list[str] = []
@@ -269,9 +275,7 @@ def _warmup_blockers(
     if not own_profiles:
         blockers.append("no profile configured")
         return blockers
-    for name, profile, auth in own_profiles:
-        if profile.backend == "bubblewrap" and not overlay_supported:
-            blockers.append(f"profile {name} requires bubblewrap --overlay-src")
+    for name, _profile, auth in own_profiles:
         if auth["kind"] == "native-home":
             if not auth["home_exists"]:
                 blockers.append(f"profile {name} native home missing")
@@ -511,12 +515,22 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
             )
         else:
             inference = catalog.default_model if catalog is not None else None
-            entry["next_step"] = (
+            setup_command = (
                 f"oh-goon agent setup {harness} --config {catalog_path}"
                 f" --profile {harness}-managed --executable {entry['executable']}"
                 " --workspace-root <workspace-root> --mode managed"
                 f" --inference-profile {inference or '<inference-profile>'}"
             )
+            if inference is None:
+                # No inference profile exists yet: creating one is the
+                # prerequisite, through the existing providers owner.
+                entry["next_step"] = (
+                    f"oh-goon agent providers setup --config {catalog_path}"
+                    " --provider <provider> --model <model-id> --profile <inference-profile>,"
+                    f" then: {setup_command}"
+                )
+            else:
+                entry["next_step"] = setup_command
         entry["modes"] = _HARNESS_MODES[harness]
         # Readiness: executable + observed version + at least one profile
         # whose backend requirement (Bubblewrap overlay) and auth presence
@@ -524,12 +538,10 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
         entry["ready_profiles"] = [
             name
             for name, profile, auth in own_profiles
-            if _warmup_profile_ready(profile, auth, overlay_supported=overlay_supported)
+            if _warmup_profile_ready(profile, auth)
         ]
         entry["ready"] = entry["status"] == "present" and bool(entry["ready_profiles"])
-        entry["blockers"] = _warmup_blockers(
-            harness, entry, own_profiles, overlay_supported=overlay_supported
-        )
+        entry["blockers"] = _warmup_blockers(harness, entry, own_profiles)
         harnesses[harness] = entry
     defaults: dict[str, Any] = {
         "default_model": catalog.default_model if catalog is not None else None,
@@ -553,7 +565,7 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
         "catalog": str(catalog_path) if catalog is not None else None,
         "catalog_error": catalog_error,
         "defaults": defaults,
-        "hardware": {**_warmup_hardware(), "sandbox_ready": bool(bubblewrap["overlay_supported"])},
+        "hardware": {**_warmup_hardware(), "sandbox_ready": bubblewrap["executable"] is not None},
         "bubblewrap": bubblewrap,
         "hashmarks": hashmarks,
         "harnesses": harnesses,
@@ -707,13 +719,24 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                 "Native agent definition already exists; reuse it without --executable or --runtime-root"
             )
         if mode == "managed":
-            inference = _setup_choice(
-                args,
-                args.inference_profile
-                if args.inference_profile is not None
-                else config.default_model,
-                "--inference-profile from the provider catalog",
-            )
+            try:
+                inference = _setup_choice(
+                    args,
+                    args.inference_profile
+                    if args.inference_profile is not None
+                    else config.default_model,
+                    "--inference-profile from the provider catalog",
+                )
+            except AgentProviderError as exc:
+                # No inference profile exists yet: name the existing
+                # providers owner as the prerequisite instead of a
+                # bare refusal, so fresh setups do not require
+                # hand-authoring the catalog.
+                raise AgentProviderError(
+                    f"{exc} Create one first with: oh-goon agent providers setup"
+                    f" --config {path} --provider <provider> --model <model-id>"
+                    " --profile <inference-profile>, then retry agent setup"
+                ) from None
             profile = NativeAgentProfile(
                 backend="bubblewrap",
                 allowed_agents=(harness,),
@@ -762,13 +785,14 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
         if native_executable_sha256(executable) != selected.executable_sha256:
             raise AgentProviderError("Selected native executable changed during setup")
         if mode == "managed":
-            # Managed profiles always run under Bubblewrap, whose private
-            # configuration mount needs --overlay-src. Refuse here, before
-            # writing the catalog, instead of failing at Run time.
-            bwrap_executable, overlay_supported = _bubblewrap_overlay_supported()
-            if bwrap_executable is None or not overlay_supported:
+            # Managed profiles always run under Bubblewrap. Refuse here,
+            # before writing the catalog, only when Bubblewrap is absent;
+            # without --overlay-src the isolation owner binds a private
+            # copy in attempt-owned scratch with the same guarantees.
+            bwrap_executable, _overlay_supported = _bubblewrap_overlay_supported()
+            if bwrap_executable is None:
                 raise AgentProviderError(
-                    "Managed native setup requires a bubblewrap with --overlay-src support"
+                    "Managed native setup requires a bubblewrap executable"
                 )
         if mode == "codex-service":
             from oh_goon.integrations.agent_native_execution import (

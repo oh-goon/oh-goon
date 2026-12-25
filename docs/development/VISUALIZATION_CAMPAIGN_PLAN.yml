@@ -1,7 +1,8 @@
 schema_version: oh-goon.implementation-plan/v1
 kind: implementation
 plan_id: unified-execution-visualization
-revision: 1
+revision: 2
+supersedes: 1
 objective: >-
   Establish one authoritative execution truth across Game Tape and the
   standalone viewer, make presentation calculations reusable, and deliver
@@ -41,6 +42,12 @@ requirements:
   - id: R-R
     statement: Visualization is usable with text-plus-icon status, keyboard navigation, focus restoration, reduced motion and honest empty/unavailable states.
     acceptance: Accessibility checks pass on representative presentation paths.
+  - id: R-U
+    statement: Native-loop friction observed during every phase is investigated and corrected at existing OH-Goon owners; product milestones are preserved when native corrections block them.
+    acceptance: Demonstrated native-loop defects corrected in OH-Goon source with targeted verification; manual workarounds not mistaken for completed capabilities.
+  - id: R-GOV
+    statement: Verification stays targeted (V0-V2) with milestone scope; final qualification requires explicit authorization, and every phase receives independent review before acceptance.
+    acceptance: No unauthorized broad qualification executed; independent review recorded per phase and findings resolved before acceptance.
 phases:
   - id: H
     title: Establish visualization ownership
@@ -65,6 +72,14 @@ phases:
         title: Close already-satisfied ownership facts from existing evidence
         requirement_ids: [R-H]
         acceptance: Facts already proven by existing tests and audit evidence recorded without manufactured changes.
+      - id: U01
+        title: Establish native-loop dogfood observation baseline
+        requirement_ids: [R-U]
+        acceptance: Startup and execution friction observed during admission recorded against existing native owners.
+      - id: GOV01
+        title: Record targeted-verification and authorization boundaries
+        requirement_ids: [R-GOV]
+        acceptance: Milestone-scope verification only; final qualification explicitly unauthorized and reported as outstanding.
   - id: I
     title: Single source of execution truth
     owner: backend Game Tape projection
@@ -295,3 +310,11 @@ phases:
         title: Verify keyboard navigation, focus restoration and responsive presentation
         requirement_ids: [R-R]
         acceptance: Inspector closure returns focus; narrow displays retain important information.
+      - id: U20
+        title: Review native-loop improvements from dogfood
+        requirement_ids: [R-U]
+        acceptance: Native corrections demonstrated with before/after evidence; no new execution authority introduced.
+      - id: GOV02
+        title: Record independent review and convergence
+        requirement_ids: [R-GOV]
+        acceptance: Independent review clean for product and native-loop changes; actionable findings resolved.
