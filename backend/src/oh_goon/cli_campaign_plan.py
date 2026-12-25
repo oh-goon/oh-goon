@@ -80,9 +80,27 @@ def review_plan_quality(plan: ImplementationPlan) -> list[str]:
     return findings
 
 
+def acceptance_record_path(plan_file: Path) -> Path:
+    return plan_file.with_name(f"{plan_file.stem}.acceptance.json")
+
+
 def run_campaign_plan_command(args: argparse.Namespace) -> int:
     plan = load_implementation_plan(args.plan_file)
     digest = implementation_plan_digest(plan)
+    if args.plan_command == "accept":
+        from datetime import UTC, datetime
+
+        record = {
+            "plan_id": plan.plan_id,
+            "revision": plan.revision,
+            "digest": digest,
+            "accepted_at": datetime.now(UTC).isoformat(),
+        }
+        acceptance_record_path(args.plan_file).write_text(
+            json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"Accepted {plan.plan_id} revision {plan.revision} ({digest})")
+        return 0
     if args.plan_command == "review":
         findings = review_plan_quality(plan)
         if args.as_json:
@@ -104,6 +122,22 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
             print(f"Plan {plan.plan_id} revision {plan.revision} passes quality review")
         return 2 if findings else 0
     if args.plan_command == "validate":
+        if getattr(args, "require_accepted", False):
+            try:
+                record = json.loads(acceptance_record_path(args.plan_file).read_text())
+            except (OSError, ValueError):
+                record = None
+            if (
+                not isinstance(record, dict)
+                or record.get("plan_id") != plan.plan_id
+                or record.get("revision") != plan.revision
+                or record.get("digest") != digest
+            ):
+                print(
+                    f"Plan {plan.plan_id} revision {plan.revision} is not accepted; "
+                    "run 'campaign plan accept' after independent review"
+                )
+                return 2
         print(f"Plan {plan.plan_id} revision {plan.revision} ({plan.kind}) is valid")
         print(f"Digest: {digest}")
         print(

@@ -103,6 +103,13 @@ def _add_campaign_commands[_Parser: argparse.ArgumentParser](
     actions = plan.add_subparsers(dest="plan_command", required=True)
     validate = actions.add_parser("validate", help="Strictly validate a plan file")
     validate.add_argument("plan_file", type=Path)
+    validate.add_argument(
+        "--require-accepted",
+        action="store_true",
+        help="Require a matching acceptance record for this exact revision",
+    )
+    accept = actions.add_parser("accept", help="Record acceptance of this exact plan revision")
+    accept.add_argument("plan_file", type=Path)
     show = actions.add_parser("show", help="Show a validated plan file")
     show.add_argument("plan_file", type=Path)
     show.add_argument("--json", action="store_true", dest="as_json")

@@ -144,3 +144,14 @@ def test_review_flags_vague_verification_and_missing_scope(tmp_path: Path) -> No
 
 def test_review_accepts_bounded_plan(tmp_path: Path) -> None:
     assert main(["campaign", "plan", "review", str(_write(tmp_path, VALID_PLAN))]) == 0
+
+
+def test_validate_require_accepted_rejects_unaccepted_revision(tmp_path: Path) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "validate", str(path), "--require-accepted"]) != 0
+    assert main(["campaign", "plan", "accept", str(path)]) == 0
+    assert main(["campaign", "plan", "validate", str(path), "--require-accepted"]) == 0
+    # A changed revision no longer matches the recorded acceptance.
+    (tmp_path / "sub").mkdir()
+    changed = _write(tmp_path / "sub", VALID_PLAN.replace("revision: 1", "revision: 2"))
+    assert main(["campaign", "plan", "validate", str(changed), "--require-accepted"]) != 0
