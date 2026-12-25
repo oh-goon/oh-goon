@@ -152,10 +152,6 @@ def recorded_run_lineage(execution: FleetExecutionAdmission) -> dict[str, str | 
     }
 
 
-def pi_session_field(tape: GameTape) -> dict[str, object]:
-    return {"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}
-
-
 # Presentation-only readback inventory for independent agents.  These are
 # argv tokens, never shell scripts or instructions to retry/re-execute work.
 # All destinations are the existing read-only Plan CLI views; consumers still
@@ -196,7 +192,7 @@ def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
         "feedback": detail.feedback.model_dump(mode="json", by_alias=True),
         "fleet_run_id": detail.run.fleet_run_id,
         **recorded_run_lineage(detail.execution),
-        **pi_session_field(tape),
+        **({"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}),
         "journal_revision": detail.journal_revision,
         "artifact_observation": (
             tape.artifact_observation.model_dump(mode="json")

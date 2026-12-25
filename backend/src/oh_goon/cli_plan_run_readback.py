@@ -51,7 +51,6 @@ from oh_goon.core.models.run_admission import (
 )
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.projections.run_handoff import (
-    pi_session_field,
     recorded_run_lineage,
     run_handoff_projection,
 )
@@ -144,7 +143,7 @@ def run_completion_facts(detail: FleetRunDetail) -> dict[str, object]:
             "not_run": summary.not_run_steps,
         },
         "why_not": tape.why_not.model_dump(mode="json") if tape.why_not is not None else None,
-        **pi_session_field(tape),
+        **({"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}),
     }
 
 
@@ -1018,7 +1017,7 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         "schema": "oh-goon.plan-run-outputs/v1",
         "fleet_run_id": tape.fleet_run_id,
         "repositories": repositories,
-        **pi_session_field(tape),
+        **({"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}),
         "artifact_observation": (
             tape.artifact_observation.model_dump(mode="json")
             if tape.artifact_observation is not None
