@@ -379,6 +379,7 @@ class FleetPlanRunner:
         if target.candidate_workspace is None:
             raise StateConflict("Candidate execution lost its original target binding")
         candidate.mark_writer_started()
+        execution: PlanExecutionOutcome | None = None
         try:
             execution = self._steps.execute_direct_run(
                 candidate.path,
@@ -400,12 +401,20 @@ class FleetPlanRunner:
                 require_candidate_current=candidate.require_current,
                 candidate_verifier=candidate.verifier,
             )
+            result = FleetPlanResult(plan_id=target.plan.plan_id, steps=execution.steps)
+            receipt = candidate.settle(result)
+            after = candidate.observe_subject()
+            return self._operation_execution(
+                request, execution, after=after, candidate_receipt=receipt
+            )
         except BaseException as error:
             # Preserve completed Step outcomes for interruption settlement:
-            # the candidate is not settled on interruption, but valid
-            # results from Steps that already completed must survive.
-            partial = error.__dict__.get("partial_plan_outcome")
-            if partial is not None:
+            # interruption may surface during execution or during candidate
+            # settlement after execution returned. Either way, valid results
+            # from Steps that already completed must survive; the candidate
+            # is not settled and interruption disposition still governs.
+            partial = error.__dict__.get("partial_plan_outcome") or execution
+            if partial is not None and partial.steps:
                 try:
                     after = candidate.observe_subject()
                     error.__dict__["partial_operation_execution"] = self._operation_execution(
@@ -414,10 +423,6 @@ class FleetPlanRunner:
                 except Exception:
                     pass
             raise
-        result = FleetPlanResult(plan_id=target.plan.plan_id, steps=execution.steps)
-        receipt = candidate.settle(result)
-        after = candidate.observe_subject()
-        return self._operation_execution(request, execution, after=after, candidate_receipt=receipt)
 
     def _run_strict(
         self, prepared_run: PreparedPlanRun, request: CapabilityExecutionRequest
