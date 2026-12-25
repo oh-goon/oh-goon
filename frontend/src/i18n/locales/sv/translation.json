@@ -757,7 +757,8 @@
       "open": "Pågår",
       "statusLegend": "Statusar som finns i den här körningen",
       "fixedScale": "X-axelns skala: 0–{{duration}} · fast diagrambredd",
-      "axisScaleEnd": "Skala +{{duration}}"
+      "axisScaleEnd": "Skala +{{duration}}",
+      "waitingBefore": "Väntan före detta steg"
     },
     "performance": {
       "title": "Prestanda",
@@ -1016,7 +1017,12 @@
     "playByPlay": {
       "title": "Play-by-Play",
       "contractTitle": "Kanonisk körningsliggare",
-      "contract": "Kronologiska händelser projiceras från den antagna planen och beständiga körnings-, operations- och stegfakta. Vyn kan inte starta eller omordna arbete."
+      "contract": "Kronologiska händelser projiceras från den antagna planen och beständiga körnings-, operations- och stegfakta. Vyn kan inte starta eller omordna arbete.",
+      "search": "Sök händelser",
+      "showing": "Visar {{from}}–{{to}} av {{total}} händelser ({{all}} registrerade)",
+      "noMatches": "Inga registrerade händelser matchar sökningen.",
+      "pagination": "Play-by-Play-sidor",
+      "page": "Sida {{page}} av {{total}}"
     },
     "events": {
       "RUN_ADMITTED": "Körning antagen",

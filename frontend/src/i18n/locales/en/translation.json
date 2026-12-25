@@ -757,7 +757,8 @@
       "open": "Open",
       "statusLegend": "Statuses present in this run",
       "fixedScale": "X-axis scale: 0–{{duration}} · fixed chart width",
-      "axisScaleEnd": "Scale +{{duration}}"
+      "axisScaleEnd": "Scale +{{duration}}",
+      "waitingBefore": "Waiting before this Step"
     },
     "performance": {
       "title": "Performance",
@@ -1016,7 +1017,12 @@
     "playByPlay": {
       "title": "Play-by-Play",
       "contractTitle": "Canonical execution ledger",
-      "contract": "Chronological events are projected from the admitted plan and durable run/operation/step facts. This view cannot trigger or reorder work."
+      "contract": "Chronological events are projected from the admitted plan and durable run/operation/step facts. This view cannot trigger or reorder work.",
+      "search": "Search events",
+      "showing": "Showing {{from}}–{{to}} of {{total}} events ({{all}} recorded)",
+      "noMatches": "No recorded events match this search.",
+      "pagination": "Play-by-Play pages",
+      "page": "Page {{page}} of {{total}}"
     },
     "events": {
       "RUN_ADMITTED": "Run admitted",

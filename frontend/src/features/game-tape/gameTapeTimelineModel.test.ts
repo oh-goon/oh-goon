@@ -4,6 +4,7 @@ import {
   gameTapeElapsedWidthPercent,
   gameTapeNiceElapsedSpan,
   gameTapeSharedElapsedScale,
+  gameTapeTimelineGaps,
   gameTapeTimelineInterval,
   gameTapeTimelinePosition,
   gameTapeTimelineScale,
@@ -42,6 +43,27 @@ describe("Game Tape timeline model", () => {
     const scale = gameTapeTimelineScale(steps)!;
     const tiny = gameTapeTimelineInterval(step("2026-08-22T00:00:10Z", "2026-08-22T00:00:10.100Z", 100))!;
     expect(gameTapeTimelinePosition(tiny, scale).widthPercent).toBeCloseTo(0.125);
+  });
+
+  it("reports recorded waiting gaps between consecutive Steps only", () => {
+    const steps = [
+      { ...step("2026-08-22T00:00:00Z", "2026-08-22T00:00:12Z", 12_000), step_execution_id: "a" },
+      { ...step("2026-08-22T00:00:13Z", "2026-08-22T00:01:15Z", 62_000), step_execution_id: "b" },
+      { ...step("2026-08-22T00:01:16Z", "2026-08-22T00:01:36Z", 20_000), step_execution_id: "c" },
+    ] as GameTapeStepExecution[];
+    expect(gameTapeTimelineGaps(steps)).toEqual([
+      { startMs: Date.parse("2026-08-22T00:00:12Z"), endMs: Date.parse("2026-08-22T00:00:13Z"), beforeStepExecutionId: "a", afterStepExecutionId: "b" },
+      { startMs: Date.parse("2026-08-22T00:01:15Z"), endMs: Date.parse("2026-08-22T00:01:16Z"), beforeStepExecutionId: "b", afterStepExecutionId: "c" },
+    ]);
+  });
+
+  it("never fabricates a gap from unknown, touching or overlapping timing", () => {
+    const steps = [
+      { ...step("2026-08-22T00:00:00Z", "2026-08-22T00:00:12Z", 12_000), step_execution_id: "a" },
+      { ...step("2026-08-22T00:00:12Z", null, null), step_execution_id: "b" },
+      { ...step("2026-08-22T00:00:11Z", "2026-08-22T00:00:20Z", 9_000), step_execution_id: "c" },
+    ] as GameTapeStepExecution[];
+    expect(gameTapeTimelineGaps(steps)).toEqual([]);
   });
 
   it("uses one shared elapsed scale for compared Run durations", () => {

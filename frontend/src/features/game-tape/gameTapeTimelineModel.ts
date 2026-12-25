@@ -68,6 +68,37 @@ export function gameTapeSharedElapsedScale(values: readonly (number | null | und
   return { spanMs, ticks: [0, 0.25, 0.5, 0.75, 1].map((fraction) => spanMs * fraction) };
 }
 
+export interface GameTapeTimelineGap {
+  /** Recorded interval between two consecutive Steps in one lane. */
+  startMs: number;
+  endMs: number;
+  beforeStepExecutionId: string;
+  afterStepExecutionId: string;
+}
+
+/**
+ * Recorded waiting gaps between consecutive Steps, in lane order.
+ * A gap exists only when both intervals are recorded and the next
+ * Step starts strictly after the previous one ended; unknown or
+ * overlapping timing never produces a fabricated gap.
+ */
+export function gameTapeTimelineGaps(steps: readonly GameTapeStepExecution[]): GameTapeTimelineGap[] {
+  const gaps: GameTapeTimelineGap[] = [];
+  for (let index = 1; index < steps.length; index += 1) {
+    const previous = gameTapeTimelineInterval(steps[index - 1]);
+    const next = gameTapeTimelineInterval(steps[index]);
+    if (previous && next && next.startMs > previous.endMs) {
+      gaps.push({
+        startMs: previous.endMs,
+        endMs: next.startMs,
+        beforeStepExecutionId: steps[index - 1].step_execution_id,
+        afterStepExecutionId: steps[index].step_execution_id,
+      });
+    }
+  }
+  return gaps;
+}
+
 export function gameTapeTimelinePosition(interval: GameTapeTimelineInterval, scale: GameTapeTimelineScale): { leftPercent: number; widthPercent: number } {
   return {
     leftPercent: ((interval.startMs - scale.minMs) / scale.spanMs) * 100,

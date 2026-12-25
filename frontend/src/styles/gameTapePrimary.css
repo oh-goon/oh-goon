@@ -78,6 +78,11 @@ button.game-tape-issue-overview__item:hover{border-color:var(--border-subtle);ba
 .game-tape-timeline-row{padding:9px 6px;border:0;border-bottom:1px solid var(--border-subtle);border-left:2px solid var(--gt-status-border);border-radius:0;background:linear-gradient(90deg,var(--gt-status-bg),transparent 24%)}
 .game-tape-timeline-row:hover,.game-tape-timeline-row--selected{border-color:var(--gt-status-border);background:linear-gradient(90deg,var(--gt-status-bg),var(--surface-subtle) 65%,transparent)}
 .game-tape-timeline-track{min-height:24px;border-color:var(--border-subtle);box-shadow:inset 0 1px 0 var(--ice-snow-sheen)}
+.game-tape-timeline-gap{position:absolute;top:4px;bottom:4px;padding:0;border-top:1px dashed var(--status-warning-border);border-bottom:1px dashed var(--status-warning-border);background:repeating-linear-gradient(45deg,transparent 0 4px,var(--status-warning-surface) 4px 8px)}
+.game-tape-play-by-play label.game-tape-search{display:grid;gap:5px}
+.game-tape-play-by-play label.game-tape-search span{color:var(--text-muted);font-size:.68rem;font-weight:800}
+.game-tape-play-by-play label.game-tape-search input{width:100%;padding:9px 10px;border:1px solid var(--border-subtle);border-radius:var(--radius-small);color:var(--text-primary);background:var(--surface-panel)}
+.game-tape-event--failure{border-left:3px solid var(--status-danger-border);background:var(--status-danger-surface)}
 .game-tape-timeline-focus{padding:9px 10px;border-width:0 0 0 3px;border-radius:0;background:linear-gradient(90deg,var(--action-primary-soft),transparent 82%)}
 .game-tape-flowchart{padding:14px;border-color:var(--border-subtle);background:var(--surface-panel);box-shadow:none}
 .game-tape-flowchart__plan{box-shadow:none}
