@@ -188,5 +188,24 @@
     "status": "admitted",
     "verification_inputs": [],
     "verification_outputs": []
+  },
+  "A10": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A10",
+    "phase_digest": "sha256:567fc410ec671b03a98eaa22dc9f9097ff7035036aa36419f7852a05f1935b23",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:23:41.928238+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
