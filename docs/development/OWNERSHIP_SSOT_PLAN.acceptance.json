@@ -1,0 +1,16 @@
+{
+  "accepted_at": "2026-12-25T17:58:55.736238+00:00",
+  "digest": "sha256:11332f308bd5ceabb3b67de09dd20faee6ea7823f2ff42a0dab284844bbeb738",
+  "phases": [
+    "S01",
+    "S02",
+    "S03",
+    "S04",
+    "S05",
+    "S06",
+    "S07",
+    "S08"
+  ],
+  "plan_id": "ownership-ssot",
+  "revision": 1
+}

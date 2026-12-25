@@ -1,0 +1,154 @@
+{
+  "S01": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:11332f308bd5ceabb3b67de09dd20faee6ea7823f2ff42a0dab284844bbeb738",
+    "justification": null,
+    "phase": "S01",
+    "phase_digest": "sha256:6493414a53e541731e54935e8299c0cafbd958d387a7c0e833da842d2a6fa31a",
+    "plan_id": "ownership-ssot",
+    "recorded_at": "2026-12-25T17:58:54.920127+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "S02": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:11332f308bd5ceabb3b67de09dd20faee6ea7823f2ff42a0dab284844bbeb738",
+    "justification": null,
+    "phase": "S02",
+    "phase_digest": "sha256:cf628491274f827cb972350f1fdb4db8a901ffa79f9163416ff188e5548c0db0",
+    "plan_id": "ownership-ssot",
+    "recorded_at": "2026-12-25T17:58:56.517769+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "S03": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:11332f308bd5ceabb3b67de09dd20faee6ea7823f2ff42a0dab284844bbeb738",
+    "justification": null,
+    "phase": "S03",
+    "phase_digest": "sha256:f5329b20c0eeec6af6c5c000980c4a9e71275c3b479de4332df60c69d4e293bd",
+    "plan_id": "ownership-ssot",
+    "recorded_at": "2026-12-25T17:58:58.157760+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "S04": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:11332f308bd5ceabb3b67de09dd20faee6ea7823f2ff42a0dab284844bbeb738",
+    "justification": null,
+    "phase": "S04",
+    "phase_digest": "sha256:41eebbd7ce0a0d99876426a553015447e35083b8e27d0aa68ef7afdf0bf383b3",
+    "plan_id": "ownership-ssot",
+    "recorded_at": "2026-12-25T17:58:59.803182+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "S05": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:11332f308bd5ceabb3b67de09dd20faee6ea7823f2ff42a0dab284844bbeb738",
+    "justification": null,
+    "phase": "S05",
+    "phase_digest": "sha256:3d97a40710157907b49956cbba66128864d69f23e7deb012a67e7aa9ed8fd9ef",
+    "plan_id": "ownership-ssot",
+    "recorded_at": "2026-12-25T17:59:01.361882+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "S06": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:11332f308bd5ceabb3b67de09dd20faee6ea7823f2ff42a0dab284844bbeb738",
+    "justification": null,
+    "phase": "S06",
+    "phase_digest": "sha256:18f98e0eecfbcba3bf966188e2ee6eae10f9d2af657613f82d6bc393e7a28b47",
+    "plan_id": "ownership-ssot",
+    "recorded_at": "2026-12-25T17:59:03.023378+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "S07": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:11332f308bd5ceabb3b67de09dd20faee6ea7823f2ff42a0dab284844bbeb738",
+    "justification": null,
+    "phase": "S07",
+    "phase_digest": "sha256:8027fae3517e673bfaba102485c0745c3a0785ed25c59ff34cb0e78a5241bb05",
+    "plan_id": "ownership-ssot",
+    "recorded_at": "2026-12-25T17:59:04.691923+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "S08": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:11332f308bd5ceabb3b67de09dd20faee6ea7823f2ff42a0dab284844bbeb738",
+    "justification": null,
+    "phase": "S08",
+    "phase_digest": "sha256:8bb78c44fa099d9063efcbe59d86d88c07c678fbeed3a83a0041a7e507b11018",
+    "plan_id": "ownership-ssot",
+    "recorded_at": "2026-12-25T17:59:06.321287+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  }
+}
