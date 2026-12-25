@@ -100,5 +100,22 @@
     "revision": 1,
     "scope": "milestone",
     "status": "admitted"
+  },
+  "M07": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:5b81dbadc15039a92b10a212dabcefce0d5cd9885823b2eeae8882c560bc6fa2",
+    "justification": null,
+    "phase": "M07",
+    "phase_digest": "sha256:526801ff8ede468f8430c992c61647a3e19637ba4457db1ceccd234fd290311e",
+    "plan_id": "workspace-safety-blind-verification",
+    "recorded_at": "2026-12-25T16:34:12.809528+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted"
   }
 }
