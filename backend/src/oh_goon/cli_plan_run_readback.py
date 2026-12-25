@@ -50,19 +50,18 @@ from oh_goon.core.models.run_admission import (
     fleet_rerun_parent,
 )
 from oh_goon.core.models.target import FleetPlanTarget
-from oh_goon.core.projections.run_handoff import handoff_evidence
-from oh_goon.core.vocabulary import GameTapeStatus
+from oh_goon.core.projections.run_handoff import (
+    pi_session_field,
+    recorded_run_lineage,
+    run_handoff_projection,
+)
 
 
 def _print_json(value: object) -> None:
     print(json.dumps(value, sort_keys=True, ensure_ascii=False))
 
 
-def _recorded_run_lineage(execution: FleetExecutionAdmission) -> dict[str, str | None]:
-    return {
-        "rerun_from_run_id": fleet_rerun_parent(execution),
-        "readmitted_from_run_id": fleet_readmission_parent(execution),
-    }
+
 
 
 def _print_run_lineage(execution: FleetExecutionAdmission) -> None:
@@ -145,12 +144,11 @@ def run_completion_facts(detail: FleetRunDetail) -> dict[str, object]:
             "not_run": summary.not_run_steps,
         },
         "why_not": tape.why_not.model_dump(mode="json") if tape.why_not is not None else None,
-        **_pi_session_field(tape),
+        **pi_session_field(tape),
     }
 
 
-def _pi_session_field(tape: GameTape) -> dict[str, object]:
-    return {"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}
+
 
 
 def print_pi_session_readback(evidence: GameTapePiSessionEvidence | None) -> None:
@@ -272,18 +270,17 @@ def print_run_completion(detail: FleetRunDetail) -> None:
     if tape.why_not is not None:
         print(f"Failure: {tape.why_not.code}: {tape.why_not.message}")
         print(f"Next action: {tape.why_not.safe_next_action}")
-    failed_steps = (
-        (repository.repository.name, step)
-        for repository in tape.repositories
-        for step in repository.steps
-        if step.status is GameTapeStatus.FAILED
-    )
-    for repository_name, step in islice(failed_steps, 8):
-        exit_code = f" (exit {step.exit_code})" if step.exit_code is not None else ""
-        print(f"Failed Step: {repository_name}/{step.step_id}{exit_code}")
-        if step.reason is not None:
-            print(f"  Recorded reason: {step.reason}")
-    if next(failed_steps, None) is not None:
+    # Same durable failure facts as the JSON projection: failed and
+    # cancelled steps with recorded exit codes and reason codes.
+    failed = run_handoff_projection(detail)["failed_steps"]
+    for failed_step in islice(failed, 8):
+        exit_code = (
+            f" (exit {failed_step['exit_code']})" if failed_step["exit_code"] is not None else ""
+        )
+        print(f"Failed Step: {failed_step['step_id']}{exit_code}")
+        if failed_step["reason"] is not None:
+            print(f"  Recorded reason: {failed_step['reason']}")
+    if len(failed) > 8:
         print("More failed Steps are recorded; inspect the Run below.")
     _print_completion_outputs(tape, fleet_run_id=detail.run.fleet_run_id)
     for label, command in (
@@ -352,7 +349,7 @@ def _status(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     result = {
         "schema": "oh-goon.plan-run-status/v1",
         "fleet_run_id": detail.run.fleet_run_id,
-        **_recorded_run_lineage(detail.execution),
+        **recorded_run_lineage(detail.execution),
         "plan_id": plan.plan_id if plan is not None else None,
         "status": detail.run.status.value,
         "outcome": detail.outcome.value,
@@ -392,7 +389,7 @@ def _history(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             {
                 "admitted_revision": item.admitted_revision,
                 "fleet_run_id": run.fleet_run_id,
-                **_recorded_run_lineage(item.execution),
+                **recorded_run_lineage(item.execution),
                 "plan_id": target.plan.plan_id if isinstance(target, FleetPlanTarget) else None,
                 "plan_name": target.plan.name if isinstance(target, FleetPlanTarget) else None,
                 "source": run.source.value,
@@ -488,11 +485,11 @@ def _timeline_steps(
     for repository in detail.game_tape.repositories:
         for step in repository.steps:
             steps.append(step.model_dump(mode="json", exclude_computed_fields=True))
-    lineage: dict[str, str] = {}
-    for key in ("rerun_from_run_id", "readmitted_from_run_id"):
-        value = getattr(detail.execution, key, None)
-        if value:
-            lineage[key] = value
+    lineage = {
+        key: value
+        for key, value in recorded_run_lineage(detail.execution).items()
+        if value is not None
+    }
     campaign_id = detail.campaign_journal.campaign_id if detail.campaign_journal else None
     return steps, detail.run.status.value, campaign_id, lineage
 
@@ -1021,7 +1018,7 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         "schema": "oh-goon.plan-run-outputs/v1",
         "fleet_run_id": tape.fleet_run_id,
         "repositories": repositories,
-        **_pi_session_field(tape),
+        **pi_session_field(tape),
         "artifact_observation": (
             tape.artifact_observation.model_dump(mode="json")
             if tape.artifact_observation is not None
@@ -1048,100 +1045,10 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
-# Presentation-only readback inventory for independent agents.  These are
-# argv tokens, never shell scripts or instructions to retry/re-execute work.
-# All destinations are the existing read-only Plan CLI views; consumers still
-# decide which evidence to inspect and the original owner decides its meaning.
-_READBACK_EVIDENCE_KINDS = (
-    ("show", "durable_run_projection"),
-    ("events", "durable_journal"),
-    ("tape", "durable_game_tape_projection"),
-    ("steps", "durable_game_tape_projection"),
-    ("outputs", "durable_game_tape_projection"),
-    ("logs", "transient_live_output"),
-)
 
 
-def _readback_references(fleet_run_id: str) -> dict[str, dict[str, object]]:
-    """Render navigable original views without classifying the Run or logs."""
-    views: dict[str, dict[str, object]] = {}
-    for command, evidence_kind in _READBACK_EVIDENCE_KINDS:
-        argv = ["oh-goon", "runs", command, fleet_run_id]
-        item: dict[str, object] = {"argv": argv, "evidence_kind": evidence_kind}
-        if command == "events":
-            argv.extend(("--after", "0", "--limit", "100"))
-            item["resume_cursor_field"] = "next_sequence"
-            item["has_more_field"] = "has_more"
-        if command == "logs":
-            argv.extend(("--after", "0"))
-            item["availability"] = "not_checked"
-        argv.append("--json")
-        views[command] = item
-    return views
 
 
-def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
-    """Project ONE supplied canonical read cut; retain uncertainty and omission facts."""
-    tape = detail.game_tape
-    return {
-        "schema": "oh-goon.plan-run-handoff/v1",
-        "feedback": detail.feedback.model_dump(mode="json", by_alias=True),
-        "fleet_run_id": detail.run.fleet_run_id,
-        **_recorded_run_lineage(detail.execution),
-        **_pi_session_field(tape),
-        "journal_revision": detail.journal_revision,
-        "artifact_observation": (
-            tape.artifact_observation.model_dump(mode="json")
-            if tape.artifact_observation is not None
-            else None
-        ),
-        "campaign_journal": detail.campaign_journal.model_dump(mode="json")
-        if detail.campaign_journal is not None
-        else None,
-        "plan_id": tape.plan_id,
-        "status": detail.run.status.value,
-        "outcome": detail.outcome.value,
-        "game_tape_status": tape.status.value,
-        "progress": detail.run.progress.model_dump(mode="json"),
-        "receipt": tape.receipt.model_dump(mode="json"),
-        "summary": tape.summary.model_dump(mode="json"),
-        "issue_count": tape.issue_count,
-        "issue_focus": [item.model_dump(mode="json") for item in tape.issue_focus],
-        "hidden_issue_count": tape.hidden_issue_count,
-        "why_not": tape.why_not.model_dump(mode="json") if tape.why_not is not None else None,
-        # Durable failure identity for consumers that need it without
-        # raw transient output: failed/cancelled steps with recorded
-        # exit codes and reasons, projected once here.
-        "failed_steps": [
-            {
-                "step_id": step.step_id,
-                "status": step.status.value,
-                "exit_code": step.exit_code,
-                "reason": (
-                    step.failure.reason_code if getattr(step, "failure", None) is not None else None
-                ),
-            }
-            for repository in tape.repositories
-            for step in repository.steps
-            if step.status.value in {"FAILED", "CANCELLED"}
-        ],
-        "enforcer_receipt_available": tape.enforcer_receipt_available,
-        "observability": tape.observability.model_dump(mode="json"),
-        # Navigation references carry no recommendation, diagnosis or retry
-        # permission.  The Fleet Run ID remains one argv element even if the
-        # caller chooses a shell-sensitive literal ID.
-        "readback": _readback_references(detail.run.fleet_run_id),
-        **handoff_evidence(detail),
-        "supporting_diagnostics": {
-            "path_readback_argv": ["oh-goon", "local-state", "diagnostics-path"],
-            "correlate_fleet_run_id": detail.run.fleet_run_id,
-            "availability": "not_checked; bounded rotation or storage failure may remove supporting output",
-            "authority": "supporting controller diagnostics; no Run outcome, permission or cleanup authority",
-        },
-        "native_payload_retention": "Only native observations from accepted Step results are projected; cancelled/interrupted work without such a result has unavailable journal payload. Cancellation receipts retain physical settlement and cleanup evidence. Supporting diagnostics may retain earlier visible output.",
-        "record_authority": "Original journal/Game Tape facts; native summaries remain untrusted claims",
-        "remaining_work": "Not independently inferred; inspect canonical Step statuses, why_not and explicitly unverified claims",
-    }
 
 
 def _handoff(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:

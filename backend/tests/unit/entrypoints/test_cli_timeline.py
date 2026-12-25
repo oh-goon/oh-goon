@@ -717,10 +717,10 @@ def test_new_consumer_renders_failure_facts_from_projection_without_interpretati
     """S05 extension exercise: a hypothetical new consumer obtains
     failure identity, status and output availability solely from
     run_handoff_projection, with no interpretation logic of its own."""
-    from oh_goon.cli_plan_run_readback import run_handoff_projection
+    from oh_goon.core.projections.run_handoff import run_handoff_projection
 
     monkeypatch.setattr(
-        "oh_goon.cli_plan_run_readback.handoff_evidence", lambda detail: {}
+        "oh_goon.core.projections.run_handoff.handoff_evidence", lambda detail: {}
     )
 
     detail = SimpleNamespace(
@@ -817,6 +817,8 @@ def test_timeline_chain_renders_linked_runs_oldest_first(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     def detail_for(fleet_run_id: str) -> SimpleNamespace:
+        from oh_goon.core.models.run_admission import StrictFleetExecutionAdmission
+
         parent = "fleet-parent" if fleet_run_id == "fleet-child" else None
         return SimpleNamespace(
             game_tape=SimpleNamespace(
@@ -838,7 +840,13 @@ def test_timeline_chain_renders_linked_runs_oldest_first(
                 ]
             ),
             run=SimpleNamespace(status=SimpleNamespace(value="COMPLETED")),
-            execution=SimpleNamespace(rerun_from_run_id=None, readmitted_from_run_id=parent),
+            execution=StrictFleetExecutionAdmission.model_construct(
+                kind="strict",
+                placement=None,
+                trusted_local_consent=None,
+                readmitted_from_run_id=parent,
+                rerun_from_run_id=None,
+            ),
             campaign_journal=None,
         )
 

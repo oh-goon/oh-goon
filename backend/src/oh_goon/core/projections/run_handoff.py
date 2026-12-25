@@ -7,6 +7,11 @@ from typing import Any
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.game_tape import GameTape, GameTapeStepExecution
 from oh_goon.core.models.run import FleetRunDetail
+from oh_goon.core.models.run_admission import (
+    FleetExecutionAdmission,
+    fleet_readmission_parent,
+    fleet_rerun_parent,
+)
 from oh_goon.core.models.run_feedback import RunFeedback
 
 _MAX_HANDOFF_STEPS = 32
@@ -137,4 +142,111 @@ def native_handoff(detail: FleetRunDetail, *, run_id: str, repository_id: str) -
         "outcome": detail.outcome.value,
         "feedback": handoff_feedback(detail.feedback),
         **handoff_evidence(detail),
+    }
+
+
+def recorded_run_lineage(execution: FleetExecutionAdmission) -> dict[str, str | None]:
+    return {
+        "rerun_from_run_id": fleet_rerun_parent(execution),
+        "readmitted_from_run_id": fleet_readmission_parent(execution),
+    }
+
+
+def pi_session_field(tape: GameTape) -> dict[str, object]:
+    return {"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}
+
+
+# Presentation-only readback inventory for independent agents.  These are
+# argv tokens, never shell scripts or instructions to retry/re-execute work.
+# All destinations are the existing read-only Plan CLI views; consumers still
+# decide which evidence to inspect and the original owner decides its meaning.
+READBACK_EVIDENCE_KINDS = (
+    ("show", "durable_run_projection"),
+    ("events", "durable_journal"),
+    ("tape", "durable_game_tape_projection"),
+    ("steps", "durable_game_tape_projection"),
+    ("outputs", "durable_game_tape_projection"),
+    ("logs", "transient_live_output"),
+)
+
+
+def readback_references(fleet_run_id: str) -> dict[str, dict[str, object]]:
+    """Render navigable original views without classifying the Run or logs."""
+    views: dict[str, dict[str, object]] = {}
+    for command, evidence_kind in READBACK_EVIDENCE_KINDS:
+        argv = ["oh-goon", "runs", command, fleet_run_id]
+        item: dict[str, object] = {"argv": argv, "evidence_kind": evidence_kind}
+        if command == "events":
+            argv.extend(("--after", "0", "--limit", "100"))
+            item["resume_cursor_field"] = "next_sequence"
+            item["has_more_field"] = "has_more"
+        if command == "logs":
+            argv.extend(("--after", "0"))
+            item["availability"] = "not_checked"
+        argv.append("--json")
+        views[command] = item
+    return views
+
+
+def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
+    """Project ONE supplied canonical read cut; retain uncertainty and omission facts."""
+    tape = detail.game_tape
+    return {
+        "schema": "oh-goon.plan-run-handoff/v1",
+        "feedback": detail.feedback.model_dump(mode="json", by_alias=True),
+        "fleet_run_id": detail.run.fleet_run_id,
+        **recorded_run_lineage(detail.execution),
+        **pi_session_field(tape),
+        "journal_revision": detail.journal_revision,
+        "artifact_observation": (
+            tape.artifact_observation.model_dump(mode="json")
+            if tape.artifact_observation is not None
+            else None
+        ),
+        "campaign_journal": detail.campaign_journal.model_dump(mode="json")
+        if detail.campaign_journal is not None
+        else None,
+        "plan_id": tape.plan_id,
+        "status": detail.run.status.value,
+        "outcome": detail.outcome.value,
+        "game_tape_status": tape.status.value,
+        "progress": detail.run.progress.model_dump(mode="json"),
+        "receipt": tape.receipt.model_dump(mode="json"),
+        "summary": tape.summary.model_dump(mode="json"),
+        "issue_count": tape.issue_count,
+        "issue_focus": [item.model_dump(mode="json") for item in tape.issue_focus],
+        "hidden_issue_count": tape.hidden_issue_count,
+        "why_not": tape.why_not.model_dump(mode="json") if tape.why_not is not None else None,
+        # Durable failure identity for consumers that need it without
+        # raw transient output: failed/cancelled steps with recorded
+        # exit codes and reasons, projected once here.
+        "failed_steps": [
+            {
+                "step_id": step.step_id,
+                "status": step.status.value,
+                "exit_code": step.exit_code,
+                "reason": (
+                    step.failure.reason_code if getattr(step, "failure", None) is not None else None
+                ),
+            }
+            for repository in tape.repositories
+            for step in repository.steps
+            if step.status.value in {"FAILED", "CANCELLED"}
+        ],
+        "enforcer_receipt_available": tape.enforcer_receipt_available,
+        "observability": tape.observability.model_dump(mode="json"),
+        # Navigation references carry no recommendation, diagnosis or retry
+        # permission.  The Fleet Run ID remains one argv element even if the
+        # caller chooses a shell-sensitive literal ID.
+        "readback": readback_references(detail.run.fleet_run_id),
+        **handoff_evidence(detail),
+        "supporting_diagnostics": {
+            "path_readback_argv": ["oh-goon", "local-state", "diagnostics-path"],
+            "correlate_fleet_run_id": detail.run.fleet_run_id,
+            "availability": "not_checked; bounded rotation or storage failure may remove supporting output",
+            "authority": "supporting controller diagnostics; no Run outcome, permission or cleanup authority",
+        },
+        "native_payload_retention": "Only native observations from accepted Step results are projected; cancelled/interrupted work without such a result has unavailable journal payload. Cancellation receipts retain physical settlement and cleanup evidence. Supporting diagnostics may retain earlier visible output.",
+        "record_authority": "Original journal/Game Tape facts; native summaries remain untrusted claims",
+        "remaining_work": "Not independently inferred; inspect canonical Step statuses, why_not and explicitly unverified claims",
     }

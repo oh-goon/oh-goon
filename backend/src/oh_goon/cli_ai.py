@@ -399,10 +399,8 @@ def run_ai_command(args: argparse.Namespace) -> int:
                 expected_head=expected_head,
             )
         if selected.uses_persistent_pi_session:
-            from oh_goon.cli_plan_run_readback import (
-                print_pi_session_readback,
-                run_handoff_projection,
-            )
+            from oh_goon.cli_plan_run_readback import print_pi_session_readback
+            from oh_goon.core.projections.run_handoff import run_handoff_projection
 
             if args.as_json:
                 print(json.dumps(run_handoff_projection(detail), indent=2))

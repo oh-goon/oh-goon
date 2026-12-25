@@ -292,7 +292,9 @@ def render_timeline_html(
                 return ""
 
         def _row(event: dict[str, Any]) -> str:
-            is_failure = event.get("event_type") in {"STEP_FAILED", "RUN_FAILED", "PROCESS_EXITED"}
+            # PROCESS_EXITED is lifecycle, not failure: any exit
+            # (including rc 0) would otherwise flag as a failure row.
+            is_failure = event.get("event_type") in {"STEP_FAILED", "RUN_FAILED"}
             opening = "<tr class='failure' data-failure='1'>" if is_failure else "<tr>"
             step_cell = _esc(event.get("step_id") or "")
             if event.get("step_id"):
