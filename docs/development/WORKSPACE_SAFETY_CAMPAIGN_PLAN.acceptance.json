@@ -1,14 +1,15 @@
 {
-  "accepted_at": "2026-12-25T14:06:20.387494+00:00",
-  "digest": "sha256:5b81dbadc15039a92b10a212dabcefce0d5cd9885823b2eeae8882c560bc6fa2",
+  "accepted_at": "2026-12-25T16:43:27.521487+00:00",
+  "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
   "phases": [
     "M01",
-    "M03",
     "M02",
+    "M03",
     "M05",
     "M04",
     "M06",
-    "M07"
+    "M07",
+    "M08"
   ],
   "plan_id": "workspace-safety-blind-verification",
   "revision": 1

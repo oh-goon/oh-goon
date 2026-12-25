@@ -6,15 +6,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5b81dbadc15039a92b10a212dabcefce0d5cd9885823b2eeae8882c560bc6fa2",
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
     "justification": null,
     "phase": "M01",
-    "phase_digest": "sha256:bc7bb8ef2ce66bbeff6923829d5d8ff388be830da5bd702d11fdfa830e2a0bf5",
+    "phase_digest": "sha256:21313e5071a053e3c831a9cb0f0b4ed11283febc03a2f21ba3bff202ecf08ab7",
     "plan_id": "workspace-safety-blind-verification",
-    "recorded_at": "2026-12-25T14:21:56.653233+00:00",
+    "recorded_at": "2026-12-25T16:43:26.607981+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "M02": {
     "checks": [
@@ -23,15 +25,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5b81dbadc15039a92b10a212dabcefce0d5cd9885823b2eeae8882c560bc6fa2",
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
     "justification": null,
     "phase": "M02",
-    "phase_digest": "sha256:1376ec4d76ad443b7ea421020c68c5f96116955c0454280b8f71af77b6068e05",
+    "phase_digest": "sha256:b4fb3b09bf25cec121e8a991b6aad0187ee55392182f714fff8c52ec245f2fd5",
     "plan_id": "workspace-safety-blind-verification",
-    "recorded_at": "2026-12-25T14:33:24.005109+00:00",
+    "recorded_at": "2026-12-25T16:43:28.358656+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "M03": {
     "checks": [
@@ -40,15 +44,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5b81dbadc15039a92b10a212dabcefce0d5cd9885823b2eeae8882c560bc6fa2",
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
     "justification": null,
     "phase": "M03",
-    "phase_digest": "sha256:28af646629e79b5cdce3a2f41df324dab73347faf0ab81af87b5bbf9c3ecf1d4",
+    "phase_digest": "sha256:ab32dfb8063fe6a0f18b40f857333b4d2008a5d2d7d624d54fc3374948ff6b73",
     "plan_id": "workspace-safety-blind-verification",
-    "recorded_at": "2026-12-25T14:33:14.025782+00:00",
+    "recorded_at": "2026-12-25T16:43:29.994950+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "M04": {
     "checks": [
@@ -57,15 +63,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5b81dbadc15039a92b10a212dabcefce0d5cd9885823b2eeae8882c560bc6fa2",
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
     "justification": null,
     "phase": "M04",
-    "phase_digest": "sha256:ce6e9b4e3277240c779a28de344d20cfd4479b77f948c57d3fc3e3648ab6755c",
+    "phase_digest": "sha256:272ab2b4049a607fcd646fe9a91b447a5fec5323a4744f6128855272b8fbc2f6",
     "plan_id": "workspace-safety-blind-verification",
-    "recorded_at": "2026-12-25T14:51:21.451064+00:00",
+    "recorded_at": "2026-12-25T16:43:33.289868+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "M05": {
     "checks": [
@@ -74,15 +82,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5b81dbadc15039a92b10a212dabcefce0d5cd9885823b2eeae8882c560bc6fa2",
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
     "justification": null,
     "phase": "M05",
-    "phase_digest": "sha256:676fea65a749fe7203850150f71521c2b44ebe166ac708782a5c14fab40c2ff4",
+    "phase_digest": "sha256:8e3d113b2da2fc8c2b2c9c70c06647e7d3c8f967f3fc2b12225427da0b8f9379",
     "plan_id": "workspace-safety-blind-verification",
-    "recorded_at": "2026-12-25T14:46:54.996357+00:00",
+    "recorded_at": "2026-12-25T16:43:31.597102+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "M06": {
     "checks": [
@@ -91,15 +101,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5b81dbadc15039a92b10a212dabcefce0d5cd9885823b2eeae8882c560bc6fa2",
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
     "justification": null,
     "phase": "M06",
-    "phase_digest": "sha256:8c4f67b8738b706686d0d55835f77035d5eedfdfb1f95417d63fe841a394618f",
+    "phase_digest": "sha256:c6e4779062a9ec26402c848f9ecca07e2f2f57983d95c65f1698af2dbdd36309",
     "plan_id": "workspace-safety-blind-verification",
-    "recorded_at": "2026-12-25T15:58:16.885480+00:00",
+    "recorded_at": "2026-12-25T16:43:34.965176+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "M07": {
     "checks": [
@@ -108,14 +120,35 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5b81dbadc15039a92b10a212dabcefce0d5cd9885823b2eeae8882c560bc6fa2",
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
     "justification": null,
     "phase": "M07",
-    "phase_digest": "sha256:526801ff8ede468f8430c992c61647a3e19637ba4457db1ceccd234fd290311e",
+    "phase_digest": "sha256:e223b9e2f9312a92b4c3ca897774b3f8b442e95d558c88908207d6c42c852696",
     "plan_id": "workspace-safety-blind-verification",
-    "recorded_at": "2026-12-25T16:34:12.809528+00:00",
+    "recorded_at": "2026-12-25T16:43:36.651840+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "M08": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
+    "justification": null,
+    "phase": "M08",
+    "phase_digest": "sha256:91a84b47e4a7d79c192fe27137bef1ce4b3b52737257e876e60d1b436ac2a674",
+    "plan_id": "workspace-safety-blind-verification",
+    "recorded_at": "2026-12-25T16:43:38.329775+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
