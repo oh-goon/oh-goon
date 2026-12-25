@@ -1253,31 +1253,48 @@ def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         if run.status.terminal:
             continue
         after = 0
-        last_event: dict[str, Any] | None = None
+        collected: list[dict[str, Any]] = []
         while True:
             batch = runtime.runs.events(run.fleet_run_id, after=after, limit=100)
-            events = batch.model_dump(mode="json")["events"]
-            if events:
-                last_event = events[-1]
+            collected.extend(batch.model_dump(mode="json")["events"])
             if not batch.has_more or batch.next_sequence <= after:
                 break
             after = batch.next_sequence
-        event_type = last_event.get("event_type") if isinstance(last_event, dict) else None
-        pid = last_event.get("pid") if isinstance(last_event, dict) else None
-        identity = last_event.get("process_identity") if isinstance(last_event, dict) else None
-        if event_type in ("PROCESS_STARTED", "TERMINATION_REQUESTED"):
-            if isinstance(pid, int) and isinstance(identity, str):
+        last_event = collected[-1] if collected else None
+        # Run-owner identity (recorded on RUN_STARTED) outranks Step
+        # process evidence: a dead Step process is normal between
+        # Steps, but a dead Run owner is authoritative abandonment.
+        started = next(
+            (e for e in collected if isinstance(e, dict) and e.get("event_type") == "RUN_STARTED"),
+            None,
+        )
+        owner_pid = started.get("owner_pid") if started else None
+        owner_identity = started.get("owner_process_identity") if started else None
+        if isinstance(owner_pid, int) and isinstance(owner_identity, str):
+            classification = (
+                "run_owner_active"
+                if _process_identity_alive(owner_pid, owner_identity)
+                else "run_owner_lost"
+            )
+        else:
+            event_type = last_event.get("event_type") if isinstance(last_event, dict) else None
+            pid = last_event.get("pid") if isinstance(last_event, dict) else None
+            identity = last_event.get("process_identity") if isinstance(last_event, dict) else None
+            if event_type in ("PROCESS_STARTED", "TERMINATION_REQUESTED"):
                 classification = (
                     "step_process_active"
-                    if _process_identity_alive(pid, identity)
+                    if isinstance(pid, int)
+                    and isinstance(identity, str)
+                    and _process_identity_alive(pid, identity)
                     else "step_owner_lost"
+                    if isinstance(pid, int) and isinstance(identity, str)
+                    else "unverifiable"
                 )
+            elif event_type in _TRANSITION_EVENT_TYPES:
+                classification = "between_steps"
             else:
                 classification = "unverifiable"
-        elif event_type in _TRANSITION_EVENT_TYPES:
-            classification = "between_steps"
-        else:
-            classification = "unverifiable"
+        event_type = last_event.get("event_type") if isinstance(last_event, dict) else None
         findings.append(
             {
                 "fleet_run_id": run.fleet_run_id,
@@ -1287,7 +1304,9 @@ def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 "last_event_type": event_type,
             }
         )
-    escalations = [f for f in findings if f["classification"] == "step_owner_lost"]
+    escalations = [
+        f for f in findings if f["classification"] in ("run_owner_lost", "step_owner_lost")
+    ]
     if args.as_json:
         _print_json(
             {

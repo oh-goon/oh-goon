@@ -237,6 +237,19 @@ def _terminal_event(
     )
 
 
+def _current_process_identity() -> str | None:
+    """Identity-safe identity of this process (boot_id:start_ticks)."""
+    if os.name == "nt":
+        return None
+    try:
+        stat_text = Path(f"/proc/{os.getpid()}/stat").read_text(encoding="utf-8")
+        start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+    except (OSError, IndexError):
+        return None
+    return f"{boot_id}:{start_ticks}"
+
+
 def _campaign_controller_identity() -> tuple[ProcessBirthIdentity, tuple[int, int]]:
     birth = observe_process_birth()
     if birth is None:
@@ -2049,6 +2062,8 @@ class Journal:
             event_type=FleetRunEventType.RUN_STARTED,
             sequence=len(events) + 1,
             fleet_run_id=fleet_run_id,
+            owner_pid=os.getpid(),
+            owner_process_identity=_current_process_identity(),
         )
         state = project_fleet_run_detail([*events, candidate], view.operation).run
         self._facts.append_run_event(connection, candidate)

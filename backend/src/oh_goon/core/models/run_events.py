@@ -93,6 +93,10 @@ class RunAdmittedEvent(_FleetRunEventBase):
 
 class RunStartedEvent(_FleetRunEventBase):
     event_type: Literal[FleetRunEventType.RUN_STARTED]
+    # Identity of the process that owns Run lifecycle and settlement.
+    # Absent only for Runs admitted before owner identity was recorded.
+    owner_pid: int | None = Field(default=None, ge=1)
+    owner_process_identity: str | None = Field(default=None, min_length=1)
 
 
 class RunResourcesObservedEvent(_FleetRunEventBase):
