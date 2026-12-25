@@ -144,7 +144,7 @@ def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
         summary += f" · waited {_duration(step['wait_seconds'])}"
     if step.get("parallel_with"):
         summary += f" · ∥ {_esc(', '.join(step['parallel_with']))}"
-    parts.append(f"<summary>{summary}</summary>")
+    parts.append(f'<details class="step-body"><summary>{summary}</summary>')
     if show_attempts:
         for detail in step.get("attempt_details", []):
             retry = ""
@@ -179,7 +179,7 @@ def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
             f"<button onclick='copyOutput(this)'>Copy</button>"
             f"<pre>{_esc(output['text'])}</pre></details>"
         )
-    parts.append("</li>")
+    parts.append("</details></li>")
     return "".join(parts)
 
 

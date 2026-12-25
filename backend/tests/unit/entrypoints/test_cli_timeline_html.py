@@ -261,3 +261,10 @@ def test_html_status_classes_cover_recorded_terminal_statuses() -> None:
     assert _status_class("SKIPPED") == "skipped"
     assert _status_class("COMPLETED") == "passed"
     assert _status_class("PLANNED") == ""
+
+
+def test_html_step_body_is_expandable_details() -> None:
+    document = render_timeline_html(_timeline(), show_attempts=True)
+    assert '<details class="step-body"><summary>verify.run' in document
+    assert document.count('<details class="step-body">') == 1
+    assert "</details></li>" in document
