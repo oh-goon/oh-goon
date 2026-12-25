@@ -188,5 +188,24 @@
     "status": "admitted",
     "verification_inputs": [],
     "verification_outputs": []
+  },
+  "R": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "R",
+    "phase_digest": "sha256:e362df6c764ab02064a88cca527d95f920177d64a02586698983409ba3341ebe",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:14:02.389869+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
