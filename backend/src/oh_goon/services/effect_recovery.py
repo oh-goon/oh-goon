@@ -52,6 +52,7 @@ from oh_goon.runtime.executor_capacity import FleetExecutorCapacityReservations
 from oh_goon.runtime.journal import Journal
 from oh_goon.runtime.journal_view import JournalReadView
 from oh_goon.runtime.process_group import (
+    process_identity_alive,
     process_session_exists,
     wait_for_process_session_quiescence,
 )
@@ -116,6 +117,30 @@ class RepositoryEffectRecovery:
                 view = self._journal.read_view_from_connection(connection)
                 active = tuple(run.fleet_run_id for run in view.active_runs())
                 scoped_startup_runs = view.pending_reconciliation_run_ids()
+                # Discovery: an active Run whose recorded Run-owner
+                # identity is positively dead is an abandoned recovery
+                # candidate. The scoped path revalidates custody before
+                # any mutation; discovery alone grants no authority.
+                for candidate in active:
+                    if candidate in scoped_startup_runs:
+                        continue
+                    started = next(
+                        (
+                            event
+                            for event in view.run_events(candidate).events
+                            if event.event_type is FleetRunEventType.RUN_STARTED
+                        ),
+                        None,
+                    )
+                    if (
+                        started is not None
+                        and isinstance(started.owner_pid, int)
+                        and isinstance(started.owner_process_identity, str)
+                        and not process_identity_alive(
+                            started.owner_pid, started.owner_process_identity
+                        )
+                    ):
+                        scoped_startup_runs = scoped_startup_runs.union({candidate})
             scoped_only = concurrent or len(active) > 1
             # A terminal Run can still own the recovery work begun before its
             # terminalization. Recover that exact scope even beside a live Run.
