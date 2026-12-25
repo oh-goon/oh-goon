@@ -1,8 +1,15 @@
 {
-  "accepted_at": "2026-12-25T16:12:33.696746+00:00",
-  "digest": "sha256:3e7293a15cd0e6668ee69296eefa11c54decc6ec2ee83067391b1791ea947d2e",
+  "accepted_at": "2026-12-25T17:00:47.251403+00:00",
+  "digest": "sha256:1b3aee2a0bd8a80356435509fb6858e593d2358f4125aab8c3e4018e3f4b0728",
   "phases": [
-    "L01"
+    "L01",
+    "L02",
+    "L03",
+    "L04",
+    "L05",
+    "L06",
+    "L07",
+    "L08"
   ],
   "plan_id": "native-lifecycle-qualification",
   "revision": 1

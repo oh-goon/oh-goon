@@ -6,14 +6,149 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:3e7293a15cd0e6668ee69296eefa11c54decc6ec2ee83067391b1791ea947d2e",
+    "digest": "sha256:1b3aee2a0bd8a80356435509fb6858e593d2358f4125aab8c3e4018e3f4b0728",
     "justification": null,
     "phase": "L01",
-    "phase_digest": "sha256:c08e8e94d7722ec5f562a30b8e2410973c0f868d25fe1d769175f5133f6bdcba",
+    "phase_digest": "sha256:d94e1c4751a49ad6b8c4d9992f56e63cd7151f76411113e238d2ae2c3c3de157",
     "plan_id": "native-lifecycle-qualification",
-    "recorded_at": "2026-12-25T16:12:32.904005+00:00",
+    "recorded_at": "2026-12-25T17:00:46.513500+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "L02": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:1b3aee2a0bd8a80356435509fb6858e593d2358f4125aab8c3e4018e3f4b0728",
+    "justification": null,
+    "phase": "L02",
+    "phase_digest": "sha256:87354a95c0fe3ab70031575e04b0e6a2cd3785d1b8c28f1fbb398c8ada23e25c",
+    "plan_id": "native-lifecycle-qualification",
+    "recorded_at": "2026-12-25T17:00:47.989432+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "L03": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:1b3aee2a0bd8a80356435509fb6858e593d2358f4125aab8c3e4018e3f4b0728",
+    "justification": null,
+    "phase": "L03",
+    "phase_digest": "sha256:d183f370e12a74a8b17a34b373ee882af09edd56af759c5e99213597ef279a46",
+    "plan_id": "native-lifecycle-qualification",
+    "recorded_at": "2026-12-25T17:00:49.435441+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "L04": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:1b3aee2a0bd8a80356435509fb6858e593d2358f4125aab8c3e4018e3f4b0728",
+    "justification": null,
+    "phase": "L04",
+    "phase_digest": "sha256:33636e5c9f0cdf00c3fb08617c187a06374df965d41b207d81ea6ec4d3e47529",
+    "plan_id": "native-lifecycle-qualification",
+    "recorded_at": "2026-12-25T17:00:50.828175+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "L05": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:1b3aee2a0bd8a80356435509fb6858e593d2358f4125aab8c3e4018e3f4b0728",
+    "justification": null,
+    "phase": "L05",
+    "phase_digest": "sha256:712c5e80ef18fd56cf1cfe838ac3862eb90c40506c19a6453bf454da75dd473d",
+    "plan_id": "native-lifecycle-qualification",
+    "recorded_at": "2026-12-25T17:00:52.254272+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "L06": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:1b3aee2a0bd8a80356435509fb6858e593d2358f4125aab8c3e4018e3f4b0728",
+    "justification": null,
+    "phase": "L06",
+    "phase_digest": "sha256:875beaac530edaa924224d4ab139b697e7b6a4e8dc0637d628f371117b362453",
+    "plan_id": "native-lifecycle-qualification",
+    "recorded_at": "2026-12-25T17:00:53.655743+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "L07": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:1b3aee2a0bd8a80356435509fb6858e593d2358f4125aab8c3e4018e3f4b0728",
+    "justification": null,
+    "phase": "L07",
+    "phase_digest": "sha256:802ac98c83f25a8bfe09e3eb15f4b6ad1f4ed988f2bcf2f0ef84084b7835318b",
+    "plan_id": "native-lifecycle-qualification",
+    "recorded_at": "2026-12-25T17:00:55.144643+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "L08": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:1b3aee2a0bd8a80356435509fb6858e593d2358f4125aab8c3e4018e3f4b0728",
+    "justification": null,
+    "phase": "L08",
+    "phase_digest": "sha256:f8bb73eb5a60cc75c76580d65f6e69d326c623dc5e7feee684424c9ce1074316",
+    "plan_id": "native-lifecycle-qualification",
+    "recorded_at": "2026-12-25T17:00:56.589728+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
