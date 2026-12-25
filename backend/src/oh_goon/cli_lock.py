@@ -47,23 +47,42 @@ def run_lock_with_owner(
         else:
             print(str(exc))
         return 2
+    blind_snapshot = None
+    if getattr(args, "blind_snapshot", None) is not None:
+        from oh_goon.cli_blind_snapshot import (
+            blind_snapshot_report,
+            prepare_blind_snapshot_for_args,
+        )
+
+        try:
+            blind_snapshot = blind_snapshot_report(prepare_blind_snapshot_for_args(args))
+        except (FleetDomainError, OSError, UnicodeError, ValueError) as exc:
+            if hasattr(args, "_run_configuration"):
+                from oh_goon.cli_plan_diagnostics import print_safe_plan_diagnostic
+
+                print_safe_plan_diagnostic(exc, as_json=bool(getattr(args, "as_json", False)))
+            else:
+                print(str(exc))
+            return 2
     destination = args.output or (args.plan.parent / "goon.lock")
     if getattr(args, "as_json", False):
-        print(
-            json.dumps(
-                {
-                    "schema": "oh-goon.workflow-prepare/v1",
-                    "status": "prepared",
-                    "lock_path": str(destination),
-                    "execution_digest": lock.digest,
-                    "target_registration": getattr(args, "_target_registration", None),
-                },
-                ensure_ascii=False,
-            )
-        )
+        report: dict[str, object] = {
+            "schema": "oh-goon.workflow-prepare/v1",
+            "status": "prepared",
+            "lock_path": str(destination),
+            "execution_digest": lock.digest,
+            "target_registration": getattr(args, "_target_registration", None),
+        }
+        if blind_snapshot is not None:
+            report["blind_snapshot"] = blind_snapshot
+        print(json.dumps(report, ensure_ascii=False))
         return 0
     print(f"Generated: {destination}")
     print(f"Execution digest: {lock.digest}")
+    if blind_snapshot is not None:
+        print(f"Blind snapshot: {blind_snapshot['destination']}")
+        print(f"Blind snapshot digest: {blind_snapshot['snapshot_digest']}")
+        print(f"Candidate identity: {blind_snapshot['candidate_identity']}")
     registration = getattr(args, "_target_registration", None)
     if registration is not None:
         print("Target registration: " + json.dumps(registration))
@@ -115,6 +134,13 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
         inputs: dict[str, PlanInputValue] | None,
         output: Path | None,
     ) -> ExecutionLock:
+        if getattr(args, "blind_snapshot", None) is not None and not selected:
+            from oh_goon.core.errors import FleetPlanInvalid
+
+            raise FleetPlanInvalid(
+                "--blind-snapshot requires an agent source capture; "
+                "select an agent workflow whose repository is captured during preparation"
+            )
         if hasattr(args, "_run_configuration") and not args._run_configuration.registered:
             from oh_goon.core.errors import RunConfigurationInvalid
 
@@ -179,8 +205,9 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
             require_review_phases=bool(args.review_passes),
             source_graph=getattr(args, "_source_graph", None),
         )
+        args._blind_snapshot_capture = next(iter(handoffs.values())).source
         if native is not None or hasattr(args, "_run_configuration"):
-            captured = next(iter(handoffs.values())).source
+            captured = args._blind_snapshot_capture
             repository = (
                 args.agent_repository_root / captured.repository_reference.removeprefix("local:")
             ).resolve(strict=True)

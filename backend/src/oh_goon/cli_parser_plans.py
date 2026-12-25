@@ -122,6 +122,13 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
         choices=("goons", "applications", "skills"),
         help="Explicitly refresh only the selected source pin kind; repeat to combine",
     )
+    prepare.add_argument(
+        "--blind-snapshot",
+        type=Path,
+        metavar="DESTINATION",
+        help="Materialize a blind snapshot of the captured Agent repository at DESTINATION; "
+        "preparation only, grants no execution authority",
+    )
     run = subparsers.add_parser(
         "run", help="Execute one locked run.yml through Fleet", allow_abbrev=False
     )
