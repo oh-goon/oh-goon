@@ -166,7 +166,7 @@ READBACK_EVIDENCE_KINDS = (
 )
 
 
-def readback_references(fleet_run_id: str) -> dict[str, dict[str, object]]:
+def _readback_references(fleet_run_id: str) -> dict[str, dict[str, object]]:
     """Render navigable original views without classifying the Run or logs."""
     views: dict[str, dict[str, object]] = {}
     for command, evidence_kind in READBACK_EVIDENCE_KINDS:
@@ -234,7 +234,7 @@ def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
         # Navigation references carry no recommendation, diagnosis or retry
         # permission.  The Fleet Run ID remains one argv element even if the
         # caller chooses a shell-sensitive literal ID.
-        "readback": readback_references(detail.run.fleet_run_id),
+        "readback": _readback_references(detail.run.fleet_run_id),
         **handoff_evidence(detail),
         "supporting_diagnostics": {
             "path_readback_argv": ["oh-goon", "local-state", "diagnostics-path"],
