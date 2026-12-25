@@ -199,3 +199,201 @@ def test_final_scope_loop_with_authorization_passes_guard(
         == 2
     )
     assert "requires --allow-final-qualification" not in capsys.readouterr().err
+
+
+# --- run --detach: single Runs reuse the shared systemd detachment owner ---
+
+
+def _run_args(**overrides: object) -> argparse.Namespace:
+    values: dict[str, object] = {
+        "configuration": Path("run.yml"),
+        "as_json": True,
+        "no_input": False,
+        "yes": False,
+        "fleet_run_id": None,
+        "supervise_repair": None,
+        "authorize_repair": False,
+        "failover_provider": None,
+        "_resource_handoff": None,
+        "detach": True,
+    }
+    values.update(overrides)
+    return argparse.Namespace(**values)
+
+
+def _fake_systemd_run(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    captured: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        captured.append(command)
+        return type("Result", (), {"returncode": 0, "stderr": ""})()
+
+    monkeypatch.setattr(cli_loop.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    monkeypatch.setattr(cli_loop.subprocess, "run", fake_run)
+    return captured
+
+
+def test_run_unit_name_is_deterministic_and_option_sensitive() -> None:
+    assert cli_loop._run_unit_name(_run_args()) == cli_loop._run_unit_name(_run_args())
+    assert cli_loop._run_unit_name(_run_args()).startswith("oh-goon-run-")
+    assert cli_loop._run_unit_name(_run_args()) != cli_loop._run_unit_name(
+        _run_args(configuration=Path("other.yml"))
+    )
+    assert cli_loop._run_unit_name(_run_args()) != cli_loop._run_unit_name(
+        _run_args(fleet_run_id="fleet-1")
+    )
+    assert cli_loop._run_unit_name(_run_args()) != cli_loop._run_unit_name(
+        _run_args(no_input=True)
+    )
+
+
+def test_detach_run_admits_named_systemd_user_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _fake_systemd_run(monkeypatch)
+    monkeypatch.setenv("OH_GOON_DB", "/state/runtime.sqlite")
+    assert cli_loop._detach_run(_run_args(no_input=True), "/venv/bin/oh-goon") == 0
+    assert len(captured) == 1
+    command = captured[0]
+    assert command[:2] == ["/usr/bin/systemd-run", "--user"]
+    assert any(part.startswith("--unit=oh-goon-run-") for part in command)
+    assert "--property=Restart=no" in command
+    assert "--setenv=OH_GOON_DB=/state/runtime.sqlite" in command
+    child = command[command.index("/venv/bin/oh-goon") :]
+    assert child[:3] == ["/venv/bin/oh-goon", "run", "run.yml"]
+    assert "--detach" not in child
+    assert "--no-input" in child
+    assert "--json" in child
+
+
+def test_detach_run_forwards_run_options_without_detach(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _fake_systemd_run(monkeypatch)
+    args = _run_args(
+        yes=True,
+        fleet_run_id="fleet-42",
+        authorize_repair=True,
+        failover_provider=[("codex", "review"), ("pi", "fallback")],
+    )
+    assert cli_loop._detach_run(args, "/venv/bin/oh-goon") == 0
+    child = captured[0][captured[0].index("/venv/bin/oh-goon") :]
+    assert "--yes" in child
+    assert child[child.index("--fleet-run-id") + 1] == "fleet-42"
+    assert "--authorize-repair" in child
+    first = child.index("--failover-provider")
+    assert child[first + 1] == "codex:review"
+    second = child.index("--failover-provider", first + 1)
+    assert child[second + 1] == "pi:fallback"
+    assert "--detach" not in child
+
+
+def test_detach_run_forwards_supervise_repair_in_its_original_form(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _fake_systemd_run(monkeypatch)
+    # _main mirrors the campaign ID onto fleet_run_id; the child must
+    # still receive exactly one identity selection, in the original form.
+    args = _run_args(
+        supervise_repair=["campaign-1"], fleet_run_id="campaign-1", authorize_repair=True
+    )
+    assert cli_loop._detach_run(args, "/venv/bin/oh-goon") == 0
+    child = captured[0][captured[0].index("/venv/bin/oh-goon") :]
+    assert child[child.index("--supervise-repair") + 1] == "campaign-1"
+    assert "--fleet-run-id" not in child
+    assert "--authorize-repair" in child
+    assert "--detach" not in child
+
+
+def test_detach_run_fails_closed_without_systemd_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called: list[list[str]] = []
+    monkeypatch.setattr(cli_loop.shutil, "which", lambda name: None)
+    monkeypatch.setattr(
+        cli_loop.subprocess,
+        "run",
+        lambda command, **kwargs: called.append(command),
+    )
+    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 2
+    assert called == []
+
+
+def test_detach_run_forwards_only_explicit_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _fake_systemd_run(monkeypatch)
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "must-not-leak")
+    monkeypatch.setenv("OH_GOON_UNRELATED", "must-not-leak")
+    monkeypatch.setenv("XDG_STATE_HOME", "/state")
+    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
+    forwarded = [part for part in captured[0] if part.startswith("--setenv=")]
+    assert all("must-not-leak" not in part for part in forwarded)
+    assert "--setenv=XDG_STATE_HOME=/state" in forwarded
+
+
+def test_detach_run_rejects_unit_collision(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        return type("Result", (), {"returncode": 1, "stderr": "Unit already exists"})()
+
+    monkeypatch.setattr(cli_loop.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    monkeypatch.setattr(cli_loop.subprocess, "run", fake_run)
+    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 2
+
+
+def test_detach_run_json_admission_is_one_json_value_without_success_claim(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_systemd_run(monkeypatch)
+    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert set(report) == {"detached", "unit", "status_command", "logs_command"}
+    assert report["detached"] is True
+    assert report["unit"].startswith("oh-goon-run-")
+    assert report["status_command"] == f"systemctl --user status {report['unit']}"
+    assert report["logs_command"] == f"journalctl --user -u {report['unit']} -f"
+
+
+def test_detach_run_text_admission_reports_unit_and_logs_without_success_claim(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_systemd_run(monkeypatch)
+    assert cli_loop._detach_run(_run_args(as_json=False), "/venv/bin/oh-goon") == 0
+    out = capsys.readouterr().out
+    unit = cli_loop._run_unit_name(_run_args(as_json=False))
+    assert f"service admitted: {unit}" in out
+    assert f"status: systemctl --user status {unit}" in out
+    assert f"logs: journalctl --user -u {unit} -f" in out
+    assert "succeeded" not in out.lower()
+    assert "passed" not in out.lower()
+
+
+def test_run_parser_accepts_detach_defaulting_off() -> None:
+    from oh_goon.cli_parser import build_parser
+
+    parsed = build_parser().parse_args(["run", "run.yml", "--detach", "--json"])
+    assert parsed.detach is True
+    assert parsed.as_json is True
+    assert build_parser().parse_args(["run", "run.yml"]).detach is False
+
+
+def test_run_detach_dispatch_is_pre_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    from oh_goon import cli
+
+    captured = _fake_systemd_run(monkeypatch)
+    monkeypatch.setattr(cli_loop, "_oh_goon_executable", lambda: "/venv/bin/oh-goon")
+    # The configuration does not exist: detachment must not load it.
+    assert cli._main(["run", "missing-run.yml", "--detach", "--json"]) == 0
+    child = captured[0][captured[0].index("/venv/bin/oh-goon") :]
+    assert child[:3] == ["/venv/bin/oh-goon", "run", "missing-run.yml"]
+    assert "--detach" not in child
+
+
+def test_run_detach_dispatch_fails_closed_without_systemd_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from oh_goon import cli
+
+    monkeypatch.setattr(cli_loop.shutil, "which", lambda name: None)
+    monkeypatch.setattr(cli_loop, "_oh_goon_executable", lambda: "/venv/bin/oh-goon")
+    assert cli._main(["run", "run.yml", "--detach"]) == 2

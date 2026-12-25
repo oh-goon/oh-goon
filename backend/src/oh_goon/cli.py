@@ -542,6 +542,21 @@ def _main(
                 "Use --authorize-repair and one --supervise-repair CAMPAIGN_ID on a local repair.",
             )
         args.fleet_run_id = args.supervise_repair[0]
+    if args.command == "run" and getattr(args, "detach", False):
+        # Detachment is pre-runtime: admit the same command without
+        # --detach under a systemd --user unit and return at once,
+        # before configuration loading or runtime startup. An
+        # in-process deployment handoff cannot be transported into
+        # the detached child, so it is refused rather than degraded.
+        if fleet_provisioner is not None:
+            print(
+                "run --detach cannot use an in-process deployment handoff",
+                file=sys.stderr,
+            )
+            return 2
+        from oh_goon.cli_loop import detach_run_command
+
+        return detach_run_command(args)
     if args.command == "runs":
         if (
             args.runs_command not in {"list", "export-artifact"}

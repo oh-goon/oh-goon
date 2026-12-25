@@ -129,6 +129,13 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
     run.add_argument("--json", action="store_true", dest="as_json")
     run.add_argument("--no-input", action="store_true")
     run.add_argument(
+        "--detach",
+        action="store_true",
+        help="Admit the Run under a systemd --user unit and return immediately; "
+        "the Run survives terminal and shell closure. Requires systemd-run; "
+        "without it the Run is refused rather than run in the foreground",
+    )
+    run.add_argument(
         "--yes",
         action="store_true",
         help="Accept presentation only; grants no execution or repair authority",

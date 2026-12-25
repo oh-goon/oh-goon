@@ -116,6 +116,73 @@ def _loop_unit_name(args: argparse.Namespace) -> str:
     return f"oh-goon-loop-{digest}"
 
 
+def _admit_detached_unit(
+    *,
+    unit: str,
+    child: list[str],
+    as_json: bool,
+    label: str,
+    continuation: str,
+) -> int:
+    """Admit one detached child under a named ``systemd --user`` unit.
+
+    This is the single systemd detachment owner shared by detached
+    loops and detached single Runs. Admission is fail-closed: without
+    ``systemd-run`` the child is not started foreground as a silent
+    fallback. A successful ``systemd-run`` proves only service
+    admission; the detached child still has to admit its Run, and Run
+    identities appear in the unit journal. The report therefore never
+    claims execution success.
+    """
+    systemd_run = shutil.which("systemd-run")
+    if systemd_run is None:
+        print(
+            f"{label} --detach requires systemd-run; refusing to run foreground as a fallback",
+            file=sys.stderr,
+        )
+        return 2
+    command = [
+        systemd_run,
+        "--user",
+        f"--unit={unit}",
+        "--property=Restart=no",
+        f"--working-directory={Path.cwd()}",
+    ]
+    for name in _DETACH_ENVIRONMENT:
+        if name in os.environ:
+            command.append(f"--setenv={name}={os.environ[name]}")
+    command.extend(child)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"{label} --detach failed to admit unit {unit}: {exc}", file=sys.stderr)
+        return 2
+    if result.returncode != 0:
+        print(
+            f"{label} --detach failed to admit unit {unit}: {result.stderr.strip()[:1000]}",
+            file=sys.stderr,
+        )
+        return 2
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "detached": True,
+                    "unit": unit,
+                    "status_command": f"systemctl --user status {unit}",
+                    "logs_command": f"journalctl --user -u {unit} -f",
+                },
+                sort_keys=True,
+            )
+        )
+        return 0
+    print(f"service admitted: {unit} (Run admission is reported by the child)")
+    print(f"status: systemctl --user status {unit}")
+    print(f"logs: journalctl --user -u {unit} -f")
+    print(continuation)
+    return 0
+
+
 def _detach_loop_verify(args: argparse.Namespace, executable: str) -> int:
     """Hand the loop to the user service manager; the terminal owns nothing.
 
@@ -125,14 +192,6 @@ def _detach_loop_verify(args: argparse.Namespace, executable: str) -> int:
     fail-closed: without ``systemd-run`` the loop is not started
     foreground as a silent fallback.
     """
-    systemd_run = shutil.which("systemd-run")
-    if systemd_run is None:
-        print(
-            "loop verify --detach requires systemd-run; refusing to run foreground as a fallback",
-            file=sys.stderr,
-        )
-        return 2
-    unit = _loop_unit_name(args)
     child = [
         executable,
         "loop",
@@ -151,48 +210,89 @@ def _detach_loop_verify(args: argparse.Namespace, executable: str) -> int:
         child.append("--allow-final-qualification")
     if args.as_json:
         child.append("--json")
-    command = [
-        systemd_run,
-        "--user",
-        f"--unit={unit}",
-        "--property=Restart=no",
-        f"--working-directory={Path.cwd()}",
+    return _admit_detached_unit(
+        unit=_loop_unit_name(args),
+        child=child,
+        as_json=bool(args.as_json),
+        label="loop verify",
+        continuation="The campaign continues if this terminal closes.",
+    )
+
+
+def _failover_text(value: object) -> str:
+    if isinstance(value, (tuple, list)):
+        return ":".join(str(part) for part in value)
+    return str(value)
+
+
+def _run_unit_name(args: argparse.Namespace) -> str:
+    """Deterministic unit identity for one detached single Run."""
+    fields = [
+        str(args.configuration),
+        ",".join(str(item) for item in (getattr(args, "supervise_repair", None) or ())),
+        str(getattr(args, "fleet_run_id", None) or ""),
+        str(bool(getattr(args, "authorize_repair", False))),
+        ",".join(
+            _failover_text(item) for item in (getattr(args, "failover_provider", None) or ())
+        ),
+        str(bool(getattr(args, "no_input", False))),
+        str(bool(getattr(args, "as_json", False))),
+        str(bool(getattr(args, "yes", False))),
+        str(getattr(args, "_resource_handoff", None) or ""),
     ]
-    for name in _DETACH_ENVIRONMENT:
-        if name in os.environ:
-            command.append(f"--setenv={name}={os.environ[name]}")
-    command.extend(child)
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"loop verify --detach failed to admit unit {unit}: {exc}", file=sys.stderr)
-        return 2
-    if result.returncode != 0:
-        print(
-            f"loop verify --detach failed to admit unit {unit}: {result.stderr.strip()[:1000]}",
-            file=sys.stderr,
-        )
-        return 2
-    # Service admission only: the detached child still has to admit
-    # its first Run; Run identities appear in the unit journal.
-    if args.as_json:
-        print(
-            json.dumps(
-                {
-                    "detached": True,
-                    "unit": unit,
-                    "status_command": f"systemctl --user status {unit}",
-                    "logs_command": f"journalctl --user -u {unit} -f",
-                },
-                sort_keys=True,
-            )
-        )
-        return 0
-    print(f"service admitted: {unit} (Run admission is reported by the child)")
-    print(f"status: systemctl --user status {unit}")
-    print(f"logs: journalctl --user -u {unit} -f")
-    print("The campaign continues if this terminal closes.")
-    return 0
+    digest = hashlib.sha256("\n".join(fields).encode()).hexdigest()[:12]
+    return f"oh-goon-run-{digest}"
+
+
+def _run_detach_child(args: argparse.Namespace, executable: str) -> list[str]:
+    """The detached child: the same ``run`` command without ``--detach``."""
+    child = [executable, "run", str(args.configuration)]
+    if getattr(args, "_resource_handoff", None) is not None:
+        child.extend(["--_resource-handoff", str(args._resource_handoff)])
+    if getattr(args, "no_input", False):
+        child.append("--no-input")
+    if getattr(args, "as_json", False):
+        child.append("--json")
+    if getattr(args, "yes", False):
+        child.append("--yes")
+    supervise = getattr(args, "supervise_repair", None) or ()
+    if supervise:
+        # ``_main`` also mirrors the single campaign ID onto
+        # ``fleet_run_id``; forwarding both would be a duplicate
+        # identity selection, so the original form wins.
+        for campaign_id in supervise:
+            child.extend(["--supervise-repair", str(campaign_id)])
+    elif getattr(args, "fleet_run_id", None):
+        child.extend(["--fleet-run-id", str(args.fleet_run_id)])
+    if getattr(args, "authorize_repair", False):
+        child.append("--authorize-repair")
+    for pair in getattr(args, "failover_provider", None) or ():
+        child.extend(["--failover-provider", _failover_text(pair)])
+    return child
+
+
+def _detach_run(args: argparse.Namespace, executable: str) -> int:
+    """Hand one single Run to the user service manager.
+
+    Reuses the shared systemd detachment owner: the detached child
+    runs the same ``run`` command without ``--detach`` under a named
+    ``systemd --user`` unit, so closing the terminal or shell cannot
+    kill the Run. Without ``systemd-run`` admission is refused
+    fail-closed; there is no foreground fallback, and a successful
+    admission reports the unit only, never execution success.
+    """
+    return _admit_detached_unit(
+        unit=_run_unit_name(args),
+        child=_run_detach_child(args, executable),
+        as_json=bool(getattr(args, "as_json", False)),
+        label="run",
+        continuation="The Run continues if this terminal closes.",
+    )
+
+
+def detach_run_command(args: argparse.Namespace) -> int:
+    """Entry point for ``oh-goon run --detach`` (pre-runtime)."""
+    return _detach_run(args, _oh_goon_executable())
 
 
 def run_loop_verify_command(args: argparse.Namespace) -> int:
