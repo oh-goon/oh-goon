@@ -1275,6 +1275,17 @@ def run_reconcile_command(runtime: ApplicationRuntime, args: argparse.Namespace)
         return 2
     detail = runtime.runs.get(args.fleet_run_id)
     print(f"Reconciled {args.fleet_run_id}: {detail.run.status.value}")
+    # Settling the Run does not clear uncertain effects: report any
+    # remaining quarantines so admission blocks stay explainable.
+    try:
+        quarantines = runtime.recovery.status().effect_quarantines
+    except Exception:
+        quarantines = ()
+    for quarantine in quarantines:
+        print(
+            f"Unresolved effect quarantine {quarantine.operation_id} "
+            f"({quarantine.status.value}); inspect with 'oh-goon dev effect-quarantines'"
+        )
     return 0 if detail.run.status.terminal else 2
 
 
