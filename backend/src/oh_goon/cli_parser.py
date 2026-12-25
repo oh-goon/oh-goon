@@ -593,6 +593,11 @@ def _add_self_commands[_Parser: argparse.ArgumentParser](
         action="store_true",
         help="Include commands, identities, evidence and blocked transitions",
     )
+    verify.add_argument(
+        "--authorize",
+        action="store_true",
+        help="Explicitly authorize full self-verification (broad qualification)",
+    )
     certify = commands.add_parser("certify", help="Run the canonical self-certification Plan")
     certify.add_argument("--plan", action="store_true", help=argparse.SUPPRESS)
     certify.add_argument("--json", action="store_true", dest="as_json", help=argparse.SUPPRESS)

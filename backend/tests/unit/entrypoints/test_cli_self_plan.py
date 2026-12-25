@@ -117,3 +117,8 @@ def test_self_verify_json_emits_one_json_value(
     payload = json.loads(captured.out)  # exactly one JSON value on stdout
     assert payload == {"exit_code": 1, "status": "INCOMPLETE"}
     assert "Starting canonical" in captured.err
+
+
+def test_self_verify_execution_requires_authorization() -> None:
+    assert main(["self", "verify"]) == 2
+    assert main(["self", "verify", "--plan"]) == 0

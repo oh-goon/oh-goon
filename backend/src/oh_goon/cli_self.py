@@ -49,6 +49,13 @@ def run_self_command(args: argparse.Namespace) -> int | None:
                 print("Pipeline      " + " -> ".join(descriptor["pipeline"]))
             return 0
         if args.self_command == "verify":
+            if not getattr(args, "authorize", False):
+                print(
+                    "self verify is full qualification and requires explicit "
+                    "authorization: pass --authorize. Use --plan to inspect "
+                    "the Plan without executing it."
+                )
+                return 2
             return run_self_verify(as_json=bool(getattr(args, "as_json", False)))
         if args.self_command == "certify":
             return run_app()
