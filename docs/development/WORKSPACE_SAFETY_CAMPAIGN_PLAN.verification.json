@@ -150,5 +150,24 @@
     "status": "admitted",
     "verification_inputs": [],
     "verification_outputs": []
+  },
+  "M09": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
+    "justification": null,
+    "phase": "M09",
+    "phase_digest": "sha256:6de422b60a4332f2ff57dacc9de1bcde2cec06ca2878e34b61192847c4f85f6e",
+    "plan_id": "workspace-safety-blind-verification",
+    "recorded_at": "2026-12-25T16:57:48.221063+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
