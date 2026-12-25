@@ -162,11 +162,14 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
                 return 2
         from datetime import UTC, datetime
 
+        from oh_goon.core.models.implementation_plan import phase_digest
+
         evidence = {
             "plan_id": plan.plan_id,
             "revision": plan.revision,
             "digest": digest,
             "phase": phase.id,
+            "phase_digest": phase_digest(phase),
             "scope": phase.verification_scope,
             "checks": [check.model_dump(mode="json") for check in phase.verification_checks],
             "status": "admitted",
@@ -200,6 +203,8 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
         except (OSError, ValueError):
             evidence = {}
         accepted_phases = record.get("phases", []) if isinstance(record, dict) else []
+        from oh_goon.core.models.implementation_plan import phase_digest
+
         rows = []
         for phase in plan.phases:
             phase_evidence = evidence.get(phase.id) if isinstance(evidence, dict) else None
@@ -207,7 +212,7 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
                 applicability = "unaccepted"
             elif not isinstance(phase_evidence, dict):
                 applicability = "missing"
-            elif phase_evidence.get("digest") != digest:
+            elif phase_evidence.get("phase_digest") != phase_digest(phase):
                 applicability = "stale"
             else:
                 applicability = "current"

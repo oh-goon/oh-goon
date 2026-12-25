@@ -213,3 +213,32 @@ def test_status_reports_evidence_applicability(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert main(["campaign", "plan", "status", str(changed)]) == 0
+
+
+def test_unaffected_phase_evidence_survives_sibling_change(tmp_path: Path, capsys) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "accept", str(path)]) == 0
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-2"]) == 0
+    # Change only phase-2's declaration; phase-1 evidence must stay current.
+    changed = tmp_path / "changed.yml"
+    changed.write_text(
+        VALID_PLAN.replace(
+            "Independent verification recorded.", "Independent verification recorded. Amended."
+        ),
+        encoding="utf-8",
+    )
+    # Simulate editing the plan in place: records travel with it.
+    (tmp_path / "changed.acceptance.json").write_text(
+        (tmp_path / "plan.acceptance.json").read_text(), encoding="utf-8"
+    )
+    (tmp_path / "changed.verification.json").write_text(
+        (tmp_path / "plan.verification.json").read_text(), encoding="utf-8"
+    )
+    assert main(["campaign", "plan", "status", str(changed), "--json"]) == 0
+    import json as _json
+
+    rows = _json.loads(capsys.readouterr().out.strip().splitlines()[-1])["phases"]
+    by_id = {row["phase"]: row for row in rows}
+    assert by_id["phase-1"]["evidence"] == "current"
+    assert by_id["phase-2"]["evidence"] == "stale"

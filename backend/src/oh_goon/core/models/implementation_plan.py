@@ -142,3 +142,18 @@ def implementation_plan_digest(plan: ImplementationPlan) -> str:
         ensure_ascii=True,
     ).encode("utf-8")
     return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
+
+
+def phase_digest(phase: PlanPhase) -> str:
+    """Identity of one phase's declaration, independent of other phases.
+
+    Evidence applicability is phase-scoped: changing one phase must
+    not invalidate another phase's accepted verification evidence.
+    """
+    encoded = json.dumps(
+        phase.model_dump(mode="json", exclude_computed_fields=True),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+    return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
