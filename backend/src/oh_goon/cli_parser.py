@@ -119,11 +119,16 @@ def _add_campaign_commands[_Parser: argparse.ArgumentParser](
         action="store_true",
         help="Require a matching acceptance record for this exact revision",
     )
-    accept = actions.add_parser("accept", help="Record acceptance of this exact plan revision")
+    accept = actions.add_parser(
+        "accept",
+        help="Record acceptance of this exact plan revision "
+        "(requires current phase-digest verification evidence)",
+    )
     accept.add_argument("plan_file", type=Path)
     accept.add_argument("--phase", default=None, help="Accept only this phase (dependencies first)")
     verify_plan = actions.add_parser(
-        "verify", help="Admit one accepted phase's declared verification checks"
+        "verify",
+        help="Admit one phase's declared verification checks as evidence before acceptance",
     )
     verify_plan.add_argument("plan_file", type=Path)
     verify_plan.add_argument("--phase", required=True)

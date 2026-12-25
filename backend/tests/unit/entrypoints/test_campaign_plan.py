@@ -9,6 +9,7 @@ from oh_goon.cli import main
 from oh_goon.core.models.implementation_plan import (
     ImplementationPlan,
     implementation_plan_digest,
+    phase_digest,
 )
 
 VALID_PLAN = """
@@ -60,6 +61,24 @@ def _write(tmp_path: Path, text: str) -> Path:
     path = tmp_path / "plan.yml"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def _phase_digest_for(text: str, phase_id: str) -> str:
+    plan = ImplementationPlan.model_validate(__import__("yaml").safe_load(text))
+    return phase_digest(next(phase for phase in plan.phases if phase.id == phase_id))
+
+
+def _status_rows(capsys: pytest.CaptureFixture[str], path: Path) -> dict[str, dict]:
+    assert main(["campaign", "plan", "status", str(path), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    return {row["phase"]: row for row in payload["phases"]}
+
+
+def _seed_evidence(path: Path, phase_id: str, digest_value: str) -> None:
+    evidence_path = path.with_name(f"{path.stem}.verification.json")
+    stored = json.loads(evidence_path.read_text(encoding="utf-8")) if evidence_path.exists() else {}
+    stored[phase_id] = {"phase": phase_id, "phase_digest": digest_value}
+    evidence_path.write_text(json.dumps(stored, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
 def test_validate_accepts_valid_plan_and_reports_digest(
@@ -153,7 +172,11 @@ def test_review_accepts_bounded_plan(tmp_path: Path) -> None:
 def test_validate_require_accepted_rejects_unaccepted_revision(tmp_path: Path) -> None:
     path = _write(tmp_path, VALID_PLAN)
     assert main(["campaign", "plan", "validate", str(path), "--require-accepted"]) != 0
-    assert main(["campaign", "plan", "accept", str(path)]) == 0
+    # Evidence admission precedes acceptance, dependencies first.
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-2"]) == 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-2"]) == 0
     assert main(["campaign", "plan", "validate", str(path), "--require-accepted"]) == 0
     # A changed revision no longer matches the recorded acceptance.
     (tmp_path / "sub").mkdir()
@@ -164,20 +187,33 @@ def test_validate_require_accepted_rejects_unaccepted_revision(tmp_path: Path) -
 def test_phase_acceptance_requires_dependencies_first(tmp_path: Path) -> None:
     path = _write(tmp_path, VALID_PLAN)
     assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-2"]) != 0
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
     assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-2"]) == 0
     assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-2"]) == 0
 
 
-def test_verify_admits_only_accepted_phase_checks(tmp_path: Path) -> None:
+def test_verify_admits_evidence_before_acceptance(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     path = _write(tmp_path, VALID_PLAN)
-    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) != 0
-    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    # Admission does not require acceptance, but it is not acceptance:
+    # the phase is evidence-admitted, not verified, until `accept`.
     assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    rows = _status_rows(capsys, path)
+    assert rows["phase-1"]["accepted"] is False
+    assert rows["phase-1"]["evidence_admitted"] is True
+    assert rows["phase-1"]["verified"] is False
+    assert rows["phase-1"]["state"] == "evidence-admitted"
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    rows = _status_rows(capsys, path)
+    assert rows["phase-1"]["accepted"] is True
+    assert rows["phase-1"]["verified"] is True
+    assert rows["phase-1"]["state"] == "verified"
 
 
 def test_verify_escalation_requires_justification(tmp_path: Path) -> None:
     path = _write(tmp_path, VALID_PLAN)
-    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
     assert (
         main(["campaign", "plan", "verify", str(path), "--phase", "phase-1", "--level", "final"])
         != 0
@@ -201,25 +237,43 @@ def test_verify_escalation_requires_justification(tmp_path: Path) -> None:
     )
 
 
-def test_status_reports_evidence_applicability(tmp_path: Path) -> None:
+def test_status_reports_evidence_applicability(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     path = _write(tmp_path, VALID_PLAN)
-    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
     assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
-    assert main(["campaign", "plan", "status", str(path)]) == 0
-    # Changing the plan makes previously recorded evidence stale.
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    rows = _status_rows(capsys, path)
+    assert rows["phase-1"]["evidence"] == "current"
+    assert rows["phase-1"]["verified"] is True
+    assert rows["phase-2"]["state"] == "unaccepted"
+    # Changing the plan makes previously recorded evidence stale, so
+    # the recorded acceptance is no longer verified.
     changed = tmp_path / "changed.yml"
     changed.write_text(
         VALID_PLAN.replace("Focused contract tests pass.", "Focused contract tests pass. Extra."),
         encoding="utf-8",
     )
-    assert main(["campaign", "plan", "status", str(changed)]) == 0
+    (tmp_path / "changed.acceptance.json").write_text(
+        (tmp_path / "plan.acceptance.json").read_text(), encoding="utf-8"
+    )
+    (tmp_path / "changed.verification.json").write_text(
+        (tmp_path / "plan.verification.json").read_text(), encoding="utf-8"
+    )
+    rows = _status_rows(capsys, changed)
+    assert rows["phase-1"]["accepted"] is True
+    assert rows["phase-1"]["evidence"] == "stale"
+    assert rows["phase-1"]["evidence_admitted"] is False
+    assert rows["phase-1"]["verified"] is False
+    assert rows["phase-1"]["state"] == "accepted"
 
 
 def test_unaffected_phase_evidence_survives_sibling_change(tmp_path: Path, capsys) -> None:
     path = _write(tmp_path, VALID_PLAN)
-    assert main(["campaign", "plan", "accept", str(path)]) == 0
     assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
     assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-2"]) == 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-2"]) == 0
     # Change only phase-2's declaration; phase-1 evidence must stay current.
     changed = tmp_path / "changed.yml"
     changed.write_text(
@@ -241,4 +295,91 @@ def test_unaffected_phase_evidence_survives_sibling_change(tmp_path: Path, capsy
     rows = _json.loads(capsys.readouterr().out.strip().splitlines()[-1])["phases"]
     by_id = {row["phase"]: row for row in rows}
     assert by_id["phase-1"]["evidence"] == "current"
+    assert by_id["phase-1"]["verified"] is True
     assert by_id["phase-2"]["evidence"] == "stale"
+    assert by_id["phase-2"]["accepted"] is True
+    assert by_id["phase-2"]["verified"] is False
+
+
+def test_accept_refuses_phase_without_evidence(tmp_path: Path) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) != 0
+    assert not (tmp_path / "plan.acceptance.json").exists()
+
+
+def test_accept_refuses_phase_with_stale_evidence(tmp_path: Path) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    _seed_evidence(path, "phase-1", "sha256:" + "0" * 64)
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) != 0
+    assert not (tmp_path / "plan.acceptance.json").exists()
+
+
+def test_accept_with_current_phase_digest_evidence_succeeds_and_reaccepts(
+    tmp_path: Path,
+) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    # A minimal entry keyed only by the current phase digest is enough:
+    # applicability is phase-scoped, not plan-digest scoped.
+    _seed_evidence(path, "phase-1", _phase_digest_for(VALID_PLAN, "phase-1"))
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    # Existing acceptance records with current evidence keep working.
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+
+
+def test_accept_refuses_reacceptance_after_evidence_goes_stale(tmp_path: Path) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    _seed_evidence(path, "phase-1", "sha256:" + "1" * 64)
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) != 0
+
+
+def test_accept_all_refuses_atomically_when_any_phase_unbacked(tmp_path: Path) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "accept", str(path)]) != 0
+    # The refused accept-all must not partially record phase-2.
+    record = json.loads((tmp_path / "plan.acceptance.json").read_text(encoding="utf-8"))
+    assert record["phases"] == ["phase-1"]
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-2"]) == 0
+    assert main(["campaign", "plan", "accept", str(path)]) == 0
+
+
+def test_status_accepted_record_without_current_evidence_is_not_verified(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    plan = ImplementationPlan.model_validate(__import__("yaml").safe_load(VALID_PLAN))
+    (tmp_path / "plan.acceptance.json").write_text(
+        json.dumps(
+            {
+                "plan_id": plan.plan_id,
+                "revision": plan.revision,
+                "digest": implementation_plan_digest(plan),
+                "phases": ["phase-1"],
+            },
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rows = _status_rows(capsys, path)
+    assert rows["phase-1"]["accepted"] is True
+    assert rows["phase-1"]["evidence"] == "missing"
+    assert rows["phase-1"]["evidence_admitted"] is False
+    assert rows["phase-1"]["verified"] is False
+    assert rows["phase-1"]["state"] == "accepted"
+
+
+def test_status_text_distinguishes_admitted_from_unaccepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "status", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "phase-1 scope=milestone accepted=False evidence=unaccepted" in out
+    assert "state=evidence-admitted evidence_admitted=True verified=False" in out
+    assert "phase-2 scope=milestone accepted=False" in out
+    assert "state=unaccepted evidence_admitted=False verified=False" in out

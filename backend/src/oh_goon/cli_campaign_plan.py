@@ -11,7 +11,9 @@ import yaml
 from oh_goon.core.errors import InvalidRequest
 from oh_goon.core.models.implementation_plan import (
     ImplementationPlan,
+    PlanPhase,
     implementation_plan_digest,
+    phase_digest,
 )
 
 
@@ -84,6 +86,25 @@ def acceptance_record_path(plan_file: Path) -> Path:
     return plan_file.with_name(f"{plan_file.stem}.acceptance.json")
 
 
+def verification_evidence_path(plan_file: Path) -> Path:
+    return plan_file.with_name(f"{plan_file.stem}.verification.json")
+
+
+def _load_json_object(path: Path) -> dict:
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _evidence_is_current(phase: PlanPhase, evidence: object) -> bool:
+    """Phase-digest applicability: an entry is current only when it was
+    admitted for this exact phase declaration. Plan-digest changes in
+    sibling phases do not stale a phase's evidence."""
+    return isinstance(evidence, dict) and evidence.get("phase_digest") == phase_digest(phase)
+
+
 def run_campaign_plan_command(args: argparse.Namespace) -> int:
     plan = load_implementation_plan(args.plan_file)
     digest = implementation_plan_digest(plan)
@@ -104,8 +125,23 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
                 "phases": [],
             }
         accepted_phases: list[str] = list(record.get("phases", []))
+        evidence = _load_json_object(verification_evidence_path(args.plan_file))
+
+        def _is_current(phase: PlanPhase) -> bool:
+            return _evidence_is_current(phase, evidence.get(phase.id))
+
         phase_id = getattr(args, "phase", None)
         if phase_id is None:
+            # Accept-all is atomic: every phase must be backed by current
+            # phase-digest evidence, including phases already recorded.
+            unbacked = [phase.id for phase in plan.phases if not _is_current(phase)]
+            if unbacked:
+                print(
+                    "Phases lack current phase-digest verification evidence: "
+                    f"{', '.join(unbacked)}; run 'campaign plan verify --phase <phase>' "
+                    "before acceptance"
+                )
+                return 2
             accepted_phases = [phase.id for phase in plan.phases]
         else:
             phase = next((p for p in plan.phases if p.id == phase_id), None)
@@ -115,6 +151,17 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
             missing = [dep for dep in phase.depends_on if dep not in accepted_phases]
             if missing:
                 print(f"Phase {phase_id} depends on unaccepted phases: {', '.join(missing)}")
+                return 2
+            # Acceptance is gated on current evidence: a missing or stale
+            # entry refuses, including re-acceptance of a recorded phase
+            # whose evidence has since gone stale. A recorded phase with
+            # current evidence re-accepts idempotently.
+            if not _is_current(phase):
+                print(
+                    f"Phase {phase_id} has no current phase-digest verification "
+                    f"evidence; run 'campaign plan verify --phase {phase_id}' "
+                    "before acceptance"
+                )
                 return 2
             if phase_id not in accepted_phases:
                 accepted_phases.append(phase_id)
@@ -131,14 +178,14 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
         if phase is None:
             print(f"Unknown phase {args.phase}")
             return 2
-        try:
-            record = json.loads(acceptance_record_path(args.plan_file).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            record = {}
-        accepted_phases = record.get("phases", []) if isinstance(record, dict) else []
-        if record.get("digest") != digest or args.phase not in accepted_phases:
-            print(f"Phase {args.phase} is not accepted for this revision")
-            return 2
+        record = _load_json_object(acceptance_record_path(args.plan_file))
+        # Evidence admission precedes acceptance: `verify` admits the
+        # phase's declared checks so `accept` can then be gated on
+        # current phase-digest evidence. Only dependencies and final
+        # qualification still require prior acceptance.
+        accepted_phases = (
+            record.get("phases", []) if record.get("digest") == digest else []
+        )
         missing = [dep for dep in phase.depends_on if dep not in accepted_phases]
         if missing:
             print(f"Phase {args.phase} depends on unaccepted phases: {', '.join(missing)}")
@@ -162,8 +209,10 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
                 return 2
         from datetime import UTC, datetime
 
-        from oh_goon.core.models.implementation_plan import phase_digest
-
+        # Admission only: this records that the declared checks may be
+        # run; it does not execute them, so it is evidence-admitted,
+        # not verified. Acceptance (and therefore `verified`) still
+        # requires a separate, evidence-gated `accept`.
         evidence = {
             "plan_id": plan.plan_id,
             "revision": plan.revision,
@@ -176,13 +225,8 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
             "recorded_at": datetime.now(UTC).isoformat(),
             "justification": getattr(args, "justification", None),
         }
-        evidence_path = args.plan_file.with_name(f"{args.plan_file.stem}.verification.json")
-        try:
-            stored = json.loads(evidence_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            stored = {}
-        if not isinstance(stored, dict):
-            stored = {}
+        evidence_path = verification_evidence_path(args.plan_file)
+        stored = _load_json_object(evidence_path)
         stored[phase.id] = evidence
         evidence_path.write_text(
             json.dumps(stored, sort_keys=True, indent=2) + "\n", encoding="utf-8"
@@ -190,38 +234,48 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
         print(json.dumps(evidence, sort_keys=True))
         return 0
     if args.plan_command == "status":
-        try:
-            record = json.loads(acceptance_record_path(args.plan_file).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            record = {}
-        try:
-            evidence = json.loads(
-                args.plan_file.with_name(f"{args.plan_file.stem}.verification.json").read_text(
-                    encoding="utf-8"
-                )
-            )
-        except (OSError, ValueError):
-            evidence = {}
-        accepted_phases = record.get("phases", []) if isinstance(record, dict) else []
-        from oh_goon.core.models.implementation_plan import phase_digest
+        record = _load_json_object(acceptance_record_path(args.plan_file))
+        evidence = _load_json_object(verification_evidence_path(args.plan_file))
+        accepted_phases = record.get("phases", [])
 
         rows = []
         for phase in plan.phases:
-            phase_evidence = evidence.get(phase.id) if isinstance(evidence, dict) else None
-            if phase.id not in accepted_phases:
+            phase_evidence = evidence.get(phase.id)
+            accepted = phase.id in accepted_phases
+            # Acceptance, evidence admission and verification are
+            # distinct: `verify` only admits evidence, `accept` is
+            # gated on current evidence, and a phase is `verified`
+            # only when both hold for the current phase declaration.
+            # A recorded acceptance without current evidence is
+            # `accepted` but not `verified`; current evidence without
+            # acceptance is `evidence-admitted` but not `verified`.
+            evidence_admitted = _evidence_is_current(phase, phase_evidence)
+            verified = accepted and evidence_admitted
+            if not accepted:
                 applicability = "unaccepted"
             elif not isinstance(phase_evidence, dict):
                 applicability = "missing"
-            elif phase_evidence.get("phase_digest") != phase_digest(phase):
+            elif not evidence_admitted:
                 applicability = "stale"
             else:
                 applicability = "current"
+            if verified:
+                state = "verified"
+            elif accepted:
+                state = "accepted"
+            elif evidence_admitted:
+                state = "evidence-admitted"
+            else:
+                state = "unaccepted"
             rows.append(
                 {
                     "phase": phase.id,
                     "scope": phase.verification_scope,
-                    "accepted": phase.id in accepted_phases,
+                    "accepted": accepted,
                     "evidence": applicability,
+                    "evidence_admitted": evidence_admitted,
+                    "verified": verified,
+                    "state": state,
                 }
             )
         if args.as_json:
@@ -234,7 +288,9 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
         else:
             for row in rows:
                 print(
-                    f"{row['phase']} scope={row['scope']} accepted={row['accepted']} evidence={row['evidence']}"
+                    f"{row['phase']} scope={row['scope']} accepted={row['accepted']} "
+                    f"evidence={row['evidence']} state={row['state']} "
+                    f"evidence_admitted={row['evidence_admitted']} verified={row['verified']}"
                 )
         return 0
     if args.plan_command == "review":
@@ -271,7 +327,7 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
             ):
                 print(
                     f"Plan {plan.plan_id} revision {plan.revision} is not accepted; "
-                    "run 'campaign plan accept' after independent review"
+                    "run 'campaign plan verify' then 'campaign plan accept' "
                 )
                 return 2
         print(f"Plan {plan.plan_id} revision {plan.revision} ({plan.kind}) is valid")
