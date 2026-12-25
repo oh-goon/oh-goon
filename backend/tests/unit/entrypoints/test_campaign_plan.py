@@ -85,6 +85,15 @@ def test_phase_digest_ignores_non_verification_changes() -> None:
     assert phase_digest(phase.model_copy(update={"title": "Renamed", "timeout_seconds": 7200.0})) == base
     assert phase_digest(phase.model_copy(update={"verification_checks": ()})) != base
     assert phase_digest(phase.model_copy(update={"verification": "Different checks."})) != base
+    # B03 mutation matrix: acceptance, inputs and outputs invalidate;
+    # dependency and owner metadata do not.
+    task = phase.tasks[0]
+    assert phase_digest(
+        phase.model_copy(update={"tasks": (task.model_copy(update={"acceptance": "Stricter."}),)})
+    ) != base
+    assert phase_digest(phase.model_copy(update={"verification_inputs": ("candidate",)})) != base
+    assert phase_digest(phase.model_copy(update={"verification_outputs": ("evidence",)})) != base
+    assert phase_digest(phase.model_copy(update={"depends_on": ("other",), "owner": "someone else"})) == base
 
 
 def _write(tmp_path: Path, text: str) -> Path:

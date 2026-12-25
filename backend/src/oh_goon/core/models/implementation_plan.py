@@ -177,6 +177,16 @@ def phase_digest(phase: PlanPhase) -> str:
         ],
         "verification_inputs": list(phase.verification_inputs),
         "verification_outputs": list(phase.verification_outputs),
+        # Task acceptance criteria determine what counts as verified;
+        # task titles and budgets do not.
+        "tasks": [
+            {
+                "id": task.id,
+                "requirement_ids": list(task.requirement_ids),
+                "acceptance": task.acceptance,
+            }
+            for task in phase.tasks
+        ],
     }
     encoded = json.dumps(
         projection,
