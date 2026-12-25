@@ -630,6 +630,116 @@ def test_setup_refuses_endpoint_drift_and_inline_key(
     assert "opencode-second" not in catalog["native_profiles"]
 
 
+def test_setup_explicit_inference_profile_ignores_native_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NS05: an explicit --inference-profile is a pin. Native drift in
+    the harness's own configuration must not block or alter it."""
+    import oh_goon.cli_agent_providers as providers_cli
+
+    home = tmp_path / "home"
+    (home / ".opencode").mkdir(parents=True)
+    (home / ".opencode" / "opencode.json").write_text(
+        json.dumps(
+            {
+                "model": "gateway/other-model",
+                "providers": {
+                    "gateway": {
+                        "settings": {"baseURL": "https://drifted.example/v1"},
+                        "models": {"other-model": {}},
+                    }
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(
+        providers_cli, "_bubblewrap_overlay_supported", lambda: ("/usr/bin/bwrap", False)
+    )
+    monkeypatch.setattr(providers_cli, "_warmup_hashmarks_report", lambda: {"status": "loaded"})
+    executable = _fake_opencode(tmp_path, monkeypatch)
+    config_path = tmp_path / "providers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "default_model": "pinned",
+                "providers": {
+                    "gateway": {
+                        "api": "openai-chat-completions",
+                        "base_url": "https://gateway.example/v1",
+                    }
+                },
+                "models": {"pinned": {"provider": "gateway", "model": "pinned-model"}},
+                "native_agents": {"opencode": {"executable": str(executable)}},
+            }
+        )
+    )
+    assert (
+        main(
+            [
+                "agent", "setup", "opencode", "--config", str(config_path),
+                "--profile", "opencode-pinned", "--workspace-root", str(tmp_path),
+                "--mode", "managed", "--inference-profile", "pinned",
+                "--no-input", "--json",
+            ]
+        )
+        == 0
+    )
+    catalog = json.loads(config_path.read_text())
+    assert catalog["providers"]["gateway"]["base_url"] == "https://gateway.example/v1"
+    assert catalog["native_profiles"]["opencode-pinned"]["inference_profile"] == "pinned"
+    assert "gateway-other-model" not in catalog["models"]
+
+
+def test_derive_refuses_derived_name_collision_with_other_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A generated ``provider-model`` name already bound to a different
+    provider/model must refuse, never bind to the unrelated entry."""
+    import argparse
+
+    import oh_goon.cli_agent_providers as providers_cli
+    from oh_goon.core.models.agent_providers import AgentProvidersConfig
+
+    home = tmp_path / "home"
+    (home / ".opencode").mkdir(parents=True)
+    (home / ".opencode" / "opencode.json").write_text(
+        json.dumps(
+            {
+                "model": "gateway/new-model",
+                "providers": {
+                    "gateway": {
+                        "settings": {"baseURL": "https://gateway.example/v1"},
+                        "models": {"new-model": {}},
+                    }
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("HOME", str(home))
+    config = AgentProvidersConfig.model_validate(
+        {
+            "version": 1,
+            "providers": {
+                "gateway": {
+                    "api": "openai-chat-completions",
+                    "base_url": "https://gateway.example/v1",
+                },
+                "other": {
+                    "api": "openai-chat-completions",
+                    "base_url": "https://other.example/v1",
+                },
+            },
+            "models": {"gateway-new-model": {"provider": "other", "model": "unrelated"}},
+        }
+    )
+    with pytest.raises(AgentProviderError, match="already exists for a different"):
+        providers_cli._derive_opencode_inference(
+            argparse.Namespace(api_key_env=None), config
+        )
+
+
 def test_warmup_bubblewrap_backend_ready_without_overlay_src(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -678,9 +788,12 @@ def test_warmup_bubblewrap_backend_ready_without_overlay_src(
     assert report["decision"]["action"] == "run"
 
 
-def test_warmup_next_step_names_providers_setup_without_catalog(
+def test_warmup_next_step_derives_opencode_inference_without_catalog(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Native-first: with no catalog, OpenCode setup is self-sufficient
+    (it derives inference from the harness config), so warmup must not
+    demand a providers-setup prerequisite first."""
     import oh_goon.cli_agent_providers as providers_cli
 
     _fake_opencode(tmp_path, monkeypatch)
@@ -689,7 +802,9 @@ def test_warmup_next_step_names_providers_setup_without_catalog(
     )
     monkeypatch.setattr(providers_cli, "_warmup_hashmarks_report", lambda: {"status": "loaded"})
     report = providers_cli.collect_native_agent_warmup(tmp_path / "providers.json")
-    assert "agent providers setup" in report["harnesses"]["opencode"]["next_step"]
+    next_step = report["harnesses"]["opencode"]["next_step"]
+    assert next_step.startswith("oh-goon agent setup opencode --config ")
+    assert "--inference-profile" not in next_step
 
 
 def test_setup_without_inference_profile_names_providers_setup(

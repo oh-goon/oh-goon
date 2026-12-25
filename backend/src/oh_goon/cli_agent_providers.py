@@ -544,7 +544,16 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
                 " --workspace-root <workspace-root> --mode managed"
                 f" --inference-profile {inference or '<inference-profile>'}"
             )
-            if inference is None:
+            if inference is None and harness == "opencode":
+                # Native-first: managed OpenCode setup derives its
+                # inference profile from the harness's own global
+                # configuration; no providers prerequisite is needed.
+                # (Setup itself falls back to providers guidance when
+                # no harness default can be derived.)
+                entry["next_step"] = setup_command.replace(
+                    " --inference-profile <inference-profile>", ""
+                )
+            elif inference is None:
                 # No inference profile exists yet: creating one is the
                 # prerequisite, through the existing providers owner.
                 entry["next_step"] = (

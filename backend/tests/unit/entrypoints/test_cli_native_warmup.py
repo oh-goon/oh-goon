@@ -17,6 +17,12 @@ def _fake_executable(root: Path, name: str, output: str) -> Path:
     return path
 
 
+def _isolate_default_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the host's real providers catalog out of no-``--config`` warmup."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+
+
 def test_warmup_reports_present_missing_and_bubblewrap_overlay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -24,6 +30,7 @@ def test_warmup_reports_present_missing_and_bubblewrap_overlay(
     _fake_executable(tmp_path, "bwrap", "bubblewrap 0.11.2\n--overlay-src SRC")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    _isolate_default_catalog(tmp_path, monkeypatch)
 
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
@@ -95,12 +102,17 @@ def test_warmup_next_step_recommends_setup_command_for_unconfigured_harness(
     executable = _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    _isolate_default_catalog(tmp_path, monkeypatch)
 
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
+    # Native-first: no default model exists yet, but managed OpenCode
+    # setup derives inference from the harness config, so the setup
+    # command itself is the next step (no providers prerequisite).
     assert report["harnesses"]["opencode"]["next_step"].startswith(
         "oh-goon agent setup opencode --config "
     )
+    assert "--inference-profile" not in report["harnesses"]["opencode"]["next_step"]
     assert str(executable) in report["harnesses"]["opencode"]["next_step"]
     assert report["harnesses"]["codex"]["next_step"].startswith("Install codex")
 
@@ -138,6 +150,7 @@ def test_warmup_reports_service_version_qualification_pins(
     _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    _isolate_default_catalog(tmp_path, monkeypatch)
 
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
@@ -148,7 +161,7 @@ def test_warmup_reports_service_version_qualification_pins(
     assert report["harnesses"]["pi"]["service_version_qualified"] is None
 
 
-def test_warmup_ready_requires_overlay_for_bubblewrap_profile(
+def test_warmup_ready_without_overlay_for_bubblewrap_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
@@ -182,12 +195,14 @@ def test_warmup_ready_requires_overlay_for_bubblewrap_profile(
     assert report["harnesses"]["opencode"]["ready"] is True
     assert report["harnesses"]["opencode"]["ready_profiles"] == ["opencode-local"]
 
-    # Same catalog, but bwrap without --overlay-src: not ready.
+    # Same catalog, but bwrap without --overlay-src: still ready; the
+    # isolation owner binds a private copy in attempt scratch instead.
     (tmp_path / "bin" / "bwrap").write_text(f"#!{sys.executable}\nprint('bubblewrap 0.9.0')\n")
     assert main(["agent", "warmup", "--config", str(catalog), "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["harnesses"]["opencode"]["ready"] is False
-    assert report["harnesses"]["opencode"]["ready_profiles"] == []
+    assert report["harnesses"]["opencode"]["ready"] is True
+    assert report["harnesses"]["opencode"]["ready_profiles"] == ["opencode-local"]
+    assert report["bubblewrap"]["overlay_supported"] is False
 
 
 def test_warmup_not_ready_without_native_home_auth(
@@ -231,6 +246,7 @@ def test_warmup_blockers_name_missing_executable_and_modes(
 ) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    _isolate_default_catalog(tmp_path, monkeypatch)
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["harnesses"]["codex"]["modes"] == ["managed", "codex-login", "codex-service"]
@@ -239,7 +255,7 @@ def test_warmup_blockers_name_missing_executable_and_modes(
     assert report["harnesses"]["codex"]["ready"] is False
 
 
-def test_warmup_blockers_name_overlay_and_auth_gaps(
+def test_warmup_blockers_name_auth_gaps_without_overlay_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
@@ -274,9 +290,8 @@ def test_warmup_blockers_name_overlay_and_auth_gaps(
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
     assert main(["agent", "warmup", "--config", str(catalog), "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["harnesses"]["opencode"]["blockers"] == [
-        "profile opencode-local requires bubblewrap --overlay-src"
-    ]
+    # Missing --overlay-src is a reported capability, not a blocker.
+    assert report["harnesses"]["opencode"]["blockers"] == []
     assert report["harnesses"]["codex"]["blockers"] == ["profile codex-signed auth.json missing"]
 
 
@@ -287,6 +302,7 @@ def test_warmup_reports_loaded_hashmarks_identity(
 
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    _isolate_default_catalog(tmp_path, monkeypatch)
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["hashmarks"]["status"] == "loaded"
@@ -308,6 +324,7 @@ def test_warmup_hashmarks_daemon_down_lists_missing_capabilities(
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    _isolate_default_catalog(tmp_path, monkeypatch)
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["hashmarks"]["status"] == "loaded"
@@ -332,6 +349,7 @@ def test_warmup_hashmarks_daemon_nonzero_is_not_running_not_parse_error(
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    _isolate_default_catalog(tmp_path, monkeypatch)
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["hashmarks"]["daemon"] == {
@@ -428,11 +446,13 @@ def test_warmup_decision_setup_and_install(
     _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
+    _isolate_default_catalog(tmp_path, monkeypatch)
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["decision"]["action"] == "setup"
     assert report["decision"]["harness"] == "opencode"
-    assert report["decision"]["command"].startswith("oh-goon agent setup opencode")
+    # Empty isolated catalog: providers setup precedes agent setup.
+    assert "oh-goon agent setup opencode" in report["decision"]["command"]
 
     empty = tmp_path / "empty-bin"
     empty.mkdir()
