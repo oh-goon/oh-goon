@@ -17,5 +17,176 @@
     "status": "admitted",
     "verification_inputs": [],
     "verification_outputs": []
+  },
+  "A01": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A01",
+    "phase_digest": "sha256:1dc33d31fe919b1c6289c13e8deef3cafc983cdbb5166a7dbcf20885ea9107fc",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:13:18.967159+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "A02": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A02",
+    "phase_digest": "sha256:9f7b91dac198e62045181dd1cfed56eeab7ca88079363dedfe1374ce322f1b0b",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:13:20.620695+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "A03": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A03",
+    "phase_digest": "sha256:204d30e03027e40e113502029fc098efeceed14ff9574a366414792eba65b6fd",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:13:22.260070+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "A04": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A04",
+    "phase_digest": "sha256:56b1d9fc155be5fc251b1e6a2d3ad2a87044ef009c3ea200c5c4cea395d25693",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:13:23.919698+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "A05": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A05",
+    "phase_digest": "sha256:be56f3125d0baeaeb5acfaca7de68d70137b51f52dda2cf93657119e4339af22",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:13:25.525375+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "A06": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A06",
+    "phase_digest": "sha256:8af63f88100cfa03036009963c59d709f31b5b6aa99300bd8b3b10d716a39e9c",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:13:27.183289+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "A07": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A07",
+    "phase_digest": "sha256:78958219936d96cae7f25244dcc3937749b83941dfaf19bc84b57824d6c5d184",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:13:28.804898+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "A08": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A08",
+    "phase_digest": "sha256:3077b68c51024b9062d8bd16a74f8f20339bf6b29a3802e6dcc8c880aeea8565",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:13:30.434168+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "A09": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A09",
+    "phase_digest": "sha256:909c813d211469827b9eba5ceb7386bc5bdbd0dd7c79ac042b3e98ae3b70b11d",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:13:32.097351+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
