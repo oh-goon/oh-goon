@@ -77,3 +77,37 @@ def test_candidate_settle_failure_preserves_completed_execution(monkeypatch):
     assert partial is not None
     assert captured["outcome"] is execution
     assert partial.report.steps == (step,)
+
+
+def test_candidate_observation_failure_falls_back_to_baseline(monkeypatch):
+    monkeypatch.setattr(
+        fleet_plans_module,
+        "FleetPlanResult",
+        lambda *, plan_id, steps: SimpleNamespace(plan_id=plan_id, steps=steps),
+    )
+    step = SimpleNamespace(step_id="single-source.agent", status="PASSED")
+    execution = SimpleNamespace(steps=(step,))
+    runner, captured = _runner_with_stubs(monkeypatch, execution)
+
+    def fail_observe():
+        raise RuntimeError("candidate unsettled")
+
+    candidate = SimpleNamespace(
+        path="candidate",
+        materialization=None,
+        workspace_directory_fd=None,
+        require_current=lambda: None,
+        verifier=None,
+        mark_writer_started=lambda: None,
+        observe_subject=fail_observe,
+        settle=lambda result: (_ for _ in ()).throw(
+            WorkspaceFenceUnproven("Candidate Step cleanup is unavailable")
+        ),
+    )
+
+    request = _request()
+    with pytest.raises(WorkspaceFenceUnproven) as raised:
+        runner._run_candidate(candidate, request)
+
+    assert raised.value.__dict__.get("partial_operation_execution") is not None
+    assert captured["after"] is request.attempt.baseline

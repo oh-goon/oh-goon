@@ -417,11 +417,34 @@ class FleetPlanRunner:
             if partial is not None and partial.steps:
                 try:
                     after = candidate.observe_subject()
+                except Exception:
+                    # Observation can fail while the candidate is unsettled;
+                    # the baseline fingerprint is sufficient for an
+                    # evidence-only partial report.
+                    after = attempt.baseline
+                try:
                     error.__dict__["partial_operation_execution"] = self._operation_execution(
                         request, partial, after=after
                     )
-                except Exception:
-                    pass
+                except Exception as build_error:
+                    event = DiagnosticEvent.from_exception(
+                        build_error,
+                        severity="WARNING",
+                        source="fleet_plans",
+                        owner="FleetPlanRunner",
+                        operation="preserve_partial_operation_execution",
+                        execution_affected=True,
+                        failure_class="partial_preservation_failed",
+                        fleet_run_id=attempt.fleet_run_id,
+                    )
+                    if self._diagnostics is not None:
+                        self._diagnostics.emit(event)
+                    else:
+                        logging.getLogger(__name__).warning(
+                            "Partial operation preservation failed for Run %s (%s)",
+                            attempt.fleet_run_id,
+                            type(build_error).__name__,
+                        )
             raise
 
     def _run_strict(
