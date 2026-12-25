@@ -280,3 +280,70 @@ audit; the two gaps found here were fixed in the same change.
 - Workload-reported success never overrides native timeout or
   completion evidence.
 - No new runtime, scheduler, or health-state authority was added.
+
+## Workspace safety and blind verification audit (M00, 2026-12-25)
+
+Audit of the Phase O dogfood findings against `muse/improve-local-loop`
+at `f28b93eb`. No implementation changes in this milestone.
+
+Owner map:
+
+- Workspace authorization: `NativeAgentProfile.workspace_roots` +
+  `require_native_workspace_scope` (fleet_plan_process_isolation);
+  durable candidate workspaces: `RepositoryWorkspaceAuthority`.
+- Git discovery: `engine/git.py` (`rev-parse --show-toplevel`),
+  `runtime/workspaces.py` (`--git-common-dir`), parallel-branch
+  advance. No `git worktree list` discovery exists.
+- Blind capture: `services/agent_authoring_sources.py` — names-only
+  working-tree scan; `.git` excluded. Grader-private namespace is
+  `docs/certification/answers` (core/source_tree_policy).
+- Profiles: one catalog owner; setup refuses an existing profile
+  name; harness definition and inference profile are reused by a
+  second profile (only `workspace_roots` differ).
+- Verification/acceptance: `campaign plan accept` records phase
+  acceptance with no evidence requirement; `campaign plan verify`
+  only admits declared checks as evidence (it does not execute
+  them); `oh-goon run` executes. `status` reports evidence as
+  missing/stale/current via phase digest.
+- Isolation: Bubblewrap owner + private-config fallback
+  (attempt-owned scratch when `--overlay-src` is absent).
+- Evidence reuse: phase-digest-scoped applicability; no
+  candidate-bound evidence store beyond the acceptance/verification
+  records beside the plan file.
+
+Finding classifications:
+
+- **F01 — confirmed defect (P0).** Working-tree deletion of
+  `docs/certification/answers` does not blind a clone: answers
+  remain retrievable via `git show HEAD:...` and full history.
+  Blindness is enforced by names only; Git objects/refs/history
+  are outside the scan.
+- **F02 — confirmed ambiguity (P1).** Acceptance is recorded
+  before verification evidence; `verify` admits but does not
+  execute checks. Lifecycle order is accept → evidence admission
+  → run, so "accepted" does not imply verified.
+- **F03 — intentional restriction (P1).** `_require_standard_git_layout`
+  rejects linked worktrees because shared Git metadata has no
+  scoped workspace-authority mount; a narrow `native_namespace_scope`
+  exception exists. Extension needs a metadata-scoped mount proof.
+- **F04 — partially intentional (P1).** Workspace roots are
+  profile-bound authorization; a second profile reuses harness
+  definition and inference profile. Friction is only the absence
+  of a root-extension path in setup.
+- **F05 — already mitigated (P1).** Native `retire_worktree` is
+  identity-pinned, state-version-checked and refuses dirty
+  candidates. The observed `--force` was a manual operator
+  action, not an OH-Goon path.
+- **F06 — confirmed gap (P1).** Nothing prepares a blind target's
+  verification environment (venv sync, tool PATH). The Phase O
+  verification Step failed rc 127 in a fresh clone.
+- **F07 — partially implemented (P1).** Verification is declared
+  (phase `verification_checks`, scope, Goon script path) and
+  enforced only by exit code; no declarative input/output
+  contracts or output validation exist.
+- **F08 — consequence of F03 (P2).** Standalone cloning is the
+  only blind-target shape currently admitted; overhead follows
+  from the F03 restriction, not a separate defect.
+- **M00.8 — unverified.** `gh` is unauthenticated in this
+  environment; open PRs/issues could not be inspected. Audit is
+  against local branch state only.
