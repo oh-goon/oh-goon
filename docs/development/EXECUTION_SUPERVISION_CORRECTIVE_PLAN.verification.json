@@ -6,15 +6,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
+    "digest": "sha256:8e0bf602e0aa57f06ad6fad5104c77d20f0ff859663f9531fa66fc93545e1ecd",
     "justification": null,
     "phase": "R01",
-    "phase_digest": "sha256:245b558dbc774f2bb52c4e63bb79beb63b6cfbc37c84a00923cbc8def88616d7",
+    "phase_digest": "sha256:c2e2115dd41827a07785c60cc69a72ccb9677d45b4d0426cb8d2101b9f826257",
     "plan_id": "execution-supervision-corrective",
-    "recorded_at": "2026-12-25T15:30:52.537769+00:00",
+    "recorded_at": "2026-12-25T17:12:07.226197+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "R02": {
     "checks": [
@@ -23,15 +25,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
+    "digest": "sha256:8e0bf602e0aa57f06ad6fad5104c77d20f0ff859663f9531fa66fc93545e1ecd",
     "justification": null,
     "phase": "R02",
-    "phase_digest": "sha256:3e7edf6e4fb7bbc4fd10134877252aeaf64e52142d5688a7258cd459690485d0",
+    "phase_digest": "sha256:d6be8b5306922cb1e7bead0897009a46cb58320ff2ff006e7f2d5c7535ed27ae",
     "plan_id": "execution-supervision-corrective",
-    "recorded_at": "2026-12-25T15:43:15.425845+00:00",
+    "recorded_at": "2026-12-25T17:12:08.872921+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "R03": {
     "checks": [
@@ -40,15 +44,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
+    "digest": "sha256:8e0bf602e0aa57f06ad6fad5104c77d20f0ff859663f9531fa66fc93545e1ecd",
     "justification": null,
     "phase": "R03",
-    "phase_digest": "sha256:50d013ba4adf026004cf99d5c7e2739ecac45bf18b3b6a873dd17598830149a0",
+    "phase_digest": "sha256:e302180d2d00da3677a03b1a93b4e33c8c8e3caf88e373b11571dc6b37a6dca2",
     "plan_id": "execution-supervision-corrective",
-    "recorded_at": "2026-12-25T15:56:40.018190+00:00",
+    "recorded_at": "2026-12-25T17:12:10.528639+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "R04": {
     "checks": [
@@ -57,15 +63,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
+    "digest": "sha256:8e0bf602e0aa57f06ad6fad5104c77d20f0ff859663f9531fa66fc93545e1ecd",
     "justification": null,
     "phase": "R04",
-    "phase_digest": "sha256:6b6a636df85932a617cf46b4aea2def0bdb81b38d1c6f12814fc9b22f9da707e",
+    "phase_digest": "sha256:966f2069b4dbda048ba4adc8fcfc283796eb1db15944fc41e59fdaf0e2f906b1",
     "plan_id": "execution-supervision-corrective",
-    "recorded_at": "2026-12-25T15:57:20.325334+00:00",
+    "recorded_at": "2026-12-25T17:12:12.145064+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "R05": {
     "checks": [
@@ -74,15 +82,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
+    "digest": "sha256:8e0bf602e0aa57f06ad6fad5104c77d20f0ff859663f9531fa66fc93545e1ecd",
     "justification": null,
     "phase": "R05",
-    "phase_digest": "sha256:e7509c3b66891d9943d5898f86c1fbef589bc0f970726008c915ca088815eae3",
+    "phase_digest": "sha256:df27a9febfc302ca9e8efaaa6f488143e3723a68d1fdc30014309e38d41bc3bc",
     "plan_id": "execution-supervision-corrective",
-    "recorded_at": "2026-12-25T15:57:40.588030+00:00",
+    "recorded_at": "2026-12-25T17:12:13.840551+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "R06": {
     "checks": [
@@ -91,15 +101,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
+    "digest": "sha256:8e0bf602e0aa57f06ad6fad5104c77d20f0ff859663f9531fa66fc93545e1ecd",
     "justification": null,
     "phase": "R06",
-    "phase_digest": "sha256:2ace9248a0af90ae6c84a48f5c1f6ff4c101ef8108b29bbc8e77b563edd43f99",
+    "phase_digest": "sha256:000798e8c5f0292e5cbd3c5726e7d3434b0ef4cf7d15bfc503c695de44488e68",
     "plan_id": "execution-supervision-corrective",
-    "recorded_at": "2026-12-25T15:57:42.145202+00:00",
+    "recorded_at": "2026-12-25T17:12:15.415770+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "R07": {
     "checks": [
@@ -108,14 +120,35 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
+    "digest": "sha256:8e0bf602e0aa57f06ad6fad5104c77d20f0ff859663f9531fa66fc93545e1ecd",
     "justification": null,
     "phase": "R07",
-    "phase_digest": "sha256:d2d4130aa92c93b57eaa0d1d98ee911c7db37ed6869e7124d20762c77e2604c4",
+    "phase_digest": "sha256:1a69be670f07e6dd685f7e327439eb1495fa346f1456a71f38113751cba6d09b",
     "plan_id": "execution-supervision-corrective",
-    "recorded_at": "2026-12-25T15:58:03.141956+00:00",
+    "recorded_at": "2026-12-25T17:12:17.017674+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "R08": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:8e0bf602e0aa57f06ad6fad5104c77d20f0ff859663f9531fa66fc93545e1ecd",
+    "justification": null,
+    "phase": "R08",
+    "phase_digest": "sha256:1c76a558164f1fe780a6272bbd89073d563ba77271d2569ad82999cf03e5a4b4",
+    "plan_id": "execution-supervision-corrective",
+    "recorded_at": "2026-12-25T17:12:18.609206+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }

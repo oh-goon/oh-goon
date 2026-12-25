@@ -1,6 +1,6 @@
 {
-  "accepted_at": "2026-12-25T15:30:53.389859+00:00",
-  "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
+  "accepted_at": "2026-12-25T17:12:08.039492+00:00",
+  "digest": "sha256:8e0bf602e0aa57f06ad6fad5104c77d20f0ff859663f9531fa66fc93545e1ecd",
   "phases": [
     "R01",
     "R02",
@@ -8,7 +8,8 @@
     "R04",
     "R05",
     "R06",
-    "R07"
+    "R07",
+    "R08"
   ],
   "plan_id": "execution-supervision-corrective",
   "revision": 1
