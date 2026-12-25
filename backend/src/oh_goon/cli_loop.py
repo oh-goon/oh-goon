@@ -122,41 +122,26 @@ def _discovery_handle(args: argparse.Namespace) -> dict[str, str] | None:
 
     Pre-runtime and best-effort: the configuration is parsed with the
     original run-configuration owner, but no runtime, registry or
-    journal is consulted. A single-repository Plan selection yields
-    the stable ``repository_id`` for its canonical target path and
-    the authored Plan identity (catalog name, file path or Git Plan
-    locator). Multi-repository selections and ``repository-goon``
-    selections have no single ``--last`` scope, and a missing or
-    invalid configuration has no derivable handle; all of those
+    journal is consulted. A single-repository selection yields the
+    stable ``repository_id`` for its canonical target path. The
+    recorded Plan identity (the ``fleet-plan-`` digest written by
+    admission) is not derivable pre-runtime, so the handle scopes
+    discovery by repository only through ``runs list`` and leaves
+    exact Run selection to the caller once a Run appears. Missing
+    or invalid configurations have no derivable handle; those
     return ``None`` so admission still proceeds and the detached
     child reports any rejection itself. The handle never claims
-    execution success: it only names the scope ``runs timeline
-    --last`` searches once the child admits its Run.
+    execution success.
     """
     try:
-        from oh_goon.core.models.run_configuration import (
-            CatalogPlanSelection,
-            FilePlanSelection,
-            GitPlanSelection,
-        )
         from oh_goon.core.product_identity import repository_id
         from oh_goon.services.run_configuration import load_run_configuration
 
         configuration = Path(args.configuration)
         snapshot = load_run_configuration(configuration)
-        selection = snapshot.selection
-        if selection.target.repository is None:
+        if snapshot.selection.target.repository is None:
             return None
-        source = selection.source
-        if isinstance(source, CatalogPlanSelection):
-            plan_id = source.name
-        elif isinstance(source, FilePlanSelection):
-            plan_id = source.path
-        elif isinstance(source, GitPlanSelection):
-            plan_id = f"{source.git}@{source.ref}:{source.path}/{source.plan}"
-        else:
-            return None
-        target = Path(selection.target.repository)
+        target = Path(snapshot.selection.target.repository)
         resolved = target if target.is_absolute() else snapshot.root / target
         repository = repository_id(resolved)
     except Exception:
@@ -165,18 +150,17 @@ def _discovery_handle(args: argparse.Namespace) -> dict[str, str] | None:
         return None
     return {
         "repository_id": repository,
-        "plan_id": plan_id,
         "configuration": str(configuration),
         "discovery_command": shlex.join(
             [
                 "oh-goon",
                 "runs",
-                "timeline",
-                "--last",
+                "list",
                 "--repository-id",
                 repository,
-                "--plan-id",
-                plan_id,
+                "--limit",
+                "1",
+                "--json",
             ]
         ),
     }
@@ -250,7 +234,6 @@ def _admit_detached_unit(
     if discovery is not None:
         print(f"discovery: {discovery['discovery_command']}")
         print(f"repository_id: {discovery['repository_id']}")
-        print(f"plan_id: {discovery['plan_id']}")
     print(continuation)
     return 0
 
@@ -298,7 +281,13 @@ def _failover_text(value: object) -> str:
 
 
 def _run_unit_name(args: argparse.Namespace) -> str:
-    """Deterministic unit identity for one detached single Run."""
+    """Unit identity for one detached single Run admission.
+
+    The configuration digest groups admissions of the same command;
+    a monotonic suffix keeps each admission's unit distinct so
+    re-admitting the same configuration does not collide with a
+    still-loaded transient unit from a previous admission.
+    """
     fields = [
         str(args.configuration),
         ",".join(str(item) for item in (getattr(args, "supervise_repair", None) or ())),
@@ -313,7 +302,7 @@ def _run_unit_name(args: argparse.Namespace) -> str:
         str(getattr(args, "_resource_handoff", None) or ""),
     ]
     digest = hashlib.sha256("\n".join(fields).encode()).hexdigest()[:12]
-    return f"oh-goon-run-{digest}"
+    return f"oh-goon-run-{digest}-{time.time_ns() % 1_000_000_000:09d}"
 
 
 def _run_detach_child(args: argparse.Namespace, executable: str) -> list[str]:
