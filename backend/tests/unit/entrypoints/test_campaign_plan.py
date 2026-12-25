@@ -29,6 +29,8 @@ phases:
     title: Contract hardening
     owner: backend contract owner
     verification: Focused contract tests pass.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
     scope: [contract tests]
     tasks:
       - id: T1
@@ -41,6 +43,8 @@ phases:
     title: Verification
     owner: independent verification
     verification: Independent verification recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
     scope: [verification evidence]
     depends_on: [phase-1]
     tasks:
@@ -155,3 +159,17 @@ def test_validate_require_accepted_rejects_unaccepted_revision(tmp_path: Path) -
     (tmp_path / "sub").mkdir()
     changed = _write(tmp_path / "sub", VALID_PLAN.replace("revision: 1", "revision: 2"))
     assert main(["campaign", "plan", "validate", str(changed), "--require-accepted"]) != 0
+
+
+def test_phase_acceptance_requires_dependencies_first(tmp_path: Path) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-2"]) != 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-2"]) == 0
+
+
+def test_verify_admits_only_accepted_phase_checks(tmp_path: Path) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) != 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0

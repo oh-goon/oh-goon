@@ -90,16 +90,69 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
     if args.plan_command == "accept":
         from datetime import UTC, datetime
 
-        record = {
+        record_path = acceptance_record_path(args.plan_file)
+        try:
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = {}
+        if not isinstance(record, dict) or record.get("digest") != digest:
+            record = {
+                "plan_id": plan.plan_id,
+                "revision": plan.revision,
+                "digest": digest,
+                "accepted_at": datetime.now(UTC).isoformat(),
+                "phases": [],
+            }
+        accepted_phases: list[str] = list(record.get("phases", []))
+        phase_id = getattr(args, "phase", None)
+        if phase_id is None:
+            accepted_phases = [phase.id for phase in plan.phases]
+        else:
+            phase = next((p for p in plan.phases if p.id == phase_id), None)
+            if phase is None:
+                print(f"Unknown phase {phase_id}")
+                return 2
+            missing = [dep for dep in phase.depends_on if dep not in accepted_phases]
+            if missing:
+                print(f"Phase {phase_id} depends on unaccepted phases: {', '.join(missing)}")
+                return 2
+            if phase_id not in accepted_phases:
+                accepted_phases.append(phase_id)
+        record["phases"] = accepted_phases
+        record_path.write_text(
+            json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f"Accepted {plan.plan_id} revision {plan.revision} phases: {', '.join(accepted_phases)}"
+        )
+        return 0
+    if args.plan_command == "verify":
+        phase = next((p for p in plan.phases if p.id == args.phase), None)
+        if phase is None:
+            print(f"Unknown phase {args.phase}")
+            return 2
+        try:
+            record = json.loads(acceptance_record_path(args.plan_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = {}
+        accepted_phases = record.get("phases", []) if isinstance(record, dict) else []
+        if record.get("digest") != digest or args.phase not in accepted_phases:
+            print(f"Phase {args.phase} is not accepted for this revision")
+            return 2
+        missing = [dep for dep in phase.depends_on if dep not in accepted_phases]
+        if missing:
+            print(f"Phase {args.phase} depends on unaccepted phases: {', '.join(missing)}")
+            return 2
+        evidence = {
             "plan_id": plan.plan_id,
             "revision": plan.revision,
             "digest": digest,
-            "accepted_at": datetime.now(UTC).isoformat(),
+            "phase": phase.id,
+            "scope": phase.verification_scope,
+            "checks": [check.model_dump(mode="json") for check in phase.verification_checks],
+            "status": "admitted",
         }
-        acceptance_record_path(args.plan_file).write_text(
-            json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8"
-        )
-        print(f"Accepted {plan.plan_id} revision {plan.revision} ({digest})")
+        print(json.dumps(evidence, sort_keys=True))
         return 0
     if args.plan_command == "review":
         findings = review_plan_quality(plan)

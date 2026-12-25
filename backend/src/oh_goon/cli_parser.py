@@ -110,6 +110,12 @@ def _add_campaign_commands[_Parser: argparse.ArgumentParser](
     )
     accept = actions.add_parser("accept", help="Record acceptance of this exact plan revision")
     accept.add_argument("plan_file", type=Path)
+    accept.add_argument("--phase", default=None, help="Accept only this phase (dependencies first)")
+    verify_plan = actions.add_parser(
+        "verify", help="Admit one accepted phase's declared verification checks"
+    )
+    verify_plan.add_argument("plan_file", type=Path)
+    verify_plan.add_argument("--phase", required=True)
     show = actions.add_parser("show", help="Show a validated plan file")
     show.add_argument("plan_file", type=Path)
     show.add_argument("--json", action="store_true", dest="as_json")

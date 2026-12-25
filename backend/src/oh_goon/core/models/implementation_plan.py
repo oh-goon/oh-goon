@@ -47,9 +47,28 @@ class PlanPhase(ImmutableModel):
     tasks: tuple[PlanTask, ...] = Field(min_length=1, max_length=64)
     timeout_seconds: float = Field(gt=0, le=86400, allow_inf_nan=False)
     verification: str = Field(min_length=1, max_length=2000)
+    # Declared verification scope: milestone verification is distinct
+    # from iteration review and final qualification. Checks reference
+    # existing executable Plans/Goons; they are never redefined at
+    # execution time.
+    verification_scope: Literal["task", "milestone", "iteration", "integration", "final"] = (
+        "milestone"
+    )
+    verification_checks: tuple[PlanTaskExecution, ...] = Field(default=(), max_length=32)
     scope: tuple[str, ...] = Field(default=(), max_length=32)
     non_scope: tuple[str, ...] = Field(default=(), max_length=32)
     stop_conditions: tuple[str, ...] = Field(default=(), max_length=32)
+
+    @model_validator(mode="after")
+    def validate_verification_declaration(self) -> PlanPhase:
+        if self.verification_scope in ("milestone", "integration", "final") and not (
+            self.verification_checks
+        ):
+            raise ValueError(
+                f"phase {self.id} with {self.verification_scope} verification "
+                "requires declared checks"
+            )
+        return self
 
 
 class ImplementationPlan(ImmutableModel):
