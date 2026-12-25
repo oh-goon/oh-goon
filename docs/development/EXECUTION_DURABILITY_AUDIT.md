@@ -152,6 +152,32 @@ audit; the two gaps found here were fixed in the same change.
   No terminal outcome was manufactured; the Run is recorded as
   failed, not succeeded.
 
+## Phases 1–5 progress (2026-12-25)
+
+- Phase 1: M4a startup discovery (owner-identity), M4c/M4e
+  (live-custody refusal, terminal idempotency), M4f (zombie →
+  effect quarantine → reconcile + acknowledge unblocks
+  admission), M5a/M5b/M5c (startup recovery, durable evidence,
+  chain consistency). M4d periodic detection deferred:
+  detection is available at any runtime build and at startup;
+  custody-sensitive recovery stays explicit.
+- Phase 2: Game Tape liveness projection (`core/game_tape_liveness.py`)
+  is the canonical readback; CLI/JSON/HTML present it.
+- Phase 3: repair `bind_admission` requires an accepted
+  `DiagnosisRecord` authorizing the failed Run within write roots.
+- Phase 4: detached canonical self-verify ran to execution
+  completion; Goon 1 (backend-p0, 3,454 tests) passed. Goon 2
+  failed on one tooling test under full-suite load; the same
+  file passes 417/417 in isolation — recorded as a load flake,
+  not a defect. Stale generated contracts (from the
+  `RUN_STARTED` owner-identity change) were the first failure
+  and are regenerated.
+- Phase 5: `campaign plan review` adds semantic milestone
+  quality findings on top of structural validation.
+- Extension points: `core/models/liveness.py` typed probe
+  contract injected into startup recovery discovery;
+  substitution proven by a deterministic fake probe.
+
 ## Pre-long-run blockers (2026-12-25)
 
 1. **Interrupted-Run reconciliation (P0, open).** A SIGKILLed
