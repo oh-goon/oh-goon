@@ -106,6 +106,9 @@ def _add_campaign_commands[_Parser: argparse.ArgumentParser](
     show = actions.add_parser("show", help="Show a validated plan file")
     show.add_argument("plan_file", type=Path)
     show.add_argument("--json", action="store_true", dest="as_json")
+    review = actions.add_parser("review", help="Semantic quality review of a validated plan")
+    review.add_argument("plan_file", type=Path)
+    review.add_argument("--json", action="store_true", dest="as_json")
 
 
 def _add_agent_commands[_Parser: argparse.ArgumentParser](

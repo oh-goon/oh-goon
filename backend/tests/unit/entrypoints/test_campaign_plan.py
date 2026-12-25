@@ -29,6 +29,7 @@ phases:
     title: Contract hardening
     owner: backend contract owner
     verification: Focused contract tests pass.
+    scope: [contract tests]
     tasks:
       - id: T1
         title: Harden the contract
@@ -40,6 +41,7 @@ phases:
     title: Verification
     owner: independent verification
     verification: Independent verification recorded.
+    scope: [verification evidence]
     depends_on: [phase-1]
     tasks:
       - id: T2
@@ -129,3 +131,16 @@ def test_validate_rejects_phase_without_verification(tmp_path: Path) -> None:
 def test_validate_rejects_forward_dependency(tmp_path: Path) -> None:
     plan = VALID_PLAN.replace("depends_on: [phase-1]", "depends_on: [phase-2]")
     assert main(["campaign", "plan", "validate", str(_write(tmp_path, plan))]) != 0
+
+
+def test_review_flags_vague_verification_and_missing_scope(tmp_path: Path) -> None:
+    plan = VALID_PLAN.replace(
+        "    verification: Focused contract tests pass.\n", "    verification: Improve quality.\n"
+    ).replace(
+        "    verification: Independent verification recorded.\n", "    verification: Done well.\n"
+    )
+    assert main(["campaign", "plan", "review", str(_write(tmp_path, plan))]) != 0
+
+
+def test_review_accepts_bounded_plan(tmp_path: Path) -> None:
+    assert main(["campaign", "plan", "review", str(_write(tmp_path, VALID_PLAN))]) == 0

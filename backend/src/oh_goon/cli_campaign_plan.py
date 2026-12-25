@@ -46,9 +46,63 @@ def load_implementation_plan(path: Path) -> ImplementationPlan:
         raise InvalidRequest(f"Plan failed validation: {exc}") from exc
 
 
+def review_plan_quality(plan: ImplementationPlan) -> list[str]:
+    """Semantic quality review: structural validity does not imply a
+    milestone is bounded or independently verifiable."""
+    findings: list[str] = []
+    for phase in plan.phases:
+        if len(phase.tasks) > 8:
+            findings.append(
+                f"phase {phase.id} has {len(phase.tasks)} tasks; split into smaller milestones"
+            )
+        lowered = phase.verification.lower()
+        if not any(
+            token in lowered
+            for token in (
+                "pass",
+                "fail",
+                "test",
+                "evidence",
+                "recorded",
+                "digest",
+                "exit",
+                "timeline",
+                "run",
+            )
+        ):
+            findings.append(
+                f"phase {phase.id} verification is not measurable: {phase.verification!r}"
+            )
+        if not phase.scope:
+            findings.append(f"phase {phase.id} declares no scope boundary")
+        if phase.timeout_seconds > 14400:
+            findings.append(f"phase {phase.id} budget exceeds 4 hours ({phase.timeout_seconds:g}s)")
+    return findings
+
+
 def run_campaign_plan_command(args: argparse.Namespace) -> int:
     plan = load_implementation_plan(args.plan_file)
     digest = implementation_plan_digest(plan)
+    if args.plan_command == "review":
+        findings = review_plan_quality(plan)
+        if args.as_json:
+            print(
+                json.dumps(
+                    {
+                        "plan_id": plan.plan_id,
+                        "revision": plan.revision,
+                        "digest": digest,
+                        "findings": findings,
+                    },
+                    sort_keys=True,
+                )
+            )
+        elif findings:
+            for finding in findings:
+                print(f"REVIEW: {finding}")
+        else:
+            print(f"Plan {plan.plan_id} revision {plan.revision} passes quality review")
+        return 2 if findings else 0
     if args.plan_command == "validate":
         print(f"Plan {plan.plan_id} revision {plan.revision} ({plan.kind}) is valid")
         print(f"Digest: {digest}")
