@@ -80,6 +80,12 @@ def _print_provider_refusal(args: argparse.Namespace, error: Exception, *, nativ
     code = _provider_error_code(error)
     if code == "UNSUPPORTED_CATALOG_FORMAT":
         action = "Use --config with a .json path, or manually author the existing TOML catalog."
+    elif native and getattr(args, "add_workspace_root", None):
+        action = (
+            "Select an existing --profile for the harness and add only existing directories "
+            "with --add-workspace-root; extension reuses the profile's inference profile and "
+            "harness definition and does not change the default profile."
+        )
     elif native and isinstance(error, AgentProviderError) and "agent providers setup" in str(error):
         # Preserve the specific prerequisite guidance (e.g. create an
         # inference profile first) instead of a generic refusal.
@@ -130,6 +136,14 @@ def add_native_setup_command[_Parser: argparse.ArgumentParser](
     setup.add_argument("--mode", choices=("managed", "codex-login", "codex-service"))
     setup.add_argument(
         "--workspace-root", type=Path, action="append", default=[], help="Allowed workspace root"
+    )
+    setup.add_argument(
+        "--add-workspace-root",
+        type=Path,
+        action="append",
+        default=[],
+        help="Add a workspace root to an existing --profile, reusing its inference profile "
+        "and harness definition",
     )
     setup.add_argument("--inference-profile", help="Existing model profile for managed inference")
     setup.add_argument(
@@ -659,8 +673,155 @@ def _require_setup_catalog_separation(home: str | None, requested: Path, resolve
     require_agent_provider_authoring_paths(paths)
 
 
+def _run_native_setup_add_workspace_root(args: argparse.Namespace) -> int:
+    """Extend one existing native profile's workspace roots without re-creating it.
+
+    Only ``workspace_roots`` changes: the profile's backend, allowed agents,
+    inference profile, Codex connection and the harness definition are reused
+    exactly as authored. The extended candidate is validated through the
+    same owners as creation (catalog resolution, native resolution, workspace
+    scope, compatibility, version and digest observation) before the existing
+    catalog writer publishes it against the captured revision, so extension
+    cannot bypass profile identity or containment checks and is idempotent.
+    """
+    from oh_goon.integrations.agent_native_execution import (
+        native_agent_qualified_service_version,
+        native_executable_sha256,
+    )
+    from oh_goon.integrations.fleet_plan_native_steps import require_native_agent_compatibility
+    from oh_goon.integrations.fleet_plan_process_isolation import require_native_workspace_scope
+
+    try:
+        profile_name = args.profile
+        if profile_name is None or not profile_name.strip():
+            raise AgentProviderError("--add-workspace-root requires an existing --profile")
+        if any(
+            (
+                args.workspace_root,
+                args.executable is not None,
+                args.runtime_root,
+                args.mode is not None,
+                args.inference_profile is not None,
+                args.pi_rpc,
+                args.home is not None,
+                args.model is not None,
+                args.reasoning_effort is not None,
+                args.make_default,
+            )
+        ):
+            raise AgentProviderError(
+                "--add-workspace-root extends an existing profile; do not supply creation "
+                "options such as --executable, --mode, --inference-profile or --make-default"
+            )
+        requested_roots = [root.expanduser().resolve() for root in args.add_workspace_root]
+        if not requested_roots:
+            raise AgentProviderError("--add-workspace-root requires at least one workspace root")
+        requested_path = agent_providers_path(os.environ, args.config, resolve=False)
+        path = requested_path.resolve()
+        if path.suffix.lower() != ".json":
+            raise UnsupportedNativeSetupCatalog(
+                "Guided setup writes JSON catalogs; select --config with a .json path or "
+                "author the existing TOML catalog manually"
+            )
+        _require_setup_catalog_separation(None, requested_path, path)
+        catalog = read_agent_provider_catalog(path, missing_ok=True, for_authoring=True)
+        config = catalog.config
+        existing = config.native_profiles.get(profile_name)
+        if existing is None:
+            raise AgentProviderError(
+                f"Native profile {profile_name} does not exist; "
+                "create it with agent setup before adding workspace roots"
+            )
+        harness = cast(NativeAgentName, args.harness)
+        if harness not in existing.allowed_agents:
+            raise AgentProviderError(
+                "Selected native agent is not allowed by the execution profile"
+            )
+        normalized_existing = tuple(
+            str(Path(root).expanduser().resolve()) for root in existing.workspace_roots
+        )
+        merged: list[str] = []
+        for root in (*normalized_existing, *(str(root) for root in requested_roots)):
+            if root not in merged:
+                merged.append(root)
+        if len(merged) > 32:
+            raise AgentProviderError("Native workspace roots exceed the profile limit")
+        added = [str(root) for root in requested_roots if str(root) not in normalized_existing]
+        extended = existing.model_copy(update={"workspace_roots": tuple(merged)})
+        candidate = AgentProvidersConfig.model_validate(
+            {
+                **config.model_dump(mode="python", by_alias=True, exclude_unset=True),
+                "native_profiles": {**config.native_profiles, profile_name: extended},
+            }
+        )
+        resolved = resolve_agent_provider_catalog(candidate, path)
+        selected = resolve_native_agent(
+            resolved,
+            harness,
+            profile_name,
+            workspace=requested_roots[0],
+            environment=os.environ,
+        )
+        require_native_workspace_scope(requested_roots[0], selected)
+        require_native_agent_compatibility(selected)
+        assert selected.definition.executable is not None
+        executable = Path(selected.definition.executable)
+        from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
+
+        require_loaded_hashmarks_runtime()
+        _require_setup_catalog_separation(None, requested_path, path)
+        version = _native_setup_version(executable, harness)
+        if native_executable_sha256(executable) != selected.executable_sha256:
+            raise AgentProviderError("Selected native executable changed during setup")
+        if extended.backend == "bubblewrap":
+            bwrap_executable, _overlay_supported = _bubblewrap_overlay_supported()
+            if bwrap_executable is None:
+                raise AgentProviderError("Managed native setup requires a bubblewrap executable")
+        if extended.codex_service is not None:
+            qualified = native_agent_qualified_service_version("codex")
+            if version != qualified:
+                raise AgentProviderError(
+                    f"Codex service setup requires the qualified codex-cli {qualified} build"
+                )
+        _require_setup_catalog_separation(None, requested_path, path)
+        save_agent_provider_catalog(path, candidate, expected_revision=catalog.revision)
+        mode = (
+            "codex-service"
+            if extended.codex_service is not None
+            else "codex-login" if extended.codex_login is not None else "managed"
+        )
+        report = {
+            "schema_version": "oh-goon.native-agent-setup/v1",
+            "status": "configured_not_qualified",
+            "config": str(path),
+            "agent": harness,
+            "profile": profile_name,
+            "default_native_profile": candidate.default_native_profile,
+            "mode": mode,
+            "workspace_roots": merged,
+            "added_workspace_roots": added,
+            "executable": str(executable),
+            "executable_sha256": selected.executable_sha256,
+            "native_version": version,
+            "execution_admitted": False,
+            "qualification": "NOT_QUALIFIED",
+            "native_authentication": "unverified",
+        }
+    except (AgentProviderError, FleetDomainError, OSError, ValueError) as exc:
+        _print_provider_refusal(args, exc, native=True)
+        return 2
+    if args.as_json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        print(f"Extended native {harness} profile {profile_name} workspace roots: {path}")
+        print(f"Observed native version {version}. Execution remains NOT_QUALIFIED.")
+    return 0
+
+
 def run_native_setup_command(args: argparse.Namespace) -> int:
     """Add one explicit native selection; native login and model state stay untouched."""
+    if getattr(args, "add_workspace_root", None):
+        return _run_native_setup_add_workspace_root(args)
     from oh_goon.integrations.agent_native_execution import native_executable_sha256
     from oh_goon.integrations.fleet_plan_native_steps import require_native_agent_compatibility
 

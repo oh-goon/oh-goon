@@ -451,3 +451,200 @@ def test_setup_without_inference_profile_names_providers_setup(
     report = json.loads(capsys.readouterr().out)
     assert "agent providers setup" in report["safe_next_action"]
     assert not path.exists()
+
+
+def _stub_setup_preflights(monkeypatch: pytest.MonkeyPatch) -> None:
+    import oh_goon.cli_agent_providers as providers_cli
+    from oh_goon.integrations.hashmarks import runtime_contract
+
+    monkeypatch.setattr(
+        providers_cli, "_bubblewrap_overlay_supported", lambda: ("/usr/bin/bwrap", True)
+    )
+    monkeypatch.setattr(
+        runtime_contract,
+        "require_loaded_hashmarks_runtime",
+        lambda *args, **kwargs: "test-hashmarks-identity",
+    )
+
+
+def _write_opencode_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, Path, Path]:
+    """Catalog with one managed opencode profile plus an unrelated profile."""
+    executable = _fake_opencode(tmp_path, monkeypatch)
+    first = tmp_path / "first-workspace"
+    first.mkdir()
+    second = tmp_path / "second-workspace"
+    second.mkdir()
+    other = tmp_path / "other-workspace"
+    other.mkdir()
+    path = tmp_path / "providers.json"
+    path.write_text(
+        json.dumps(
+            {
+                "default_model": "review",
+                "default_native_profile": "other-profile",
+                "providers": {
+                    "gateway": {
+                        "api": "openai-chat-completions",
+                        "base_url": "https://gateway.example/v1",
+                        "api_key_env": "MY_KEY",
+                    }
+                },
+                "models": {"review": {"provider": "gateway", "model": "selected-model"}},
+                "native_agents": {"opencode": {"executable": str(executable)}},
+                "native_profiles": {
+                    "opencode-managed": {
+                        "backend": "bubblewrap",
+                        "allowed_agents": ["opencode"],
+                        "workspace_roots": [str(first)],
+                        "inference_profile": "review",
+                    },
+                    "other-profile": {
+                        "backend": "local",
+                        "allowed_agents": ["codex"],
+                        "workspace_roots": [str(other)],
+                        "timeout_seconds": 42.0,
+                    },
+                },
+            }
+        )
+    )
+    return path, first, second, other
+
+
+def _extend_argv(path: Path, profile: str, *roots: Path) -> list[str]:
+    argv = ["agent", "setup", "opencode", "--config", str(path), "--profile", profile, "--json"]
+    for root in roots:
+        argv.extend(["--add-workspace-root", str(root)])
+    return argv
+
+
+@pytest.mark.process
+def test_add_workspace_root_extends_existing_profile_reusing_inference_and_harness(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    no_runtime: None,
+) -> None:
+    from oh_goon.integrations.fleet_plan_process_isolation import require_native_workspace_scope
+    from oh_goon.runtime.agent_providers import load_agent_providers, resolve_native_agent
+
+    _stub_setup_preflights(monkeypatch)
+    path, first, second, other = _write_opencode_catalog(tmp_path, monkeypatch)
+    # No --mode, --executable, --inference-profile or --workspace-root: the
+    # existing profile and harness definition are reused.
+    assert main(_extend_argv(path, "opencode-managed", second)) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "configured_not_qualified"
+    assert report["profile"] == "opencode-managed"
+    assert report["default_native_profile"] == "other-profile"
+    assert report["workspace_roots"] == [str(first), str(second)]
+    assert report["added_workspace_roots"] == [str(second)]
+
+    config = load_agent_providers(path)
+    profile = config.native_profiles["opencode-managed"]
+    assert profile.workspace_roots == (str(first), str(second))
+    assert profile.inference_profile == "review"
+    assert profile.allowed_agents == ("opencode",)
+    assert profile.backend == "bubblewrap"
+    assert config.native_agents["opencode"].executable == str(path.parent / "bin" / "opencode")
+    preserved = config.native_profiles["other-profile"]
+    assert preserved.workspace_roots == (str(other),) and preserved.timeout_seconds == 42.0
+    assert config.default_native_profile == "other-profile"
+    assert config.default_model == "review"
+
+    # The new root is admitted by the existing scope owner; a workspace
+    # outside every root still is not.
+    selected = resolve_native_agent(
+        config, "opencode", "opencode-managed", workspace=second, environment={}
+    )
+    require_native_workspace_scope(second, selected)
+    with pytest.raises(AgentProviderError):
+        resolve_native_agent(
+            config, "opencode", "opencode-managed", workspace=other, environment={}
+        )
+
+
+@pytest.mark.process
+def test_add_workspace_root_is_idempotent_and_preserves_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    no_runtime: None,
+) -> None:
+    from oh_goon.runtime.agent_providers import load_agent_providers
+
+    _stub_setup_preflights(monkeypatch)
+    path, first, second, _other = _write_opencode_catalog(tmp_path, monkeypatch)
+    assert main(_extend_argv(path, "opencode-managed", second)) == 0
+    capsys.readouterr()
+    after_first = path.read_bytes()
+    assert main(_extend_argv(path, "opencode-managed", second)) == 0
+    capsys.readouterr()
+    assert path.read_bytes() == after_first
+    # Re-adding an already-present root is also a byte-stable no-op.
+    assert main(_extend_argv(path, "opencode-managed", first)) == 0
+    capsys.readouterr()
+    assert path.read_bytes() == after_first
+    config = load_agent_providers(path)
+    assert config.native_profiles["opencode-managed"].workspace_roots == (str(first), str(second))
+    assert config.default_native_profile == "other-profile"
+
+
+@pytest.mark.parametrize("harness", ["opencode", "pi"])
+def test_add_workspace_root_refuses_unknown_profile_and_foreign_harness_before_probe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    harness: str,
+) -> None:
+    import oh_goon.cli_agent_providers as providers_cli
+
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("refused root extension reached a native probe")
+
+    monkeypatch.setattr(providers_cli, "_native_setup_version", forbidden)
+    path, _first, second, _other = _write_opencode_catalog(tmp_path, monkeypatch)
+    before = path.read_bytes()
+    profile = "missing-profile" if harness == "opencode" else "opencode-managed"
+    argv = _extend_argv(path, profile, second)
+    if harness != "opencode":
+        argv[2] = harness
+    assert main(argv) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "rejected"
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "defect",
+    ["missing-root", "with-workspace-root", "with-executable", "with-mode", "missing-profile"],
+)
+def test_add_workspace_root_refuses_missing_root_and_creation_options_before_probe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    defect: str,
+) -> None:
+    import oh_goon.cli_agent_providers as providers_cli
+
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("refused root extension reached a native probe")
+
+    monkeypatch.setattr(providers_cli, "_native_setup_version", forbidden)
+    path, first, second, _other = _write_opencode_catalog(tmp_path, monkeypatch)
+    before = path.read_bytes()
+    argv = _extend_argv(path, "opencode-managed", second)
+    if defect == "missing-root":
+        argv[argv.index(str(second))] = str(tmp_path / "missing-workspace")
+    elif defect == "with-workspace-root":
+        argv.extend(["--workspace-root", str(first)])
+    elif defect == "with-executable":
+        argv.extend(["--executable", str(tmp_path / "bin" / "opencode")])
+    elif defect == "with-mode":
+        argv.extend(["--mode", "managed"])
+    elif defect == "missing-profile":
+        del argv[argv.index("--profile") : argv.index("--profile") + 2]
+    assert main(argv) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "rejected"
+    assert path.read_bytes() == before
