@@ -271,6 +271,30 @@ they assert the scan passes while `git show`, `git log`, and
 replaced by M06 negative proof (a prepared target that fails closed
 on every path above) when preparation lands.
 
+## M06 preparation
+
+`backend/src/oh_goon/services/blind_snapshot_preparation.py` owns
+sanitized blind snapshot preparation. `prepare_blind_snapshot` takes a
+verified `FrozenAgentSourceCapture` and materializes only its captured
+repository members — byte-for-byte, as regular files, into a fresh
+staging directory that is re-verified and renamed into place. It never
+re-opens the source checkout and never creates `.git` metadata,
+symlinks, live dotenv state, transient material, or grader-private
+paths. A manifest (`.oh-goon-blind-snapshot.json`) inside the prepared
+target binds a snapshot digest to the candidate identity (the captured
+repository `content_identity`) and to the full capture identity.
+`verify_blind_snapshot` re-proves a prepared target from disk: exact
+member set, per-member digests, digest binding, and no planted files,
+symlinks, or Git metadata. Preparation fails closed — publishing no
+destination — when the candidate or capture identity cannot be bound,
+the destination already exists, or the destination is nested inside a
+Git checkout or the grader-private namespace. Adversarial proof lives
+in `backend/tests/unit/services/test_blind_snapshot_preparation.py`;
+the M02 fixtures above remain characterization proof that the
+names-only workspace scan alone does not blind a plain clone.
+Preparation is materialization, not a sandbox or admission: the caller
+must still expose only the prepared target.
+
 ## Relationship to later phases
 
 - M04 (native Git worktree compatibility) decided linked worktrees'
