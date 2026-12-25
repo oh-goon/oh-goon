@@ -143,7 +143,8 @@ def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
                 if detail.get("retry_next_attempt"):
                     retry += f" → attempt {detail['retry_next_attempt']}"
             parts.append(
-                f'<div class="attempt">attempt {detail["attempt"]} · '
+                f'<div class="attempt" id="attempt-{_esc(step["step_id"])}-{detail["attempt"]}"'
+                f' data-step="{_esc(step["step_id"])}">attempt {detail["attempt"]} · '
                 f"{_duration(detail['duration_seconds'])} · rc={detail['returncode']}{retry}</div>"
             )
     if not step.get("outputs"):

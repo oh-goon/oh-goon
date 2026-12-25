@@ -173,3 +173,16 @@ def test_chronological_history_shows_offsets_and_highlights_failures() -> None:
     assert "+12.500s" in document
     assert "+23.000s" in document
     assert "<tr class='failure' data-failure='1'>" in document
+
+
+def test_attempts_have_stable_canonical_anchors() -> None:
+    timeline = _timeline(
+        attempts=[
+            {"attempt": 1, "duration_ms": 5000, "returncode": 1},
+            {"attempt": 2, "duration_ms": 7500, "returncode": 0},
+        ]
+    )
+    document = render_timeline_html(timeline, show_attempts=True)
+    assert 'id="attempt-verify.run-1"' in document
+    assert 'id="attempt-verify.run-2"' in document
+    assert 'data-step="verify.run"' in document
