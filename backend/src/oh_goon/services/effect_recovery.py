@@ -17,6 +17,7 @@ from oh_goon.core.models.effect_attempt import (
     RepositoryEffectAttempt,
     effect_attempt_reconciliation,
 )
+from oh_goon.core.models.liveness import LivenessRequest, ProcessLivenessProbe
 from oh_goon.core.models.reconciliation import (
     IndeterminateRepositoryReconciliation,
     PartiallyAppliedRepositoryReconciliation,
@@ -52,7 +53,7 @@ from oh_goon.runtime.executor_capacity import FleetExecutorCapacityReservations
 from oh_goon.runtime.journal import Journal
 from oh_goon.runtime.journal_view import JournalReadView
 from oh_goon.runtime.process_group import (
-    process_identity_alive,
+    LocalProcessLivenessProbe,
     process_session_exists,
     wait_for_process_session_quiescence,
 )
@@ -85,6 +86,8 @@ class RepositoryEffectRecovery:
         execution: ExecutionCoordinator,
         reconciler: RepositoryReconciler,
         settlement: RepositoryEffectSettlement,
+        *,
+        liveness_probe: ProcessLivenessProbe | None = None,
     ) -> None:
         self._database = database
         self._attempts = attempts
@@ -92,6 +95,40 @@ class RepositoryEffectRecovery:
         self._execution = execution
         self._reconciler = reconciler
         self._settlement = settlement
+        self._liveness_probe = liveness_probe or LocalProcessLivenessProbe()
+
+    def _discover_abandoned_runs(self, view: object) -> frozenset[str]:
+        """Active Runs whose recorded Run-owner identity is positively dead.
+
+        Discovery only: the scoped recovery path revalidates custody
+        before any mutation. Unknown or missing identities are never
+        treated as abandonment.
+        """
+        discovered: set[str] = set()
+        for run in view.active_runs():  # type: ignore[attr-defined]
+            started = next(
+                (
+                    event
+                    for event in view.run_events(run.fleet_run_id).events  # type: ignore[attr-defined]
+                    if event.event_type is FleetRunEventType.RUN_STARTED
+                ),
+                None,
+            )
+            owner_pid = getattr(started, "owner_pid", None) if started is not None else None
+            owner_identity = (
+                getattr(started, "owner_process_identity", None) if started is not None else None
+            )
+            if isinstance(owner_pid, int) and isinstance(owner_identity, str):
+                observation = self._liveness_probe.observe(
+                    LivenessRequest(
+                        execution_id=run.fleet_run_id,
+                        pid=owner_pid,
+                        process_identity=owner_identity,
+                    )
+                )
+                if observation.verdict == "dead":
+                    discovered.add(run.fleet_run_id)
+        return frozenset(discovered)
 
     def recover(
         self, *, fleet_run_id: str | None = None, quiescence_timeout_seconds: float = 0.0
@@ -121,26 +158,7 @@ class RepositoryEffectRecovery:
                 # identity is positively dead is an abandoned recovery
                 # candidate. The scoped path revalidates custody before
                 # any mutation; discovery alone grants no authority.
-                for candidate in active:
-                    if candidate in scoped_startup_runs:
-                        continue
-                    started = next(
-                        (
-                            event
-                            for event in view.run_events(candidate).events
-                            if event.event_type is FleetRunEventType.RUN_STARTED
-                        ),
-                        None,
-                    )
-                    if (
-                        started is not None
-                        and isinstance(started.owner_pid, int)
-                        and isinstance(started.owner_process_identity, str)
-                        and not process_identity_alive(
-                            started.owner_pid, started.owner_process_identity
-                        )
-                    ):
-                        scoped_startup_runs = scoped_startup_runs.union({candidate})
+                scoped_startup_runs = scoped_startup_runs.union(self._discover_abandoned_runs(view))
             scoped_only = concurrent or len(active) > 1
             # A terminal Run can still own the recovery work begun before its
             # terminalization. Recover that exact scope even beside a live Run.

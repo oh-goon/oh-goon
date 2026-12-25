@@ -6,7 +6,33 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from oh_goon.core.models.liveness import LivenessObservation, LivenessRequest
+
 PROCESS_GROUP_POLL_INTERVAL_SECONDS = 0.1
+
+
+class LocalProcessLivenessProbe:
+    """Native /proc liveness probe; observation only, no authority."""
+
+    def observe(self, request: LivenessRequest) -> LivenessObservation:
+        from datetime import UTC, datetime
+
+        if os.name == "nt":
+            return LivenessObservation(
+                execution_id=request.execution_id,
+                verdict="unknown",
+                source="local-process",
+                observed_at=datetime.now(UTC),
+                identity_matched=False,
+            )
+        alive = process_identity_alive(request.pid, request.process_identity)
+        return LivenessObservation(
+            execution_id=request.execution_id,
+            verdict="alive" if alive else "dead",
+            source="local-process",
+            observed_at=datetime.now(UTC),
+            identity_matched=alive,
+        )
 
 
 def process_identity_alive(pid: int, process_identity: str) -> bool:
