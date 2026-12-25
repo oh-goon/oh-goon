@@ -3,7 +3,8 @@
   "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
   "phases": [
     "R01",
-    "R02"
+    "R02",
+    "R03"
   ],
   "plan_id": "execution-supervision-corrective",
   "revision": 1
