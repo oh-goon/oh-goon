@@ -31,7 +31,8 @@ describe("Game Tape original Run failure", () => {
     const detail = runDetail(runState("failed-original", "FAILED", [PRIMARY_REPOSITORY], 1, 1), "FAILED", true);
     function Controlled() {
       const [stepExecutionId, setStepExecutionId] = useState<string | null>(null);
-      return <ApiClientProvider client={new InMemoryApiClient()}>
+      const [client] = useState(() => new InMemoryApiClient());
+      return <ApiClientProvider client={client}>
         <GameTape detail={detail} view="timeline" stepExecutionId={stepExecutionId} onStepSelectionChange={setStepExecutionId} onOpenRunActions={vi.fn()} onOpenRecovery={vi.fn()} />
       </ApiClientProvider>;
     }
