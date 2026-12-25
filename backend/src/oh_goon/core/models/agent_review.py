@@ -283,6 +283,28 @@ class AgentAdjudicationRecord(ImmutableModel):
             raise FleetPlanInvalid("adjudication changed candidate or scope")
 
 
+class FindingComparison(ImmutableModel):
+    """Iteration-to-iteration finding movement by stable identity."""
+
+    persistent: tuple[str, ...] = Field(default=(), max_length=256)
+    resolved: tuple[str, ...] = Field(default=(), max_length=256)
+    new: tuple[str, ...] = Field(default=(), max_length=256)
+
+
+def compare_findings(
+    previous: tuple[ReviewFinding, ...], current: tuple[ReviewFinding, ...]
+) -> FindingComparison:
+    """Compare two verification iterations by candidate-independent
+    finding identity, never by reviewer wording or candidate."""
+    before = {finding_stable_id(finding) for finding in previous}
+    after = {finding_stable_id(finding) for finding in current}
+    return FindingComparison(
+        persistent=tuple(sorted(before & after)),
+        resolved=tuple(sorted(before - after)),
+        new=tuple(sorted(after - before)),
+    )
+
+
 def repair_plan_from_adjudication(
     adjudication: AgentAdjudicationRecord,
     reviews: tuple[AgentReviewRecord, ...],
@@ -312,7 +334,7 @@ def repair_plan_from_adjudication(
         for finding in review.findings
     }
     requirements: dict[str, PlanRequirement] = {}
-    phases = []
+    phases: list[PlanPhase] = []
     for entry in adjudication.queue:
         tasks = []
         for reference in entry.findings:

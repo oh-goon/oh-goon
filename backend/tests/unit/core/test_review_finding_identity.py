@@ -38,3 +38,22 @@ def test_requirement_binding_is_optional_and_pattern_checked() -> None:
 def test_finding_requires_evidence() -> None:
     with pytest.raises(ValidationError):
         ReviewFinding.model_validate({"finding_id": "x", "explanation": "e", "evidence": []})
+
+
+def test_compare_findings_partitions_by_stable_identity() -> None:
+    from oh_goon.core.models.agent_review import compare_findings
+
+    persistent = _finding()
+    resolved = _finding(finding_id="old-bug")
+    new = _finding(finding_id="new-bug")
+    comparison = compare_findings((persistent, resolved), (persistent, new))
+    assert comparison.persistent == (finding_stable_id(persistent),)
+    assert comparison.resolved == (finding_stable_id(resolved),)
+    assert comparison.new == (finding_stable_id(new),)
+
+
+def test_compare_findings_ignores_explanation_changes() -> None:
+    from oh_goon.core.models.agent_review import compare_findings
+
+    comparison = compare_findings((_finding(),), (_finding(explanation="Reworded."),))
+    assert comparison.persistent and not comparison.resolved and not comparison.new
