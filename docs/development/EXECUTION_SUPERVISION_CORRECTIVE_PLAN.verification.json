@@ -100,5 +100,22 @@
     "revision": 1,
     "scope": "milestone",
     "status": "admitted"
+  },
+  "R07": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:5f63b6074e54644f60786804bea7db25a54bea1eddb37a78548f38f4582fa993",
+    "justification": null,
+    "phase": "R07",
+    "phase_digest": "sha256:d2d4130aa92c93b57eaa0d1d98ee911c7db37ed6869e7124d20762c77e2604c4",
+    "plan_id": "execution-supervision-corrective",
+    "recorded_at": "2026-12-25T15:58:03.141956+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted"
   }
 }

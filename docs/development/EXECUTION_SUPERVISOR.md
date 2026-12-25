@@ -5,6 +5,35 @@ Run submission is owned by `RunExecutionSupervisor`; individual native commands
 and repository qualification batches use the existing command owner. A test
 batch's process supervision is not another product FleetRun admission route.
 
+## Detached Runs and native observation
+
+Agents and operators must use these native lifecycle interfaces instead of
+shell supervision (`setsid`, background jobs, temporary result files, or
+sleep-polling):
+
+1. **Admit detached:** `oh-goon run <run.yml> --detach --no-input` admits the
+   Run under a named `systemd --user` unit (`cli_loop.py`, shared with
+   `loop verify --detach`) and returns immediately with the unit name, a
+   status command, a logs command, and a `discovery_command`. Admission
+   proves only service admission; it never claims execution success.
+   Without `systemd-run`, admission is refused fail-closed — there is no
+   foreground fallback.
+2. **Discover:** run the returned `discovery_command`
+   (`oh-goon runs list --repository-id <id> --limit 1 --json`) to obtain
+   the admitted Run's identity. The recorded Plan identity is a
+   `fleet-plan-` digest written by admission, so discovery scopes by
+   repository only.
+3. **Observe:** `oh-goon runs timeline <run-id> --follow` streams phase
+   progression from the canonical Journal until the Run settles.
+   `runs steps` and `runs logs` read settled state.
+4. **Recover:** an interrupted Run is reconciled with
+   `oh-goon runs reconcile <run-id>`; uncertain repository effects
+   quarantine and are inspected with `oh-goon dev effect-quarantines`.
+   Acknowledgement (`dev acknowledge-effect`) requires evidence that the
+   repository is in a known safe state and that any recovered candidate
+   was verified independently — candidate acceptance and Run outcome
+   remain separate facts.
+
 ## Run submission and durable authority
 
 [`FleetRunControlPlane`](../../backend/src/oh_goon/services/fleet_run_control_plane.py)
