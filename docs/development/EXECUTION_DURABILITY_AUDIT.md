@@ -229,6 +229,23 @@ audit; the two gaps found here were fixed in the same change.
 - `milestone-authoring` skill added to AgentsCookbook
   (generic, tracker-independent; INVEST + DoR/AC/DoD).
 
+## Viewer campaign (bounded, 2026-12-25)
+
+- Preflight: authorization enforcement confirmed live
+  (`self verify` unauthorized → rc 2; `--plan` free).
+- Ownership audit: CLI/HTML renderers consume the canonical
+  `build_run_timeline` projection; Game Tape owns lifecycle
+  semantics; no competing status/timing interpretation found.
+- Phase E dogfood: standalone HTML event history now shows
+  chronological relative offsets and failure highlighting,
+  reusing the existing event list (no new event authority).
+- Phase F: unknown timing already preserved — missing
+  timestamps yield `duration_seconds: None` rendered as `—`;
+  no fabricated intervals. Attempt intervals, waiting gaps,
+  and overlap remain presentation-only gaps for later work.
+- Final product qualification remains outstanding pending
+  explicit user authorization.
+
 ## Pre-long-run blockers (2026-12-25)
 
 1. **Interrupted-Run reconciliation (P0, open).** A SIGKILLed
