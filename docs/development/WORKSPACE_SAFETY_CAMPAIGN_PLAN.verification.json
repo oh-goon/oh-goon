@@ -188,5 +188,43 @@
     "status": "admitted",
     "verification_inputs": [],
     "verification_outputs": []
+  },
+  "M11": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
+    "justification": null,
+    "phase": "M11",
+    "phase_digest": "sha256:309edce8345a41fefc20350eb71e2d4cf4696c0b15386f48a47c54d30f5d6245",
+    "plan_id": "workspace-safety-blind-verification",
+    "recorded_at": "2026-12-25T16:58:53.765208+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "M12": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:95d8de1dd957897c5528ab8afe861c44e31d2fde1ce513f1e1addef1784c371d",
+    "justification": null,
+    "phase": "M12",
+    "phase_digest": "sha256:db496279f77a0e906aa15c7e304ec905c16df19a8ee2f2d89fdcadfffcfe0dfa",
+    "plan_id": "workspace-safety-blind-verification",
+    "recorded_at": "2026-12-25T16:58:55.251029+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
