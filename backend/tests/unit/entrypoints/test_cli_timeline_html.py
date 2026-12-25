@@ -175,6 +175,30 @@ def test_chronological_history_shows_offsets_and_highlights_failures() -> None:
     assert "<tr class='failure' data-failure='1'>" in document
 
 
+def test_html_event_history_links_attempts_to_canonical_step_anchors() -> None:
+    timeline = _timeline()
+    events = [
+        {
+            "sequence": 1,
+            "event_type": "RUN_STARTED",
+            "generated_at": "2026-12-23T10:00:00.000000Z",
+            "fleet_run_id": "fleet-1",
+        },
+        {
+            "sequence": 2,
+            "event_type": "STEP_FAILED",
+            "generated_at": "2026-12-23T10:00:12.500000Z",
+            "fleet_run_id": "fleet-1",
+            "step_id": "verify.run",
+            "attempt_number": 2,
+            "returncode": 1,
+        },
+    ]
+    document = render_timeline_html(timeline, events=events)
+    assert "<a href='#step-verify.run'>verify.run</a>" in document
+    assert "attempt 2" in document and "rc=1" in document
+
+
 def test_attempts_have_stable_canonical_anchors() -> None:
     timeline = _timeline(
         attempts=[

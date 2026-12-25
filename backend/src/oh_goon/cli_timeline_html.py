@@ -233,12 +233,21 @@ def render_timeline_html(
                 if event.get("event_type") in {"STEP_FAILED", "RUN_FAILED", "PROCESS_EXITED"}
                 else "<tr>"
             )
+            step_cell = _esc(event.get("step_id") or "")
+            if event.get("step_id"):
+                step_cell = f"<a href='#step-{_esc(event['step_id'])}'>{step_cell}</a>"
+            attempt = (
+                f" attempt {event['attempt_number']}"
+                if event.get("attempt_number") is not None
+                else ""
+            )
+            returncode = f" rc={event['returncode']}" if event.get("returncode") is not None else ""
             return (
                 opening + f"<td>#{_esc(event.get('sequence'))}</td>"
                 f"<td>{_esc(event.get('generated_at'))}</td>"
                 f"<td>{_esc(_offset(event))}</td>"
-                f"<td>{_esc(event.get('event_type'))}</td>"
-                f"<td>{_esc(event.get('step_id') or '')}</td></tr>"
+                f"<td>{_esc(event.get('event_type'))}{_esc(attempt)}{_esc(returncode)}</td>"
+                f"<td>{step_cell}</td></tr>"
             )
 
         rows = "".join(_row(event) for event in events[:2000])
