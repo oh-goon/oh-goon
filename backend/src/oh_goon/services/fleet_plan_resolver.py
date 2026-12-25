@@ -292,6 +292,21 @@ class FleetPlanResolver:
                 )
             if root_expected_name is not None and graph.root.compiled.name != root_expected_name:
                 raise FleetPlanInvalid("Captured Agent source differs from the selected Plan name")
+            # Preflight: declared required variables must be present and
+            # non-empty in the resolving environment. Names only — values
+            # are never read into diagnostics or evidence.
+            import os as _os
+
+            missing = [
+                variable.name
+                for variable in graph.required_env_variables()
+                if not _os.environ.get(variable.name)
+            ]
+            if missing:
+                raise FleetPlanInvalid(
+                    "Agent Goons require environment variables not present in "
+                    f"the execution environment: {', '.join(sorted(missing))}"
+                )
             authored_session = graph.validate_agent_selection(
                 native_selected=native_agent is not None,
                 native_implementation=native_agent.agent if native_agent is not None else None,

@@ -9,6 +9,61 @@ from oh_goon.cli_timeline import build_run_timeline
 from oh_goon.cli_timeline_html import publish_html, render_timeline_html
 
 
+def test_timeline_projection_exposes_deadline_and_latest_event() -> None:
+    timeline = _timeline(
+        status="RUNNING",
+        ended_at=None,
+        duration_ms=None,
+    )
+    # Rebuild with limits through the public builder directly.
+    from oh_goon.cli_timeline import build_run_timeline as _build
+
+    built = _build(
+        [
+            {
+                "step_id": "semantic-redecision.agent",
+                "order": 2,
+                "kind": "agent",
+                "status": "RUNNING",
+                "started_at": "2026-12-23T10:00:10.000000Z",
+                "ended_at": None,
+                "duration_ms": None,
+                "timeout_seconds": 3600.0,
+                "attempt_count": 1,
+                "attempts": [],
+                "native_agent_observations": [],
+                "outputs": [],
+            }
+        ],
+        [
+            {
+                "sequence": 76,
+                "event_type": "PROCESS_STARTED",
+                "generated_at": "2026-12-23T10:00:10.000000Z",
+                "fleet_run_id": "fleet-1",
+                "step_id": "semantic-redecision.agent",
+            }
+        ],
+        run_status="RUNNING",
+        limits={
+            "deadline_at": "2026-12-23T12:00:00.000000Z",
+            "step_timeout_seconds": 3600.0,
+            "verification_reserve_seconds": 1200.0,
+            "settlement_reserve_seconds": 600.0,
+        },
+    )
+    assert built["deadline"]["current_step_id"] == "semantic-redecision.agent"
+    assert built["deadline"]["verification_reserve_seconds"] == 1200.0
+    assert built["deadline"]["native_inference_timeout"] == "unsupported"
+    assert built["deadline"]["provider_progress"] == "unverifiable"
+    assert built["latest_event"] == {
+        "sequence": 76,
+        "event_type": "PROCESS_STARTED",
+        "generated_at": "2026-12-23T10:00:10.000000Z",
+        "step_id": "semantic-redecision.agent",
+    }
+
+
 def _timeline(**step_overrides: object) -> dict:
     step: dict = {
         "step_id": "verify.run",

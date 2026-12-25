@@ -65,6 +65,14 @@ class FleetPlanSourceGraph:
     def projects(self) -> tuple[CapturedProject, ...]:
         return tuple(node.project for node in self._nodes.values() if node.project is not None)
 
+    def required_env_variables(self) -> tuple[object, ...]:
+        """Unique `requires.env` declarations across the authoring graph."""
+        seen: dict[str, object] = {}
+        for node in self._nodes.values():
+            for variable in node.compiled.requires_env:
+                seen.setdefault(variable.name, variable)
+        return tuple(seen.values())
+
     def immutable_source_closure_identity(self) -> str:
         """Digest the already-analyzed original Plan + every imported Goon.
 

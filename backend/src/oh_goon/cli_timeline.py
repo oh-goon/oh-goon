@@ -226,6 +226,7 @@ def build_run_timeline(
     history_stats: dict[str, Any] | None = None,
     include_outputs: bool = True,
     include_attempt_details: bool = True,
+    limits: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Project Game Tape steps and journal events into a vertical timeline.
 
@@ -383,6 +384,8 @@ def build_run_timeline(
                 left["parallel_with"].append(step_rows[right_index]["step_id"])
                 step_rows[right_index]["parallel_with"].append(left["step_id"])
 
+    current_step = next((row for row in reversed(step_rows) if row["status"] == "RUNNING"), None)
+    latest_event = ordered[-1] if ordered else None
     return {
         "schema": "oh-goon.run-timeline/v1",
         "fleet_run_id": fleet_run_id,
@@ -399,6 +402,32 @@ def build_run_timeline(
         "missing_ranges": missing,
         "missing_sequence_count": missing_count,
         "windowed": history_stats is not None,
+        # Deadline visibility from the admitted execution limits only;
+        # remaining time is computed by the renderer against its
+        # observation instant, never by a second deadline authority.
+        "deadline": (
+            {
+                "deadline_at": limits.get("deadline_at"),
+                "step_timeout_seconds": limits.get("step_timeout_seconds"),
+                "verification_reserve_seconds": limits.get("verification_reserve_seconds", 0.0),
+                "settlement_reserve_seconds": limits.get("settlement_reserve_seconds", 0.0),
+                "current_step_id": current_step["step_id"] if current_step else None,
+                "native_inference_timeout": "unsupported",
+                "provider_progress": "unverifiable",
+            }
+            if limits
+            else None
+        ),
+        "latest_event": (
+            {
+                "sequence": latest_event.get("sequence"),
+                "event_type": latest_event.get("event_type"),
+                "generated_at": latest_event.get("generated_at"),
+                "step_id": latest_event.get("step_id"),
+            }
+            if latest_event
+            else None
+        ),
     }
 
 
@@ -450,6 +479,27 @@ def render_run_timeline(
             context.append(f"{label} {timeline['lineage'][key]}")
     if context:
         lines.append(f"  {' · '.join(context)}")
+    deadline = timeline.get("deadline")
+    if deadline:
+        remaining = (
+            (deadline["deadline_at"] and ( _parse(deadline["deadline_at"]) - observed).total_seconds())
+            if deadline.get("deadline_at") and active
+            else None
+        )
+        lines.append(
+            f"  deadline {deadline['deadline_at']} · step timeout {deadline['step_timeout_seconds']}s"
+            + (f" · remaining {format_duration(remaining)}" if remaining is not None else "")
+            + f" · verification reserve {deadline['verification_reserve_seconds']}s"
+            + f" · settlement reserve {deadline['settlement_reserve_seconds']}s"
+            + f" · native inference timeout {deadline['native_inference_timeout']}"
+            + f" · provider progress {deadline['provider_progress']}"
+        )
+    latest = timeline.get("latest_event")
+    if latest:
+        lines.append(
+            f"  latest event #{latest['sequence']} {latest['event_type']} at {latest['generated_at']}"
+            + (f" ({latest['step_id']})" if latest.get("step_id") else "")
+        )
     if show_all:
         for event in sorted(events, key=lambda item: item.get("sequence", 0)):
             detail = event.get("step_id") or ""

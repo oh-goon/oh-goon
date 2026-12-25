@@ -344,7 +344,13 @@ def execute_direct_step(
     deadline = None
     if runtime.execution_limits is not None:
         limits = runtime.execution_limits
-        remaining = (limits.deadline_at - utc_now()).total_seconds()
+        # Runtime-effective reserves: the current operation may not
+        # consume verification/settlement time protected for later
+        # responsibilities (verification may use its own reserve).
+        protected = limits.protected_reserve_seconds(
+            runtime.repair_context.phase if runtime.repair_context is not None else None
+        )
+        remaining = (limits.deadline_at - utc_now()).total_seconds() - protected
         if remaining <= 0:
             raise OperationDeadlineExpired("Fleet deadline expired before Step preparation")
         deadline = time.monotonic() + min(remaining, limits.step_timeout_seconds)

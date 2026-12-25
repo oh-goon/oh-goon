@@ -211,6 +211,9 @@ from oh_goon.core.models.fleet_plan_values import (
     PlanStepImports as PlanStepImports,
 )
 from oh_goon.core.models.fleet_plan_values import (
+    RequiredEnvVariable as RequiredEnvVariable,
+)
+from oh_goon.core.models.fleet_plan_values import (
     ResolvedEnvironmentBinding as ResolvedEnvironmentBinding,
 )
 from oh_goon.core.models.git_sources import (
@@ -560,6 +563,7 @@ class CompiledExecutionTemplate(ImmutableModel):
     projected_inputs: tuple[str, ...] = Field(default_factory=tuple, max_length=32)
     ambiguous_inputs: tuple[str, ...] = ()
     env: tuple[PlanEnvDefinition, ...] = Field(default_factory=tuple, max_length=64)
+    requires_env: tuple[RequiredEnvVariable, ...] = Field(default_factory=tuple, max_length=64)
     outputs: tuple[GoonOutputDefinition, ...] = Field(default_factory=tuple, max_length=32)
     inclusions: tuple[PlanStepInclusion, ...] = Field(default_factory=tuple, max_length=50)
     requirements: tuple[RepositoryRequirement, ...] = Field(default_factory=tuple, max_length=64)

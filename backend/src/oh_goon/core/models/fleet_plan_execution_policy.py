@@ -19,6 +19,21 @@ class FleetPlanRunLimits(ImmutableModel):
 
     deadline_at: AwareDatetime
     step_timeout_seconds: float = Field(strict=True, gt=0, le=21600, allow_inf_nan=False)
+    verification_reserve_seconds: float = Field(default=0.0, ge=0, le=86400, allow_inf_nan=False)
+    settlement_reserve_seconds: float = Field(default=0.0, ge=0, le=86400, allow_inf_nan=False)
+
+    def protected_reserve_seconds(self, phase: str | None) -> float:
+        """Reserve that the current operation must not consume.
+
+        Implementation and repair preserve verification and settlement
+        reserves; verification may use its own reserve but preserves
+        settlement; settlement respects the campaign deadline only.
+        """
+        if phase == "verification":
+            return self.settlement_reserve_seconds
+        if phase == "settlement":
+            return 0.0
+        return self.verification_reserve_seconds + self.settlement_reserve_seconds
 
 
 class ExecutionPurpose(StrEnum):

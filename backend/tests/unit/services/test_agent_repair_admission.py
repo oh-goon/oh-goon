@@ -35,6 +35,22 @@ def test_invalid_limits_are_not_repair_authority(change):
         AgentRepairBudget(**{**values, **change})
 
 
+def test_run_limits_protect_reserves_operation_aware():
+    limits = FleetPlanRunLimits(
+        deadline_at=utc_now() + timedelta(seconds=7200),
+        step_timeout_seconds=3600,
+        verification_reserve_seconds=1200,
+        settlement_reserve_seconds=600,
+    )
+    # Implementation/repair preserve both reserves; verification may
+    # use its own but preserves settlement; settlement uses the rest.
+    assert limits.protected_reserve_seconds("review") == 1800
+    assert limits.protected_reserve_seconds("repair") == 1800
+    assert limits.protected_reserve_seconds("verification") == 600
+    assert limits.protected_reserve_seconds("settlement") == 0
+    assert limits.protected_reserve_seconds(None) == 1800
+
+
 def test_attempt_metadata_cannot_exceed_budget_or_omit_parent():
     base = dict(
         repair_id="repair",

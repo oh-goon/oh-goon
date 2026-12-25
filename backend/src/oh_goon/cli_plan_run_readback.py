@@ -477,8 +477,8 @@ def _events(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
 
 def _timeline_steps(
     runtime: ApplicationRuntime, fleet_run_id: str
-) -> tuple[list[dict[str, Any]], str | None, str | None, dict[str, str]]:
-    """Canonical Game Tape step rows, Run status, campaign and lineage."""
+) -> tuple[list[dict[str, Any]], str | None, str | None, dict[str, str], dict[str, Any] | None]:
+    """Canonical Game Tape step rows, Run status, campaign, lineage and limits."""
     detail = runtime.runs.get(fleet_run_id)
     steps: list[dict[str, Any]] = []
     for repository in detail.game_tape.repositories:
@@ -490,7 +490,13 @@ def _timeline_steps(
         if value is not None
     }
     campaign_id = detail.campaign_journal.campaign_id if detail.campaign_journal else None
-    return steps, detail.run.status.value, campaign_id, lineage
+    target = detail.run.target
+    limits = (
+        target.agent_repair.limits.model_dump(mode="json")
+        if getattr(target, "agent_repair", None) is not None
+        else None
+    )
+    return steps, detail.run.status.value, campaign_id, lineage, limits
 
 
 def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
@@ -534,14 +540,14 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     def build(
         fleet_run_id: str,
         collected: list[dict[str, Any]],
-        parts: tuple[list[dict[str, Any]], str | None, str | None, dict[str, str]] | None = None,
+        parts: tuple[list[dict[str, Any]], str | None, str | None, dict[str, str], dict[str, Any] | None] | None = None,
         *,
         include_outputs: bool = True,
         include_attempt_details: bool = True,
     ) -> dict[str, Any]:
         if parts is None:
             parts = _timeline_steps(runtime, fleet_run_id)
-        steps, run_status, campaign_id, lineage = parts
+        steps, run_status, campaign_id, lineage, limits = parts
         try:
             return build_run_timeline(
                 steps,
@@ -551,6 +557,7 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 lineage=lineage,
                 include_outputs=include_outputs,
                 include_attempt_details=include_attempt_details,
+                limits=limits,
             )
         except ValueError as exc:
             raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
@@ -704,7 +711,7 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                         raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
                     if fresh:
                         events, stats = window.snapshot()
-                        steps, run_status, campaign_id, lineage = _timeline_steps(
+                        steps, run_status, campaign_id, lineage, limits = _timeline_steps(
                             runtime, args.fleet_run_id
                         )
                         try:
@@ -719,6 +726,7 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                                 # rendered; attempt rows only on request.
                                 include_outputs=False,
                                 include_attempt_details=bool(args.attempts),
+                                limits=limits,
                             )
                         except ValueError as exc:
                             raise InvalidRequest(

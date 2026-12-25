@@ -2543,6 +2543,8 @@ class FleetPlanService:
                         "limits": FleetPlanRunLimits(
                             deadline_at=deadline_at,
                             step_timeout_seconds=budget.step_timeout_seconds,
+                            verification_reserve_seconds=budget.verification_reserve_seconds,
+                            settlement_reserve_seconds=budget.settlement_reserve_seconds,
                         ),
                         "previous_run_id": attempts[-1].run.fleet_run_id if attempts else None,
                     }

@@ -181,6 +181,7 @@ def _compile_goon_payload(
         "version",
         "execution",
         "requirements",
+        "requires",
         "inputs",
         "env",
         "outputs",
@@ -499,7 +500,7 @@ def _compile_goon_imports(
     return result
 
 
-def _normalize_template_fields(normalized: dict[str, Any]) -> None:
+def _normalize_template_fields(normalized: dict[str, Any], *, source: str = "Goon") -> None:
     raw_inputs = normalized.get("inputs")
     if isinstance(raw_inputs, dict):
         normalized["inputs"] = [
@@ -511,6 +512,33 @@ def _normalize_template_fields(normalized: dict[str, Any]) -> None:
         normalized["env"] = [
             {"name": name, "source": _env_source_payload(value)} for name, value in raw_env.items()
         ]
+    raw_requires = normalized.pop("requires", None)
+    if raw_requires is not None:
+        if not isinstance(raw_requires, dict) or set(raw_requires) != {"env"}:
+            raise FleetPlanInvalid(
+                f"Invalid {source}: requires declares only an env list"
+            )
+        entries = raw_requires["env"]
+        if not isinstance(entries, list) or not entries:
+            raise FleetPlanInvalid(f"Invalid {source}: requires.env must be a non-empty list")
+        seen: set[str] = set()
+        normalized_entries = []
+        for entry in entries:
+            if not isinstance(entry, dict) or set(entry) - {"name", "sensitive"}:
+                raise FleetPlanInvalid(
+                    f"Invalid {source}: requires.env entries declare only name and sensitive"
+                )
+            if not isinstance(entry.get("name"), str) or not entry["name"]:
+                raise FleetPlanInvalid(f"Invalid {source}: requires.env entries need a name")
+            if "sensitive" in entry and not isinstance(entry["sensitive"], bool):
+                raise FleetPlanInvalid(f"Invalid {source}: requires.env sensitive must be boolean")
+            if entry["name"] in seen:
+                raise FleetPlanInvalid(f"Invalid {source}: duplicate requires.env name {entry['name']}")
+            seen.add(entry["name"])
+            normalized_entries.append(
+                {"name": entry["name"], "sensitive": entry.get("sensitive", False)}
+            )
+        normalized["requires_env"] = normalized_entries
     raw_outputs = normalized.get("outputs")
     if isinstance(raw_outputs, dict):
         normalized["outputs"] = [
