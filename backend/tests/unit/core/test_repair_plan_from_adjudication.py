@@ -6,11 +6,6 @@ from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_review import (
     AgentAdjudicationRecord,
     AgentReviewRecord,
-    FindingDisposition,
-    FindingReference,
-    RepairQueueEntry,
-    ReviewEvidence,
-    ReviewFinding,
     repair_plan_from_adjudication,
 )
 from oh_goon.core.models.implementation_plan import PlanTaskExecution

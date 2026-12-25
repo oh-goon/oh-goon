@@ -313,7 +313,7 @@ def repair_plan_from_adjudication(
     }
     requirements: dict[str, PlanRequirement] = {}
     phases = []
-    for index, entry in enumerate(adjudication.queue):
+    for entry in adjudication.queue:
         tasks = []
         for reference in entry.findings:
             finding = findings.get((reference.reviewer, reference.finding_id))
