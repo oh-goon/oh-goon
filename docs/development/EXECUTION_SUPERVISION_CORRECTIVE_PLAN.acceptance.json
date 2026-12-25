@@ -4,7 +4,10 @@
   "phases": [
     "R01",
     "R02",
-    "R03"
+    "R03",
+    "R04",
+    "R05",
+    "R06"
   ],
   "plan_id": "execution-supervision-corrective",
   "revision": 1
