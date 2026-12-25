@@ -1,0 +1,14 @@
+{
+  "accepted_at": "2026-12-25T13:38:32.916184+00:00",
+  "digest": "sha256:647080b4f3ace68b9dc2482cec1d1405e0b770ff9c349da146fd98078a88b549",
+  "phases": [
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M"
+  ],
+  "plan_id": "unified-execution-visualization",
+  "revision": 2
+}
