@@ -41,6 +41,8 @@ def render_execution_lock(lock: ExecutionLock) -> str:
         payload["execution_sources"] = [
             item.model_dump(mode="json") for item in lock.execution_sources
         ]
+    if lock.blind_snapshot:
+        payload["blind_snapshot"] = True
     payload["digest"] = lock.digest
     return _GENERATED_COMMENT + yaml.safe_dump(
         payload,
