@@ -282,6 +282,70 @@ def test_html_status_classes_cover_recorded_terminal_statuses() -> None:
 
 def test_html_step_body_is_expandable_details() -> None:
     document = render_timeline_html(_timeline(), show_attempts=True)
-    assert '<details class="step-body"><summary>verify.run' in document
+    assert '<details class="step-body"><summary><span class="status-icon" aria-hidden="true">×</span> verify.run' in document
     assert document.count('<details class="step-body">') == 1
     assert "</details></li>" in document
+
+
+def test_html_status_is_text_plus_icon_never_color_alone() -> None:
+    from oh_goon.cli_timeline_html import _status_symbol
+
+    assert _status_symbol("FAILED") == "×"
+    assert _status_symbol("PASSED") == "✓"
+    assert _status_symbol("SKIPPED") == "↷"
+    assert _status_symbol("COMPLETED") == "✓"
+    document = render_timeline_html(_timeline())
+    # The failed step summary carries its icon glyph alongside the status
+    # text, and the run header does the same for the run status.
+    assert '<span class="status-icon" aria-hidden="true">×</span> verify.run — FAILED' in document
+    assert '<span class=\'status-icon\' aria-hidden=\'true\'>✓</span> Run fleet-1 — COMPLETED' in document
+    assert 'data-status="FAILED"' in document
+    # A skipped step keeps its own distinct glyph, not the failed one.
+    skipped = render_timeline_html(_timeline(status="SKIPPED"))
+    assert '<span class="status-icon" aria-hidden="true">↷</span> verify.run — SKIPPED' in skipped
+
+
+def test_html_failure_event_rows_carry_text_marker_and_labelled_table() -> None:
+    events = [
+        {
+            "sequence": 1,
+            "event_type": "RUN_STARTED",
+            "generated_at": "2026-12-23T10:00:00.000000Z",
+            "fleet_run_id": "fleet-1",
+        },
+        {
+            "sequence": 2,
+            "event_type": "STEP_FAILED",
+            "generated_at": "2026-12-23T10:00:12.500000Z",
+            "fleet_run_id": "fleet-1",
+            "step_id": "verify.run",
+        },
+    ]
+    document = render_timeline_html(_timeline(), events=events)
+    assert "<tr class='failure' data-failure='1'><td><span aria-hidden='true'>⚠</span> #2</td>" in document
+    assert "<table aria-label='Journal events (chronological)'>" in document
+
+
+def test_html_keyboard_and_motion_preferences() -> None:
+    document = render_timeline_html(_timeline())
+    # Filter changes are announced, not only painted.
+    assert "id='filter-status'" in document
+    assert "aria-live='polite'" in document
+    assert "function announceFilter()" in document
+    # First-failure navigation honours reduced motion and lands keyboard
+    # focus on the failure summary instead of only scrolling.
+    assert "prefers-reduced-motion: reduce" in document
+    assert "behavior: reduceMotion ? 'auto' : 'smooth'" in document
+    assert "summary.focus({ preventScroll: true })" in document
+    # Interactive elements get a visible focus indicator and a skip link.
+    assert ":focus-visible" in document
+    assert "<a class='skip-link' href='#steps'>Skip to steps</a>" in document
+    assert "<ol class='steps' id='steps'>" in document
+
+
+def test_html_narrow_display_layout_stays_reachable() -> None:
+    document = render_timeline_html(_timeline())
+    assert "@media (max-width: 640px)" in document
+    assert ".toolbar input { flex: 1 1 100%; }" in document
+    assert "table { display: block; overflow-x: auto; }" in document
+    assert "summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }" in document

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { GameTape } from "@generated/models";
@@ -8,6 +8,10 @@ import { duration, formatTime, statusSymbol, statusTone } from "@/features/game-
 import { gameTapeTimelineInterval, gameTapeTimelinePosition, gameTapeTimelineScale } from "@/features/game-tape/gameTapeTimelineModel";
 
 const GAME_TAPE_TIMELINE_REPOSITORY_PAGE_SIZE = 40;
+
+function timelineStepDomId(stepExecutionId: string): string {
+  return `game-tape-timeline-step-${encodeURIComponent(stepExecutionId)}`;
+}
 
 export function GameTapeTimeline({ tape, selectedId, onSelect, failureFocus = false }: { tape: GameTape; selectedId: string | null; onSelect(id: string): void; failureFocus?: boolean }) {
   const { t } = useTranslation();
@@ -37,15 +41,31 @@ export function GameTapeTimeline({ tape, selectedId, onSelect, failureFocus = fa
       </header>
       {repository.bottleneck_step_id ? <p className="game-tape-bottleneck"><strong>{t("gameTape.timeline.bottleneck")}</strong> {t("gameTape.timeline.bottleneckValue", { step: repository.bottleneck_step_id, percent: repository.bottleneck_percent ?? 0 })}</p> : null}
       <div className="game-tape-timeline__rows">
-        {(repository.steps ?? []).map((step) => {
+        {(repository.steps ?? []).map((step, stepIndex) => {
           const interval = gameTapeTimelineInterval(step);
           const position = interval && scale ? gameTapeTimelinePosition(interval, scale) : null;
+          const keyboardSelect = (event: KeyboardEvent<HTMLButtonElement>) => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            const laneSteps = repository.steps ?? [];
+            const target = event.key === "ArrowDown" ? laneSteps[stepIndex + 1]
+              : event.key === "ArrowUp" ? laneSteps[stepIndex - 1]
+              : event.key === "Home" ? laneSteps[0]
+              : event.key === "End" ? laneSteps.at(-1)
+              : undefined;
+            if (!target || target.step_execution_id === step.step_execution_id) return;
+            event.preventDefault();
+            onSelect(target.step_execution_id);
+            requestAnimationFrame(() => document.getElementById(timelineStepDomId(target.step_execution_id))?.focus());
+          };
           return <button
+            id={timelineStepDomId(step.step_execution_id)}
             className={selectedId === step.step_execution_id ? "game-tape-timeline-row game-tape-timeline-row--selected" : "game-tape-timeline-row"}
             data-status={step.status}
             type="button"
             key={step.step_execution_id}
             aria-label={t("gameTape.timeline.stepAria", { step: step.step_id, status: t(`gameTape.status.${step.status}`), duration: duration(step.duration_ms) })}
+            aria-keyshortcuts="ArrowUp ArrowDown Home End"
+            onKeyDown={keyboardSelect}
             onClick={() => onSelect(step.step_execution_id)}
           >
             <span className="game-tape-timeline-step"><b className="game-tape-status-mark" data-status={step.status} aria-hidden="true">{statusSymbol(step.status)}</b><span><strong>{step.step_id}</strong><small>{t(`gameTape.status.${step.status}`)}</small></span></span>

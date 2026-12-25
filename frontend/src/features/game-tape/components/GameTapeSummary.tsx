@@ -170,7 +170,7 @@ function PlanActual({ tape }: { tape: GameTape }) {
         <div className="game-tape-plan-actual__head"><span>{t("gameTape.planActual.plan")}</span><span>{t("gameTape.planActual.actual")}</span><span>{t("gameTape.planActual.time")}</span></div>
         {(repository.steps ?? []).map((step) => <div className="game-tape-plan-actual__row" key={step.step_execution_id}>
           <span><b>{step.order}</b>{step.step_id}</span>
-          <StatusBadge label={t(`gameTape.status.${step.status}`)} tone={statusTone(step.status)} />
+          <span className="button-row"><b className="game-tape-status-mark" data-status={step.status} aria-hidden="true">{statusSymbol(step.status)}</b><StatusBadge label={t(`gameTape.status.${step.status}`)} tone={statusTone(step.status)} /></span>
           <span>{duration(step.duration_ms)}</span>
         </div>)}
       </article>)}

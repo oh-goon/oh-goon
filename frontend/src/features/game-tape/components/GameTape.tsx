@@ -22,7 +22,7 @@ import { GameTapeRunFeedback } from "@/features/game-tape/components/GameTapeRun
 import { GameTapeCampaignStatus } from "@/features/game-tape/components/GameTapeCampaignStatus";
 import { GameTapeTimeline } from "@/features/game-tape/components/GameTapeTimeline";
 import { GameTapeVerification } from "@/features/game-tape/components/GameTapeVerification";
-import { statusTone } from "@/features/game-tape/gameTapeFormat";
+import { statusSymbol, statusTone } from "@/features/game-tape/gameTapeFormat";
 import { findGameTapeStepContext, gameTapeFailureNavigation, gameTapeStepContexts } from "@/features/game-tape/gameTapeSteps";
 import { useGameTapeComparison } from "@/features/game-tape/hooks/useGameTapeComparison";
 import { useGameTapeArtifactObservation } from "@/features/game-tape/hooks/useGameTapeArtifactObservation";
@@ -147,6 +147,21 @@ function GameTapeRun({
     onStepSelectionChange?.(nextStepExecutionId);
     if (nextStepExecutionId === null) requestAnimationFrame(() => { const trigger = reviewTriggerRef.current; if (trigger?.isConnected) trigger.focus(); });
   };
+  // Inspector closure can also arrive without selectStep(null) — the
+  // parent clearing the selection through durable review state, for
+  // example — so restore focus whenever a selection disappears, not
+  // only on the explicit close path.
+  const hadSelectionRef = useRef(false);
+  useEffect(() => {
+    if (selectedId) {
+      hadSelectionRef.current = true;
+      return;
+    }
+    if (!hadSelectionRef.current) return;
+    hadSelectionRef.current = false;
+    const trigger = reviewTriggerRef.current;
+    if (trigger?.isConnected) trigger.focus();
+  }, [selectedId]);
   const selectedContext = findGameTapeStepContext(stepContexts, selectedId);
   const firstReviewFocus = useMemo(() => tape.repositories.map(gameTapeFlowReviewFocus).find((step) => step !== null) ?? null, [tape.repositories]);
   const selected = selectedContext?.step ?? null;
@@ -199,7 +214,7 @@ function GameTapeRun({
         <p>{t("gameTape.description")}</p>
         <p className={`game-tape-state-guidance game-tape-state-guidance--${String(tape.status).toLowerCase()}`} role="status" aria-live="polite">{t(`gameTape.state.${tape.status}`)}</p>
       </div>
-      <div className="game-tape-view__status" role="status" aria-live="polite"><StatusBadge label={t(`gameTape.status.${tape.status}`)} tone={statusTone(tape.status)} /></div>
+      <div className="game-tape-view__status" role="status" aria-live="polite"><b className="game-tape-status-mark" data-status={tape.status} aria-hidden="true">{statusSymbol(tape.status)}</b><StatusBadge label={t(`gameTape.status.${tape.status}`)} tone={statusTone(tape.status)} /></div>
     </header>
     <GameTapeRecovery
       detail={detail}

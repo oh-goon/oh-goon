@@ -39,30 +39,54 @@ def publish_html(document: str, destination: Path, *, force: bool = False) -> Pa
 
 
 _CSS = """
-:root { --bg: #fff; --fg: #1a1a1a; --muted: #555; --border: #ddd; --code-bg: #f6f6f6; }
+:root { --bg: #fff; --fg: #1a1a1a; --muted: #555; --border: #ddd; --code-bg: #f6f6f6; --focus: #1a5fb4; }
 @media (prefers-color-scheme: dark) {
-  :root:not(.light) { --bg: #141414; --fg: #e8e8e8; --muted: #aaa; --border: #444; --code-bg: #1e1e1e; }
+  :root:not(.light) { --bg: #141414; --fg: #e8e8e8; --muted: #aaa; --border: #444; --code-bg: #1e1e1e; --focus: #7ab3ff; }
 }
-html.dark { --bg: #141414; --fg: #e8e8e8; --muted: #aaa; --border: #444; --code-bg: #1e1e1e; }
-html.light { --bg: #fff; --fg: #1a1a1a; --muted: #555; --border: #ddd; --code-bg: #f6f6f6; }
+html.dark { --bg: #141414; --fg: #e8e8e8; --muted: #aaa; --border: #444; --code-bg: #1e1e1e; --focus: #7ab3ff; }
+html.light { --bg: #fff; --fg: #1a1a1a; --muted: #555; --border: #ddd; --code-bg: #f6f6f6; --focus: #1a5fb4; }
 body { font-family: ui-sans-system, system-ui, sans-serif; margin: 2rem; color: var(--fg); background: var(--bg); }
 h1 { font-size: 1.25rem; margin-bottom: .25rem; }
 .meta { color: var(--muted); margin-bottom: 1.5rem; }
+.skip-link { position: absolute; left: -9999px; top: 0; padding: .5rem 1rem; background: var(--bg); color: var(--fg); z-index: 10; }
+.skip-link:focus { left: 1rem; top: 1rem; }
 ol.steps { list-style: none; padding: 0; }
 li.step { border: 1px solid var(--border); border-radius: 6px; padding: .6rem .9rem; margin-bottom: .5rem; }
 li.step.failed { border-left: 4px solid #c0392b; }
 li.step.passed { border-left: 4px solid #27ae60; }
 li.step.running { border-left: 4px solid #2980b9; }
-summary { cursor: pointer; font-weight: 600; }
+summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.status-icon { font-weight: 700; }
 details { margin-top: .5rem; }
 pre { background: var(--code-bg); padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
 .attempt, .output { margin-left: 1rem; }
 .toolbar { margin-bottom: 1rem; }
 .toolbar input { padding: .3rem .5rem; }
+table { border-collapse: collapse; }
+td { padding: .35rem .6rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+tr.failure td { font-weight: 600; }
+tr.failure td:first-child { color: #c0392b; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 footer { color: var(--muted); margin-top: 1.5rem; font-size: .9rem; }
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto !important; }
+}
+@media (max-width: 640px) {
+  body { margin: 1rem; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .toolbar input { flex: 1 1 100%; }
+  table { display: block; overflow-x: auto; }
+  .attempt, .output { margin-left: 0; }
+}
 """
 
 _JS = """
+function announceFilter() {
+  const steps = document.querySelectorAll('li.step');
+  const visible = Array.from(steps).filter(li => li.style.display !== 'none').length;
+  const status = document.getElementById('filter-status');
+  if (status) status.textContent = 'Showing ' + visible + ' of ' + steps.length + ' steps.';
+}
 function setAll(open) {
   document.querySelectorAll('details').forEach(d => d.open = open);
 }
@@ -70,15 +94,18 @@ function showFailuresOnly() {
   document.querySelectorAll('li.step').forEach(li => {
     li.style.display = li.classList.contains('failed') ? '' : 'none';
   });
+  announceFilter();
 }
 function showAllSteps() {
   document.querySelectorAll('li.step').forEach(li => li.style.display = '');
+  announceFilter();
 }
 function filterSteps(query) {
   const needle = query.trim().toLowerCase();
   document.querySelectorAll('li.step').forEach(li => {
     li.style.display = !needle || li.textContent.toLowerCase().includes(needle) ? '' : 'none';
   });
+  announceFilter();
 }
 function toggleTheme() {
   const root = document.documentElement;
@@ -103,7 +130,10 @@ function jumpToFirstFailure() {
   if (!failed) return;
   const details = failed.querySelector('details');
   if (details) details.open = true;
-  failed.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  failed.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+  const summary = failed.querySelector('summary');
+  if (summary) summary.focus({ preventScroll: true });
 }
 """
 
@@ -122,13 +152,40 @@ def _status_class(status: str) -> str:
     }.get(status, "")
 
 
+def _status_symbol(status: str) -> str:
+    """Icon glyph paired with the status text; color is never the only signal.
+
+    Mirrors the frontend ``statusSymbol`` owner so both surfaces use the
+    same text-plus-icon vocabulary for a recorded status.
+    """
+    return {
+        "PASSED": "✓",
+        "SUCCEEDED": "✓",
+        "COMPLETED": "✓",
+        "FAILED": "×",
+        "INTERRUPTED": "×",
+        "ATTENTION_REQUIRED": "!",
+        "RUNNING": "●",
+        "IN_PROGRESS": "●",
+        "CANCELLED": "−",
+        "NOT_RUN": "○",
+        "SKIPPED": "↷",
+        "ADMITTED": "◆",
+        "PLANNED": "◇",
+    }.get(status, "•")
+
+
 def _duration(value: Any) -> str:
     return format_duration(value) if isinstance(value, (int, float)) else "—"
 
 
 def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
-    parts = [f'<li class="step {_status_class(step["status"])}" id="step-{_esc(step["step_id"])}">']
+    parts = [
+        f'<li class="step {_status_class(step["status"])}" id="step-{_esc(step["step_id"])}"'
+        f' data-status="{_esc(step["status"])}">'
+    ]
     summary = (
+        f'<span class="status-icon" aria-hidden="true">{_status_symbol(step["status"])}</span> '
         f"{_esc(step['step_id'])} — {_esc(step['status'])} · "
         f"{_duration(step.get('duration_seconds'))}"
     )
@@ -192,7 +249,8 @@ def render_timeline_html(
     """Render one validated timeline projection as a standalone document."""
     header = (
         f"<h1>OH-Goon Execution Viewer</h1>"
-        f"<p class='meta'>Run {_esc(timeline['fleet_run_id'])} — "
+        f"<p class='meta'><span class='status-icon' aria-hidden='true'>"
+        f"{_status_symbol(timeline['status'])}</span> Run {_esc(timeline['fleet_run_id'])} — "
         f"{_esc(timeline['status'])} · {_duration(timeline['duration_seconds'])}</p>"
     )
     context = []
@@ -234,11 +292,8 @@ def render_timeline_html(
                 return ""
 
         def _row(event: dict[str, Any]) -> str:
-            opening = (
-                "<tr class='failure' data-failure='1'>"
-                if event.get("event_type") in {"STEP_FAILED", "RUN_FAILED", "PROCESS_EXITED"}
-                else "<tr>"
-            )
+            is_failure = event.get("event_type") in {"STEP_FAILED", "RUN_FAILED", "PROCESS_EXITED"}
+            opening = "<tr class='failure' data-failure='1'>" if is_failure else "<tr>"
             step_cell = _esc(event.get("step_id") or "")
             if event.get("step_id"):
                 step_cell = f"<a href='#step-{_esc(event['step_id'])}'>{step_cell}</a>"
@@ -248,8 +303,9 @@ def render_timeline_html(
                 else ""
             )
             returncode = f" rc={event['returncode']}" if event.get("returncode") is not None else ""
+            marker = "<span aria-hidden='true'>⚠</span> " if is_failure else ""
             return (
-                opening + f"<td>#{_esc(event.get('sequence'))}</td>"
+                opening + f"<td>{marker}#{_esc(event.get('sequence'))}</td>"
                 f"<td>{_esc(event.get('generated_at'))}</td>"
                 f"<td>{_esc(_offset(event))}</td>"
                 f"<td>{_esc(event.get('event_type'))}{_esc(attempt)}{_esc(returncode)}</td>"
@@ -265,13 +321,15 @@ def render_timeline_html(
             else ""
         )
         events_html = (
-            f"<h2>Journal events (chronological)</h2>{note}<table><tbody>{rows}</tbody></table>"
+            f"<h2>Journal events (chronological)</h2>{note}"
+            f"<table aria-label='Journal events (chronological)'><tbody>{rows}</tbody></table>"
         )
     payload = json.dumps(timeline, sort_keys=True, ensure_ascii=True).replace("<", "\\u003c")
     return (
         "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
         f"<title>OH-Goon Execution Viewer — {_esc(timeline['fleet_run_id'])}</title>"
         f"<style>{_CSS}</style></head><body>"
+        "<a class='skip-link' href='#steps'>Skip to steps</a>"
         f"{header}"
         "<div class='toolbar'>"
         "<button onclick='setAll(true)'>Expand all</button> "
@@ -280,9 +338,10 @@ def render_timeline_html(
         "<button onclick='showAllSteps()'>Show all</button> "
         "<button onclick='jumpToFirstFailure()'>First failure</button> "
         "<button onclick='toggleTheme()'>Dark / light</button> "
-        "<input type='search' placeholder='Filter steps…' oninput='filterSteps(this.value)'>"
+        "<input type='search' aria-label='Filter steps' placeholder='Filter steps…' oninput='filterSteps(this.value)'>"
         "</div>"
-        f"<ol class='steps'>{steps_html}</ol>"
+        "<p id='filter-status' class='meta' role='status' aria-live='polite'></p>"
+        f"<ol class='steps' id='steps'>{steps_html}</ol>"
         f"{events_html}"
         f"<footer>{timeline['event_count']} events · "
         f"{timeline['collapsed_process_events']} process-lifecycle events collapsed"
@@ -308,6 +367,7 @@ def render_chain_html(
         "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
         "<title>OH-Goon Execution Viewer — campaign chain</title>"
         f"<style>{_CSS}</style></head><body>"
+        "<a class='skip-link' href='#steps'>Skip to steps</a>"
         "<h1>OH-Goon Execution Viewer</h1>"
         "<p class='meta'>Linked Run lineage, oldest first.</p>"
         "<div class='toolbar'>"
@@ -317,17 +377,20 @@ def render_chain_html(
         "<button onclick='showAllSteps()'>Show all</button> "
         "<button onclick='jumpToFirstFailure()'>First failure</button> "
         "<button onclick='toggleTheme()'>Dark / light</button> "
-        "<input type='search' placeholder='Filter steps…' oninput='filterSteps(this.value)'>"
-        "</div>",
+        "<input type='search' aria-label='Filter steps' placeholder='Filter steps…' oninput='filterSteps(this.value)'>"
+        "</div>"
+        "<p id='filter-status' class='meta' role='status' aria-live='polite'></p>",
     ]
     for index, timeline in enumerate(iterations, start=1):
         steps_html = "".join(
             _step_html(step, show_attempts=show_attempts) for step in timeline["steps"]
         )
         parts.append(
-            f"<h2>Iteration {index} — {_esc(timeline['fleet_run_id'])} · "
+            f"<h2><span class='status-icon' aria-hidden='true'>"
+            f"{_status_symbol(timeline['status'])}</span> Iteration {index} — "
+            f"{_esc(timeline['fleet_run_id'])} · "
             f"{_esc(timeline['status'])} · {_duration(timeline['duration_seconds'])}</h2>"
-            f"<ol class='steps'>{steps_html}</ol>"
+            f"<ol class='steps'{ ' id=\'steps\'' if index == 1 else ''}>{steps_html}</ol>"
         )
     parts.append(f"<script>{_JS}</script></body></html>\n")
     return "".join(parts)

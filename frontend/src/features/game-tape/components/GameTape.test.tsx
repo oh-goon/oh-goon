@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { vi } from "vitest";
 
 import { ApiClientProvider } from "@/app/ApiClientProvider";
@@ -24,6 +25,24 @@ describe("Game Tape original Run failure", () => {
       fireEvent.click(within(recovery).getByRole("button", { name: action === "open-recovery" ? "Open Recovery" : "Open run actions" }));
       expect(action === "open-recovery" ? onOpenRecovery : onOpenRunActions).toHaveBeenCalledOnce();
     }
+  });
+
+  it("restores keyboard focus to the Timeline row that opened the inspector when it closes", async () => {
+    const detail = runDetail(runState("failed-original", "FAILED", [PRIMARY_REPOSITORY], 1, 1), "FAILED", true);
+    function Controlled() {
+      const [stepExecutionId, setStepExecutionId] = useState<string | null>(null);
+      return <ApiClientProvider client={new InMemoryApiClient()}>
+        <GameTape detail={detail} view="timeline" stepExecutionId={stepExecutionId} onStepSelectionChange={setStepExecutionId} onOpenRunActions={vi.fn()} onOpenRecovery={vi.fn()} />
+      </ApiClientProvider>;
+    }
+    render(<Controlled />);
+    const row = screen.getByRole("button", { name: /ruff-format-and-static-quality — Passed/ });
+    row.focus();
+    fireEvent.click(row);
+    const close = await screen.findByRole("button", { name: "Close Step details" });
+    await waitFor(() => expect(document.activeElement).not.toBe(row));
+    fireEvent.click(close);
+    await waitFor(() => expect(document.activeElement).toBe(row));
   });
 
   it.each(["missing", "foreign"] as const)("retains failure evidence when the continuation hint is %s", (condition) => {

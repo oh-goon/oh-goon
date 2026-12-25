@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { StatusBadge } from "@/components/common/StatusBadge";
 import type { GameTape, GameTapeEvent } from "@generated/models";
-import { formatTime, statusTone } from "@/features/game-tape/gameTapeFormat";
+import { formatTime, statusSymbol, statusTone } from "@/features/game-tape/gameTapeFormat";
 
 export function GameTapePlayByPlay({
   tape,
@@ -35,7 +35,7 @@ function EventRow({ event, onSelect }: { event: GameTapeEvent; onSelect(id: stri
       <small>{eventContext(event)}</small>
       <span>{event.message}</span>
     </span>
-    {event.status ? <StatusBadge label={t(`gameTape.status.${event.status}`)} tone={statusTone(event.status)} /> : null}
+    {event.status ? <span className="button-row"><b className="game-tape-status-mark" data-status={event.status} aria-hidden="true">{statusSymbol(event.status)}</b><StatusBadge label={t(`gameTape.status.${event.status}`)} tone={statusTone(event.status)} /></span> : null}
   </>;
   if (!event.step_execution_id) return <div className="game-tape-event">{body}</div>;
   return <button className="game-tape-event game-tape-event--selectable" type="button" onClick={() => onSelect(event.step_execution_id ?? "")}>{body}</button>;

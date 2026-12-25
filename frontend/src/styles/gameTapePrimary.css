@@ -498,3 +498,4 @@ button.game-tape-issue-overview__item:hover{border-color:var(--border-subtle);ba
 .game-tape-outputs__entry ul{display:grid;gap:5px;margin:6px 0 0;padding:0;list-style:none}
 .game-tape-outputs__entry li{display:grid;grid-template-columns:minmax(120px,1fr) auto minmax(90px,auto);gap:8px;align-items:center;font-size:.72rem}
 @media(max-width:720px){.game-tape-outputs__entry li{grid-template-columns:1fr}.game-tape-outputs>header,.game-tape-enforcer>header{display:grid}}
+.game-tape-view__status{display:flex;align-items:center;gap:8px}
