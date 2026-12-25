@@ -1,4 +1,137 @@
 {
+  "H": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "H",
+    "phase_digest": "sha256:00a213bda75b4d8fdb062ad27fe9cbed7f75d47acab238f18185b353f0be3e14",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:01:19.211238+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "I": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "I",
+    "phase_digest": "sha256:fed2668e39a1322b4cbab6aae5a31eddbfe18f24fe0c77b8229972f9d3ee8636",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:01:20.703330+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "J": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "J",
+    "phase_digest": "sha256:7f27bf49c594a04147585f505a7ec8d9500de3978b7617b8427013f723ff455d",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:01:22.121492+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "K": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "K",
+    "phase_digest": "sha256:face9c76beac7e6288ef4e6c85ec9b4e7f11e4096393c56947844a0d6352f6e2",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:01:23.625347+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "L": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "L",
+    "phase_digest": "sha256:d7eb8f6ee9c28cd9306fac5f723ec1ec10c24f01255e813594ce4d65018d1f3f",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:01:25.061857+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "M": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "M",
+    "phase_digest": "sha256:309fe8547996bdcce9c8601a34b70aff2907e01800a10d0edf43d9c8608b31c3",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:01:26.535578+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "N": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "N",
+    "phase_digest": "sha256:6f40b62f4d0845a9b643577ad44303e8925b182c268c52faf35a96eeaa3327bf",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:01:28.049247+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
   "O": {
     "checks": [
       {
@@ -6,14 +139,54 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:647080b4f3ace68b9dc2482cec1d1405e0b770ff9c349da146fd98078a88b549",
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
     "justification": null,
     "phase": "O",
-    "phase_digest": "sha256:859f6ca588766e8f06a2f668ccff935ca2910f9de65ed84314ed8db696924ad3",
+    "phase_digest": "sha256:f6f3c7c3b1620df24d52e9cce5e044ad275bed84c8b70c6bfc2d671dadbecb78",
     "plan_id": "unified-execution-visualization",
-    "recorded_at": "2026-12-25T13:57:13.940804+00:00",
+    "recorded_at": "2026-12-25T17:01:29.492578+00:00",
     "revision": 2,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "P": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "P",
+    "phase_digest": "sha256:bcae609d39409860d2cc23c8380c4883969cdb8310f9b6a1b30105db86de2685",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:01:30.984436+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "Q": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:d31f5386ddd5ce4cda1ce6bf90c11c9920b07239d4ab9c92a743f76a20778bc4",
+    "justification": null,
+    "phase": "Q",
+    "phase_digest": "sha256:6733cd53b12dacba377ce9456631a7db786b286e7e2f8df2a333dd340d2b7b33",
+    "plan_id": "unified-execution-visualization",
+    "recorded_at": "2026-12-25T17:01:32.436383+00:00",
+    "revision": 2,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
