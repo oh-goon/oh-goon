@@ -690,6 +690,22 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 return 0
         raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
     timeline = build(args.fleet_run_id, collected)
+    if not any(event.get("event_type") in TERMINAL_RUN_EVENTS for event in collected):
+        # Current liveness observation from the canonical Game Tape
+        # projection; historical readback never claims health.
+        from datetime import UTC, datetime
+
+        from oh_goon.core.game_tape_liveness import project_game_tape_liveness
+        from oh_goon.runtime.process_group import process_identity_alive
+
+        timeline["liveness"] = project_game_tape_liveness(
+            collected,
+            fleet_run_id=args.fleet_run_id,
+            lifecycle_state=timeline["status"],
+            terminal=False,
+            process_alive=process_identity_alive,
+            observed_at=datetime.now(UTC),
+        ).model_dump(mode="json")
     if args.html or args.open:
         document = render_timeline_html(
             timeline,

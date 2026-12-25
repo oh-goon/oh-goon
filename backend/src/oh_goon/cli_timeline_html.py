@@ -195,6 +195,12 @@ def render_timeline_html(
             context.append(f"{label} {_esc(timeline['lineage'][key])}")
     if context:
         header += f"<p class='meta'>{' · '.join(context)}</p>"
+    if timeline.get("liveness"):
+        liveness = timeline["liveness"]
+        header += (
+            f"<p class='meta'>Liveness: {_esc(liveness.get('assessment'))}"
+            f" (observed {_esc(liveness.get('observed_at'))})</p>"
+        )
     steps_html = "".join(
         _step_html(step, show_attempts=show_attempts) for step in timeline["steps"]
     )
