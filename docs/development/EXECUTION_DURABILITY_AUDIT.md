@@ -101,10 +101,34 @@ audit; the two gaps found here were fixed in the same change.
 - Isolation preflight: a missing absolute executable now has
   regression proof that the prerequisite probe refuses before
   any workload launch.
+- `self verify --json` previously always failed with
+  `CLI_OUTPUT_INVALID` because human progress lines shared
+  stdout with the one-JSON-value presentation contract. Fixed:
+  progress goes to stderr under `--json`, one summary value on
+  stdout. A full `self verify` execution re-run is still
+  pending (the Plan itself was never reached by this defect's
+  presentation layer, but its outcome was unrecorded).
 - Still unverified: logout survival, host reboot recovery,
   interrupted-Run reconciliation, OpenCode termination
   mid-campaign, and independent review. The historical
   verify-all outcome remains `stop_incomplete / bound_scope_changed`.
+
+## Pre-long-run blockers (2026-12-25)
+
+1. **Interrupted-Run reconciliation (P0, open).** A SIGKILLed
+   `oh-goon run` leaves its Run `RUNNING`/`IN_PROGRESS` with no
+   terminal journal event. Terminalization requires custody
+   proof owned by `FleetRunLifecycle`; no safe reconciler
+   exists yet. Mitigation until fixed: run detached with short
+   inner deadlines so interruptions stay bounded and visible;
+   treat any `IN_PROGRESS` Run as unsettled evidence, never as
+   a result.
+2. **Full `self verify` re-run (P0, pending).** Presentation
+   defect fixed; the canonical Plan outcome is unrecorded.
+3. **Diagnosis gate wiring (P0, open).** `diagnosis_authorizes_repair`
+   is a validated pure contract; the campaign controller does
+   not yet consume it before repair write authority.
+4. **Logout/reboot recovery and independent review (open).**
 
 ## Still open (no owner yet)
 
