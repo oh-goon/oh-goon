@@ -115,7 +115,5 @@ def test_convergence_decision_rules() -> None:
     assert convergence_decision(clean, uncovered=()) == "accept"
     assert convergence_decision(clean, uncovered=("R-1",)) == "block"
     assert convergence_decision(clean, uncovered=(), budget_exhausted=True) == "stop"
-    assert (
-        convergence_decision(FindingComparison(persistent=("f1",)), uncovered=()) == "continue"
-    )
+    assert convergence_decision(FindingComparison(persistent=("f1",)), uncovered=()) == "continue"
     assert convergence_decision(FindingComparison(new=("f2",)), uncovered=()) == "continue"
