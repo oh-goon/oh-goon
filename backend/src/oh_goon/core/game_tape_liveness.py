@@ -10,13 +10,14 @@ source and observation time and are never historical lifecycle facts.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Literal
 
 from pydantic import Field
 
 from oh_goon.core.models.base import ImmutableModel
+from oh_goon.core.models.liveness import LivenessRequest, ProcessLivenessProbe
 from oh_goon.core.vocabulary import FleetRunEventType
 
 # Last-event types that carry no live Step process by design: the Run
@@ -75,14 +76,24 @@ def project_game_tape_liveness(
     fleet_run_id: str,
     lifecycle_state: str,
     terminal: bool,
-    process_alive: Callable[[int, str], bool],
+    probe: ProcessLivenessProbe,
     observed_at: datetime,
 ) -> GameTapeLivenessObservation:
     """Project liveness from Journal events and one native process probe.
 
-    ``process_alive`` is supplied by the native custody owner; this
-    projection only interprets recorded identities.
+    The probe is supplied by the native custody owner; this
+    projection only interprets recorded identities. An `unknown`
+    verdict is never treated as proof of death.
     """
+
+    def _alive(pid: int, identity: str) -> bool:
+        return (
+            probe.observe(
+                LivenessRequest(execution_id=fleet_run_id, pid=pid, process_identity=identity)
+            ).verdict
+            == "alive"
+        )
+
     if terminal:
         return GameTapeLivenessObservation(
             fleet_run_id=fleet_run_id,
@@ -100,7 +111,7 @@ def project_game_tape_liveness(
     owner_pid = started.get("owner_pid") if started else None
     owner_identity = started.get("owner_process_identity") if started else None
     if isinstance(owner_pid, int) and isinstance(owner_identity, str):
-        active = process_alive(owner_pid, owner_identity)
+        active = _alive(owner_pid, owner_identity)
         return GameTapeLivenessObservation(
             fleet_run_id=fleet_run_id,
             lifecycle_state=lifecycle_state,
@@ -117,7 +128,7 @@ def project_game_tape_liveness(
     identity = last.get("process_identity") if last else None
     if event_type in (FleetRunEventType.PROCESS_STARTED, FleetRunEventType.TERMINATION_REQUESTED):
         if isinstance(pid, int) and isinstance(identity, str):
-            active = process_alive(pid, identity)
+            active = _alive(pid, identity)
             return GameTapeLivenessObservation(
                 fleet_run_id=fleet_run_id,
                 lifecycle_state=lifecycle_state,

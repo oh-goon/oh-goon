@@ -70,19 +70,13 @@ def test_default_probe_reports_current_process_alive() -> None:
     probe = LocalProcessLivenessProbe()
     import os
 
-    from oh_goon.runtime.process_group import process_identity_alive
-
-    identity = None
     try:
         stat_text = open(f"/proc/{os.getpid()}/stat").read()
         start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
         boot_id = open("/proc/sys/kernel/random/boot_id").read().strip()
         identity = f"{boot_id}:{start_ticks}"
     except OSError:
-        pass
-    if identity is None:
         return
-    assert process_identity_alive(os.getpid(), identity)
     observation = probe.observe(
         LivenessRequest(execution_id="self", pid=os.getpid(), process_identity=identity)
     )

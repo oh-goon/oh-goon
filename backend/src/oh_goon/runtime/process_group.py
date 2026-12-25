@@ -12,44 +12,33 @@ PROCESS_GROUP_POLL_INTERVAL_SECONDS = 0.1
 
 
 class LocalProcessLivenessProbe:
-    """Native /proc liveness probe; observation only, no authority."""
+    """Native /proc liveness probe; observation only, no authority.
+
+    Compares the recorded ``boot_id:start_ticks`` identity against the
+    current kernel state, so a reused PID never proves a worker alive.
+    """
 
     def observe(self, request: LivenessRequest) -> LivenessObservation:
         from datetime import UTC, datetime
 
-        if os.name == "nt":
-            return LivenessObservation(
-                execution_id=request.execution_id,
-                verdict="unknown",
-                source="local-process",
-                observed_at=datetime.now(UTC),
-                identity_matched=False,
-            )
-        alive = process_identity_alive(request.pid, request.process_identity)
+        alive = False
+        if os.name != "nt":
+            try:
+                stat_text = Path(f"/proc/{request.pid}/stat").read_text(encoding="utf-8")
+                start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
+                boot_id = (
+                    Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+                )
+                alive = f"{boot_id}:{start_ticks}" == request.process_identity
+            except (OSError, IndexError):
+                alive = False
         return LivenessObservation(
             execution_id=request.execution_id,
-            verdict="alive" if alive else "dead",
+            verdict="alive" if alive else ("unknown" if os.name == "nt" else "dead"),
             source="local-process",
             observed_at=datetime.now(UTC),
             identity_matched=alive,
         )
-
-
-def process_identity_alive(pid: int, process_identity: str) -> bool:
-    """Identity-safe liveness: a reused PID must not prove a worker alive.
-
-    Compares the recorded ``boot_id:start_ticks`` identity against the
-    current kernel state; a missing or mismatched identity is dead.
-    """
-    if os.name == "nt":
-        return False
-    try:
-        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-        start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
-        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
-    except (OSError, IndexError):
-        return False
-    return f"{boot_id}:{start_ticks}" == process_identity
 
 
 def reap_process_group_children(process_group_id: int) -> None:

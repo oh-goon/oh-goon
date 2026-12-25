@@ -696,14 +696,14 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         from datetime import UTC, datetime
 
         from oh_goon.core.game_tape_liveness import project_game_tape_liveness
-        from oh_goon.runtime.process_group import process_identity_alive
+        from oh_goon.runtime.process_group import LocalProcessLivenessProbe
 
         timeline["liveness"] = project_game_tape_liveness(
             collected,
             fleet_run_id=args.fleet_run_id,
             lifecycle_state=timeline["status"],
             terminal=False,
-            process_alive=process_identity_alive,
+            probe=LocalProcessLivenessProbe(),
             observed_at=datetime.now(UTC),
         ).model_dump(mode="json")
     if args.html or args.open:
@@ -1226,7 +1226,7 @@ def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     from datetime import UTC, datetime
 
     from oh_goon.core.game_tape_liveness import project_game_tape_liveness
-    from oh_goon.runtime.process_group import process_identity_alive
+    from oh_goon.runtime.process_group import LocalProcessLivenessProbe
 
     page = runtime.runs.history(limit=getattr(args, "limit", 100))
     observations = []
@@ -1248,7 +1248,7 @@ def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 fleet_run_id=run.fleet_run_id,
                 lifecycle_state=run.status.value,
                 terminal=False,
-                process_alive=process_identity_alive,
+                probe=LocalProcessLivenessProbe(),
                 observed_at=datetime.now(UTC),
             )
         )

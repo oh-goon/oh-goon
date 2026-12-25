@@ -7,13 +7,29 @@ from oh_goon.core.game_tape_liveness import project_game_tape_liveness
 NOW = datetime(2026, 12, 25, tzinfo=UTC)
 
 
+class _Probe:
+    def __init__(self, verdict: str) -> None:
+        self.verdict = verdict
+
+    def observe(self, request):
+        from oh_goon.core.models.liveness import LivenessObservation
+
+        return LivenessObservation(
+            execution_id=request.execution_id,
+            verdict=self.verdict,  # type: ignore[arg-type]
+            source="test",
+            observed_at=NOW,
+            identity_matched=self.verdict == "alive",
+        )
+
+
 def _project(events, *, terminal=False, alive=lambda pid, identity: False):
     return project_game_tape_liveness(
         events,
         fleet_run_id="fleet-1",
         lifecycle_state="COMPLETED" if terminal else "RUNNING",
         terminal=terminal,
-        process_alive=alive,
+        probe=_Probe("alive" if alive(0, "") else "dead"),
         observed_at=NOW,
     )
 
