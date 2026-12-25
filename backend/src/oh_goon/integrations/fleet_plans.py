@@ -379,24 +379,41 @@ class FleetPlanRunner:
         if target.candidate_workspace is None:
             raise StateConflict("Candidate execution lost its original target binding")
         candidate.mark_writer_started()
-        execution = self._steps.execute_direct_run(
-            candidate.path,
-            target.plan,
-            cancel_requested=request.cancel_requested,
-            repository_admission=request.repository_admission,
-            termination_requested=request.termination_requested,
-            output_observer=self._output_observer(request),
-            fleet_run_id=attempt.fleet_run_id,
-            repository_id=attempt.repository.repository_id,
-            lifecycle_observer=self._lifecycle_observer(request),
-            agent_delivery_for=self._agent_delivery_for(target, attempt.repository.repository_id),
-            execution_target=target,
-            agent_notes_for_step=request.agent_notes_for_step,
-            workspace_materialization=candidate.materialization,
-            workspace_directory_fd=candidate.workspace_directory_fd,
-            require_candidate_current=candidate.require_current,
-            candidate_verifier=candidate.verifier,
-        )
+        try:
+            execution = self._steps.execute_direct_run(
+                candidate.path,
+                target.plan,
+                cancel_requested=request.cancel_requested,
+                repository_admission=request.repository_admission,
+                termination_requested=request.termination_requested,
+                output_observer=self._output_observer(request),
+                fleet_run_id=attempt.fleet_run_id,
+                repository_id=attempt.repository.repository_id,
+                lifecycle_observer=self._lifecycle_observer(request),
+                agent_delivery_for=self._agent_delivery_for(
+                    target, attempt.repository.repository_id
+                ),
+                execution_target=target,
+                agent_notes_for_step=request.agent_notes_for_step,
+                workspace_materialization=candidate.materialization,
+                workspace_directory_fd=candidate.workspace_directory_fd,
+                require_candidate_current=candidate.require_current,
+                candidate_verifier=candidate.verifier,
+            )
+        except BaseException as error:
+            # Preserve completed Step outcomes for interruption settlement:
+            # the candidate is not settled on interruption, but valid
+            # results from Steps that already completed must survive.
+            partial = error.__dict__.get("partial_plan_outcome")
+            if partial is not None:
+                try:
+                    after = candidate.observe_subject()
+                    error.__dict__["partial_operation_execution"] = self._operation_execution(
+                        request, partial, after=after
+                    )
+                except Exception:
+                    pass
+            raise
         result = FleetPlanResult(plan_id=target.plan.plan_id, steps=execution.steps)
         receipt = candidate.settle(result)
         after = candidate.observe_subject()
@@ -407,18 +424,30 @@ class FleetPlanRunner:
     ) -> OperationExecution:
         attempt = request.attempt
         target = cast(FleetPlanTarget, attempt.target)
-        execution = self._steps.execute_strict_run(
-            attempt.repository.path,
-            target.plan,
-            prepared_run,
-            cancel_requested=request.cancel_requested,
-            termination_requested=request.termination_requested,
-            output_observer=self._output_observer(request),
-            fleet_run_id=attempt.fleet_run_id,
-            repository_id=attempt.repository.repository_id,
-            lifecycle_observer=self._lifecycle_observer(request),
-            local_lace_intent_for=request.local_lace_intent_for,
-        )
+        try:
+            execution = self._steps.execute_strict_run(
+                attempt.repository.path,
+                target.plan,
+                prepared_run,
+                cancel_requested=request.cancel_requested,
+                termination_requested=request.termination_requested,
+                output_observer=self._output_observer(request),
+                fleet_run_id=attempt.fleet_run_id,
+                repository_id=attempt.repository.repository_id,
+                lifecycle_observer=self._lifecycle_observer(request),
+                local_lace_intent_for=request.local_lace_intent_for,
+            )
+        except BaseException as error:
+            partial = error.__dict__.get("partial_plan_outcome")
+            if partial is not None:
+                try:
+                    after = self._git.fingerprint(attempt.repository.path, request.cancel_requested)
+                    error.__dict__["partial_operation_execution"] = self._operation_execution(
+                        request, partial, after=after
+                    )
+                except Exception:
+                    pass
+            raise
         after = self._git.fingerprint(attempt.repository.path, request.cancel_requested)
         if after.state_id != attempt.baseline.state_id:
             raise StateConflict(

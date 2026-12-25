@@ -636,8 +636,18 @@ class FleetPlanRunExecutor:
         )
         execution_inputs = prepared_run.execution_input_evidence()
         sequence = FleetPlanStepSequence(repository, runtime, output_observer)
-        for step in plan.steps:
-            sequence.run_strict(prepared_run, step)
+        try:
+            for step in plan.steps:
+                sequence.run_strict(prepared_run, step)
+        except BaseException as error:
+            if sequence.results:
+                try:
+                    error.__dict__["partial_plan_outcome"] = self._outcome(
+                        sequence, execution_inputs=execution_inputs
+                    )
+                except Exception:
+                    pass
+            raise
         return self._outcome(sequence, execution_inputs=execution_inputs)
 
     def _step_runtime(
