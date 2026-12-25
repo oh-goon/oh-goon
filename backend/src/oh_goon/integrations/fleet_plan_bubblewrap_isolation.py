@@ -221,8 +221,24 @@ class BubblewrapProcessIsolation:
         self._standard_available_configurations: OrderedDict[str, None] = OrderedDict()
         self._standard_capability_lock = Lock()
         self._standard_system_checked = False
+        self._overlay_src_supported: bool | None = None
         self._application_state_paths: tuple[tuple[Path, ...], tuple[Path, ...]] | None = None
         self._pi_session_root: Path | None = None
+
+    def _supports_overlay_src(self) -> bool:
+        """Whether the selected bubblewrap understands --overlay-src (cached)."""
+        if self._overlay_src_supported is None:
+            try:
+                result = subprocess.run(
+                    [self.executable, "--help"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self._overlay_src_supported = "--overlay-src" in result.stdout
+            except (OSError, subprocess.TimeoutExpired):
+                self._overlay_src_supported = False
+        return self._overlay_src_supported
 
     def capture_worker_configuration(self) -> BubblewrapWorkerConfiguration:
         """Capture actual resolved state; caches and live leases are never transported."""
@@ -973,14 +989,29 @@ class BubblewrapProcessIsolation:
                 for mount in request.read_only_mounts:
                     args.extend(("--ro-bind", str(mount.source), str(mount.target)))
                 if request.private_configuration_directory is not None:
-                    args.extend(
-                        (
-                            "--overlay-src",
-                            str(request.private_configuration_directory),
-                            "--tmp-overlay",
-                            "/config/native",
+                    if self._supports_overlay_src():
+                        args.extend(
+                            (
+                                "--overlay-src",
+                                str(request.private_configuration_directory),
+                                "--tmp-overlay",
+                                "/config/native",
+                            )
                         )
-                    )
+                    else:
+                        # Older bubblewrap lacks --overlay-src. Bind a
+                        # private copy in attempt-owned scratch so
+                        # writes stay private and host inputs are
+                        # never mutated.
+                        import shutil
+
+                        private_copy = paths.config / "native"
+                        shutil.copytree(
+                            request.private_configuration_directory,
+                            private_copy,
+                            dirs_exist_ok=True,
+                        )
+                        args.extend(("--bind", str(private_copy), "/config/native"))
                 if request.broker_directory is not None:
                     args.extend(("--ro-bind", str(request.broker_directory), "/run/oh-goon-broker"))
                 session_fd = None

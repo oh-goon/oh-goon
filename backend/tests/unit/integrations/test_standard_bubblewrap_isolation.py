@@ -1675,7 +1675,7 @@ def _require_native(
         pytest.skip(f"native namespace proof unavailable: {exc}")
 
 
-def test_unavailable_native_overlay_rejects_before_workload(
+def test_unsupported_native_overlay_falls_back_to_read_only_bind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     backend = _backend(tmp_path, monkeypatch)
@@ -1685,18 +1685,27 @@ def test_unavailable_native_overlay_rejects_before_workload(
     configuration.mkdir()
     calls: list[tuple[str, ...]] = []
 
-    def unavailable(*argv: str, **kwargs: Any) -> CommandResult:
+    def command(*argv: str, **kwargs: Any) -> CommandResult:
         calls.append(argv)
-        assert "--tmp-overlay" in argv
-        return CommandResult(1, "", "native overlay unavailable")
+        _native_exec_ack(argv)
+        return CommandResult(0, "", "")
 
-    monkeypatch.setattr(module, "run_command", unavailable)
+    def help_without_overlay(*argv: str, **kwargs: Any) -> Any:
+        return type("Result", (), {"stdout": "bubblewrap 0.9.0"})()
+
+    monkeypatch.setattr(module, "run_command", command)
+    monkeypatch.setattr(module.subprocess, "run", help_without_overlay)
     request = _request(
         backend, workspace, private_configuration_directory=configuration, argv=("/must-not-run",)
     )
-    with pytest.raises(FleetPlanInvalid, match="native overlay unavailable"):
-        backend.execute(request, timeout=5, cancel_requested=None)
-    assert len(calls) == 1 and calls[0][-1] == "/bin/true"
+    backend.execute(request, timeout=5, cancel_requested=None)
+    workload = calls[-1]
+    assert "--tmp-overlay" not in workload and "--overlay-src" not in workload
+    triples = tuple(workload[i : i + 3] for i in range(len(workload) - 2))
+    binds = [
+        triple for triple in triples if triple[0] == "--bind" and triple[2] == "/config/native"
+    ]
+    assert binds and binds[0][1] != str(configuration)  # private scratch copy, not host dir
 
 
 @pytest.mark.parametrize("cause", ["timeout", "cancel", "output_limit"])
