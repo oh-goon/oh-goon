@@ -178,6 +178,26 @@ audit; the two gaps found here were fixed in the same change.
   contract injected into startup recovery discovery;
   substitution proven by a deterministic fake probe.
 
+## Small-milestone campaign progress
+
+- Track A (findings): V1a audit — `ReviewFinding` /
+  `AgentReviewRecord` / `AgentAdjudicationRecord` already bind
+  findings to candidate and scope with exactly-once adjudication.
+  V1b/V1c: optional `requirement_id` binding and candidate-
+  independent `finding_stable_id`. V2a/V2b covered by existing
+  adjudication validation.
+- Track B (zombie protection): Z1 audit — `RunExecutionSupervisor`
+  is process-local; `runtime/watchdog.py` is the runtime
+  observation entry; cross-process detection is startup recovery.
+  Periodic runtime detection is blocked on a long-lived runtime
+  (no daemon exists); detection is available at any runtime build.
+- Track C: D3a diagnostic budget is statically validated;
+  D4/D6 reuse the diagnosis gate, `AgentGoalPolicy.protected_paths`,
+  and Hashmarks verification-membership identity checks.
+- Track D: P4a — `campaign plan accept` records digest-bound
+  acceptance; `validate --require-accepted` rejects unaccepted
+  revisions. Deterministic verify loop passes clean (51.0s).
+
 ## Pre-long-run blockers (2026-12-25)
 
 1. **Interrupted-Run reconciliation (P0, open).** A SIGKILLed
