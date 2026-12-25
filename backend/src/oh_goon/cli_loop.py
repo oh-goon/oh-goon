@@ -144,7 +144,11 @@ def _detach_loop_verify(args: argparse.Namespace, executable: str) -> int:
         str(args.outer_seconds),
         "--inner-seconds",
         str(args.inner_seconds),
+        "--scope",
+        str(getattr(args, "scope", "milestone")),
     ]
+    if getattr(args, "allow_final_qualification", False):
+        child.append("--allow-final-qualification")
     if args.as_json:
         child.append("--json")
     command = [
@@ -192,6 +196,16 @@ def _detach_loop_verify(args: argparse.Namespace, executable: str) -> int:
 
 
 def run_loop_verify_command(args: argparse.Namespace) -> int:
+    # Milestone acceptance never implies final qualification: a
+    # final-scope loop requires explicit authorization.
+    if getattr(args, "scope", "milestone") == "final" and not getattr(
+        args, "allow_final_qualification", False
+    ):
+        print(
+            "final-scope verification loop requires --allow-final-qualification",
+            file=sys.stderr,
+        )
+        return 2
     if getattr(args, "detach", False):
         return _detach_loop_verify(args, _oh_goon_executable())
     budget = VerifyFixBudget(
@@ -268,6 +282,7 @@ def run_loop_verify_command(args: argparse.Namespace) -> int:
                 {
                     "action": final_action,
                     "reason": final_reason,
+                    "scope": getattr(args, "scope", "milestone"),
                     "iterations": iterations,
                     "elapsed_outer": round(time.monotonic() - started_outer, 1),
                 },

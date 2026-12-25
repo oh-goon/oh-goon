@@ -179,3 +179,23 @@ def test_passing_verify_ends_loop_with_single_json(
     assert report["action"] == "pass"
     assert report["iterations"][0]["fleet_run_id"] == "fleet-1"
     assert report["iterations"][0]["verify_passed"] is True
+
+
+def test_final_scope_loop_requires_explicit_authorization() -> None:
+    assert cli_loop.run_loop_verify_command(_args(scope="final")) == 2
+
+
+def test_final_scope_loop_with_authorization_passes_guard(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli_loop, "_oh_goon_executable", lambda: "/bin/true")
+    monkeypatch.setattr(
+        cli_loop, "_run_once", lambda *a, **k: {"status": "error", "fleet_run_id": None}
+    )
+    assert (
+        cli_loop.run_loop_verify_command(
+            _args(scope="final", allow_final_qualification=True, as_json=False)
+        )
+        == 2
+    )
+    assert "requires --allow-final-qualification" not in capsys.readouterr().err
