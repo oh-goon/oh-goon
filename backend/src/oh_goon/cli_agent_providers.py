@@ -147,6 +147,11 @@ def add_native_setup_command[_Parser: argparse.ArgumentParser](
     )
     setup.add_argument("--inference-profile", help="Existing model profile for managed inference")
     setup.add_argument(
+        "--api-key-env",
+        help="Environment variable holding the API key for a provider derived "
+        "from the native harness's own configuration (never copied from it)",
+    )
+    setup.add_argument(
         "--pi-rpc", action="store_true", help="Prepare a headless RPC profile for managed Pi"
     )
     setup.add_argument(
@@ -818,6 +823,114 @@ def _run_native_setup_add_workspace_root(args: argparse.Namespace) -> int:
     return 0
 
 
+def _opencode_global_config_paths(environment: Any) -> list[Path]:
+    """Candidate OpenCode global configuration locations, in preference order."""
+    home = Path.home()
+    candidates = [home / ".opencode" / "opencode.json"]
+    config_home = environment.get("XDG_CONFIG_HOME") if isinstance(environment, dict) else None
+    base = Path(config_home).expanduser() if config_home else home / ".config"
+    candidates.extend(
+        [base / "opencode" / "opencode.json", base / "opencode" / "opencode.jsonc"]
+    )
+    return candidates
+
+
+def _discover_opencode_default(environment: Any) -> dict[str, Any] | None:
+    """Read only provider names, base URLs and model IDs from OpenCode's
+    own global configuration. Key values are never read or copied; the
+    result reports only whether a credential is present inline."""
+    import re
+
+    for path in _opencode_global_config_paths(environment):
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        if path.suffix == ".jsonc":
+            raw = re.sub(r"//[^\n]*", "", raw)
+            raw = re.sub(r",(\s*[}\]])", r"\1", raw)
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        default_model = data.get("model")
+        providers = data.get("providers")
+        if not isinstance(default_model, str) or "/" not in default_model:
+            continue
+        if not isinstance(providers, dict):
+            continue
+        provider_name, model_id = default_model.split("/", 1)
+        entry = providers.get(provider_name)
+        if not isinstance(entry, dict):
+            continue
+        settings = entry.get("settings") if isinstance(entry.get("settings"), dict) else {}
+        base_url = settings.get("baseURL")
+        if not isinstance(base_url, str) or not base_url:
+            continue
+        models = entry.get("models") if isinstance(entry.get("models"), dict) else {}
+        if model_id not in models:
+            continue
+        return {
+            "provider": provider_name,
+            "model": model_id,
+            "base_url": base_url,
+            "has_inline_key": bool(settings.get("apiKey")),
+        }
+    return None
+
+
+def _derive_opencode_inference(
+    args: argparse.Namespace, config: Any
+) -> tuple[Any, str] | None:
+    """Derive a managed inference profile from OpenCode's own config.
+
+    Returns (updated catalog config, inference profile name) or None
+    when no unambiguous default model exists. Inline credentials are
+    never copied: a provider with an inline key requires an explicit
+    --api-key-env reference; a keyless provider needs none.
+    """
+    from oh_goon.core.models.agent_providers import AgentModel, AgentProvider
+
+    discovered = _discover_opencode_default(os.environ)
+    if discovered is None:
+        return None
+    provider_name = discovered["provider"]
+    if provider_name in config.providers:
+        # The catalog already knows this provider; select its model
+        # profile only when it matches the harness default.
+        for name, model in config.models.items():
+            if model.provider == provider_name and model.model == discovered["model"]:
+                return config, name
+        return None
+    if discovered["has_inline_key"] and not getattr(args, "api_key_env", None):
+        raise AgentProviderError(
+            f"OpenCode provider {provider_name!r} uses an inline key in its own "
+            "configuration; OH-Goon never copies credentials. Re-run with "
+            "--api-key-env <ENV> naming an environment variable that holds the key."
+        )
+    profile_name = f"{provider_name}-{discovered['model']}"
+    updated = config.model_copy(
+        update={
+            "providers": {
+                **config.providers,
+                provider_name: AgentProvider(
+                    api="openai-chat-completions",
+                    base_url=discovered["base_url"],
+                    api_key_env=getattr(args, "api_key_env", None),
+                ),
+            },
+            "models": {
+                **config.models,
+                profile_name: AgentModel(provider=provider_name, model=discovered["model"]),
+            },
+            "default_model": profile_name,
+        }
+    )
+    return updated, profile_name
+
+
 def run_native_setup_command(args: argparse.Namespace) -> int:
     """Add one explicit native selection; native login and model state stay untouched."""
     if getattr(args, "add_workspace_root", None):
@@ -880,6 +993,17 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                 "Native agent definition already exists; reuse it without --executable or --runtime-root"
             )
         if mode == "managed":
+            if (
+                args.inference_profile is None
+                and config.default_model is None
+                and args.harness == "opencode"
+            ):
+                # Native-first: derive the managed inference profile
+                # from OpenCode's own global configuration instead of
+                # requiring a hand-authored OH-Goon catalog.
+                derived = _derive_opencode_inference(args, config)
+                if derived is not None:
+                    config, _derived_inference = derived
             try:
                 inference = _setup_choice(
                     args,

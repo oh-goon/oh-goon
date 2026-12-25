@@ -355,6 +355,68 @@ def _fake_opencode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return executable
 
 
+def test_setup_derives_inference_from_opencode_global_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Native-first: managed OpenCode setup reuses the harness's own
+    global configuration instead of requiring a hand-authored catalog."""
+    import oh_goon.cli_agent_providers as providers_cli
+
+    home = tmp_path / "home"
+    (home / ".opencode").mkdir(parents=True)
+    (home / ".opencode" / "opencode.json").write_text(
+        json.dumps(
+            {
+                "model": "blv-direct-calls/muse-glimmer-1-5",
+                "providers": {
+                    "blv-direct-calls": {
+                        "settings": {
+                            "baseURL": "https://inference.example/v1",
+                        },
+                        "models": {"muse-glimmer-1-5": {}},
+                    }
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(
+        providers_cli, "_bubblewrap_overlay_supported", lambda: ("/usr/bin/bwrap", False)
+    )
+    monkeypatch.setattr(providers_cli, "_warmup_hashmarks_report", lambda: {"status": "loaded"})
+    executable = _fake_opencode(tmp_path, monkeypatch)
+    config_path = tmp_path / "providers.json"
+    assert (
+        main(
+            [
+                "agent",
+                "setup",
+                "opencode",
+                "--config",
+                str(config_path),
+                "--profile",
+                "opencode-managed",
+                "--executable",
+                str(executable),
+                "--workspace-root",
+                str(tmp_path),
+                "--mode",
+                "managed",
+                "--no-input",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    catalog = json.loads(config_path.read_text())
+    assert catalog["providers"]["blv-direct-calls"]["base_url"] == "https://inference.example/v1"
+    assert "api_key_env" not in catalog["providers"]["blv-direct-calls"]
+    assert catalog["models"]["blv-direct-calls-muse-glimmer-1-5"]["model"] == "muse-glimmer-1-5"
+    assert catalog["native_profiles"]["opencode-managed"]["inference_profile"] == (
+        "blv-direct-calls-muse-glimmer-1-5"
+    )
+
+
 def test_warmup_bubblewrap_backend_ready_without_overlay_src(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -424,6 +486,8 @@ def test_setup_without_inference_profile_names_providers_setup(
 ) -> None:
     """Fresh managed setup without a catalog must point at the existing
     providers owner instead of a bare refusal."""
+    # Isolate HOME: no harness global configuration may be derived.
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
     executable = _fake_opencode(tmp_path, monkeypatch)
     path = tmp_path / "providers.json"
     assert (
