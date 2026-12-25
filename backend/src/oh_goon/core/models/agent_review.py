@@ -59,6 +59,25 @@ class ReviewFinding(ImmutableModel):
     finding_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,100}$")
     explanation: str = Field(min_length=1, max_length=4000)
     evidence: tuple[ReviewEvidence, ...] = Field(min_length=1, max_length=16)
+    # Optional binding to an original requirement; unbound findings
+    # remain valid but cannot establish requirement coverage.
+    requirement_id: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9_.:-]{1,80}$",
+        exclude_if=lambda value: value is None,
+    )
+
+
+def finding_stable_id(finding: ReviewFinding) -> str:
+    """Candidate-independent identity: the same defect in a new
+    candidate keeps its identity so persistence is recognizable."""
+    return stable_id(
+        "finding-v1",
+        {
+            "finding_id": finding.finding_id,
+            "evidence": sorted((item.path, item.line) for item in finding.evidence),
+        },
+    )
 
 
 class AgentReviewRecord(ImmutableModel):
