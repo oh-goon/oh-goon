@@ -239,6 +239,7 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
             external_artifacts=args._run_configuration.snapshot.external_artifacts()
             if hasattr(args, "_run_configuration")
             else (),
+            blind_snapshot=getattr(args, "blind_snapshot", None) is not None,
         )
         if hasattr(args, "_run_configuration"):
             args._run_configuration.snapshot.require_fresh()

@@ -2192,6 +2192,7 @@ class FleetPlanService:
             locked_skills=lock.skill_sources,
             locked_sources=lock.execution_sources,
             require_review_phases=review_write_roots is not None,
+            blind_snapshot=getattr(lock, "blind_snapshot", False),
             source_graph=source_graph,
             native_agent=native_agent,
             repository=native_workspace if native_agent is not None else selected_repository,

@@ -38,6 +38,7 @@ def build_execution_lock(
     *,
     external_artifacts: Iterable[tuple[str, bytes]] = (),
     external_identities: Iterable[LockedExternalArtifact] = (),
+    blind_snapshot: bool = False,
 ) -> ExecutionLock:
     """Project one resolved Plan into its compact canonical execution lock."""
     top_level = tuple(item for item in plan.imports if item.parent_import_id is None)
@@ -83,6 +84,7 @@ def build_execution_lock(
         skill_sources=plan.skill_sources,
         execution_sources=plan.execution_sources,
         implementation_version=_implementation_version,
+        blind_snapshot=blind_snapshot,
         digest=overall,
     )
 

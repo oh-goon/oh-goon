@@ -40,6 +40,11 @@ class ExecutionLock(ImmutableModel):
     # different OH-Goon version is refused with a named cause instead
     # of a generic stale-identity error.
     implementation_version: str | None = Field(default=None, max_length=64)
+    # Blind-snapshot mode is recorded outside the digest payload so
+    # existing locks stay valid. A lock generated with
+    # --blind-snapshot re-captures in blind mode at Run admission,
+    # excluding grader-private paths exactly as at preparation.
+    blind_snapshot: bool = False
     digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
     @model_validator(mode="after")
