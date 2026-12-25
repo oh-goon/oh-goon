@@ -1,0 +1,297 @@
+schema_version: oh-goon.implementation-plan/v1
+kind: implementation
+plan_id: unified-execution-visualization
+revision: 1
+objective: >-
+  Establish one authoritative execution truth across Game Tape and the
+  standalone viewer, make presentation calculations reusable, and deliver
+  Temporal-inspired chronological history and nested horizontal timelines
+  through the native agentic loop, without new execution authority.
+requirements:
+  - id: R-H
+    statement: Existing Game Tape and standalone viewer ownership, projections and presentation calculations are inventoried before changes.
+    acceptance: Inventory recorded with existing owners; no competing semantic authority left unidentified.
+  - id: R-I
+    statement: Run, Goon, Step and Attempt identities, lifecycle, ordering, timing, failure and missing-evidence semantics come from one canonical execution truth on every surface.
+    acceptance: Equivalent facts produce equivalent meaning on app and standalone surfaces; unknown facts remain unknown.
+  - id: R-J
+    statement: Interval, scale, grouping, status, filtering and comparison calculations are reused from shared owners instead of duplicated per renderer.
+    acceptance: Focused tests pass for shared calculations; superseded duplicate helpers removed.
+  - id: R-K
+    statement: Visualization methods are replaceable and addable through existing selection and inspector contracts without execution changes.
+    acceptance: A renderer change is demonstrated localized to presentation owners with no Journal or settlement changes.
+  - id: R-L
+    statement: Chronological event history is readable, causally ordered, attempt-aware, failure-highlighted and inspectable, preserving bounded reads.
+    acceptance: Event history tests pass; selecting an event opens the correct execution in the existing inspector.
+  - id: R-M
+    statement: Horizontal timeline shows recorded Goon, Step and Attempt intervals, waiting gaps and overlap on one axis without fabricated timing.
+    acceptance: Timeline tests pass; unknown timing renders as unknown, not as an interval.
+  - id: R-N
+    statement: Flow, timeline and event history share selection and inspection, preserve navigation context, and surface exact failures with canonical reasons first.
+    acceptance: Selection synchronization and failure-focus behavior verified by focused tests and browser proof where applicable.
+  - id: R-O
+    statement: Historical comparison and the execution grid reuse comparable timing and failure evidence without misleading incompatible executions.
+    acceptance: Comparison eligibility verified; grid improved only where a concrete repeated-failure gap is demonstrated.
+  - id: R-P
+    statement: Standalone CLI and HTML viewer preserve app execution identities, status, timing, ordering and failure meaning with no unnecessary runtime dependencies.
+    acceptance: Standalone projection tests pass against canonical facts; filtering and attempt inspection gaps closed where demonstrated.
+  - id: R-Q
+    statement: Presentation reads stay bounded and avoid redundant projection work for large executions.
+    acceptance: Bounded representative measurement recorded; no speculative caching introduced.
+  - id: R-R
+    statement: Visualization is usable with text-plus-icon status, keyboard navigation, focus restoration, reduced motion and honest empty/unavailable states.
+    acceptance: Accessibility checks pass on representative presentation paths.
+phases:
+  - id: H
+    title: Establish visualization ownership
+    owner: backend presentation owners
+    timeout_seconds: 3600
+    verification: Ownership inventory recorded; focused presentation tests pass; no competing semantic owner left unidentified.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [Game Tape projection owners, standalone viewer owners, selection and inspector owners]
+    non_scope: [execution authority, Journal schema, new renderer framework]
+    stop_conditions: [competing semantic authority requires execution-owner change]
+    tasks:
+      - id: H01
+        title: Inventory Game Tape and standalone viewer entrypoints
+        requirement_ids: [R-H]
+        acceptance: Entry points listed with their canonical projection inputs recorded.
+      - id: H02
+        title: Trace navigation, selection and presentation calculation owners
+        requirement_ids: [R-H]
+        acceptance: Existing selection, inspector, timing, grouping and filtering owners identified; duplication classified.
+      - id: H03
+        title: Close already-satisfied ownership facts from existing evidence
+        requirement_ids: [R-H]
+        acceptance: Facts already proven by existing tests and audit evidence recorded without manufactured changes.
+  - id: I
+    title: Single source of execution truth
+    owner: backend Game Tape projection
+    depends_on: [H]
+    timeout_seconds: 7200
+    verification: Identity, ordering, timing and failure-semantics tests pass on both surfaces; unknown facts remain unknown in recorded evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [canonical execution facts, bounded read projections, status and failure semantics]
+    non_scope: [new event store, renderer-specific reinterpretation]
+    stop_conditions: [canonical fact missing from Journal and Fleet facts]
+    tasks:
+      - id: I01
+        title: Verify Run, Goon, Step and Attempt identity equivalence across surfaces
+        requirement_ids: [R-I]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Equivalent views reference the same recorded identities in focused tests.
+      - id: I02
+        title: Remove demonstrated competing lifecycle and timing interpretations
+        requirement_ids: [R-I]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: One lifecycle and timing interpretation remains; duplicate owners deleted.
+      - id: I03
+        title: Preserve missing-evidence and redaction semantics
+        requirement_ids: [R-I]
+        acceptance: Unknown facts render as unknown and retained evidence stays redacted in tests.
+  - id: J
+    title: Reusable presentation methods
+    owner: presentation calculation owners
+    depends_on: [I]
+    timeout_seconds: 7200
+    verification: Shared interval, scale, grouping, status, filtering and comparison tests pass; superseded helpers removed with no behavior loss.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [interval and scale calculations, grouping, status tokens, filtering, comparison]
+    non_scope: [universal presentation framework, execution semantics]
+    stop_conditions: [reuse would couple calculations to one renderer]
+    tasks:
+      - id: J01
+        title: Consolidate interval and scale calculations into shared owners
+        requirement_ids: [R-J]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Comparable timing uses one calculation owner in focused tests.
+      - id: J02
+        title: Reuse grouping, status presentation and filtering
+        requirement_ids: [R-J]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Recorded composition distinguished from visual grouping; duplicate filtering removed.
+      - id: J03
+        title: Reuse comparison and selection mapping
+        requirement_ids: [R-J]
+        acceptance: Rendered elements resolve to canonical identities; duration comparison shared.
+  - id: K
+    title: Renderer extensibility
+    owner: presentation renderer owners
+    depends_on: [J]
+    timeout_seconds: 7200
+    verification: Renderer replacement recorded with no execution, Journal or settlement changes; focused renderer tests pass.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [view registration, renderer input contracts, selection and inspector reuse]
+    non_scope: [plugin registry, cross-language rendering framework]
+    stop_conditions: [extension requires new execution authority]
+    tasks:
+      - id: K01
+        title: Isolate renderer-specific behavior behind existing input contracts
+        requirement_ids: [R-K]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Renderers consume canonical presentation input only; selection contract verified.
+      - id: K02
+        title: Demonstrate renderer replacement as localized change
+        requirement_ids: [R-K]
+        acceptance: A visualization change touches only presentation owners; unrelated callers unchanged.
+  - id: L
+    title: Temporal-inspired chronological history
+    owner: backend standalone viewer and frontend history
+    depends_on: [K]
+    timeout_seconds: 7200
+    verification: Event history tests pass for ordering, attempt boundaries, failure highlighting and bounded reads; inspector selection verified.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [chronological event history, relative offsets, failure highlighting, event expansion and filtering]
+    non_scope: [new event authority, Temporal runtime dependency]
+    stop_conditions: [ordering depends on presentation timestamp fabrication]
+    tasks:
+      - id: L01
+        title: Improve chronological readability and causal ordering
+        requirement_ids: [R-L]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Equal or inverted timestamps do not corrupt canonical ordering in tests.
+      - id: L02
+        title: Group related events and highlight failures
+        requirement_ids: [R-L]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Individual evidence remains accessible; failed events easy to locate.
+      - id: L03
+        title: Wire event selection to the existing inspector with bounded history
+        requirement_ids: [R-L]
+        acceptance: Selecting an event opens the correct execution; no full-history materialization added.
+  - id: M
+    title: Horizontal timeline and nested execution
+    owner: timeline presentation owners
+    depends_on: [J, K]
+    timeout_seconds: 7200
+    verification: Timeline tests pass for recorded intervals, Goon grouping, Step and Attempt display, waiting gaps, overlap and unknown timing.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [horizontal timeline, nested intervals, expand/collapse, scale interaction]
+    non_scope: [independent timing authority, fabricated intervals]
+    stop_conditions: [concrete usability gap absent for zoom or fit behavior]
+    tasks:
+      - id: M01
+        title: Display Goon, Step and Attempt intervals on one axis
+        requirement_ids: [R-M]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Duration bars represent recorded evidence; physical attempts distinguishable.
+      - id: M02
+        title: Show waiting periods and overlapping execution
+        requirement_ids: [R-M]
+        acceptance: Real gaps visible; concurrent work aligned on the same axis in tests.
+      - id: M03
+        title: Synchronize timeline selection with event history
+        requirement_ids: [R-M, R-N]
+        acceptance: Timeline and history share execution identities; expand/collapse keeps large structures navigable.
+  - id: N
+    title: Shared investigation experience
+    owner: inspector and navigation owners
+    depends_on: [L, M]
+    timeout_seconds: 7200
+    verification: Selection synchronization, failure focus, log navigation and deep-link tests pass; browser navigation preserves supported context.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [shared selection, inspector reuse, failure focus, log and artifact navigation]
+    non_scope: [competing inspector or selection frameworks]
+    stop_conditions: [view requires a second selection model]
+    tasks:
+      - id: N01
+        title: Synchronize selection across flow, timeline and event history
+        requirement_ids: [R-N]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Switching views retains relevant selection; back, forward and reload preserve supported context.
+      - id: N02
+        title: Improve failure focus with canonical reasons first
+        requirement_ids: [R-N]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Exact failed execution discoverable; canonical reasons precede raw evidence; attempt context preserved.
+  - id: O
+    title: Historical comparison and additional views
+    owner: comparison presentation owners
+    depends_on: [I, J]
+    timeout_seconds: 7200
+    verification: Comparison eligibility tests pass; grid changes recorded only where a concrete repeated-failure gap is demonstrated.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [run comparison, shared scales, failure history, execution grid]
+    non_scope: [new major view without demonstrated benefit, execution authority changes]
+    stop_conditions: [grid gap not demonstrated; proposal rejected without code change]
+    tasks:
+      - id: O01
+        title: Reuse comparable timing and failure history for run comparison
+        requirement_ids: [R-O]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Incompatible executions are not misleadingly compared in tests.
+      - id: O02
+        title: Assess and, only if justified, improve the execution grid
+        requirement_ids: [R-O]
+        acceptance: Repeated failures easier to identify, or rejection recorded with evidence.
+  - id: P
+    title: Standalone viewer consistency
+    owner: backend standalone viewer
+    depends_on: [I, J]
+    timeout_seconds: 7200
+    verification: Standalone projection tests pass for identities, status, timing, ordering and failure meaning; no new runtime dependencies recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [CLI and HTML standalone projection, standalone filtering and inspection]
+    non_scope: [cross-language rendering framework, shared rendering technology requirement]
+    stop_conditions: [semantic parity requires execution-owner change]
+    tasks:
+      - id: P01
+        title: Compare standalone semantics with the application
+        requirement_ids: [R-P]
+        acceptance: Status, timing, ordering and failure meaning equivalent in tests.
+      - id: P02
+        title: Close demonstrated standalone filtering and inspection gaps
+        requirement_ids: [R-P]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Recorded attempts and evidence accessible; search and filters match demonstrated gaps only.
+  - id: Q
+    title: Performance and bounded presentation
+    owner: presentation read owners
+    depends_on: [L, M, P]
+    timeout_seconds: 7200
+    verification: Bounded representative measurement recorded before and after; focused read-boundary tests pass.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [bounded reads, repeated projection, progressive loading, refresh behavior]
+    non_scope: [speculative caching, new infrastructure]
+    stop_conditions: [no measurable redundant work demonstrated]
+    tasks:
+      - id: Q01
+        title: Correct bounded selection and remove redundant transformations
+        requirement_ids: [R-Q]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Expensive work follows appropriate selection; repeated projection removed where demonstrated.
+      - id: Q02
+        title: Verify large execution behavior with representative measurement
+        requirement_ids: [R-Q]
+        acceptance: Comparable before/after evidence recorded; details load only when required.
+  - id: R
+    title: Accessibility and usability
+    owner: presentation owners
+    depends_on: [L, M, N, P]
+    timeout_seconds: 7200
+    verification: Accessibility checks pass on representative paths; keyboard navigation and focus restoration verified in focused tests.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [status communication, visual hierarchy, keyboard navigation, reduced motion, empty and unavailable states]
+    non_scope: [animation-dependent presentation]
+    stop_conditions: [representative path inaccessible without execution change]
+    tasks:
+      - id: R01
+        title: Ensure status meaning is text plus icon, not color alone
+        requirement_ids: [R-R]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Failures and important facts prioritized; full identities discoverable on long names.
+      - id: R02
+        title: Verify keyboard navigation, focus restoration and responsive presentation
+        requirement_ids: [R-R]
+        acceptance: Inspector closure returns focus; narrow displays retain important information.
