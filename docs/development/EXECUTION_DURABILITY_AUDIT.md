@@ -113,6 +113,23 @@ audit; the two gaps found here were fixed in the same change.
   mid-campaign, and independent review. The historical
   verify-all outcome remains `stop_incomplete / bound_scope_changed`.
 
+## Execution liveness and milestones (2026-12-25)
+
+- M1 audit: Runs carry no owner PID; Step process events carry
+  `pid` + `process_identity` (`boot_id:start_ticks`). Run
+  settlement still requires `FleetRunLifecycle` custody proof.
+- M2 detection: `oh-goon runs liveness` audits non-terminal
+  Runs by identity-safe process liveness of the last journal
+  event — `owner_alive`, `owner_dead` (exit 2), or
+  `unverifiable` (never reported healthy). It is read-only and
+  never terminalizes. Live proof: the SIGKILLed
+  `fleet-a7b0e96a…` is detected as `owner_dead`. Settlement of
+  abandoned Runs remains open pending custody-proof recovery.
+- M6: `PlanPhase` now requires `owner` and `verification`, with
+  optional `scope`, `non_scope`, and `stop_conditions`;
+  dependencies must name earlier phases only. Plans without
+  measurable acceptance are rejected at validation.
+
 ## Pre-long-run blockers (2026-12-25)
 
 1. **Interrupted-Run reconciliation (P0, open).** A SIGKILLed
