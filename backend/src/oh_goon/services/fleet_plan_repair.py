@@ -280,6 +280,11 @@ def _has_feedback(step: PlanStepExecution, name: str) -> bool:
     return any(output.name == name and 0 < output.byte_count <= 2048 for output in step.outputs)
 
 
+def _feedback_visible(phase: str | None) -> bool:
+    """Blind phases never see previous verifier feedback."""
+    return phase in {"repair", "regression"}
+
+
 class AgentReviewRepairCampaign:
     """Phase selection policy for the existing bounded Fleet repair driver.
 
@@ -472,7 +477,10 @@ class AgentReviewRepairCampaign:
             if self.adjudication
             else None,
         }
-        if self.regression_feedback is not None:
+        # Blind phases (review, verification) must not receive the
+        # previous verifier's retained failure bytes; only repair
+        # and regression phases may consume regression feedback.
+        if self.regression_feedback is not None and _feedback_visible(self.phase):
             context_data["regression_feedback"] = self.regression_feedback
         if self.goal is not None and self.phase in {"review", "adjudicate", "repair"}:
             if self.progress is None or self.progress.candidate_identity != self.candidate_identity:
