@@ -38,11 +38,18 @@ class PlanTask(ImmutableModel):
 
 
 class PlanPhase(ImmutableModel):
+    """One bounded, independently verifiable milestone."""
+
     id: str = Field(min_length=1, max_length=80)
     title: str = Field(min_length=1, max_length=240)
+    owner: str = Field(min_length=1, max_length=120)
     depends_on: tuple[str, ...] = Field(default=(), max_length=16)
     tasks: tuple[PlanTask, ...] = Field(min_length=1, max_length=64)
     timeout_seconds: float = Field(gt=0, le=86400, allow_inf_nan=False)
+    verification: str = Field(min_length=1, max_length=2000)
+    scope: tuple[str, ...] = Field(default=(), max_length=32)
+    non_scope: tuple[str, ...] = Field(default=(), max_length=32)
+    stop_conditions: tuple[str, ...] = Field(default=(), max_length=32)
 
 
 class ImplementationPlan(ImmutableModel):
@@ -71,12 +78,17 @@ class ImplementationPlan(ImmutableModel):
         if len(set(task_ids)) != len(task_ids):
             raise ValueError("task IDs must be unique")
         known_phases = set(phase_ids)
-        for phase in self.phases:
+        for index, phase in enumerate(self.phases):
             if phase.id in phase.depends_on:
                 raise ValueError(f"phase {phase.id} depends on itself")
             for dependency in phase.depends_on:
                 if dependency not in known_phases:
                     raise ValueError(f"phase {phase.id} depends on unknown phase {dependency}")
+                if dependency not in phase_ids[:index]:
+                    raise ValueError(
+                        f"phase {phase.id} depends on later phase {dependency}; "
+                        "dependencies must be earlier phases"
+                    )
         # Dependency graph must be acyclic (Kahn's algorithm).
         remaining = {phase.id: set(phase.depends_on) for phase in self.phases}
         while remaining:

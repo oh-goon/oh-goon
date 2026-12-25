@@ -612,3 +612,31 @@ def test_timeline_follow_retries_transport_failures_only(
     captured = capsys.readouterr()
     assert "Run fleet-1 — CANCELLED" in captured.out
     assert "Run state unaffected" in captured.err
+
+
+def test_liveness_detects_dead_owner_identity(capsys: pytest.CaptureFixture[str]) -> None:
+    from oh_goon.cli_plan_run_readback import _liveness
+
+    def history(limit: int = 100) -> SimpleNamespace:
+        run = SimpleNamespace(
+            fleet_run_id="fleet-dead", status=SimpleNamespace(value="RUNNING", terminal=False)
+        )
+        return SimpleNamespace(items=[SimpleNamespace(run=run)])
+
+    def events(fleet_run_id: str, after: int = 0, limit: int | None = None) -> SimpleNamespace:
+        event = {
+            "sequence": 7,
+            "event_type": "ProcessStarted",
+            "pid": 999999,
+            "process_identity": "boot:123",
+        }
+        return SimpleNamespace(
+            model_dump=lambda mode="json", **kw: {"events": [event]},
+            has_more=False,
+            next_sequence=7,
+        )
+
+    runtime = SimpleNamespace(runs=SimpleNamespace(history=history, events=events))
+    args = argparse.Namespace(limit=10, as_json=False)
+    assert _liveness(runtime, args) == 2
+    assert "owner_dead" in capsys.readouterr().out

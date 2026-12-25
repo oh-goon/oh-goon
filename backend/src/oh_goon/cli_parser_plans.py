@@ -334,6 +334,11 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
     retire_pi.add_argument("fleet_run_id", help="Exact latest writer Run ID")
     retire_pi.add_argument("--authorize", action="store_true", required=True)
     retire_pi.add_argument("--json", action="store_true", dest="as_json")
+    liveness = plan_subparsers.add_parser(
+        "liveness", help="Detect active Runs whose recorded owner identity is dead"
+    )
+    liveness.add_argument("--limit", type=int, default=100)
+    liveness.add_argument("--json", action="store_true", dest="as_json")
     recovery = plan_subparsers.add_parser(
         "repair-recovery", help="Inspect a campaign's recovery state without starting work"
     )

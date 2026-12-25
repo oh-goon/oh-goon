@@ -1199,7 +1199,83 @@ def _feedback(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
+def _process_identity_alive(pid: int, process_identity: str) -> bool:
+    """Identity-safe liveness: a reused PID must not prove a worker alive."""
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+    except (OSError, IndexError):
+        return False
+    return f"{boot_id}:{start_ticks}" == process_identity
+
+
+def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
+    """Detect active Runs whose recorded owner identity is dead.
+
+    Read-only detection and escalation: this never terminalizes a
+    Run. An active Run whose last journal event carries no process
+    identity is reported as unverifiable, never as healthy.
+    """
+    page = runtime.runs.history(limit=getattr(args, "limit", 100))
+    findings: list[dict[str, Any]] = []
+    for item in page.items:
+        run = item.run
+        if run.status.terminal:
+            continue
+        after = 0
+        last_event: dict[str, Any] | None = None
+        while True:
+            batch = runtime.runs.events(run.fleet_run_id, after=after, limit=100)
+            events = batch.model_dump(mode="json")["events"]
+            if events:
+                last_event = events[-1]
+            if not batch.has_more or batch.next_sequence <= after:
+                break
+            after = batch.next_sequence
+        pid = last_event.get("pid") if isinstance(last_event, dict) else None
+        identity = last_event.get("process_identity") if isinstance(last_event, dict) else None
+        if isinstance(pid, int) and isinstance(identity, str):
+            classification = (
+                "owner_alive" if _process_identity_alive(pid, identity) else "owner_dead"
+            )
+        else:
+            classification = "unverifiable"
+        findings.append(
+            {
+                "fleet_run_id": run.fleet_run_id,
+                "status": run.status.value,
+                "classification": classification,
+                "last_event_sequence": last_event.get("sequence") if last_event else None,
+                "last_event_type": last_event.get("type") if last_event else None,
+            }
+        )
+    abandoned = [f for f in findings if f["classification"] == "owner_dead"]
+    if args.as_json:
+        _print_json(
+            {
+                "schema": "oh-goon.run-liveness/v1",
+                "active_runs": len(findings),
+                "abandoned": len(abandoned),
+                "unverifiable": sum(1 for f in findings if f["classification"] == "unverifiable"),
+                "runs": findings,
+            }
+        )
+    else:
+        for finding in findings:
+            print(
+                f"{finding['fleet_run_id']} {finding['status']} {finding['classification']}"
+                f" last_event={finding['last_event_sequence']}"
+            )
+        if abandoned:
+            print(f"{len(abandoned)} abandoned Run(s) detected; reconciliation required.")
+        elif not findings:
+            print("No active Runs.")
+    return 2 if abandoned else 0
+
+
 _READ_COMMANDS = {
+    "liveness": _liveness,
     "list": _history,
     "show": _status,
     "explain": _explain,

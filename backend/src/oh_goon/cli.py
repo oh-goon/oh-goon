@@ -816,7 +816,7 @@ def _main(
                 else "observation"
             ),
             as_json=args.as_json,
-            readback_id=args.fleet_run_id,
+            readback_id=getattr(args, "fleet_run_id", None),
         )
     else:
         if resource_handoff is not None:

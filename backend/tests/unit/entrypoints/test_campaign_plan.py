@@ -27,6 +27,8 @@ requirements:
 phases:
   - id: phase-1
     title: Contract hardening
+    owner: backend contract owner
+    verification: Focused contract tests pass.
     tasks:
       - id: T1
         title: Harden the contract
@@ -36,6 +38,8 @@ phases:
     timeout_seconds: 3600
   - id: phase-2
     title: Verification
+    owner: independent verification
+    verification: Independent verification recorded.
     depends_on: [phase-1]
     tasks:
       - id: T2
@@ -110,3 +114,18 @@ def test_validate_rejects_duplicate_keys_and_cycles(tmp_path: Path) -> None:
 def test_digest_is_deterministic() -> None:
     plan = ImplementationPlan.model_validate(__import__("yaml").safe_load(VALID_PLAN))
     assert implementation_plan_digest(plan) == implementation_plan_digest(plan)
+
+
+def test_validate_rejects_phase_without_owner(tmp_path: Path) -> None:
+    plan = VALID_PLAN.replace("    owner: backend contract owner\n", "")
+    assert main(["campaign", "plan", "validate", str(_write(tmp_path, plan))]) != 0
+
+
+def test_validate_rejects_phase_without_verification(tmp_path: Path) -> None:
+    plan = VALID_PLAN.replace("    verification: Focused contract tests pass.\n", "")
+    assert main(["campaign", "plan", "validate", str(_write(tmp_path, plan))]) != 0
+
+
+def test_validate_rejects_forward_dependency(tmp_path: Path) -> None:
+    plan = VALID_PLAN.replace("depends_on: [phase-1]", "depends_on: [phase-2]")
+    assert main(["campaign", "plan", "validate", str(_write(tmp_path, plan))]) != 0
