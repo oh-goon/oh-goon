@@ -1210,12 +1210,41 @@ def _process_identity_alive(pid: int, process_identity: str) -> bool:
     return f"{boot_id}:{start_ticks}" == process_identity
 
 
-def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
-    """Detect active Runs whose recorded owner identity is dead.
+# Last-event types that carry no live Step process by design: the
+# Run may be between Steps, collecting output, or settling
+# descendants. A dead process here is normal, not abandonment.
+_TRANSITION_EVENT_TYPES = frozenset(
+    {
+        "RUN_STARTED",
+        "REPOSITORY_STARTED",
+        "STEP_REACHED",
+        "STEP_STARTED",
+        "STEP_ATTEMPT_CREATED",
+        "PROCESS_STARTING",
+        "PROCESS_EXITED",
+        "DESCENDANTS_QUIESCENT",
+        "OUTPUT_FINALIZED",
+        "OUTPUT_ABANDONED",
+        "OUTPUT_QUARANTINED",
+        "STEP_SUCCEEDED",
+        "STEP_FAILED",
+        "STEP_SKIPPED",
+        "STEP_CANCELLED",
+        "REPOSITORY_COMPLETED",
+        "RUN_RESOURCES_OBSERVED",
+        "RUN_CANCEL_REQUESTED",
+    }
+)
 
-    Read-only detection and escalation: this never terminalizes a
-    Run. An active Run whose last journal event carries no process
-    identity is reported as unverifiable, never as healthy.
+
+def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
+    """Audit Step-process evidence for active Runs.
+
+    This observes the last journal event only. A Step process
+    identity is not Run-owner identity: a completed Step's dead
+    process is normal between Steps. Only a dead process on a
+    PROCESS_STARTED/TERMINATION_REQUESTED event escalates as
+    `step_owner_lost`. Read-only; never terminalizes a Run.
     """
     page = runtime.runs.history(limit=getattr(args, "limit", 100))
     findings: list[dict[str, Any]] = []
@@ -1233,12 +1262,20 @@ def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             if not batch.has_more or batch.next_sequence <= after:
                 break
             after = batch.next_sequence
+        event_type = last_event.get("event_type") if isinstance(last_event, dict) else None
         pid = last_event.get("pid") if isinstance(last_event, dict) else None
         identity = last_event.get("process_identity") if isinstance(last_event, dict) else None
-        if isinstance(pid, int) and isinstance(identity, str):
-            classification = (
-                "owner_alive" if _process_identity_alive(pid, identity) else "owner_dead"
-            )
+        if event_type in ("PROCESS_STARTED", "TERMINATION_REQUESTED"):
+            if isinstance(pid, int) and isinstance(identity, str):
+                classification = (
+                    "step_process_active"
+                    if _process_identity_alive(pid, identity)
+                    else "step_owner_lost"
+                )
+            else:
+                classification = "unverifiable"
+        elif event_type in _TRANSITION_EVENT_TYPES:
+            classification = "between_steps"
         else:
             classification = "unverifiable"
         findings.append(
@@ -1247,16 +1284,16 @@ def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 "status": run.status.value,
                 "classification": classification,
                 "last_event_sequence": last_event.get("sequence") if last_event else None,
-                "last_event_type": last_event.get("type") if last_event else None,
+                "last_event_type": event_type,
             }
         )
-    abandoned = [f for f in findings if f["classification"] == "owner_dead"]
+    escalations = [f for f in findings if f["classification"] == "step_owner_lost"]
     if args.as_json:
         _print_json(
             {
                 "schema": "oh-goon.run-liveness/v1",
                 "active_runs": len(findings),
-                "abandoned": len(abandoned),
+                "escalations": len(escalations),
                 "unverifiable": sum(1 for f in findings if f["classification"] == "unverifiable"),
                 "runs": findings,
             }
@@ -1265,13 +1302,13 @@ def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         for finding in findings:
             print(
                 f"{finding['fleet_run_id']} {finding['status']} {finding['classification']}"
-                f" last_event={finding['last_event_sequence']}"
+                f" last_event={finding['last_event_sequence']} ({finding['last_event_type']})"
             )
-        if abandoned:
-            print(f"{len(abandoned)} abandoned Run(s) detected; reconciliation required.")
+        if escalations:
+            print(f"{len(escalations)} Step owner(s) lost; reconciliation required.")
         elif not findings:
             print("No active Runs.")
-    return 2 if abandoned else 0
+    return 2 if escalations else 0
 
 
 _READ_COMMANDS = {
