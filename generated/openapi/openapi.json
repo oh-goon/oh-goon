@@ -32622,6 +32622,18 @@
             "pattern": "^[A-Za-z0-9_.:-]{1,100}$",
             "title": "Finding Id",
             "type": "string"
+          },
+          "requirement_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_.:-]{1,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement Id"
           }
         },
         "required": [
