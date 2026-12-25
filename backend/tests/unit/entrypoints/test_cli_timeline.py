@@ -711,17 +711,30 @@ def test_logs_unavailable_falls_back_to_durable_failure_summary(
     assert "python-ruff.ruff [FAILED] exit=2 reason=OPERATION_FAILED" in out
 
 
-def test_new_consumer_renders_failure_facts_from_projection_without_interpretation() -> None:
+def test_new_consumer_renders_failure_facts_from_projection_without_interpretation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """S05 extension exercise: a hypothetical new consumer obtains
     failure identity, status and output availability solely from
     run_handoff_projection, with no interpretation logic of its own."""
     from oh_goon.cli_plan_run_readback import run_handoff_projection
 
+    monkeypatch.setattr(
+        "oh_goon.cli_plan_run_readback.handoff_evidence", lambda detail: {}
+    )
+
     detail = SimpleNamespace(
         feedback=SimpleNamespace(model_dump=lambda **k: {}),
-        run=SimpleNamespace(fleet_run_id="fleet-1", status=SimpleNamespace(value="COMPLETED")),
-        execution=SimpleNamespace(),
+        run=SimpleNamespace(
+            fleet_run_id="fleet-1",
+            status=SimpleNamespace(value="COMPLETED"),
+            progress=SimpleNamespace(model_dump=lambda **k: {}),
+        ),
+        execution=SimpleNamespace(
+            rerun_from_run_id=None, readmitted_from_run_id=None
+        ),
         journal_revision=3,
+        campaign_journal=None,
         outcome=SimpleNamespace(value="ATTENTION_REQUIRED"),
         game_tape=SimpleNamespace(
             plan_id="plan-1",
