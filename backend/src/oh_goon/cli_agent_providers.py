@@ -312,13 +312,17 @@ def _warmup_decision(
 ) -> dict[str, Any]:
     """One actionable verdict from warmup facts; never qualification.
 
-    Version-qualified harnesses are preferred within each tier so an
-    unqualified harness installed first (e.g. an old Codex) does not
-    shadow a qualified one; insertion order breaks remaining ties.
+    Native-first preference is OpenCode, then Pi, then Codex, with
+    version-qualified harnesses preferred within each rank so an
+    unqualified harness does not shadow a qualified one.
     """
+    preference = {"opencode": 0, "pi": 1, "codex": 2}
     ordered = sorted(
         harnesses.items(),
-        key=lambda item: 0 if item[1].get("service_version_qualified") else 1,
+        key=lambda item: (
+            preference.get(item[0], 3),
+            0 if item[1].get("service_version_qualified") else 1,
+        ),
     )
     default_profile = defaults.get("default_native_profile")
     for name, entry in ordered:
@@ -835,6 +839,38 @@ def _opencode_global_config_paths(environment: Any) -> list[Path]:
     return candidates
 
 
+def _strip_jsonc_comments(text: str) -> str:
+    """Remove JSONC line comments without touching string contents."""
+    out: list[str] = []
+    index = 0
+    in_string = False
+    escaped = False
+    while index < len(text):
+        char = text[index]
+        if in_string:
+            out.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            index += 1
+            continue
+        if char == '"':
+            in_string = True
+            out.append(char)
+            index += 1
+            continue
+        if char == "/" and index + 1 < len(text) and text[index + 1] == "/":
+            while index < len(text) and text[index] != "\n":
+                index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
 def _discover_opencode_default(environment: Any) -> dict[str, Any] | None:
     """Read only provider names, base URLs and model IDs from OpenCode's
     own global configuration. Key values are never read or copied; the
@@ -847,7 +883,7 @@ def _discover_opencode_default(environment: Any) -> dict[str, Any] | None:
         except (OSError, UnicodeError):
             continue
         if path.suffix == ".jsonc":
-            raw = re.sub(r"//[^\n]*", "", raw)
+            raw = _strip_jsonc_comments(raw)
             raw = re.sub(r",(\s*[}\]])", r"\1", raw)
         try:
             data = json.loads(raw)
@@ -898,12 +934,26 @@ def _derive_opencode_inference(
         return None
     provider_name = discovered["provider"]
     if provider_name in config.providers:
-        # The catalog already knows this provider; select its model
-        # profile only when it matches the harness default.
+        # The catalog already knows this provider. The harness
+        # configuration stays authoritative: if its default model or
+        # endpoint has drifted from the catalog entry, refuse rather
+        # than silently execute against stale derived metadata.
+        existing = config.providers[provider_name]
+        if existing.base_url != discovered["base_url"]:
+            raise AgentProviderError(
+                f"OpenCode provider {provider_name!r} now points at "
+                f"{discovered['base_url']!r} but the catalog records "
+                f"{existing.base_url!r}; re-derive by removing the stale "
+                "catalog entry or select --inference-profile explicitly."
+            )
         for name, model in config.models.items():
             if model.provider == provider_name and model.model == discovered["model"]:
                 return config, name
-        return None
+        raise AgentProviderError(
+            f"OpenCode default model {discovered['model']!r} is not in "
+            f"the catalog for provider {provider_name!r}; select "
+            "--inference-profile explicitly or update the catalog."
+        )
     if discovered["has_inline_key"] and not getattr(args, "api_key_env", None):
         raise AgentProviderError(
             f"OpenCode provider {provider_name!r} uses an inline key in its own "

@@ -417,6 +417,59 @@ def test_setup_derives_inference_from_opencode_global_config(
     )
 
 
+def test_discover_opencode_default_parses_jsonc_without_corrupting_urls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import oh_goon.cli_agent_providers as providers_cli
+
+    config_dir = tmp_path / ".config" / "opencode"
+    config_dir.mkdir(parents=True)
+    (config_dir / "opencode.jsonc").write_text(
+        '{\n'
+        '  // default model\n'
+        '  "model": "blv-direct-calls/muse-glimmer-1-5", // trailing\n'
+        '  "providers": {\n'
+        '    "blv-direct-calls": {\n'
+        '      "settings": { "baseURL": "https://inference.example/v1" },\n'
+        '      "models": { "muse-glimmer-1-5": {} }\n'
+        '    }\n'
+        '  }\n'
+        '}\n'
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    discovered = providers_cli._discover_opencode_default({})
+    assert discovered is not None
+    assert discovered["base_url"] == "https://inference.example/v1"
+    assert discovered["model"] == "muse-glimmer-1-5"
+
+
+def test_warmup_prefers_opencode_then_pi_then_codex() -> None:
+    import oh_goon.cli_agent_providers as providers_cli
+
+    def entry(ready_profiles: list[str]) -> dict:
+        return {
+            "status": "present",
+            "ready": bool(ready_profiles),
+            "ready_profiles": ready_profiles,
+            "profiles": [],
+            "blockers": [],
+            "next_step": "setup",
+            "service_version_qualified": False,
+        }
+
+    harnesses = {
+        "codex": entry(["codex-managed"]),
+        "pi": entry(["pi-managed"]),
+        "opencode": entry(["opencode-managed"]),
+    }
+    decision = providers_cli._warmup_decision(harnesses, {"default_native_profile": None})
+    assert decision["harness"] == "opencode"
+    harnesses["opencode"] = entry([])
+    decision = providers_cli._warmup_decision(harnesses, {"default_native_profile": None})
+    assert decision["harness"] == "pi"
+
+
 def test_warmup_bubblewrap_backend_ready_without_overlay_src(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
