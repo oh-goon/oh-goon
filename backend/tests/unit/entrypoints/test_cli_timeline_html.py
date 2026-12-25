@@ -227,3 +227,13 @@ def test_html_shows_wait_and_overlap_from_projection() -> None:
     )
     document = render_timeline_html(timeline, show_attempts=False)
     assert "waited" in document and "12.5" in document
+
+
+def test_html_status_classes_cover_recorded_terminal_statuses() -> None:
+    from oh_goon.cli_timeline_html import _status_class
+
+    assert _status_class("FAILED") == "failed"
+    assert _status_class("PASSED") == "passed"
+    assert _status_class("SKIPPED") == "skipped"
+    assert _status_class("COMPLETED") == "passed"
+    assert _status_class("PLANNED") == ""

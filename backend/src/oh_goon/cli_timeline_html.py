@@ -113,7 +113,13 @@ def _esc(value: Any) -> str:
 
 
 def _status_class(status: str) -> str:
-    return {"FAILED": "failed", "PASSED": "passed", "RUNNING": "running"}.get(status, "")
+    return {
+        "FAILED": "failed",
+        "PASSED": "passed",
+        "RUNNING": "running",
+        "SKIPPED": "skipped",
+        "COMPLETED": "passed",
+    }.get(status, "")
 
 
 def _duration(value: Any) -> str:
