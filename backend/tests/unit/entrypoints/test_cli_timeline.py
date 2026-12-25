@@ -609,6 +609,57 @@ def test_timeline_follow_duration_window_exits_without_terminal_event(
     assert "Observation window elapsed" in capsys.readouterr().err
 
 
+def test_timeline_follow_waits_for_delayed_admission(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """U04: a pre-allocated identity not yet recorded by the detached
+    child is an admission delay, not an observation failure."""
+    from oh_goon.core.errors import RunNotFound
+
+    runtime = _fake_runtime(
+        [
+            _fake_batch(
+                [_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")],
+                has_more=True,
+                next_sequence=1,
+            ),
+            _fake_batch(
+                [_event(2, "RUN_COMPLETED", "2026-12-23T10:00:10.000000Z")],
+                has_more=False,
+                next_sequence=2,
+            ),
+        ]
+    )
+    original_events = runtime.runs.events
+    state = {"misses": 2}
+
+    def events_with_delay(*a: object, **k: object) -> object:
+        if state["misses"]:
+            state["misses"] -= 1
+            raise RunNotFound("Run not yet recorded")
+        return original_events(*a, **k)
+
+    runtime.runs.events = events_with_delay
+    monkeypatch.setattr("oh_goon.cli_plan_run_readback.time.sleep", lambda *_: None)
+    args = argparse.Namespace(
+        command="runs",
+        runs_command="timeline",
+        fleet_run_id="fleet-1",
+        follow=True,
+        duration_seconds=None,
+        event=None,
+        all_events=False,
+        as_json=False,
+        chain=False,
+        attempts=False,
+        html=None,
+        open=False,
+        force=False,
+    )
+    assert _timeline(runtime, args) == 0
+    assert "COMPLETED" in capsys.readouterr().out
+
+
 def test_timeline_follow_rerenders_until_terminal_event(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

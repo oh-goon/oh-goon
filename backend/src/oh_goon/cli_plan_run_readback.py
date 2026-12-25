@@ -666,6 +666,27 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 try:
                     batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
                     consecutive_failures = 0
+                except RunNotFound:
+                    # Detached admission allocates the identity before
+                    # the child records the Run. A not-yet-recorded
+                    # identity is an admission delay, not an invalid
+                    # observation: wait briefly (bounded by the
+                    # observation window or a 60s admission grace)
+                    # instead of failing the observation.
+                    grace_deadline = observation_started + 60.0
+                    if duration_seconds is not None and (
+                        time.monotonic() - observation_started >= duration_seconds
+                    ):
+                        print(
+                            "Observation window elapsed before the Run was "
+                            "recorded; the detached child may still admit it.",
+                            file=sys.stderr,
+                        )
+                        return 0
+                    if time.monotonic() >= grace_deadline:
+                        raise
+                    time.sleep(0.5)
+                    continue
                 except OSError as exc:
                     # Transport failures only: domain refusals are
                     # permanent and must not be retried here.

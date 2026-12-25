@@ -18,7 +18,6 @@ import argparse
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import signal
 import subprocess
@@ -117,55 +116,6 @@ def _loop_unit_name(args: argparse.Namespace) -> str:
     return f"oh-goon-loop-{digest}"
 
 
-def _discovery_handle(args: argparse.Namespace) -> dict[str, str] | None:
-    """Derive a durable discovery handle from the run configuration alone.
-
-    Pre-runtime and best-effort: the configuration is parsed with the
-    original run-configuration owner, but no runtime, registry or
-    journal is consulted. A single-repository selection yields the
-    stable ``repository_id`` for its canonical target path. The
-    recorded Plan identity (the ``fleet-plan-`` digest written by
-    admission) is not derivable pre-runtime, so the handle scopes
-    discovery by repository only through ``runs list`` and leaves
-    exact Run selection to the caller once a Run appears. Missing
-    or invalid configurations have no derivable handle; those
-    return ``None`` so admission still proceeds and the detached
-    child reports any rejection itself. The handle never claims
-    execution success.
-    """
-    try:
-        from oh_goon.core.product_identity import repository_id
-        from oh_goon.services.run_configuration import load_run_configuration
-
-        configuration = Path(args.configuration)
-        snapshot = load_run_configuration(configuration)
-        if snapshot.selection.target.repository is None:
-            return None
-        target = Path(snapshot.selection.target.repository)
-        resolved = target if target.is_absolute() else snapshot.root / target
-        repository = repository_id(resolved)
-    except Exception:
-        # Discovery is advisory: admission already succeeded and the
-        # child owns configuration rejection, so never fail here.
-        return None
-    return {
-        "repository_id": repository,
-        "configuration": str(configuration),
-        "discovery_command": shlex.join(
-            [
-                "oh-goon",
-                "runs",
-                "list",
-                "--repository-id",
-                repository,
-                "--limit",
-                "1",
-                "--json",
-            ]
-        ),
-    }
-
-
 def _admit_detached_unit(
     *,
     unit: str,
@@ -173,7 +123,7 @@ def _admit_detached_unit(
     as_json: bool,
     label: str,
     continuation: str,
-    discovery: dict[str, str] | None = None,
+    fleet_run_id: str | None = None,
 ) -> int:
     """Admit one detached child under a named ``systemd --user`` unit.
 
@@ -181,12 +131,10 @@ def _admit_detached_unit(
     loops and detached single Runs. Admission is fail-closed: without
     ``systemd-run`` the child is not started foreground as a silent
     fallback. A successful ``systemd-run`` proves only service
-    admission; the detached child still has to admit its Run, and Run
-    identities appear in the unit journal. The report therefore never
-    claims execution success. An optional pre-runtime discovery
-    handle (see ``_discovery_handle``) is attached unchanged: it
-    names the ``runs timeline --last`` scope for the admitted Run
-    without waiting for completion.
+    admission; the detached child still has to admit its Run. When
+    the caller allocated the canonical Run identity before launch
+    (single Runs), the report returns that exact identity so the
+    caller can observe immediately without discovery inference.
     """
     systemd_run = shutil.which("systemd-run")
     if systemd_run is None:
@@ -224,16 +172,17 @@ def _admit_detached_unit(
             "status_command": f"systemctl --user status {unit}",
             "logs_command": f"journalctl --user -u {unit} -f",
         }
-        if discovery is not None:
-            report.update(discovery)
+        if fleet_run_id is not None:
+            report["fleet_run_id"] = fleet_run_id
+            report["observe_command"] = f"oh-goon runs timeline {fleet_run_id} --follow"
         print(json.dumps(report, sort_keys=True))
         return 0
     print(f"service admitted: {unit} (Run admission is reported by the child)")
     print(f"status: systemctl --user status {unit}")
     print(f"logs: journalctl --user -u {unit} -f")
-    if discovery is not None:
-        print(f"discovery: {discovery['discovery_command']}")
-        print(f"repository_id: {discovery['repository_id']}")
+    if fleet_run_id is not None:
+        print(f"fleet_run_id: {fleet_run_id}")
+        print(f"observe: oh-goon runs timeline {fleet_run_id} --follow")
     print(continuation)
     return 0
 
@@ -339,16 +288,32 @@ def _detach_run(args: argparse.Namespace, executable: str) -> int:
     runs the same ``run`` command without ``--detach`` under a named
     ``systemd --user`` unit, so closing the terminal or shell cannot
     kill the Run. Without ``systemd-run`` admission is refused
-    fail-closed; there is no foreground fallback, and a successful
-    admission reports the unit only, never execution success.
+    fail-closed; there is no foreground fallback.
+
+    The canonical Run identity is allocated here, before launch, and
+    handed to the child through the existing ``--fleet-run-id``
+    handoff, so a successful admission returns the exact identity
+    the child will record. An unlaunched allocation is simply
+    unused; it creates no Run record.
     """
+    from oh_goon.core.product_identity import new_fleet_run_id
+
+    supervise = getattr(args, "supervise_repair", None) or ()
+    run_id = (
+        str(supervise[0])
+        if supervise
+        else str(getattr(args, "fleet_run_id", None) or new_fleet_run_id())
+    )
+    child_args = argparse.Namespace(**vars(args))
+    if not supervise and not getattr(args, "fleet_run_id", None):
+        child_args.fleet_run_id = run_id
     return _admit_detached_unit(
         unit=_run_unit_name(args),
-        child=_run_detach_child(args, executable),
+        child=_run_detach_child(child_args, executable),
         as_json=bool(getattr(args, "as_json", False)),
         label="run",
         continuation="The Run continues if this terminal closes.",
-        discovery=_discovery_handle(args),
+        fleet_run_id=run_id,
     )
 
 

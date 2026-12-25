@@ -351,7 +351,14 @@ def test_detach_run_json_admission_is_one_json_value_without_success_claim(
     _fake_systemd_run(monkeypatch)
     assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
     report = json.loads(capsys.readouterr().out)
-    assert set(report) == {"detached", "unit", "status_command", "logs_command"}
+    assert set(report) == {
+        "detached",
+        "unit",
+        "status_command",
+        "logs_command",
+        "fleet_run_id",
+        "observe_command",
+    }
     assert report["detached"] is True
     assert report["unit"].startswith("oh-goon-run-")
     assert report["status_command"] == f"systemctl --user status {report['unit']}"
@@ -398,29 +405,47 @@ def _expected_repository_id(path: Path) -> str:
     return repository_id(path)
 
 
-def test_detach_run_json_admission_includes_discovery_handle(
+def test_detach_run_json_admission_returns_allocated_identity(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    _fake_systemd_run(monkeypatch)
+    captured = _fake_systemd_run(monkeypatch)
     monkeypatch.chdir(tmp_path)
     _write_configuration(tmp_path)
     assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
     report = json.loads(capsys.readouterr().out)
-    expected_repository = _expected_repository_id(tmp_path / "repository")
-    assert report["repository_id"] == expected_repository
-    assert report["configuration"] == "run.yml"
-    # The recorded Plan identity is a fleet-plan digest written by
-    # admission, so discovery scopes by repository only.
-    assert "plan_id" not in report
-    assert report["discovery_command"] == (
-        "oh-goon runs list "
-        f"--repository-id {expected_repository} --limit 1 --json"
-    )
     assert report["detached"] is True
     assert report["unit"].startswith("oh-goon-run-")
+    run_id = report["fleet_run_id"]
+    assert run_id.startswith("fleet-")
+    assert report["observe_command"] == f"oh-goon runs timeline {run_id} --follow"
+    # The child is handed the exact allocated identity.
+    child = captured[0][captured[0].index("/venv/bin/oh-goon"):]
+    assert child[:3] == ["/venv/bin/oh-goon", "run", "run.yml"]
+    assert "--fleet-run-id" in child
+    assert child[child.index("--fleet-run-id") + 1] == run_id
 
 
-def test_detach_run_text_admission_includes_discovery_command(
+def test_detach_run_preserves_caller_supplied_identity(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_systemd_run(monkeypatch)
+    assert cli_loop._detach_run(_run_args(fleet_run_id="fleet-caller"), "/venv/bin/oh-goon") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["fleet_run_id"] == "fleet-caller"
+
+
+def test_detach_run_allocations_are_unique(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_systemd_run(monkeypatch)
+    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
+    first = json.loads(capsys.readouterr().out)["fleet_run_id"]
+    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
+    second = json.loads(capsys.readouterr().out)["fleet_run_id"]
+    assert first != second
+
+
+def test_detach_run_text_admission_reports_identity(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     _fake_systemd_run(monkeypatch)
@@ -428,78 +453,18 @@ def test_detach_run_text_admission_includes_discovery_command(
     _write_configuration(tmp_path)
     assert cli_loop._detach_run(_run_args(as_json=False), "/venv/bin/oh-goon") == 0
     out = capsys.readouterr().out
-    expected_repository = _expected_repository_id(tmp_path / "repository")
-    assert (
-        f"discovery: oh-goon runs list "
-        f"--repository-id {expected_repository} --limit 1 --json"
-    ) in out
-    assert f"repository_id: {expected_repository}" in out
+    run_id = next(
+        line.split(": ", 1)[1]
+        for line in out.splitlines()
+        if line.startswith("fleet_run_id: ")
+    )
+    assert run_id.startswith("fleet-")
+    assert f"observe: oh-goon runs timeline {run_id} --follow" in out
     assert "succeeded" not in out.lower()
-
-
-def test_discovery_handle_resolves_relative_target_from_configuration_root(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    _write_configuration(
-        tmp_path,
-        target="target: {repository: ../repository}",
-        relative=Path("work/run.yml"),
-    )
-    handle = cli_loop._discovery_handle(_run_args(configuration=Path("work/run.yml")))
-    assert handle is not None
-    assert handle["repository_id"] == _expected_repository_id(tmp_path / "repository")
-    assert handle["configuration"] == "work/run.yml"
-
-
-def test_discovery_handle_scopes_by_repository_for_file_plans(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    _write_configuration(
-        tmp_path,
-        source="source: {kind: file-plan, path: plan.yml}",
-        target=f"target: {{repository: {tmp_path / 'repository'}}}",
-    )
-    handle = cli_loop._discovery_handle(_run_args())
-    assert handle is not None
-    assert handle["repository_id"] == _expected_repository_id(tmp_path / "repository")
-    assert handle["discovery_command"].startswith("oh-goon runs list ")
-
-
-def test_discovery_handle_omitted_for_multi_repository(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    _write_configuration(
-        tmp_path,
-        target="target: {repositories: [repository-a, repository-b]}",
-    )
-    assert cli_loop._discovery_handle(_run_args()) is None
-    # A single-repository selection yields a handle regardless of
-    # source kind; discovery scopes by repository only.
-    _write_configuration(tmp_path, source="source: {kind: repository-goon}")
-    assert cli_loop._discovery_handle(_run_args()) is not None
 
 
 def test_run_unit_names_are_unique_per_admission() -> None:
     assert cli_loop._run_unit_name(_run_args()) != cli_loop._run_unit_name(_run_args())
-
-
-def test_detach_run_admission_without_discoverable_configuration_omits_handle(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    _fake_systemd_run(monkeypatch)
-    monkeypatch.chdir(tmp_path)
-    # Missing configuration: detachment still admits; the child reports.
-    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
-    report = json.loads(capsys.readouterr().out)
-    assert set(report) == {"detached", "unit", "status_command", "logs_command"}
-    # Invalid configuration: same best-effort omission, no admission failure.
-    (tmp_path / "run.yml").write_text("not: [valid\n", encoding="utf-8")
-    assert cli_loop._detach_run(_run_args(), "/venv/bin/oh-goon") == 0
-    report = json.loads(capsys.readouterr().out)
-    assert "discovery_command" not in report
 
 
 def test_run_parser_accepts_detach_defaulting_off() -> None:
