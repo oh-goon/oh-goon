@@ -829,6 +829,29 @@ def _logs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print(f"Fleet Run ID: {batch.fleet_run_id}")
         print(f"Live output: {batch.state}")
         _print_log_batch(batch)
+        if batch.state == "UNAVAILABLE" and not follow:
+            # Raw output is transient and process-local by design; after
+            # settlement it is gone. Fall back to durable Game Tape
+            # failure identity so diagnosis does not require raw logs.
+            try:
+                detail = runtime.runs.get(args.fleet_run_id)
+            except Exception:
+                detail = None
+            if detail is not None:
+                print("Durable failure summary (raw output is transient; see runs explain):")
+                for repository in detail.game_tape.repositories:
+                    for step in repository.steps:
+                        if step.status.value in {"FAILED", "CANCELLED"}:
+                            reason = (
+                                step.failure.reason_code
+                                if getattr(step, "failure", None) is not None
+                                else None
+                            )
+                            print(
+                                f"  {step.step_id} [{step.status.value}] "
+                                f"exit={step.exit_code}"
+                                + (f" reason={reason}" if reason else "")
+                            )
         if follow:
             try:
                 while batch.state == "ACTIVE":

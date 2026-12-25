@@ -660,6 +660,54 @@ def test_timeline_follow_waits_for_delayed_admission(
     assert "COMPLETED" in capsys.readouterr().out
 
 
+def test_logs_unavailable_falls_back_to_durable_failure_summary(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """B02: after settlement, raw output is transient by design; logs
+    must still surface durable failure identity instead of silence."""
+    from types import SimpleNamespace
+
+    from oh_goon.cli_plan_run_readback import _logs
+
+    batch = SimpleNamespace(
+        fleet_run_id="fleet-1",
+        available=False,
+        state="UNAVAILABLE",
+        next_sequence=0,
+        retained_from_sequence=0,
+        dropped_chunk_count=0,
+        chunks=[],
+        model_dump=lambda mode="json": {},
+    )
+    step = SimpleNamespace(
+        step_id="python-ruff.ruff",
+        status=SimpleNamespace(value="FAILED"),
+        exit_code=2,
+        failure=SimpleNamespace(reason_code="OPERATION_FAILED"),
+    )
+    detail = SimpleNamespace(
+        game_tape=SimpleNamespace(
+            repositories=[SimpleNamespace(steps=[step])]
+        )
+    )
+    runtime = SimpleNamespace(
+        runs=SimpleNamespace(
+            game_tape_live_output=lambda *a, **k: batch,
+            get=lambda *a, **k: detail,
+        )
+    )
+    args = argparse.Namespace(
+        fleet_run_id="fleet-1", after=0, follow=False, as_json=False
+    )
+    # UNAVAILABLE keeps its distinct exit code; the durable summary
+    # is advisory context, not a claim that raw logs are available.
+    assert _logs(runtime, args) == 3
+    out = capsys.readouterr().out
+    assert "Live output: UNAVAILABLE" in out
+    assert "Durable failure summary" in out
+    assert "python-ruff.ruff [FAILED] exit=2 reason=OPERATION_FAILED" in out
+
+
 def test_timeline_follow_rerenders_until_terminal_event(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -18,11 +18,10 @@ sleep-polling):
    proves only service admission; it never claims execution success.
    Without `systemd-run`, admission is refused fail-closed — there is no
    foreground fallback.
-2. **Discover:** run the returned `discovery_command`
-   (`oh-goon runs list --repository-id <id> --limit 1 --json`) to obtain
-   the admitted Run's identity. The recorded Plan identity is a
-   `fleet-plan-` digest written by admission, so discovery scopes by
-   repository only.
+2. **Identify:** admission returns the exact canonical `fleet_run_id`
+   (allocated before launch and handed to the child through the
+   existing `--fleet-run-id` handoff). No discovery inference is
+   needed; observe by that identity directly.
 3. **Observe:** `oh-goon runs timeline <run-id> --follow` streams phase
    progression from the canonical Journal until the Run settles.
    `runs steps` and `runs logs` read settled state.
