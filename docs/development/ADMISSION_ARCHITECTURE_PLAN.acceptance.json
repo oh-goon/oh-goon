@@ -1,0 +1,16 @@
+{
+  "accepted_at": "2026-12-25T17:44:35.742930+00:00",
+  "digest": "sha256:7a91dbec6e443c07586917174698ea1e1237d802c4c4669a75f02250120109ad",
+  "phases": [
+    "B01",
+    "B02",
+    "B03",
+    "B04",
+    "B05",
+    "B06",
+    "B07",
+    "B08"
+  ],
+  "plan_id": "admission-architecture-closure",
+  "revision": 1
+}

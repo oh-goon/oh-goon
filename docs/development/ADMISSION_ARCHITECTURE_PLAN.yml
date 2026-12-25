@@ -1,0 +1,162 @@
+schema_version: oh-goon.implementation-plan/v1
+kind: implementation
+plan_id: admission-architecture-closure
+revision: 1
+objective: >-
+  Close the admission-architecture findings: canonical identity
+  allocated at admission, post-settlement diagnostic fallback,
+  accurate phase-digest semantics, audited evidence re-admission,
+  and architecture reduction.
+requirements:
+  - id: R-B01
+    statement: Detached admission returns the canonical Run identity allocated before launch.
+    acceptance: Admission report carries fleet_run_id; child uses the same identity; observation by identity works.
+  - id: R-B02
+    statement: Post-settlement diagnosis remains possible without raw transient logs.
+    acceptance: runs logs falls back to durable failure identity when raw output is unavailable.
+  - id: R-B03
+    statement: Phase digests cover verification-relevant declarations only.
+    acceptance: Mutation tests prove relevant changes invalidate and irrelevant changes do not.
+  - id: R-B04
+    statement: Evidence re-admission after digest changes is audited and honest.
+    acceptance: Re-admission recorded explicitly; unchanged verification semantics reuse evidence.
+  - id: R-B05
+    statement: A01-A09 acceptances map to implementation, tests and retained evidence.
+    acceptance: Every requirement accounted for; unsupported claims reopened.
+  - id: R-B06
+    statement: Architecture reduction leaves one owner per responsibility.
+    acceptance: Duplicate paths and workarounds removed or justified.
+  - id: R-B07
+    statement: Corrected discovery and output behaviours are independently requalified.
+    acceptance: Live detached admission observed by identity; terminal settlement verified.
+  - id: R-B08
+    statement: Phase R completes and the architecture campaign closes.
+    acceptance: Phase R candidate exported and verified; remaining limitations recorded.
+phases:
+  - id: B01
+    title: Eliminate the native discovery race
+    owner: backend CLI owners
+    timeout_seconds: 3600
+    verification: Focused tests pass; live detached admission observed by returned identity.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [admission identity allocation]
+    non_scope: [second registry, runs wait]
+    stop_conditions: [identity not recordable before return]
+    tasks:
+      - id: B01.1
+        title: Allocate canonical identity at detached admission
+        requirement_ids: [R-B01]
+        acceptance: Admission returns fleet_run_id; child admits with the same identity.
+  - id: B02
+    title: Post-settlement output availability
+    owner: backend readback owners
+    depends_on: [B01]
+    timeout_seconds: 3600
+    verification: Focused tests pass; durable failure summary shown after settlement.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [runs logs durable fallback]
+    non_scope: [raw log persistence, new log store]
+    stop_conditions: [durable identity insufficient]
+    tasks:
+      - id: B02.1
+        title: Fall back to durable failure identity in runs logs
+        requirement_ids: [R-B02]
+        acceptance: UNAVAILABLE logs still surface failed steps, exit codes and reasons.
+  - id: B03
+    title: Verify phase digest semantics
+    owner: backend campaign plan owners
+    depends_on: [B01]
+    timeout_seconds: 3600
+    verification: Mutation tests pass for relevant and irrelevant changes.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [phase digest projection]
+    non_scope: [compatibility layer]
+    stop_conditions: [validity unprovable from digests]
+    tasks:
+      - id: B03.1
+        title: Scope digests to verification declarations
+        requirement_ids: [R-B03]
+        acceptance: Relevant changes invalidate; irrelevant changes do not.
+  - id: B04
+    title: Review evidence re-admission
+    owner: backend campaign owners
+    depends_on: [B03]
+    timeout_seconds: 3600
+    verification: Re-admission audited with recorded evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [evidence re-admission accounting]
+    non_scope: [full-suite re-execution]
+    stop_conditions: [evidence provenance insufficient]
+    tasks:
+      - id: B04.1
+        title: Audit digest-change re-admissions
+        requirement_ids: [R-B04]
+        acceptance: Retained evidence distinguished from newly executed verification.
+  - id: B05
+    title: Account for A01-A09 acceptance
+    owner: backend architecture owners
+    depends_on: [B04]
+    timeout_seconds: 3600
+    verification: Acceptance audit recorded with evidence mapping.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [acceptance audit]
+    non_scope: [reopening whole milestones]
+    stop_conditions: [unsupported acceptance found]
+    tasks:
+      - id: B05.1
+        title: Map A01-A09 acceptance to evidence
+        requirement_ids: [R-B05]
+        acceptance: Every requirement accounted for; unsupported claims reopened.
+  - id: B06
+    title: Complete architecture reduction review
+    owner: backend architecture owners
+    depends_on: [B01, B02, B03]
+    timeout_seconds: 3600
+    verification: Reduction review recorded; obsolete paths removed.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [architecture reduction]
+    non_scope: [new abstractions]
+    stop_conditions: [responsibility unclear]
+    tasks:
+      - id: B06.1
+        title: Confirm one owner per responsibility
+        requirement_ids: [R-B06]
+        acceptance: No obsolete parallel implementations remain.
+  - id: B07
+    title: Focused independent requalification
+    owner: backend execution owners
+    depends_on: [B01, B02]
+    timeout_seconds: 3600
+    verification: Live detached admission observed by identity; terminal settlement recorded in focused evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [discovery and output requalification]
+    non_scope: [repeating expensive executions]
+    stop_conditions: [race or output gap returns]
+    tasks:
+      - id: B07.1
+        title: Requalify discovery and post-settlement output live
+        requirement_ids: [R-B07]
+        acceptance: Identity observed immediately; terminal outcome verified natively.
+  - id: B08
+    title: Campaign closure and Phase R continuation
+    owner: backend campaign owners
+    depends_on: [B05, B06, B07]
+    timeout_seconds: 3600
+    verification: Phase R exported and verified; closure recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [campaign closure]
+    non_scope: [restarting completed phases]
+    stop_conditions: [Phase R evidence invalidated]
+    tasks:
+      - id: B08.1
+        title: Close the architecture campaign with Phase R complete
+        requirement_ids: [R-B08]
+        acceptance: Phase R candidate verified; limitations recorded.

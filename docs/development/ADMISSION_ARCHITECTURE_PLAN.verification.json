@@ -1,0 +1,154 @@
+{
+  "B01": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:7a91dbec6e443c07586917174698ea1e1237d802c4c4669a75f02250120109ad",
+    "justification": null,
+    "phase": "B01",
+    "phase_digest": "sha256:fe14e50ef5293f6a678fbaaf9c780e865ebf2448782c2275dd5a7521c8bbe899",
+    "plan_id": "admission-architecture-closure",
+    "recorded_at": "2026-12-25T17:44:34.939812+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "B02": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:7a91dbec6e443c07586917174698ea1e1237d802c4c4669a75f02250120109ad",
+    "justification": null,
+    "phase": "B02",
+    "phase_digest": "sha256:7e0e9b5b24c052463912d59ddb65b64807b76a4d9f3341d102f066db46ce05a6",
+    "plan_id": "admission-architecture-closure",
+    "recorded_at": "2026-12-25T17:44:36.598573+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "B03": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:7a91dbec6e443c07586917174698ea1e1237d802c4c4669a75f02250120109ad",
+    "justification": null,
+    "phase": "B03",
+    "phase_digest": "sha256:fc6e1823ff906aaec92cc99915af21a23f52b4a28ab561d113da37ef77ce76c3",
+    "plan_id": "admission-architecture-closure",
+    "recorded_at": "2026-12-25T17:44:38.158364+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "B04": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:7a91dbec6e443c07586917174698ea1e1237d802c4c4669a75f02250120109ad",
+    "justification": null,
+    "phase": "B04",
+    "phase_digest": "sha256:2611cd516c095085968a95504cf0a95c1b8baa3820f211cba5d782a8804a0b88",
+    "plan_id": "admission-architecture-closure",
+    "recorded_at": "2026-12-25T17:44:39.837757+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "B05": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:7a91dbec6e443c07586917174698ea1e1237d802c4c4669a75f02250120109ad",
+    "justification": null,
+    "phase": "B05",
+    "phase_digest": "sha256:d3ac0abff61bde19fb00fc4fac4cae58a46c11b0a2c401df0c2fe5b0f09c0a8d",
+    "plan_id": "admission-architecture-closure",
+    "recorded_at": "2026-12-25T17:44:41.473462+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "B06": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:7a91dbec6e443c07586917174698ea1e1237d802c4c4669a75f02250120109ad",
+    "justification": null,
+    "phase": "B06",
+    "phase_digest": "sha256:90b7fcb7f01bbf7de040ca563fc1c79320f7eecc8c13bec8354d3147ee58853d",
+    "plan_id": "admission-architecture-closure",
+    "recorded_at": "2026-12-25T17:44:43.084963+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "B07": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:7a91dbec6e443c07586917174698ea1e1237d802c4c4669a75f02250120109ad",
+    "justification": null,
+    "phase": "B07",
+    "phase_digest": "sha256:bc9b117c075b4ae75b24af6c371a4c232418998780947800ae5c5adb241b9f27",
+    "plan_id": "admission-architecture-closure",
+    "recorded_at": "2026-12-25T17:44:44.753619+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  },
+  "B08": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:7a91dbec6e443c07586917174698ea1e1237d802c4c4669a75f02250120109ad",
+    "justification": null,
+    "phase": "B08",
+    "phase_digest": "sha256:a224ad25e7c553684d192c3982a2650da3ab22663a25d7bc8ae7ba0b2a10af00",
+    "plan_id": "admission-architecture-closure",
+    "recorded_at": "2026-12-25T17:44:46.351916+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  }
+}
