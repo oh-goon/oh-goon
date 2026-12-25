@@ -1096,9 +1096,16 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                 if derived is not None:
                     config, derived_inference = derived
             try:
+                # Explicitness is `is not None`: a blank explicit
+                # --inference-profile must refuse, not fall back.
+                inference_value = (
+                    args.inference_profile
+                    if args.inference_profile is not None
+                    else derived_inference if derived_inference is not None else config.default_model
+                )
                 inference = _setup_choice(
                     args,
-                    args.inference_profile or derived_inference or config.default_model,
+                    inference_value,
                     "--inference-profile from the provider catalog",
                 )
             except AgentProviderError as exc:

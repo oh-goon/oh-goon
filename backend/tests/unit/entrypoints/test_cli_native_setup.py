@@ -33,6 +33,10 @@ def setup_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Pa
     (home / "auth.json").write_text("NATIVE_LOGIN_CANARY")
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
     monkeypatch.setenv("OH_GOON_LEAGUE_FILE", str(tmp_path / "never-created-league.yml"))
+    # Isolate HOME/XDG: native-first derivation must not read the host's
+    # real harness global configuration during setup tests.
+    monkeypatch.setenv("HOME", str(tmp_path / "isolated-home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "isolated-xdg"))
     # Managed setup preflights Bubblewrap --overlay-src support; supply a
     # fake overlay-capable bwrap so the check is environment-independent.
     fake_bin = tmp_path / "fake-bin"
@@ -686,20 +690,19 @@ def test_codex_service_setup_refuses_unqualified_version(
 
 
 @pytest.mark.process
-def test_managed_setup_refuses_bubblewrap_without_overlay_support(
+def test_managed_setup_accepts_bubblewrap_without_overlay_support(
     setup_paths: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # Replace the fixture's overlay-capable fake with one lacking
-    # --overlay-src; managed setup must refuse before writing the catalog.
+    # Bubblewrap without --overlay-src is a reported capability, not a
+    # setup gate: the isolation owner binds a private copy in attempt
+    # scratch with the same private-writes guarantee.
     fake_bwrap = setup_paths["root"] / "fake-bin" / "bwrap"
     fake_bwrap.write_text(f"#!{sys.executable}\nprint('bubblewrap 0.9.0')\n")
     catalog = setup_paths["root"] / "providers.json"
     _catalog(catalog)
-    before = catalog.read_bytes()
     executable = _executable(setup_paths["root"], "opencode")
-    assert main(_setup_args(setup_paths, executable, catalog)) != 0
-    # JSON refusals withhold exception text; the contract is refusal
-    # before any catalog write.
-    assert catalog.read_bytes() == before
+    assert main(_setup_args(setup_paths, executable, catalog)) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "configured_not_qualified"
