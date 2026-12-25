@@ -219,9 +219,15 @@ def render_timeline_html(
     if events:
         from datetime import datetime
 
+        try:
+            start = datetime.fromisoformat(str(events[0]["generated_at"]))
+        except (KeyError, TypeError, ValueError):
+            start = None
+
         def _offset(event: dict[str, Any]) -> str:
+            if start is None:
+                return ""
             try:
-                start = datetime.fromisoformat(str(events[0]["generated_at"]))
                 moment = datetime.fromisoformat(str(event["generated_at"]))
                 return f"+{(moment - start).total_seconds():.3f}s"
             except (KeyError, TypeError, ValueError):

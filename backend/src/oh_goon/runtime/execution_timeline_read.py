@@ -35,20 +35,16 @@ def project_bounded_execution_timeline(
         repository_names,
         key=lambda repository_id: (repository_names[repository_id].casefold(), repository_id),
     )
-    page_ids = set(repository_ids[offset : offset + limit])
-    details = tuple(
-        index.run_details_by_id[run_id]
-        for run_id in run_ids
-        if any(
-            target.repository_id in page_ids
-            for target in index.run_details_by_id[run_id].run.targets
-        )
-    )
-    observations = tuple(
-        observation
-        for observation in project_repository_run_observations(details)
-        if observation.repository_id in page_ids
-    )
+    page_ids = frozenset(repository_ids[offset : offset + limit])
+    details_list = []
+    for run_id in run_ids:
+        detail = index.run_details_by_id[run_id]
+        if any(target.repository_id in page_ids for target in detail.run.targets):
+            details_list.append(detail)
+    details = tuple(details_list)
+    # Project only the selected page's repositories; non-page facts are
+    # never expanded and discarded.
+    observations = project_repository_run_observations(details, repository_ids=page_ids)
     page = project_execution_timeline(
         observations,
         journal_revision=journal_revision,

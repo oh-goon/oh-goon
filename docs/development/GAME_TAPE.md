@@ -423,3 +423,17 @@ Game Tape is feature-complete, so maintainability work must reduce interpretatio
 The browser follows the same rule. `gameTapeSteps.ts` owns the feature-local repository→step context traversal and selected-step lookup used by the shell, Logs/Evidence, Attempts and Search. The shared `GameTapeStepInspector.tsx` owns exact-command copy, declaration provenance and failure-evidence navigation. Views render or select those facts; they do not recreate step lookup or inspector semantics.
 
 This split is intentionally not another framework layer. These are narrow Game Tape owners around facts already required by the existing feature. `OBS-016` keeps the top-level projector small and prevents step/fingerprint/receipt interpretation or frontend step selection from drifting back into multiple views.
+
+## Bounded presentation (phase Q)
+
+Presentation reads select before they project. `project_bounded_execution_timeline` projects only the selected repository page through `project_repository_run_observations(repository_ids=...)`; `runs timeline --event N` stops paging at the containing page; text and `--follow` timeline renders build output and attempt-detail projections only when they will be rendered. No caching layer was added.
+
+Representative measurement, recorded 2026-12-25 on this host (synthetic in-memory fixtures, median of 5 runs, `time.perf_counter`):
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| `build_run_timeline`: 300 overlapping steps, 2,000 events | 44.7 ms | 10.3 ms |
+| `render_timeline_html`: same projection, 2,000 events | 10.3 ms | 10.7 ms |
+| `project_bounded_execution_timeline`: 200 runs × 20 repositories, `limit=1` | 5.5 ms | 1.3 ms |
+
+The HTML render showed no measurable change (the first-event timestamp is now parsed once instead of per row, but document serialization dominates at this scale); the other two workloads improved with the redundant work removed. These are local synthetic timings, not a qualification bound.

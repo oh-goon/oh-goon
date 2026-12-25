@@ -30,9 +30,11 @@ def test_execution_timeline_projects_only_repository_page(tmp_path: Path, monkey
         admitted.append((revision, f"run-{revision}"))
     index = SimpleNamespace(admitted_revisions=tuple(admitted), run_details_by_id=details)
     projected: list[tuple[object, ...]] = []
+    selected_ids: list[object] = []
 
-    def record(selected):
+    def record(selected, *, repository_ids=None):
         projected.append(selected)
+        selected_ids.append(repository_ids)
         return ()
 
     monkeypatch.setattr(
@@ -54,3 +56,6 @@ def test_execution_timeline_projects_only_repository_page(tmp_path: Path, monkey
     assert page.offset == 1
     assert len(projected) == 1
     assert projected[0] == (details["run-2"],)
+    # Only the selected page's repository is projected, not every
+    # repository of the candidate runs.
+    assert selected_ids == [frozenset({beta.repository_id})]

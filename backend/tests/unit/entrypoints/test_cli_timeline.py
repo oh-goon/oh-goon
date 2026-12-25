@@ -386,6 +386,38 @@ def test_empty_inputs_are_unknown() -> None:
     assert timeline["steps"] == []
 
 
+def test_detail_projections_are_built_only_when_requested() -> None:
+    steps = [
+        _step(
+            "verify.run",
+            1,
+            "FAILED",
+            "2026-12-23T10:00:10.000000Z",
+            "2026-12-23T10:00:22.500000Z",
+            exit_code=1,
+        )
+    ]
+    steps[0]["attempts"] = [{"attempt": 1, "duration_ms": 12500, "returncode": 1}]
+    steps[0]["outputs"] = [
+        {
+            "name": "stdout",
+            "retained_stream": {"text": "diagnostic", "byte_count": 10, "line_count": 1},
+        }
+    ]
+    events = [_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")]
+    full = build_run_timeline(steps, events)
+    assert full["steps"][0]["outputs"][0]["text"] == "diagnostic"
+    assert len(full["steps"][0]["attempt_details"]) == 1
+    summary = build_run_timeline(
+        steps, events, include_outputs=False, include_attempt_details=False
+    )
+    assert summary["steps"][0]["outputs"] == []
+    assert summary["steps"][0]["attempt_details"] == []
+    # Counts and timing are unaffected by omitting detail projections.
+    assert summary["steps"][0]["attempts"] == 1
+    assert summary["steps"][0]["duration_seconds"] == 12.5
+
+
 def _fake_batch(events: list[dict], *, has_more: bool, next_sequence: int) -> SimpleNamespace:
     return SimpleNamespace(
         events=events,
@@ -502,6 +534,41 @@ def test_follow_all_rejected(
     )
     with pytest.raises(InvalidRequest, match="--all"):
         _timeline(runtime, args)
+
+
+def test_single_event_lookup_stops_at_containing_page(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[int] = []
+
+    def events(_fleet_run_id: str, *, after: int, limit: int) -> SimpleNamespace:
+        calls.append(after)
+        if after == 0:
+            return _fake_batch(
+                [_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")],
+                has_more=True,
+                next_sequence=1,
+            )
+        raise AssertionError("later pages must not be fetched for a one-event lookup")
+
+    runtime = SimpleNamespace(runs=SimpleNamespace(events=events, get=lambda *a, **k: None))
+    args = argparse.Namespace(
+        command="runs",
+        runs_command="timeline",
+        fleet_run_id="fleet-1",
+        follow=False,
+        event=1,
+        all_events=False,
+        as_json=False,
+        chain=False,
+        attempts=False,
+        html=None,
+        open=False,
+        force=False,
+    )
+    assert _timeline(runtime, args) == 0
+    assert calls == [0]
+    assert '"sequence": 1' in capsys.readouterr().out
 
 
 def test_timeline_follow_duration_window_exits_without_terminal_event(

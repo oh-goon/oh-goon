@@ -224,12 +224,15 @@ def build_run_timeline(
     campaign_id: str | None = None,
     lineage: dict[str, str] | None = None,
     history_stats: dict[str, Any] | None = None,
+    include_outputs: bool = True,
+    include_attempt_details: bool = True,
 ) -> dict[str, Any]:
     """Project Game Tape steps and journal events into a vertical timeline.
 
     ``history_stats`` (from a TimelineWindow) supplies spine, counts and
     gap facts computed incrementally; otherwise they are computed from
-    the supplied full event list.
+    the supplied full event list. Output and attempt-detail projections
+    are built only when the caller will render them.
     """
     ordered = validate_timeline_events(events)
     terminal = next(
@@ -277,20 +280,26 @@ def build_run_timeline(
     )
 
     step_rows: list[dict[str, Any]] = []
+    # Each step's timestamps are parsed once here and reused for the
+    # duration, waiting and overlap calculations below.
+    parsed_bounds: list[tuple[datetime | None, datetime | None]] = []
     for step in sorted(steps, key=lambda item: item.get("order", 0)):
         started = step.get("started_at")
         finished = step.get("finished_at")
+        parsed_start = _parse(started) if started else None
+        parsed_end = _parse(finished) if finished else None
+        parsed_bounds.append((parsed_start, parsed_end))
         duration_ms = step.get("duration_ms")
         if duration_ms is not None:
             seconds = round(duration_ms / 1000, 3)
-        elif started and finished:
-            seconds = round((_parse(finished) - _parse(started)).total_seconds(), 3)
+        elif parsed_start is not None and parsed_end is not None:
+            seconds = round((parsed_end - parsed_start).total_seconds(), 3)
         else:
             seconds = None
         failure = step.get("failure") or {}
         observation = (step.get("native_agent_observations") or [None])[0] or {}
         outputs = []
-        for output in step.get("outputs", []):
+        for output in step.get("outputs", []) if include_outputs else []:
             retained = output.get("retained_stream") or {}
             source = retained.get("source") or {}
             outputs.append(
@@ -311,7 +320,7 @@ def build_run_timeline(
                 }
             )
         attempt_details = []
-        for attempt in step.get("attempts", []):
+        for attempt in step.get("attempts", []) if include_attempt_details else []:
             retry = attempt.get("retry") or {}
             attempt_details.append(
                 {
@@ -353,25 +362,26 @@ def build_run_timeline(
     # Waiting: gap between the previous step's recorded end and this
     # step's recorded start. Only recorded timestamps produce a gap;
     # missing or non-positive gaps stay None (never fabricated).
-    for previous, current in zip(step_rows, step_rows[1:], strict=False):
-        if previous.get("ended_at") and current.get("started_at"):
-            gap = (_parse(current["started_at"]) - _parse(previous["ended_at"])).total_seconds()
+    for index, current in enumerate(step_rows[1:], start=1):
+        previous_end = parsed_bounds[index - 1][1]
+        current_start = parsed_bounds[index][0]
+        if previous_end is not None and current_start is not None:
+            gap = (current_start - previous_end).total_seconds()
             if gap > 0:
                 current["wait_seconds"] = round(gap, 3)
     # Parallelism: overlapping windows across different steps.
     for index, left in enumerate(step_rows):
-        if not left["started_at"] or not left["ended_at"]:
+        left_start, left_end = parsed_bounds[index]
+        if left_start is None or left_end is None:
             continue
-        for right in step_rows[index + 1 :]:
-            if not right["started_at"] or not right["ended_at"]:
+        for right_index in range(index + 1, len(step_rows)):
+            right_start, right_end = parsed_bounds[right_index]
+            if right_start is None or right_end is None:
                 continue
-            overlap = (
-                min(_parse(left["ended_at"]), _parse(right["ended_at"]))
-                - max(_parse(left["started_at"]), _parse(right["started_at"]))
-            ).total_seconds()
+            overlap = (min(left_end, right_end) - max(left_start, right_start)).total_seconds()
             if overlap > 0:
-                left["parallel_with"].append(right["step_id"])
-                right["parallel_with"].append(left["step_id"])
+                left["parallel_with"].append(step_rows[right_index]["step_id"])
+                step_rows[right_index]["parallel_with"].append(left["step_id"])
 
     return {
         "schema": "oh-goon.run-timeline/v1",

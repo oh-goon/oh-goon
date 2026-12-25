@@ -516,12 +516,20 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     if args.chain and (args.follow or args.event is not None):
         raise InvalidRequest("--chain cannot be combined with --follow or --event")
 
-    def collect_events(fleet_run_id: str) -> list[dict[str, Any]]:
+    def collect_events(
+        fleet_run_id: str, *, target_sequence: int | None = None
+    ) -> list[dict[str, Any]]:
         collected: list[dict[str, Any]] = []
         after = 0
         while True:
             batch = runtime.runs.events(fleet_run_id, after=after, limit=100)
             collected.extend(batch.model_dump(mode="json")["events"])
+            # A single-event lookup stops at the page containing it;
+            # later pages are never fetched for a one-event answer.
+            if target_sequence is not None and any(
+                event.get("sequence") == target_sequence for event in collected
+            ):
+                return collected
             if not batch.has_more or batch.next_sequence <= after:
                 break
             after = batch.next_sequence
@@ -531,13 +539,22 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         fleet_run_id: str,
         collected: list[dict[str, Any]],
         parts: tuple[list[dict[str, Any]], str | None, str | None, dict[str, str]] | None = None,
+        *,
+        include_outputs: bool = True,
+        include_attempt_details: bool = True,
     ) -> dict[str, Any]:
         if parts is None:
             parts = _timeline_steps(runtime, fleet_run_id)
         steps, run_status, campaign_id, lineage = parts
         try:
             return build_run_timeline(
-                steps, collected, run_status=run_status, campaign_id=campaign_id, lineage=lineage
+                steps,
+                collected,
+                run_status=run_status,
+                campaign_id=campaign_id,
+                lineage=lineage,
+                include_outputs=include_outputs,
+                include_attempt_details=include_attempt_details,
             )
         except ValueError as exc:
             raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
@@ -552,7 +569,18 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             visited.add(current)
             events = collect_events(current)
             parts = _timeline_steps(runtime, current)
-            chain.append((build(current, events, parts=parts), events))
+            chain.append(
+                (
+                    build(
+                        current,
+                        events,
+                        parts=parts,
+                        include_outputs=bool(args.html or args.open or args.as_json),
+                        include_attempt_details=bool(args.attempts or args.as_json),
+                    ),
+                    events,
+                )
+            )
             current = (
                 parts[3].get("readmitted_from_run_id") or parts[3].get("rerun_from_run_id") or ""
             )
@@ -670,6 +698,10 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                                 campaign_id=campaign_id,
                                 lineage=lineage,
                                 history_stats=stats,
+                                # Text-only live view: outputs are never
+                                # rendered; attempt rows only on request.
+                                include_outputs=False,
+                                include_attempt_details=bool(args.attempts),
                             )
                         except ValueError as exc:
                             raise InvalidRequest(
@@ -697,14 +729,19 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             )
             return 143 if isinstance(exc, CliTermination) else 130
         return 0
-    collected = collect_events(args.fleet_run_id)
+    collected = collect_events(args.fleet_run_id, target_sequence=args.event)
     if args.event is not None:
         for event in collected:
             if event.get("sequence") == args.event:
                 _print_json(event)
                 return 0
         raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
-    timeline = build(args.fleet_run_id, collected)
+    timeline = build(
+        args.fleet_run_id,
+        collected,
+        include_outputs=bool(args.html or args.open or args.as_json),
+        include_attempt_details=bool(args.attempts or args.as_json),
+    )
     if not any(event.get("event_type") in TERMINAL_RUN_EVENTS for event in collected):
         # Current liveness observation from the canonical Game Tape
         # projection; historical readback never claims health.

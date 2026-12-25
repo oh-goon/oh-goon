@@ -253,6 +253,23 @@ def test_html_shows_wait_and_overlap_from_projection() -> None:
     assert "waited" in document and "12.5" in document
 
 
+def test_html_event_history_is_bounded_and_offsets_stay_relative() -> None:
+    timeline = _timeline()
+    events = [
+        {
+            "sequence": sequence,
+            "event_type": "RUN_STARTED" if sequence == 1 else "PROCESS_STARTED",
+            "generated_at": f"2026-12-23T10:{(sequence - 1) // 60:02d}:{(sequence - 1) % 60:02d}.000000Z",
+            "fleet_run_id": "fleet-1",
+        }
+        for sequence in range(1, 2002)
+    ]
+    document = render_timeline_html(timeline, events=events)
+    assert "Showing first 2000 of 2001 events" in document
+    assert "+1999.000s" in document
+    assert document.count("<tr") == 2000
+
+
 def test_html_status_classes_cover_recorded_terminal_statuses() -> None:
     from oh_goon.cli_timeline_html import _status_class
 
