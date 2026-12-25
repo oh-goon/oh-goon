@@ -173,3 +173,43 @@ def test_verify_admits_only_accepted_phase_checks(tmp_path: Path) -> None:
     assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) != 0
     assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
     assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+
+
+def test_verify_escalation_requires_justification(tmp_path: Path) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    assert (
+        main(["campaign", "plan", "verify", str(path), "--phase", "phase-1", "--level", "final"])
+        != 0
+    )
+    assert (
+        main(
+            [
+                "campaign",
+                "plan",
+                "verify",
+                str(path),
+                "--phase",
+                "phase-1",
+                "--level",
+                "final",
+                "--justification",
+                "shared contract changed",
+            ]
+        )
+        == 0
+    )
+
+
+def test_status_reports_evidence_applicability(tmp_path: Path) -> None:
+    path = _write(tmp_path, VALID_PLAN)
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "status", str(path)]) == 0
+    # Changing the plan makes previously recorded evidence stale.
+    changed = tmp_path / "changed.yml"
+    changed.write_text(
+        VALID_PLAN.replace("Focused contract tests pass.", "Focused contract tests pass. Extra."),
+        encoding="utf-8",
+    )
+    assert main(["campaign", "plan", "status", str(changed)]) == 0

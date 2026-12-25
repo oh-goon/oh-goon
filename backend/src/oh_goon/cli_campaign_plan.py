@@ -143,6 +143,25 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
         if missing:
             print(f"Phase {args.phase} depends on unaccepted phases: {', '.join(missing)}")
             return 2
+        # Final qualification is a campaign boundary: every other
+        # phase must be accepted first.
+        if phase.verification_scope == "final" and any(
+            other.id not in accepted_phases for other in plan.phases if other.id != phase.id
+        ):
+            print("Final qualification requires every other phase accepted")
+            return 2
+        # Escalation above the declared scope requires justification.
+        scope_rank = {"task": 0, "milestone": 1, "iteration": 2, "integration": 3, "final": 4}
+        requested = getattr(args, "level", None)
+        if requested and scope_rank.get(requested, -1) > scope_rank[phase.verification_scope]:
+            if not getattr(args, "justification", None):
+                print(
+                    f"Escalation to {requested} exceeds declared scope "
+                    f"{phase.verification_scope}; --justification required"
+                )
+                return 2
+        from datetime import UTC, datetime
+
         evidence = {
             "plan_id": plan.plan_id,
             "revision": plan.revision,
@@ -151,8 +170,67 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
             "scope": phase.verification_scope,
             "checks": [check.model_dump(mode="json") for check in phase.verification_checks],
             "status": "admitted",
+            "recorded_at": datetime.now(UTC).isoformat(),
+            "justification": getattr(args, "justification", None),
         }
+        evidence_path = args.plan_file.with_name(f"{args.plan_file.stem}.verification.json")
+        try:
+            stored = json.loads(evidence_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            stored = {}
+        if not isinstance(stored, dict):
+            stored = {}
+        stored[phase.id] = evidence
+        evidence_path.write_text(
+            json.dumps(stored, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+        )
         print(json.dumps(evidence, sort_keys=True))
+        return 0
+    if args.plan_command == "status":
+        try:
+            record = json.loads(acceptance_record_path(args.plan_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = {}
+        try:
+            evidence = json.loads(
+                args.plan_file.with_name(f"{args.plan_file.stem}.verification.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+        except (OSError, ValueError):
+            evidence = {}
+        accepted_phases = record.get("phases", []) if isinstance(record, dict) else []
+        rows = []
+        for phase in plan.phases:
+            phase_evidence = evidence.get(phase.id) if isinstance(evidence, dict) else None
+            if phase.id not in accepted_phases:
+                applicability = "unaccepted"
+            elif not isinstance(phase_evidence, dict):
+                applicability = "missing"
+            elif phase_evidence.get("digest") != digest:
+                applicability = "stale"
+            else:
+                applicability = "current"
+            rows.append(
+                {
+                    "phase": phase.id,
+                    "scope": phase.verification_scope,
+                    "accepted": phase.id in accepted_phases,
+                    "evidence": applicability,
+                }
+            )
+        if args.as_json:
+            print(
+                json.dumps(
+                    {"plan_id": plan.plan_id, "revision": plan.revision, "phases": rows},
+                    sort_keys=True,
+                )
+            )
+        else:
+            for row in rows:
+                print(
+                    f"{row['phase']} scope={row['scope']} accepted={row['accepted']} evidence={row['evidence']}"
+                )
         return 0
     if args.plan_command == "review":
         findings = review_plan_quality(plan)
@@ -211,7 +289,9 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
         dependencies = f" · requires {', '.join(phase.depends_on)}" if phase.depends_on else ""
         print(
             f"\n{phase.id} — {phase.title} "
-            f"({len(phase.tasks)} tasks{dependencies}, limit {phase.timeout_seconds:g}s)"
+            f"({len(phase.tasks)} tasks{dependencies}, limit {phase.timeout_seconds:g}s, "
+            f"verification: {phase.verification_scope} "
+            f"[{', '.join(f'{c.kind}:{c.name}' for c in phase.verification_checks)}])"
         )
         for task in phase.tasks:
             execution = f" [{task.execution.kind}:{task.execution.name}]" if task.execution else ""

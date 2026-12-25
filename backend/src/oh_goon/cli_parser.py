@@ -116,6 +116,16 @@ def _add_campaign_commands[_Parser: argparse.ArgumentParser](
     )
     verify_plan.add_argument("plan_file", type=Path)
     verify_plan.add_argument("--phase", required=True)
+    verify_plan.add_argument(
+        "--level",
+        choices=("task", "milestone", "iteration", "integration", "final"),
+        default=None,
+        help="Requested verification scope (escalation requires --justification)",
+    )
+    verify_plan.add_argument("--justification", default=None)
+    status = actions.add_parser("status", help="Show acceptance and evidence applicability")
+    status.add_argument("plan_file", type=Path)
+    status.add_argument("--json", action="store_true", dest="as_json")
     show = actions.add_parser("show", help="Show a validated plan file")
     show.add_argument("plan_file", type=Path)
     show.add_argument("--json", action="store_true", dest="as_json")
