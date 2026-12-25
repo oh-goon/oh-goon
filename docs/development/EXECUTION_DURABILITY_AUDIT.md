@@ -347,3 +347,25 @@ Finding classifications:
 - **M00.8 — unverified.** `gh` is unauthenticated in this
   environment; open PRs/issues could not be inspected. Audit is
   against local branch state only.
+
+## Extension review (M10, 2026-12-25)
+
+Scenario-to-owner mapping after M01–M09; no new loop, workspace
+manager or acceptance authority was introduced:
+
+| Scenario | Existing owner |
+| --- | --- |
+| Ordinary repository execution | FleetPlanService / native Goon admission |
+| Linked worktree execution | Deferred (M04): native Git discovery only; shared commondir never mounted |
+| Read-only repository review | Read-only native profiles and capture owners |
+| Blind code certification | Blind snapshot preparation (M06/M08) from frozen capture |
+| Independent benchmark evaluation | Blind snapshots + declarative verification contracts (M07) |
+| Held-out dataset evaluation | Grader-private namespace policy + blind capture |
+| Artifact verification | Verification Goon + phase verification contracts |
+| Interrupted verification | `runs reconcile`, effect quarantine, Run settlement |
+| Failed output validation | Campaign-plan acceptance gate (M01/M07) |
+| Repeated verification | Phase-digest evidence applicability (M09) |
+
+Adding another verification scenario requires a Plan/Goon
+selection and, where blindness is required, a blind snapshot —
+not another agentic loop or acceptance authority.
