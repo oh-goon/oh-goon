@@ -198,6 +198,19 @@ audit; the two gaps found here were fixed in the same change.
   acceptance; `validate --require-accepted` rejects unaccepted
   revisions. Deterministic verify loop passes clean (51.0s).
 
+## Native incremental verification (IV2/IV3, P4b)
+
+- `PlanPhase` declares `verification_scope` (task, milestone,
+  iteration, integration, final) and `verification_checks`
+  referencing existing Plans/Goons. Milestone, integration, and
+  final scopes require declared checks; scopes are distinct and
+  a new iteration never implies final qualification.
+- Acceptance is per phase: `campaign plan accept --phase`
+  requires dependencies accepted first; `campaign plan verify
+  --phase` admits only the accepted revision's declared checks
+  and emits admission evidence bound to plan digest and phase.
+  Execution remains delegated to `oh-goon run`.
+
 ## Pre-long-run blockers (2026-12-25)
 
 1. **Interrupted-Run reconciliation (P0, open).** A SIGKILLed
