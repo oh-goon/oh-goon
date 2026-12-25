@@ -294,10 +294,27 @@ class FleetPlanResolver:
             if root_expected_name is not None and graph.root.compiled.name != root_expected_name:
                 raise FleetPlanInvalid("Captured Agent source differs from the selected Plan name")
             # Preflight: declared required variables must be present and
-            # non-empty in the resolving environment. Names only — values
-            # are never read into diagnostics or evidence.
+            # non-empty in the resolving environment AND propagated into
+            # execution — either imported by a step environment binding
+            # or a provider credential name. Host presence alone does not
+            # make a variable visible inside isolation. Names only —
+            # values are never read into diagnostics or evidence.
             import os as _os
 
+            from oh_goon.core.models.fleet_plan_values import HostEnvironmentPart
+
+            propagated: set[str] = set()
+            for node in graph._nodes.values():
+                for step in node.compiled.steps:
+                    for binding in getattr(step, "environment", ()):
+                        for part in binding.parts:
+                            if isinstance(part, HostEnvironmentPart):
+                                propagated.add(part.name)
+            if native_agent is not None and native_agent.connection is not None:
+                provider = native_agent.connection.provider
+                if provider.api_key_env is not None:
+                    propagated.add(provider.api_key_env)
+                propagated.update(provider.headers_from_env.values())
             missing = [
                 variable.name
                 for variable in graph.required_env_variables()
@@ -307,6 +324,18 @@ class FleetPlanResolver:
                 raise FleetPlanInvalid(
                     "Agent Goons require environment variables not present in "
                     f"the execution environment: {', '.join(sorted(missing))}"
+                )
+            unpropagated = [
+                variable.name
+                for variable in graph.required_env_variables()
+                if variable.name not in propagated
+            ]
+            if unpropagated:
+                raise FleetPlanInvalid(
+                    "Agent Goons require environment variables that no step "
+                    "imports and that are not provider credential names, so "
+                    "they would not be visible inside execution: "
+                    + ", ".join(sorted(unpropagated))
                 )
             authored_session = graph.validate_agent_selection(
                 native_selected=native_agent is not None,
