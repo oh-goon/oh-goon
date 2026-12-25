@@ -159,13 +159,27 @@ def implementation_plan_digest(plan: ImplementationPlan) -> str:
 
 
 def phase_digest(phase: PlanPhase) -> str:
-    """Identity of one phase's declaration, independent of other phases.
+    """Identity of one phase's verification declaration.
 
-    Evidence applicability is phase-scoped: changing one phase must
-    not invalidate another phase's accepted verification evidence.
+    Evidence applicability is phase-scoped and dependency-accurate:
+    only the fields that determine what verification means for this
+    phase (its checks, scope, inputs, outputs and verification
+    statement) participate. Titles, budgets, task wording and
+    unrelated model additions do not stale recorded evidence, and
+    changing one phase never invalidates another phase's evidence.
     """
+    projection = {
+        "id": phase.id,
+        "verification": phase.verification,
+        "verification_scope": phase.verification_scope,
+        "verification_checks": [
+            check.model_dump(mode="json") for check in phase.verification_checks
+        ],
+        "verification_inputs": list(phase.verification_inputs),
+        "verification_outputs": list(phase.verification_outputs),
+    }
     encoded = json.dumps(
-        phase.model_dump(mode="json", exclude_computed_fields=True),
+        projection,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,

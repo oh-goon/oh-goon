@@ -57,6 +57,36 @@ phases:
 """
 
 
+def test_phase_digest_ignores_non_verification_changes() -> None:
+    """A03: title and budget edits must not stale phase evidence;
+    verification declaration edits must."""
+    from oh_goon.core.models.implementation_plan import PlanPhase, phase_digest
+
+    phase = PlanPhase.model_validate(
+        {
+            "id": "phase-1",
+            "title": "Contract hardening",
+            "owner": "backend contract owner",
+            "verification": "Focused contract tests pass.",
+            "verification_checks": [{"kind": "plan", "name": "agents/native-coding"}],
+            "scope": ["contract tests"],
+            "timeout_seconds": 3600,
+            "tasks": [
+                {
+                    "id": "T1",
+                    "title": "Harden the contract",
+                    "requirement_ids": ["R1"],
+                    "acceptance": "Tests pass.",
+                }
+            ],
+        }
+    )
+    base = phase_digest(phase)
+    assert phase_digest(phase.model_copy(update={"title": "Renamed", "timeout_seconds": 7200.0})) == base
+    assert phase_digest(phase.model_copy(update={"verification_checks": ()})) != base
+    assert phase_digest(phase.model_copy(update={"verification": "Different checks."})) != base
+
+
 def _write(tmp_path: Path, text: str) -> Path:
     path = tmp_path / "plan.yml"
     path.write_text(text, encoding="utf-8")
