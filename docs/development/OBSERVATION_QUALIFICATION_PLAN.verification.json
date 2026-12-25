@@ -6,15 +6,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "digest": "sha256:9edb106b89d80743994e4c5f08593b5ccf87ce53f409d9884cd8fc66d922bbc2",
     "justification": null,
     "phase": "O01",
-    "phase_digest": "sha256:ff953103ad572b4807005d2dcd9e3dfeb91caad0d154433136bf07cd1171ef91",
+    "phase_digest": "sha256:2ca3c30399728cf0b82233a4e6bc7395131140263118040de3865b19004fb9ca",
     "plan_id": "observation-progress-qualification",
-    "recorded_at": "2026-12-25T16:32:05.428879+00:00",
+    "recorded_at": "2026-12-25T17:12:33.687406+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "O02": {
     "checks": [
@@ -23,15 +25,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "digest": "sha256:9edb106b89d80743994e4c5f08593b5ccf87ce53f409d9884cd8fc66d922bbc2",
     "justification": null,
     "phase": "O02",
-    "phase_digest": "sha256:20200057a43d56946161d5b766d65358d95d9bfb551b752b914b6973053f9c23",
+    "phase_digest": "sha256:13ddb1605941a8afc61fdcf2b721828f22500a3282abb7586232d5bc8dc3a68b",
     "plan_id": "observation-progress-qualification",
-    "recorded_at": "2026-12-25T16:32:07.074997+00:00",
+    "recorded_at": "2026-12-25T17:12:35.324806+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "O03": {
     "checks": [
@@ -40,15 +44,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "digest": "sha256:9edb106b89d80743994e4c5f08593b5ccf87ce53f409d9884cd8fc66d922bbc2",
     "justification": null,
     "phase": "O03",
-    "phase_digest": "sha256:b453b002387177a74d69230f173753a709134d327b338dacf5de0f037e0616a7",
+    "phase_digest": "sha256:4bc9a694338f688b7722fcb97d24b92c362140953304bfa306fd0ec5f887ece9",
     "plan_id": "observation-progress-qualification",
-    "recorded_at": "2026-12-25T16:32:08.703758+00:00",
+    "recorded_at": "2026-12-25T17:12:36.947425+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "O04": {
     "checks": [
@@ -57,15 +63,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "digest": "sha256:9edb106b89d80743994e4c5f08593b5ccf87ce53f409d9884cd8fc66d922bbc2",
     "justification": null,
     "phase": "O04",
-    "phase_digest": "sha256:da2b20f581c4be4a5f07ebefc4f8c5d4bc7cc4ddd6bd86ac634594f870aa42a3",
+    "phase_digest": "sha256:5c0c025ae167d5c230f00ddea323e6bfbfcb96475d0cbb35bb1ddc9e033240a8",
     "plan_id": "observation-progress-qualification",
-    "recorded_at": "2026-12-25T16:32:10.375291+00:00",
+    "recorded_at": "2026-12-25T17:12:38.493152+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "O05": {
     "checks": [
@@ -74,15 +82,17 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "digest": "sha256:9edb106b89d80743994e4c5f08593b5ccf87ce53f409d9884cd8fc66d922bbc2",
     "justification": null,
     "phase": "O05",
-    "phase_digest": "sha256:233c6ecebf1c7e98ee3f261e48ea793a81fbbf958fbebf96dbce2aafe77122f0",
+    "phase_digest": "sha256:b26e4dcec6741b49898316aa5de8bbc482c17f14b9afbe7dd30a3ad0a2dec8a8",
     "plan_id": "observation-progress-qualification",
-    "recorded_at": "2026-12-25T16:33:54.153940+00:00",
+    "recorded_at": "2026-12-25T17:12:40.140030+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   },
   "O06": {
     "checks": [
@@ -91,14 +101,16 @@
         "name": "agents/agentic-review-repair-loop"
       }
     ],
-    "digest": "sha256:a62a1bd50a37b44f9197af8db4e470789c794708ff28bf554f42bed0a1df7018",
+    "digest": "sha256:9edb106b89d80743994e4c5f08593b5ccf87ce53f409d9884cd8fc66d922bbc2",
     "justification": null,
     "phase": "O06",
-    "phase_digest": "sha256:9a09f5110ea1e150cacfadffd377c2b19fb90ad637d8f19522d370f44741e588",
+    "phase_digest": "sha256:0a0d7a0f2374ef533da458946c2b3bccc9b00ff28c2cebe98453498f9b5cec38",
     "plan_id": "observation-progress-qualification",
-    "recorded_at": "2026-12-25T16:33:55.906748+00:00",
+    "recorded_at": "2026-12-25T17:12:41.755796+00:00",
     "revision": 1,
     "scope": "milestone",
-    "status": "admitted"
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
   }
 }
