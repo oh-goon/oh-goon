@@ -305,6 +305,49 @@ def compare_findings(
     )
 
 
+def uncovered_requirements(
+    requirement_ids: tuple[str, ...], reviews: tuple[AgentReviewRecord, ...]
+) -> tuple[str, ...]:
+    """Requirements not established by any review iteration.
+
+    A CLEAN review (whose complete-scope claim `verify()` enforces)
+    covers every requirement. A FINDING review covers only the
+    requirements its findings are bound to; unbound findings and
+    missing reviews leave requirements uncovered. Zero findings
+    with incomplete coverage is not PASS.
+    """
+    if any(review.verdict == "CLEAN" for review in reviews):
+        return ()
+    bound = {
+        finding.requirement_id
+        for review in reviews
+        for finding in review.findings
+        if finding.requirement_id is not None
+    }
+    return tuple(sorted(set(requirement_ids) - bound))
+
+
+def convergence_decision(
+    comparison: FindingComparison,
+    *,
+    uncovered: tuple[str, ...],
+    budget_exhausted: bool = False,
+) -> Literal["accept", "continue", "block", "stop"]:
+    """Decide iteration outcome from qualified evidence only.
+
+    Uncovered requirements block acceptance; exhausted budget stops
+    the campaign explicitly; persistent or new findings continue
+    repair; only resolved findings with full coverage accept.
+    """
+    if uncovered:
+        return "block"
+    if budget_exhausted:
+        return "stop"
+    if comparison.persistent or comparison.new:
+        return "continue"
+    return "accept"
+
+
 def repair_plan_from_adjudication(
     adjudication: AgentAdjudicationRecord,
     reviews: tuple[AgentReviewRecord, ...],

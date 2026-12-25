@@ -57,3 +57,65 @@ def test_compare_findings_ignores_explanation_changes() -> None:
 
     comparison = compare_findings((_finding(),), (_finding(explanation="Reworded."),))
     assert comparison.persistent and not comparison.resolved and not comparison.new
+
+
+def test_uncovered_requirements_requires_binding_or_clean_review() -> None:
+    from oh_goon.core.models.agent_review import (
+        AgentReviewRecord,
+        uncovered_requirements,
+    )
+
+    finding_review = _review_obj()
+    assert uncovered_requirements(("R-1", "R-2"), (finding_review,)) == ("R-2",)
+    clean = AgentReviewRecord.model_validate(
+        {
+            "schema": "oh-goon.agent-review/v1",
+            "reviewer": "reviewer-1",
+            "candidate_identity": "candidate-1",
+            "scope_identity": "scope-1",
+            "skill_identity": "skill-1",
+            "verdict": "CLEAN",
+            "summary": "No findings.",
+            "reviewed_paths": ["repo/src/x.py"],
+        }
+    )
+    assert uncovered_requirements(("R-1", "R-2"), (clean,)) == ()
+    assert uncovered_requirements(("R-1",), ()) == ("R-1",)
+
+
+def _review_obj():
+    from oh_goon.core.models.agent_review import AgentReviewRecord
+
+    return AgentReviewRecord.model_validate(
+        {
+            "schema": "oh-goon.agent-review/v1",
+            "reviewer": "reviewer-1",
+            "candidate_identity": "candidate-1",
+            "scope_identity": "scope-1",
+            "skill_identity": "skill-1",
+            "verdict": "FINDING",
+            "summary": "One finding.",
+            "reviewed_paths": ["repo/src/x.py"],
+            "findings": [
+                {
+                    "finding_id": "bug-1",
+                    "explanation": "Defect.",
+                    "evidence": [{"path": "src/x.py", "sha256": "a" * 64, "line": 3}],
+                    "requirement_id": "R-1",
+                }
+            ],
+        }
+    )
+
+
+def test_convergence_decision_rules() -> None:
+    from oh_goon.core.models.agent_review import FindingComparison, convergence_decision
+
+    clean = FindingComparison()
+    assert convergence_decision(clean, uncovered=()) == "accept"
+    assert convergence_decision(clean, uncovered=("R-1",)) == "block"
+    assert convergence_decision(clean, uncovered=(), budget_exhausted=True) == "stop"
+    assert (
+        convergence_decision(FindingComparison(persistent=("f1",)), uncovered=()) == "continue"
+    )
+    assert convergence_decision(FindingComparison(new=("f2",)), uncovered=()) == "continue"
