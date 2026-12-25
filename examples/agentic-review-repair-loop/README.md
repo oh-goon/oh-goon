@@ -124,12 +124,14 @@ cp -R /path/to/oh-goon/examples/agentic-review-repair-loop/goons ./native-workfl
 
 The initialized registry and local phase Skills remain alongside those copied
 Goons. Set the native selection's target/root/check paths. Configure a real
-`codex_service` profile in the provider catalog and use its exact name as
+native profile in the provider catalog and use its exact name as
 `agent.profile` (the example `codex-service` is a placeholder). This selection
-uses `agent.implementation: codex` and omits `agent.model_profile`; native
-model/auth/settings remain native-owned. These local native Goons explicitly
-select the Codex recipient; changing only the implementation field does not
-make this campaign a Pi or OpenCode example.
+uses `agent.implementation` and omits `agent.model_profile`; native
+model/auth/settings remain native-owned. These local native Goons declare
+`recipients: [configured_model]`, which the existing binding owner resolves
+to the selected profile's disclosure recipient — `codex` for Codex
+login/service profiles and the managed provider name for OpenCode/Pi — so
+changing only the implementation field selects a different eligible harness.
 
 Choose a complete supported public Codex installation outside private native state. Configure it through the [native service profile](../../docs/AGENT_PROVIDERS.md#native-service-adapter-design); do not copy or read personal auth/config stores. Native preflight and per-thread tool restrictions remain mandatory under that owner. Use the inspect/prepare/validate/run commands above with `./native-workflow/run.yml` as the single selection, including fresh `--authorize-repair` on execution.
 

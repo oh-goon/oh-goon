@@ -11,7 +11,7 @@ steps:
   task: ${{ inputs.goal }}
   requested_effects:
     repository_access: read_only
-    recipients: [codex]
+    recipients: [configured_model]
 - run: >-
     oh-goon agent apply --proposal '${{ steps.propose.outputs.proposal }}'
     --write-root @admitted --expected-candidate-identity @candidate

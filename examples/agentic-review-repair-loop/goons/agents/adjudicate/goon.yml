@@ -10,4 +10,4 @@ steps:
   task: ${{ inputs.goal }}
   requested_effects:
     repository_access: read_only
-    recipients: [codex]
+    recipients: [configured_model]

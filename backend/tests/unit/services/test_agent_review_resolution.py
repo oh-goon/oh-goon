@@ -703,6 +703,70 @@ def test_native_configured_model_marker_freezes_one_literal_recipient_before_cap
     assert reused == handoffs and again == plan
 
 
+def test_bind_native_agent_effects_resolves_configured_model_for_each_harness():
+    """NB05/NB06: the configured_model marker binds through the existing
+    owner — Codex service stays `codex`, managed OpenCode uses its
+    provider — and an explicit mismatched recipient still fails closed."""
+    from oh_goon.core.models.agent_providers import (
+        AgentConnection,
+        AgentModel,
+        AgentProvider,
+        AgentProvidersConfig,
+    )
+    from oh_goon.core.models.fleet_plan import AgentPlanStep, AgentStepRequestedEffects
+    from oh_goon.services.fleet_plan_step_resolution import bind_native_agent_effects
+
+    def step(recipients: tuple[str, ...]) -> AgentPlanStep:
+        return AgentPlanStep(
+            step_id="review",
+            harness="native",
+            role="review",
+            task="review",
+            requested_effects=AgentStepRequestedEffects(
+                repository_access="read_only", recipients=recipients
+            ),
+        )
+
+    codex = ResolvedNativeAgent(
+        agent="codex",
+        profile_name="codex-service",
+        definition=NativeAgentDefinition(executable="/native/codex"),
+        profile=NativeAgentProfile(
+            backend="local",
+            codex_service=CodexServiceConnection(
+                home="/native-home", model="native-model", reasoning_effort="low"
+            ),
+        ),
+        executable_sha256="a" * 64,
+    )
+    assert bind_native_agent_effects(step(("configured_model",)), codex).requested_effects.recipients == ("codex",)
+    with pytest.raises(FleetPlanInvalid, match="disclosure differs"):
+        bind_native_agent_effects(step(("opencode",)), codex)
+
+    connection = AgentConnection.select(
+        AgentProvidersConfig(
+            default_model="approved",
+            providers={
+                "company": AgentProvider(
+                    api="openai-chat-completions", base_url="http://127.0.0.1:12345/v1"
+                )
+            },
+            models={"approved": AgentModel(provider="company", model="native-model")},
+        )
+    )
+    opencode = ResolvedNativeAgent(
+        agent="opencode",
+        profile_name="opencode-managed",
+        definition=NativeAgentDefinition(executable="/native/opencode"),
+        profile=NativeAgentProfile(backend="bubblewrap", inference_profile="approved"),
+        executable_sha256="a" * 64,
+        connection=connection,
+    )
+    assert bind_native_agent_effects(step(("configured_model",)), opencode).requested_effects.recipients == ("company",)
+    with pytest.raises(FleetPlanInvalid, match="disclosure differs"):
+        bind_native_agent_effects(step(("codex",)), opencode)
+
+
 def test_native_wrong_literal_recipient_rejects_before_source_capture(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
