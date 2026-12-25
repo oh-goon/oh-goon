@@ -679,22 +679,25 @@ def test_logs_unavailable_falls_back_to_durable_failure_summary(
         chunks=[],
         model_dump=lambda mode="json": {},
     )
-    step = SimpleNamespace(
-        step_id="python-ruff.ruff",
-        status=SimpleNamespace(value="FAILED"),
-        exit_code=2,
-        failure=SimpleNamespace(reason_code="OPERATION_FAILED"),
-    )
-    detail = SimpleNamespace(
-        game_tape=SimpleNamespace(
-            repositories=[SimpleNamespace(steps=[step])]
-        )
-    )
     runtime = SimpleNamespace(
         runs=SimpleNamespace(
             game_tape_live_output=lambda *a, **k: batch,
-            get=lambda *a, **k: detail,
+            get=lambda *a, **k: SimpleNamespace(),
         )
+    )
+    monkeypatch.setattr(
+        "oh_goon.cli_plan_run_readback.run_handoff_projection",
+        lambda detail: {
+            "why_not": {"code": "OPERATION_FAILED", "stage": "EXECUTION"},
+            "failed_steps": [
+                {
+                    "step_id": "python-ruff.ruff",
+                    "status": "FAILED",
+                    "exit_code": 2,
+                    "reason": "OPERATION_FAILED",
+                }
+            ],
+        },
     )
     args = argparse.Namespace(
         fleet_run_id="fleet-1", after=0, follow=False, as_json=False
@@ -706,6 +709,56 @@ def test_logs_unavailable_falls_back_to_durable_failure_summary(
     assert "Live output: UNAVAILABLE" in out
     assert "Durable failure summary" in out
     assert "python-ruff.ruff [FAILED] exit=2 reason=OPERATION_FAILED" in out
+
+
+def test_new_consumer_renders_failure_facts_from_projection_without_interpretation() -> None:
+    """S05 extension exercise: a hypothetical new consumer obtains
+    failure identity, status and output availability solely from
+    run_handoff_projection, with no interpretation logic of its own."""
+    from oh_goon.cli_plan_run_readback import run_handoff_projection
+
+    detail = SimpleNamespace(
+        feedback=SimpleNamespace(model_dump=lambda **k: {}),
+        run=SimpleNamespace(fleet_run_id="fleet-1", status=SimpleNamespace(value="COMPLETED")),
+        execution=SimpleNamespace(),
+        journal_revision=3,
+        outcome=SimpleNamespace(value="ATTENTION_REQUIRED"),
+        game_tape=SimpleNamespace(
+            plan_id="plan-1",
+            status=SimpleNamespace(value="ATTENTION_REQUIRED"),
+            receipt=SimpleNamespace(model_dump=lambda **k: {}),
+            summary=SimpleNamespace(model_dump=lambda **k: {}),
+            issue_count=1,
+            issue_focus=[],
+            hidden_issue_count=0,
+            why_not=SimpleNamespace(
+                model_dump=lambda **k: {"code": "OPERATION_FAILED", "stage": "EXECUTION"}
+            ),
+            enforcer_receipt_available=False,
+            observability=SimpleNamespace(model_dump=lambda **k: {}),
+            artifact_observation=None,
+            campaign_journal=None,
+            pi_session=None,
+            repositories=[
+                SimpleNamespace(
+                    steps=[
+                        SimpleNamespace(
+                            step_id="a.run",
+                            status=SimpleNamespace(value="FAILED"),
+                            exit_code=2,
+                            failure=SimpleNamespace(reason_code="OPERATION_FAILED"),
+                        )
+                    ]
+                )
+            ],
+        ),
+    )
+    projection = run_handoff_projection(detail)
+    assert projection["failed_steps"] == [
+        {"step_id": "a.run", "status": "FAILED", "exit_code": 2, "reason": "OPERATION_FAILED"}
+    ]
+    assert projection["why_not"]["code"] == "OPERATION_FAILED"
+    assert projection["status"] == "COMPLETED"
 
 
 def test_timeline_follow_rerenders_until_terminal_event(

@@ -831,27 +831,23 @@ def _logs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         _print_log_batch(batch)
         if batch.state == "UNAVAILABLE" and not follow:
             # Raw output is transient and process-local by design; after
-            # settlement it is gone. Fall back to durable Game Tape
-            # failure identity so diagnosis does not require raw logs.
+            # settlement it is gone. Render the canonical durable
+            # failure facts from the shared handoff projection rather
+            # than re-deriving them here.
             try:
-                detail = runtime.runs.get(args.fleet_run_id)
+                projection = run_handoff_projection(runtime.runs.get(args.fleet_run_id))
             except Exception:
-                detail = None
-            if detail is not None:
+                projection = None
+            if projection is not None:
                 print("Durable failure summary (raw output is transient; see runs explain):")
-                for repository in detail.game_tape.repositories:
-                    for step in repository.steps:
-                        if step.status.value in {"FAILED", "CANCELLED"}:
-                            reason = (
-                                step.failure.reason_code
-                                if getattr(step, "failure", None) is not None
-                                else None
-                            )
-                            print(
-                                f"  {step.step_id} [{step.status.value}] "
-                                f"exit={step.exit_code}"
-                                + (f" reason={reason}" if reason else "")
-                            )
+                why_not = projection.get("why_not")
+                if why_not is not None:
+                    print(f"  Failure: {why_not['code']} stage={why_not['stage']}")
+                for failed in projection.get("failed_steps", []):
+                    print(
+                        f"  {failed['step_id']} [{failed['status']}] exit={failed['exit_code']}"
+                        + (f" reason={failed['reason']}" if failed["reason"] else "")
+                    )
         if follow:
             try:
                 while batch.state == "ACTIVE":
@@ -1113,6 +1109,22 @@ def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
         "issue_focus": [item.model_dump(mode="json") for item in tape.issue_focus],
         "hidden_issue_count": tape.hidden_issue_count,
         "why_not": tape.why_not.model_dump(mode="json") if tape.why_not is not None else None,
+        # Durable failure identity for consumers that need it without
+        # raw transient output: failed/cancelled steps with recorded
+        # exit codes and reasons, projected once here.
+        "failed_steps": [
+            {
+                "step_id": step.step_id,
+                "status": step.status.value,
+                "exit_code": step.exit_code,
+                "reason": (
+                    step.failure.reason_code if getattr(step, "failure", None) is not None else None
+                ),
+            }
+            for repository in tape.repositories
+            for step in repository.steps
+            if step.status.value in {"FAILED", "CANCELLED"}
+        ],
         "enforcer_receipt_available": tape.enforcer_receipt_available,
         "observability": tape.observability.model_dump(mode="json"),
         # Navigation references carry no recommendation, diagnosis or retry
