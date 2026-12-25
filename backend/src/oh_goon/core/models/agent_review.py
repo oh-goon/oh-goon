@@ -14,6 +14,10 @@ from oh_goon.core.product_identity import stable_id
 
 if TYPE_CHECKING:
     from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
+    from oh_goon.core.models.implementation_plan import (
+        ImplementationPlan,
+        PlanTaskExecution,
+    )
 
 MAX_REVIEW_BYTES = 65536
 
@@ -277,6 +281,87 @@ class AgentAdjudicationRecord(ImmutableModel):
             for r in reviews
         ):
             raise FleetPlanInvalid("adjudication changed candidate or scope")
+
+
+def repair_plan_from_adjudication(
+    adjudication: AgentAdjudicationRecord,
+    reviews: tuple[AgentReviewRecord, ...],
+    *,
+    plan_id: str,
+    revision: int,
+    owner: str,
+    verification_checks: tuple[PlanTaskExecution, ...],
+    supersedes: int | None = None,
+) -> ImplementationPlan:
+    """Build one bounded repair milestone per adjudicated queue entry.
+
+    Only findings adjudicated `repair` become tasks; every task is
+    bound to its original requirement. Findings without a
+    requirement binding cannot authorize a repair milestone.
+    """
+    from oh_goon.core.models.implementation_plan import (
+        ImplementationPlan,
+        PlanPhase,
+        PlanRequirement,
+        PlanTask,
+    )
+
+    findings = {
+        (review.reviewer, finding.finding_id): finding
+        for review in reviews
+        for finding in review.findings
+    }
+    requirements: dict[str, PlanRequirement] = {}
+    phases = []
+    for index, entry in enumerate(adjudication.queue):
+        tasks = []
+        for reference in entry.findings:
+            finding = findings.get((reference.reviewer, reference.finding_id))
+            if finding is None or not finding.requirement_id:
+                raise FleetPlanInvalid(
+                    "repair queue references an unbound or unreviewed finding"
+                )
+            requirements.setdefault(
+                finding.requirement_id,
+                PlanRequirement(
+                    id=finding.requirement_id,
+                    statement=f"Resolve finding {finding.finding_id}",
+                    acceptance=finding.explanation,
+                ),
+            )
+            tasks.append(
+                PlanTask(
+                    id=f"{entry.queue_id}-{reference.finding_id}",
+                    title=f"Repair {reference.finding_id}",
+                    requirement_ids=(finding.requirement_id,),
+                    acceptance=entry.regression_expectation,
+                )
+            )
+        phases.append(
+            PlanPhase(
+                id=entry.queue_id,
+                title=f"Repair queue {entry.queue_id}",
+                owner=owner,
+                depends_on=(phases[-1].id,) if phases else (),
+                tasks=tuple(tasks),
+                timeout_seconds=3600.0,
+                verification=entry.regression_expectation,
+                verification_checks=tuple(verification_checks),
+                scope=(entry.queue_id,),
+                stop_conditions=("Stop if the finding reproduces after repair.",),
+            )
+        )
+    if not phases:
+        raise FleetPlanInvalid("adjudication admits no repair work")
+    return ImplementationPlan(
+        kind="repair",
+        plan_id=plan_id,
+        revision=revision,
+        supersedes=supersedes,
+        objective=f"Repair adjudicated findings for {adjudication.candidate_identity}",
+        requirements=tuple(requirements.values()),
+        phases=tuple(phases),
+    )
 
 
 def accept_adjudication(
