@@ -9,6 +9,23 @@ from pathlib import Path
 PROCESS_GROUP_POLL_INTERVAL_SECONDS = 0.1
 
 
+def process_identity_alive(pid: int, process_identity: str) -> bool:
+    """Identity-safe liveness: a reused PID must not prove a worker alive.
+
+    Compares the recorded ``boot_id:start_ticks`` identity against the
+    current kernel state; a missing or mismatched identity is dead.
+    """
+    if os.name == "nt":
+        return False
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+    except (OSError, IndexError):
+        return False
+    return f"{boot_id}:{start_ticks}" == process_identity
+
+
 def reap_process_group_children(process_group_id: int) -> None:
     """Reap only this owner's adopted, exited children in one owned group.
 

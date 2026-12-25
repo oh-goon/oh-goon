@@ -1199,55 +1199,21 @@ def _feedback(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
-def _process_identity_alive(pid: int, process_identity: str) -> bool:
-    """Identity-safe liveness: a reused PID must not prove a worker alive."""
-    try:
-        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-        start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
-        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
-    except (OSError, IndexError):
-        return False
-    return f"{boot_id}:{start_ticks}" == process_identity
-
-
-# Last-event types that carry no live Step process by design: the
-# Run may be between Steps, collecting output, or settling
-# descendants. A dead process here is normal, not abandonment.
-_TRANSITION_EVENT_TYPES = frozenset(
-    {
-        "RUN_STARTED",
-        "REPOSITORY_STARTED",
-        "STEP_REACHED",
-        "STEP_STARTED",
-        "STEP_ATTEMPT_CREATED",
-        "PROCESS_STARTING",
-        "PROCESS_EXITED",
-        "DESCENDANTS_QUIESCENT",
-        "OUTPUT_FINALIZED",
-        "OUTPUT_ABANDONED",
-        "OUTPUT_QUARANTINED",
-        "STEP_SUCCEEDED",
-        "STEP_FAILED",
-        "STEP_SKIPPED",
-        "STEP_CANCELLED",
-        "REPOSITORY_COMPLETED",
-        "RUN_RESOURCES_OBSERVED",
-        "RUN_CANCEL_REQUESTED",
-    }
-)
-
-
 def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
-    """Audit Step-process evidence for active Runs.
+    """Present the canonical Game Tape liveness projection.
 
-    This observes the last journal event only. A Step process
-    identity is not Run-owner identity: a completed Step's dead
-    process is normal between Steps. Only a dead process on a
-    PROCESS_STARTED/TERMINATION_REQUESTED event escalates as
-    `step_owner_lost`. Read-only; never terminalizes a Run.
+    All interpretation lives in `core.game_tape_liveness`; this
+    handler only collects Journal events, supplies the native
+    process probe, and renders the result. Read-only; never
+    terminalizes a Run.
     """
+    from datetime import UTC, datetime
+
+    from oh_goon.core.game_tape_liveness import project_game_tape_liveness
+    from oh_goon.runtime.process_group import process_identity_alive
+
     page = runtime.runs.history(limit=getattr(args, "limit", 100))
-    findings: list[dict[str, Any]] = []
+    observations = []
     for item in page.items:
         run = item.run
         if run.status.terminal:
@@ -1260,72 +1226,36 @@ def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             if not batch.has_more or batch.next_sequence <= after:
                 break
             after = batch.next_sequence
-        last_event = collected[-1] if collected else None
-        # Run-owner identity (recorded on RUN_STARTED) outranks Step
-        # process evidence: a dead Step process is normal between
-        # Steps, but a dead Run owner is authoritative abandonment.
-        started = next(
-            (e for e in collected if isinstance(e, dict) and e.get("event_type") == "RUN_STARTED"),
-            None,
-        )
-        owner_pid = started.get("owner_pid") if started else None
-        owner_identity = started.get("owner_process_identity") if started else None
-        if isinstance(owner_pid, int) and isinstance(owner_identity, str):
-            classification = (
-                "run_owner_active"
-                if _process_identity_alive(owner_pid, owner_identity)
-                else "run_owner_lost"
+        observations.append(
+            project_game_tape_liveness(
+                collected,
+                fleet_run_id=run.fleet_run_id,
+                lifecycle_state=run.status.value,
+                terminal=False,
+                process_alive=process_identity_alive,
+                observed_at=datetime.now(UTC),
             )
-        else:
-            event_type = last_event.get("event_type") if isinstance(last_event, dict) else None
-            pid = last_event.get("pid") if isinstance(last_event, dict) else None
-            identity = last_event.get("process_identity") if isinstance(last_event, dict) else None
-            if event_type in ("PROCESS_STARTED", "TERMINATION_REQUESTED"):
-                classification = (
-                    "step_process_active"
-                    if isinstance(pid, int)
-                    and isinstance(identity, str)
-                    and _process_identity_alive(pid, identity)
-                    else "step_owner_lost"
-                    if isinstance(pid, int) and isinstance(identity, str)
-                    else "unverifiable"
-                )
-            elif event_type in _TRANSITION_EVENT_TYPES:
-                classification = "between_steps"
-            else:
-                classification = "unverifiable"
-        event_type = last_event.get("event_type") if isinstance(last_event, dict) else None
-        findings.append(
-            {
-                "fleet_run_id": run.fleet_run_id,
-                "status": run.status.value,
-                "classification": classification,
-                "last_event_sequence": last_event.get("sequence") if last_event else None,
-                "last_event_type": event_type,
-            }
         )
-    escalations = [
-        f for f in findings if f["classification"] in ("run_owner_lost", "step_owner_lost")
-    ]
+    escalations = [o for o in observations if o.escalate]
     if args.as_json:
         _print_json(
             {
                 "schema": "oh-goon.run-liveness/v1",
-                "active_runs": len(findings),
+                "active_runs": len(observations),
                 "escalations": len(escalations),
-                "unverifiable": sum(1 for f in findings if f["classification"] == "unverifiable"),
-                "runs": findings,
+                "unverifiable": sum(1 for o in observations if o.assessment == "unverifiable"),
+                "runs": [o.model_dump(mode="json") for o in observations],
             }
         )
     else:
-        for finding in findings:
+        for observation in observations:
             print(
-                f"{finding['fleet_run_id']} {finding['status']} {finding['classification']}"
-                f" last_event={finding['last_event_sequence']} ({finding['last_event_type']})"
+                f"{observation.fleet_run_id} {observation.lifecycle_state} {observation.assessment}"
+                f" last_event={observation.last_event_sequence} ({observation.last_event_type})"
             )
         if escalations:
-            print(f"{len(escalations)} Step owner(s) lost; reconciliation required.")
-        elif not findings:
+            print(f"{len(escalations)} execution owner(s) lost; reconciliation required.")
+        elif not observations:
             print("No active Runs.")
     return 2 if escalations else 0
 
