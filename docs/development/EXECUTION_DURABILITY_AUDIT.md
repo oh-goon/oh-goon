@@ -130,6 +130,28 @@ audit; the two gaps found here were fixed in the same change.
   dependencies must name earlier phases only. Plans without
   measurable acceptance are rejected at validation.
 
+## Liveness milestones M2a–M3 (2026-12-25)
+
+- M2a: liveness now distinguishes Step-process evidence from
+  Run ownership. Completed Steps classify as `between_steps`;
+  only a dead process on `PROCESS_STARTED`/`TERMINATION_REQUESTED`
+  escalates as `step_owner_lost`.
+- M2b: `RUN_STARTED` now records the Run owner's `owner_pid` and
+  `owner_process_identity`. Liveness checks owner identity first
+  (`run_owner_active` / `run_owner_lost`), falling back to Step
+  evidence only for pre-identity Runs. Live-qualified on a fresh
+  state.
+- M3: the custody-proof recovery owner (`EffectRecoveryService`)
+  already terminalizes dead workers after quiescence checks;
+  it was only invoked on graceful shutdown. `oh-goon runs
+  reconcile <id>` now exposes it as an explicit operator action.
+  Live-qualified: the SIGKILLed `fleet-a7b0e96a…` settled to
+  `FAILED` with journal sequence `RECONCILIATION_STARTED →
+  PROCESS_STATE_UNKNOWN → OUTPUT_QUARANTINED →
+  DESCENDANTS_QUIESCENT → RUN_FAILED → RECONCILIATION_COMPLETED`.
+  No terminal outcome was manufactured; the Run is recorded as
+  failed, not succeeded.
+
 ## Pre-long-run blockers (2026-12-25)
 
 1. **Interrupted-Run reconciliation (P0, open).** A SIGKILLed
