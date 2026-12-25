@@ -3,6 +3,10 @@
 The resolver captures the authorized trees once and returns the passive core
 source contract. The original Fleet transaction consumes that exact delivery;
 neither source capture nor its journal bridge launches an Agent Step.
+
+Blindness guarantees for this owner — what the names-only workspace scan
+proves and what it does not (Git HEAD, history, objects and refs) — are
+recorded in ``docs/development/BLIND_VERIFICATION_THREAT_MODEL.md``.
 """
 
 from __future__ import annotations
