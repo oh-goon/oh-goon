@@ -1,0 +1,9 @@
+{
+  "accepted_at": "2026-12-25T17:10:14.294227+00:00",
+  "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+  "phases": [
+    "A00"
+  ],
+  "plan_id": "experimental-simplification",
+  "revision": 1
+}

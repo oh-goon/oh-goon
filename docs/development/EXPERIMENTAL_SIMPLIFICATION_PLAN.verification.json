@@ -1,0 +1,21 @@
+{
+  "A00": {
+    "checks": [
+      {
+        "kind": "plan",
+        "name": "agents/agentic-review-repair-loop"
+      }
+    ],
+    "digest": "sha256:35e9a8021f2d1731021a62a4457da52790778f584ffb63188775491243367951",
+    "justification": null,
+    "phase": "A00",
+    "phase_digest": "sha256:923f25dd90e8dce94798d68e9be09ddd2cdb42b27a7c531657b53f9b96abbf61",
+    "plan_id": "experimental-simplification",
+    "recorded_at": "2026-12-25T17:10:13.403564+00:00",
+    "revision": 1,
+    "scope": "milestone",
+    "status": "admitted",
+    "verification_inputs": [],
+    "verification_outputs": []
+  }
+}

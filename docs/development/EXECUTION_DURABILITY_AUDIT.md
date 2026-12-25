@@ -369,3 +369,21 @@ manager or acceptance authority was introduced:
 Adding another verification scenario requires a Plan/Goon
 selection and, where blindness is required, a blind snapshot —
 not another agentic loop or acceptance authority.
+
+## Experimental simplification inventory (A00, 2026-12-25)
+
+Campaign state at inventory:
+
+- Workspace safety M01–M12: verified. Lifecycle L01–L08:
+  verified. Observation O01–O06: verified. Visualization H–Q
+  admitted (Q Run in flight); R unaccepted.
+- Native lifecycle proven live: detached single Runs, discovery
+  handles, bounded follow, live elapsed correction, blind
+  snapshot preparation, lock implementation identity.
+- Known simplification targets: phase digests recompute over
+  the whole phase model, so any model change stales all evidence
+  (M07 model change staled H–P and M01–M08); lock version is
+  fixed at 2 with no migration path; several CLI paths retain
+  pre-detachment presentation branches.
+
+No speculative implementation in this milestone.
