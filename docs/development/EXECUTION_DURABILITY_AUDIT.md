@@ -211,6 +211,24 @@ audit; the two gaps found here were fixed in the same change.
   and emits admission evidence bound to plan digest and phase.
   Execution remains delegated to `oh-goon run`.
 
+## Verification efficiency campaign (2026-12-25)
+
+- Tooling failures reduced from 141 to 1 (load-sensitive scout
+  DB race, passes 3/3 isolated; 4316 passed in the full run).
+  Root causes fixed at their owners: npm 12 unquoted `pkg get`
+  output, pytest-config anchoring when CWD is `backend/`,
+  authority-inventory drift (`control_agent_campaign`), and
+  template documentation gaps.
+- Verification scope is explicit and enforced: `loop verify`
+  requires `--allow-final-qualification` for `final` scope;
+  `campaign plan verify` requires justification for escalation
+  above the declared scope. Milestone acceptance never implies
+  full qualification.
+- Evidence applicability is phase-scoped via `phase_digest`;
+  unaffected evidence is preserved across sibling changes.
+- `milestone-authoring` skill added to AgentsCookbook
+  (generic, tracker-independent; INVEST + DoR/AC/DoD).
+
 ## Pre-long-run blockers (2026-12-25)
 
 1. **Interrupted-Run reconciliation (P0, open).** A SIGKILLed
