@@ -55,6 +55,12 @@ class PlanPhase(ImmutableModel):
         "milestone"
     )
     verification_checks: tuple[PlanTaskExecution, ...] = Field(default=(), max_length=32)
+    # Declarative verification contract: names only. `verify` checks
+    # inputs against `scope` and records outputs in the evidence
+    # admission; `accept` checks outputs against current evidence.
+    # Membership is enforced by the campaign-plan owner, not here.
+    verification_inputs: tuple[str, ...] = Field(default=(), max_length=32)
+    verification_outputs: tuple[str, ...] = Field(default=(), max_length=32)
     scope: tuple[str, ...] = Field(default=(), max_length=32)
     non_scope: tuple[str, ...] = Field(default=(), max_length=32)
     stop_conditions: tuple[str, ...] = Field(default=(), max_length=32)
@@ -68,6 +74,14 @@ class PlanPhase(ImmutableModel):
                 f"phase {self.id} with {self.verification_scope} verification "
                 "requires declared checks"
             )
+        for field_name in ("verification_inputs", "verification_outputs"):
+            names = getattr(self, field_name)
+            if any(not name.strip() for name in names):
+                raise ValueError(
+                    f"phase {self.id} {field_name} must name non-empty verification entries"
+                )
+            if len(set(names)) != len(names):
+                raise ValueError(f"phase {self.id} {field_name} must not repeat names")
         return self
 
 

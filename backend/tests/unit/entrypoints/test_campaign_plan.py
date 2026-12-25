@@ -383,3 +383,92 @@ def test_status_text_distinguishes_admitted_from_unaccepted(
     assert "state=evidence-admitted evidence_admitted=True verified=False" in out
     assert "phase-2 scope=milestone accepted=False" in out
     assert "state=unaccepted evidence_admitted=False verified=False" in out
+
+
+CONTRACT_PLAN = VALID_PLAN.replace(
+    "    scope: [contract tests]\n",
+    "    scope: [contract tests]\n"
+    "    verification_inputs: [contract tests]\n"
+    "    verification_outputs: [contract-evidence]\n",
+).replace(
+    "    scope: [verification evidence]\n",
+    "    scope: [verification evidence]\n"
+    "    verification_inputs: [verification evidence]\n"
+    "    verification_outputs: [verification-report]\n",
+)
+
+
+def test_verification_contract_defaults_to_empty() -> None:
+    plan = ImplementationPlan.model_validate(__import__("yaml").safe_load(VALID_PLAN))
+    assert all(phase.verification_inputs == () for phase in plan.phases)
+    assert all(phase.verification_outputs == () for phase in plan.phases)
+
+
+def test_validate_rejects_duplicate_or_blank_verification_names(tmp_path: Path) -> None:
+    duplicate = VALID_PLAN.replace(
+        "    scope: [contract tests]\n",
+        "    scope: [contract tests]\n    verification_inputs: [contract tests, contract tests]\n",
+    )
+    assert main(["campaign", "plan", "validate", str(_write(tmp_path, duplicate))]) != 0
+    blank = VALID_PLAN.replace(
+        "    scope: [contract tests]\n",
+        '    scope: [contract tests]\n    verification_outputs: [""]\n',
+    )
+    assert main(["campaign", "plan", "validate", str(_write(tmp_path, blank))]) != 0
+
+
+def test_verify_records_declared_verification_contract_and_accepts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path, CONTRACT_PLAN)
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    entry = json.loads((tmp_path / "plan.verification.json").read_text(encoding="utf-8"))["phase-1"]
+    assert entry["verification_inputs"] == ["contract tests"]
+    assert entry["verification_outputs"] == ["contract-evidence"]
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+
+
+def test_verify_refuses_input_missing_from_phase_scope(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plan = CONTRACT_PLAN.replace(
+        "verification_inputs: [contract tests]",
+        "verification_inputs: [contract tests, missing-input]",
+    )
+    path = _write(tmp_path, plan)
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) != 0
+    out = capsys.readouterr().out
+    assert "verification inputs" in out
+    assert "missing-input" in out
+    # Refusal admits no evidence for the phase.
+    assert not (tmp_path / "plan.verification.json").exists()
+
+
+def test_accept_refuses_when_declared_outputs_not_accounted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path, CONTRACT_PLAN)
+    # Current phase-digest evidence alone does not account for the
+    # declared outputs; acceptance must refuse with a named cause.
+    _seed_evidence(path, "phase-1", _phase_digest_for(CONTRACT_PLAN, "phase-1"))
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) != 0
+    out = capsys.readouterr().out
+    assert "verification outputs" in out
+    assert "contract-evidence" in out
+    assert not (tmp_path / "plan.acceptance.json").exists()
+    # Re-verifying records the outputs and unblocks acceptance.
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+
+
+def test_accept_all_refuses_when_declared_outputs_unaccounted(tmp_path: Path) -> None:
+    path = _write(tmp_path, CONTRACT_PLAN)
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-1"]) == 0
+    assert main(["campaign", "plan", "accept", str(path), "--phase", "phase-1"]) == 0
+    # phase-2 has current digest evidence but no recorded outputs.
+    _seed_evidence(path, "phase-2", _phase_digest_for(CONTRACT_PLAN, "phase-2"))
+    assert main(["campaign", "plan", "accept", str(path)]) != 0
+    record = json.loads((tmp_path / "plan.acceptance.json").read_text(encoding="utf-8"))
+    assert record["phases"] == ["phase-1"]
+    assert main(["campaign", "plan", "verify", str(path), "--phase", "phase-2"]) == 0
+    assert main(["campaign", "plan", "accept", str(path)]) == 0

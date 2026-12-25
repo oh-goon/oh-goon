@@ -105,6 +105,31 @@ def _evidence_is_current(phase: PlanPhase, evidence: object) -> bool:
     return isinstance(evidence, dict) and evidence.get("phase_digest") == phase_digest(phase)
 
 
+def _missing_verification_inputs(phase: PlanPhase) -> list[str]:
+    """Declared inputs absent from the phase's declared scope."""
+    scope = set(phase.scope)
+    return [name for name in phase.verification_inputs if name not in scope]
+
+
+def _unaccounted_verification_outputs(phase: PlanPhase, evidence: object) -> list[str]:
+    """Declared outputs not recorded in the evidence admission.
+
+    Only an admission carrying `verification_outputs` accounts for a
+    declared output; a current phase-digest entry alone does not, so
+    output-contract failures surface at acceptance instead of passing
+    silently on digest currency.
+    """
+    if not phase.verification_outputs:
+        return []
+    if not isinstance(evidence, dict):
+        return list(phase.verification_outputs)
+    recorded = evidence.get("verification_outputs")
+    if not isinstance(recorded, list):
+        return list(phase.verification_outputs)
+    accounted = {name for name in recorded if isinstance(name, str)}
+    return [name for name in phase.verification_outputs if name not in accounted]
+
+
 def run_campaign_plan_command(args: argparse.Namespace) -> int:
     plan = load_implementation_plan(args.plan_file)
     digest = implementation_plan_digest(plan)
@@ -142,6 +167,20 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
                     "before acceptance"
                 )
                 return 2
+            unaccounted = [
+                (phase.id, _unaccounted_verification_outputs(phase, evidence.get(phase.id)))
+                for phase in plan.phases
+            ]
+            unaccounted = [(phase_id, names) for phase_id, names in unaccounted if names]
+            if unaccounted:
+                print(
+                    "Declared verification outputs not accounted in current evidence: "
+                    + "; ".join(
+                        f"{phase_id}: {', '.join(names)}" for phase_id, names in unaccounted
+                    )
+                    + "; run 'campaign plan verify --phase <phase>' before acceptance"
+                )
+                return 2
             accepted_phases = [phase.id for phase in plan.phases]
         else:
             phase = next((p for p in plan.phases if p.id == phase_id), None)
@@ -161,6 +200,14 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
                     f"Phase {phase_id} has no current phase-digest verification "
                     f"evidence; run 'campaign plan verify --phase {phase_id}' "
                     "before acceptance"
+                )
+                return 2
+            unaccounted_outputs = _unaccounted_verification_outputs(phase, evidence.get(phase_id))
+            if unaccounted_outputs:
+                print(
+                    f"Phase {phase_id} declared verification outputs not accounted "
+                    f"in current evidence: {', '.join(unaccounted_outputs)}; "
+                    f"run 'campaign plan verify --phase {phase_id}' before acceptance"
                 )
                 return 2
             if phase_id not in accepted_phases:
@@ -207,6 +254,16 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
                     f"{phase.verification_scope}; --justification required"
                 )
                 return 2
+        # Declared verification inputs must be present in the phase
+        # scope before any evidence is admitted; a missing input is a
+        # refusal, not an admission that later passes silently.
+        missing_inputs = _missing_verification_inputs(phase)
+        if missing_inputs:
+            print(
+                f"Phase {args.phase} verification inputs not present in phase "
+                f"scope: {', '.join(missing_inputs)}"
+            )
+            return 2
         from datetime import UTC, datetime
 
         # Admission only: this records that the declared checks may be
@@ -221,6 +278,8 @@ def run_campaign_plan_command(args: argparse.Namespace) -> int:
             "phase_digest": phase_digest(phase),
             "scope": phase.verification_scope,
             "checks": [check.model_dump(mode="json") for check in phase.verification_checks],
+            "verification_inputs": list(phase.verification_inputs),
+            "verification_outputs": list(phase.verification_outputs),
             "status": "admitted",
             "recorded_at": datetime.now(UTC).isoformat(),
             "justification": getattr(args, "justification", None),
