@@ -97,6 +97,10 @@ def run_plan_command(runtime: ApplicationRuntime, args: argparse.Namespace) -> i
             from oh_goon.cli_run_cancel import run_cancel_command
 
             return run_cancel_command(runtime, args)
+        if args.runs_command == "reconcile":
+            from oh_goon.cli_plan_run_readback import run_reconcile_command
+
+            return run_reconcile_command(runtime, args)
         return (
             _export_artifact(runtime, args)
             if args.runs_command == "export-artifact"

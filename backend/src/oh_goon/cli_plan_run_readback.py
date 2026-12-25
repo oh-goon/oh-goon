@@ -1330,6 +1330,24 @@ def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 2 if escalations else 0
 
 
+def run_reconcile_command(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
+    """Reconcile one abandoned Run through the existing custody owner.
+
+    This never terminalizes directly: `recover_worker_exit` refuses
+    live custody, requires a dead worker and process quiescence,
+    and records RECONCILIATION_* journal events before any
+    settlement. A refusal leaves the Run explicitly unresolved.
+    """
+    try:
+        runtime.recovery.recover_worker_exit(args.fleet_run_id)
+    except Exception as exc:  # custody refusal, busy, or invalid scope
+        print(f"Reconciliation refused for {args.fleet_run_id}: {type(exc).__name__}: {exc}")
+        return 2
+    detail = runtime.runs.get(args.fleet_run_id)
+    print(f"Reconciled {args.fleet_run_id}: {detail.run.status.value}")
+    return 0 if detail.run.status.terminal else 2
+
+
 _READ_COMMANDS = {
     "liveness": _liveness,
     "list": _history,

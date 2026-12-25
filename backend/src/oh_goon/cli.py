@@ -810,7 +810,7 @@ def _main(
         runtime = _build_application_runtime(
             startup_purpose=(
                 "application"
-                if args.runs_command == "continue"
+                if args.runs_command in {"continue", "reconcile"}
                 else "workflow"
                 if args.runs_command in {"retire-candidate", "retire-pi-session"}
                 else "observation"
