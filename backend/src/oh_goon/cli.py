@@ -112,6 +112,10 @@ def _first_command_result(
 
 
 def _run_pre_runtime_command(args: argparse.Namespace) -> int | None:
+    if args.command == "runs" and args.runs_command == "export-evidence":
+        from oh_goon.cli_trial_evidence import run_trial_evidence_export
+
+        return run_trial_evidence_export(args)
     if args.command == "runs" and args.runs_command == "supervision":
         from oh_goon.cli_campaign_control import run_supervision_control
 
