@@ -65,6 +65,25 @@ class FleetPlanSourceGraph:
     def projects(self) -> tuple[CapturedProject, ...]:
         return tuple(node.project for node in self._nodes.values() if node.project is not None)
 
+    def acceptance_profiles(self) -> tuple[str, ...]:
+        """Declared acceptance_profile defaults across the authoring graph.
+
+        Preparation must authorize every profile a Goon may bind through
+        its own default, not only the caller's agent.acceptance.
+        """
+        from oh_goon.core.models.fleet_plan_composition import PlanInputType
+
+        profiles: set[str] = set()
+        for node in self._nodes.values():
+            for definition in node.compiled.inputs:
+                if (
+                    definition.input_type is PlanInputType.ACCEPTANCE_PROFILE
+                    and isinstance(definition.default, str)
+                    and definition.default
+                ):
+                    profiles.add(definition.default)
+        return tuple(sorted(profiles))
+
     def required_env_variables(self) -> tuple[object, ...]:
         """Unique `requires.env` declarations across the authoring graph."""
         seen: dict[str, object] = {}
