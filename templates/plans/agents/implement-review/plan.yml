@@ -1,4 +1,7 @@
 goons:
-- agents/native-coding
-- agents/verification
-- agents/native-review
+- import: agents/native-coding
+  pass: [repo, skill, goal, acceptance]
+- import: agents/verification
+  pass: [verification_command]
+- import: agents/native-review
+  pass: [repo, skill, goal, acceptance]
