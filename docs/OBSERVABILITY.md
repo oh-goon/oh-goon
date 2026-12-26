@@ -41,6 +41,10 @@ settlement, recorded budgets and separate native control/qualification facts.
 Current candidate identity means the latest recorded campaign fact at that cut;
 the selected historical Run retains its own candidate and source identities.
 
+The [Step prefix comparison](development/RUN_FEEDBACK_BOUND.md) explains
+how the projection preserves the largest fitting prefix, the scope of its
+equivalence proof and the measured cost of repeated serialization.
+
 Only accepted native/Step evidence supplies diagnostic classifications. Declared
 code failures reuse the original regression acceptor, and provider output-token
 limits use the adapter's typed completion protocol. Passive log text cannot

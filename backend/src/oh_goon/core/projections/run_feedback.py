@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from bisect import bisect_right
 
 from pydantic import BaseModel
 
@@ -454,6 +455,33 @@ def _recovery_action(
     return "run-same-target" if detail.rerun_supported else "none"
 
 
+def _fit_steps(feedback: RunFeedback, omissions: RunFeedbackOmissions) -> RunFeedback:
+    """Keep the longest fitting Step prefix, or leave the empty case to the outer loop."""
+    total = len(feedback.steps)
+
+    def prefix(keep: int) -> RunFeedback:
+        return feedback.model_copy(
+            update={
+                "steps": feedback.steps[:keep],
+                "omissions": omissions.model_copy(update={"steps": omissions.steps + total - keep}),
+            }
+        )
+
+    # With all other fields fixed, adding a Step costs more than the one digit
+    # the omission count can lose. Probe small reductions first, then bisect
+    # only the untested nonempty prefixes between a fit and a known overflow.
+    stop = total
+    drop = 1
+    while drop < total and _encoded_size(prefix(total - drop)) > MAX_RUN_FEEDBACK_BYTES:
+        stop = total - drop
+        drop *= 2
+    keep = max(0, total - drop)
+    extra = bisect_right(
+        range(keep + 1, stop), MAX_RUN_FEEDBACK_BYTES, key=lambda n: _encoded_size(prefix(n))
+    )
+    return prefix(keep + extra)
+
+
 def _bound(feedback: RunFeedback) -> RunFeedback:
     """Drop whole low-priority projections, preserving explicit omission counts."""
     while _encoded_size(feedback) > MAX_RUN_FEEDBACK_BYTES:
@@ -466,12 +494,9 @@ def _bound(feedback: RunFeedback) -> RunFeedback:
                 }
             )
         elif feedback.steps:
-            feedback = feedback.model_copy(
-                update={
-                    "steps": feedback.steps[:-1],
-                    "omissions": omissions.model_copy(update={"steps": omissions.steps + 1}),
-                }
-            )
+            feedback = _fit_steps(feedback, omissions)
+            if feedback.steps:
+                return feedback
         elif feedback.goals:
             feedback = feedback.model_copy(
                 update={
