@@ -514,10 +514,10 @@ def _timeline_steps(
         if value is not None
     }
     campaign_id = detail.campaign_journal.campaign_id if detail.campaign_journal else None
-    target = detail.run.target
+    target = getattr(detail.run, "target", None)
     limits = (
         target.agent_repair.limits.model_dump(mode="json")
-        if getattr(target, "agent_repair", None) is not None
+        if target is not None and getattr(target, "agent_repair", None) is not None
         else None
     )
     return steps, detail.run.status.value, campaign_id, lineage, limits

@@ -37,8 +37,6 @@ from oh_goon.core.models.agent_repair import AgentRepairStopReason as Stop
 from oh_goon.core.models.agent_review import (
     AgentAdjudicationRecord,
     AgentReviewRecord,
-    ReviewFinding,
-    compare_findings,
     review_scope,
     review_wire_record,
 )
@@ -392,7 +390,6 @@ class AgentReviewRepairCampaign:
         self.regression_feedback: dict[str, Any] | None = None
         self.history = {self.candidate_identity}
         self.finding_history: set[tuple[tuple[str, str], ...]] = set()
-        self.previous_findings: tuple[ReviewFinding, ...] = ()
         self.original_digest = build_execution_lock(plan, external_identities=lock_artifacts).digest
         self._validate_apply()
         # Prove each projection before any phase effects, including native argv
@@ -532,10 +529,15 @@ class AgentReviewRepairCampaign:
             if self.adjudication
             else None,
         }
-        # Blind phases (review, verification) must not receive the
-        # previous verifier's retained failure bytes; only repair
-        # and regression phases may consume regression feedback.
-        if self.regression_feedback is not None and self.phase in {"repair", "regression"}:
+        # Failed-regression feedback follows the fresh cycle
+        # (review, adjudicate, repair, regression) until a changed
+        # repair clears it; verification starts blind.
+        if self.regression_feedback is not None and self.phase in {
+            "review",
+            "adjudicate",
+            "repair",
+            "regression",
+        }:
             context_data["regression_feedback"] = self.regression_feedback
         if self.goal is not None and self.phase in {"review", "adjudicate", "repair"}:
             if self.progress is None or self.progress.candidate_identity != self.candidate_identity:
@@ -759,9 +761,6 @@ class AgentReviewRepairCampaign:
                 ]
                 if self.phase == "review":
                     self.reviews = tuple(r for r in records if isinstance(r, AgentReviewRecord))
-                    self.previous_findings = tuple(
-                        finding for record in self.reviews for finding in record.findings
-                    )
                     if (
                         tuple(r.reviewer for r in self.reviews) != selected
                         or not self._remember_findings()
@@ -856,20 +855,6 @@ class AgentReviewRepairCampaign:
                     return Stop.REVIEW_INCOMPLETE
                 records.append(record)
             self.reviews = tuple(records)
-            current_findings = tuple(
-                finding for record in self.reviews for finding in record.findings
-            )
-            if self.previous_findings and current_findings:
-                # Stable-ID comparison: a pass that resolves nothing and
-                # adds nothing is no progress, even if wording changed.
-                comparison = compare_findings(self.previous_findings, current_findings)
-                if comparison.persistent and not comparison.resolved and not comparison.new:
-                    self.message = (
-                        "Review pass reproduced the previous findings unchanged; "
-                        "repair made no verified gain."
-                    )
-                    return Stop.NO_PROGRESS
-            self.previous_findings = current_findings
             self._recapture(require_unchanged=True)
             if self.goal is not None:
                 assert self.progress is not None
