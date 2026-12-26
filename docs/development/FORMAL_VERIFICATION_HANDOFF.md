@@ -33,9 +33,10 @@ and a successful worker-to-recovery transfer.
 Review the `Contract` statements and their definitions independently of the
 proof. The [replay test](../../backend/tests/unit/runtime/test_worker_custody_proof.py)
 pins the reviewed specification by SHA-256 and checks the captured bytes before
-starting Lean. A change to this pin requires review of the definitions and
-obligations. This detects drift within a trusted test checkout. A party able
-to replace the test itself can also change the pin.
+starting Lean. Review the definitions and obligations before changing that pin.
+Run the test from a trusted checkout. For a separately supplied proof, give
+the test only the [candidate source directory](#checking-a-separate-custody-proof).
+Running the candidate's tests would let it choose the pin and verifier.
 The specification models opaque identities by equality. It assumes
 well-formed lease rows, the original database, an atomic single-row update,
 transaction rollback on refusal and trustworthy native observations. Missing
@@ -76,10 +77,8 @@ uv run --offline --frozen --no-sync pytest \
   tests/unit/runtime/test_b12d2c3b5_atomic_restart_transfer.py
 ```
 
-The Lean modules are test inputs outside the wheel, consumed only by the
-[opt-in runtime test](../../backend/tests/unit/runtime/test_worker_custody_proof.py).
-The proof has no runtime imports. The ordinary change check selects the test
-through its direct fixture references and records deferred native qualification.
+The [custody test](../../backend/tests/unit/runtime/test_worker_custody_proof.py)
+uses fixture sources outside the wheel. The ordinary tests check input admission.
 Only an explicit Lean replay supplies proof evidence. The test uses Linux x86-64, Bubblewrap and the
 [official Lean 4.37.1 distribution](https://github.com/leanprover/lean4/releases/tag/v4.37.1).
 Check the archive against the published SHA-256 before extracting it outside
@@ -90,19 +89,67 @@ the checkout. With the archive and extracted directory together, set
 (cd "$TOOLS" && printf '%s  %s\n' \
   dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1 \
   lean-4.37.1-linux.tar.zst | sha256sum --check) &&
-OH_GOON_LEAN_ROOT="$TOOLS/lean-4.37.1-linux" \
-  uv run --offline --frozen --no-sync pytest -m certification \
+env -u OH_GOON_CUSTODY_CANDIDATE OH_GOON_LEAN_ROOT="$TOOLS/lean-4.37.1-linux" \
+  uv run --offline --frozen --no-sync pytest \
   tests/unit/runtime/test_worker_custody_proof.py
 ```
 
-The test checks compiler commit `6be762c4573d467cf3159beda61a8e74cc269a36`,
-compiles the specification before the proof, then checks `WorkerCustody.verified : WorkerCustody.Contract` in a
-fresh invocation. Lean treats warnings as errors and checks that the combined
-theorem has **no transitive axioms**. Bubblewrap clears the host environment and mounts
-only the source copies, toolchain inputs and supporting system files.
-The build uses a private network namespace and disposable module storage. This is a
-reviewed-source pilot. Independent checking of hostile builds remains open.
-A skipped or missing toolchain supplies no proof.
+### Checking a separate custody proof
+
+From the trusted checkout's `backend/`, set `CANDIDATE` to an absolute directory
+containing the reviewed candidate's `WorkerCustody.lean` and `WorkerCustodyProof.lean`.
+Keep the verified toolchain and trusted checkout fixed throughout the run.
+
+```sh
+OH_GOON_CUSTODY_CANDIDATE="${CANDIDATE:?select a custody source directory}" \
+OH_GOON_LEAN_ROOT="$TOOLS/lean-4.37.1-linux" \
+  uv run --offline --frozen --no-sync pytest \
+  tests/unit/runtime/test_worker_custody_proof.py
+```
+
+Only the positive custody test selects that directory. It captures two regular
+files of at most 256 KiB each through one directory handle. The trusted test owns
+the specification pin, required theorem, positive witness, trace program and
+expected CSV. It ignores any candidate checker, prebuilt modules or Lake project.
+The invalid submission controls select their own disposable directories through
+the same input path. They never modify the caller's files.
+
+The [replay helper](../../backend/tests/factories/lean_replay.py) checks compiler
+commit `6be762c4573d467cf3159beda61a8e74cc269a36` and the checker executable
+digest. Each invocation gets a separate Bubblewrap environment with a private
+network namespace, cleared environment and standard input from `/dev/null`. Each compiler
+writes to its own disposable directory. Later invocations see only the required
+source and read-only compiled dependencies alongside the toolchain and system files.
+
+1. Compile the pinned definitions. Before loading the proof, run the trace
+   and compare every byte with the trusted [predictions](WORKER_CUSTODY_TRACES.md).
+   The worker scenario must include a successful claim and transfer to the
+   new owner. A model that refuses every attempt fails this check.
+2. Compile the proof with warnings treated as errors. Reject unexpected
+   compiler output. A trusted module applies `WorkerCustody.verified` at type
+   `WorkerCustody.Contract` and checks that the **entire applied theorem**
+   has no transitive axioms, including those introduced by implicit arguments.
+3. Run [Lean 4.37.1’s bundled checker](https://github.com/leanprover/lean4/blob/v4.37.1/src/LeanChecker.lean)
+   with `--fresh --verbose`. Require both a zero exit status and confirmation
+   of the selected module. For dependent Step contracts the checks run in
+   order and the final module imports the previous check, so a single fresh
+   replay covers the full set.
+
+The trusted process keeps a receipt in memory for the exact captured sources,
+ordered challenges, trace source, expected CSV, compiler commit, checker digest and flags.
+A change to any of these inputs invalidates the result even if the trace would
+be identical. This supplies no portable attestation for a Git revision or for
+the installed libraries. A missing toolchain or skipped replay remains INCOMPLETE.
+
+The controls reject an indirect placeholder, a custom axiom, a supplied
+assumption, a weaker statement, a missing theorem, unexpected compiler output
+and a failed checker. A separate control admits a deliberately blocked model
+under its own test pin so the positive witness must fail independently of the
+digest check. The replay assumes reviewed sources. A fresh Lean kernel still
+uses Lean's own implementation. For hostile submissions, the independent
+challenge review, comparator and external kernels described in
+[proof integrity](#proof-integrity001--trusted-specification-and-proof-checking)
+remain INCOMPLETE.
 
 The initial replay rejected seven separate changes to disposable copies.
 These disabled the phase, cancellation, final observation or verified witness
@@ -687,7 +734,7 @@ the refusal alone. These labels add no runtime decisions or required suites.
 | FORM-CLAIM · EL §§89–91, ELR-001–006 | [Lean custody contract](#worker-custody-pilot) includes a successful witness and uniqueness in writer order. | The original ticket loses eligibility after transfer. [Step permission controls](#step-permission-pilot) exercise sibling denial separately. | Recorded for the specified models. Native writer semantics and process observations are assumptions. |
 | FORM-PROGRESS · EL §§89–92 | [TLC](#bounded-custody-interleavings) reaches concurrent work, takeover and response reconciliation under its stated weak fairness assumption. | The recorded variants admit competing claims, unsupported takeover or duplicate settlement. | Recorded for 4,394 distinct states. Quiescence can include a retained slot. Unbounded liveness and guaranteed release remain INCOMPLETE. |
 | FORM-TRACE · EL §§89–94, 103 | [Independent predictions](WORKER_CUSTODY_TRACES.md) match four ordered [SQLite traces](../../backend/tests/unit/runtime/test_worker_custody_traces.py). | Hidden callback entry fails comparison even when final state could agree. The revised [generated sequences](#stateful-lease-and-recovery-sequences) detected two independently injected custody faults. | PASS for fixed native traces. Recorded for the optional generator. Repeated recovery generations and full refinement remain INCOMPLETE. |
-| PROOF-INTEGRITY001 · [proof checking](#proof-integrity001--trusted-specification-and-proof-checking) | The [custody replay](#reproduce-the-pilot) pins the specification, checks the named theorem and audits its transitive axioms. | A changed specification must not pass on the strength of the old proof. The candidate could change a locally held pin. | Recorded for trusted pilot inputs only. Independent challenge custody and hostile proof checking remain INCOMPLETE. |
+| PROOF-INTEGRITY001 · [proof checking](#proof-integrity001--trusted-specification-and-proof-checking) | The [custody replay](#checking-a-separate-custody-proof) checks a constructive witness, the named theorem and its transitive axioms under trusted policy, then replays the imports in a fresh Lean kernel. | Changed definitions, missing or weakened proofs, stale results and failed checkers are refused. | Reviewed sources only. Hostile submissions, independent kernels and portable attestation remain INCOMPLETE. |
 
 ### WP02 review sample
 
