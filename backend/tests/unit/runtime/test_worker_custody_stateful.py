@@ -19,7 +19,12 @@ from oh_goon.core.models.run_admission import (
     fleet_repository_scope,
 )
 from oh_goon.core.models.run_events import FleetRunEvent
-from oh_goon.core.vocabulary import FleetRunStatus, FleetRunTerminalIntent, OperationAction
+from oh_goon.core.vocabulary import (
+    FleetRunEventType,
+    FleetRunStatus,
+    FleetRunTerminalIntent,
+    OperationAction,
+)
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.durable_revision import read_durable_revision
 from oh_goon.runtime.execution import (
@@ -72,12 +77,12 @@ def test_worker_lease_sequences() -> None:
     )
 
     class LeaseSequence(RuleBasedStateMachine):
-        @initialize()
-        def admit(self) -> None:
+        @initialize(prefix=st.sampled_from(("admitted", "running", "cancelling", "recovering")))
+        def admit(self, prefix: str) -> None:
             self.scratch = TemporaryDirectory()
             self.db = LocalDatabase(Path(self.scratch.name) / "run.sqlite")
             self.journal = Journal(self.db)
-            self.births = {1: "controller", 2: "worker", 3: "recovery"}
+            self.births = {1: "controller", 2: "worker"}
             self.parent = ExecutionCoordinator(self.db, lease_environment=_Process(1, self.births))
             intent = FleetRunAdmissionIntent(
                 capability=capability_snapshot(OperationAction.INIT),
@@ -95,7 +100,21 @@ def test_worker_lease_sequences() -> None:
             self.worker = self.coordinator(2)
             self.session: ExecutionSession | None = None
             self.recovery: ExecutionSession | None = None
+            self.retired: list[ExecutionSession] = []
+            self.expected_events = [FleetRunEventType.RUN_ADMITTED]
             self.cancelled = False
+            self.terminal: FleetRunStatus | None = None
+
+            # Reach later transitions within a short run. Each prefix goes through
+            # the same public operations as an independently drawn sequence.
+            if prefix != "admitted":
+                self.claim()
+                if prefix == "recovering":
+                    self.recover("transfer")
+                else:
+                    self.start()
+                    if prefix == "cancelling":
+                        self.cancel()
 
         def teardown(self) -> None:
             self.scratch.cleanup()
@@ -151,7 +170,18 @@ def test_worker_lease_sequences() -> None:
             with self.unchanged(), pytest.raises(OwnershipLost):
                 self.worker.claim_fleet_worker(ExecutionTicket(changed))
 
-        @precondition(lambda m: not m.cancelled and m.recovery is None)
+        @precondition(lambda m: m.has_worker and not m.cancelled and not m.started)
+        @rule()
+        def start(self) -> None:
+            run = self.owner.mutate(lambda conn: self.journal.start_run_in(conn, RUN))
+            assert run.status is FleetRunStatus.RUNNING
+            self.expected_events.append(FleetRunEventType.RUN_STARTED)
+
+        @property
+        def started(self) -> bool:
+            return FleetRunEventType.RUN_STARTED in self.expected_events
+
+        @precondition(lambda m: not m.cancelled and m.recovery is None and m.terminal is None)
         @rule()
         def cancel(self) -> None:
             with self.db.transaction(write=True) as conn:
@@ -159,6 +189,7 @@ def test_worker_lease_sequences() -> None:
                 assert requested
                 self.journal.request_cancel_in(conn, RUN)
             self.cancelled = True
+            self.expected_events.append(FleetRunEventType.RUN_CANCEL_REQUESTED)
 
         @precondition(lambda m: m.session is not None)
         @rule()
@@ -174,33 +205,40 @@ def test_worker_lease_sequences() -> None:
                 self.submission.finish(callback)
             assert not entered, "revoked submission started its callback"
 
-        @precondition(lambda m: m.recovery is None and not m.owner.finished)
-        @rule()
-        def abort_settlement(self) -> None:
-            def cancel(conn: sqlite3.Connection) -> FleetRunStatus:
-                return self.journal.terminalize_run_in(
-                    conn, RUN, FleetRunTerminalIntent.CANCEL
-                ).status
+        @precondition(lambda m: m.recovery is None and m.terminal is None)
+        @rule(rollback=st.booleans())
+        def settle(self, rollback: bool) -> None:
+            # A worker may finish its work after a cancellation was committed.
+            intent = (
+                FleetRunTerminalIntent.COMPLETE if self.started else FleetRunTerminalIntent.CANCEL
+            )
+
+            def finish(conn: sqlite3.Connection) -> FleetRunStatus:
+                return self.journal.terminalize_run_in(conn, RUN, intent).status
 
             def abort(conn: sqlite3.Connection) -> None:
-                cancel(conn)
+                finish(conn)
                 raise _Abort
 
-            with self.unchanged(), pytest.raises(_Abort):
-                self.owner.finish(abort)
-            assert not self.owner.finished
-            if self.cancelled:
-                # The same session must still be able to commit the original cancellation.
-                status = self.owner.finish(cancel)
-                assert status is FleetRunStatus.CANCELLED
-                assert self.owner.finished
-                assert self.journal.read_view().required_run_detail(RUN).run.status is status
-                with self.unchanged(), pytest.raises(OwnershipLost):
-                    self.owner.finish(lambda conn: pytest.fail("settled twice"))
+            if rollback or not (self.started or self.cancelled):
+                with self.unchanged(), pytest.raises(_Abort):
+                    self.owner.finish(abort)
+                assert not self.owner.finished
+            if not (self.started or self.cancelled):
+                return
+            self.terminal = FleetRunStatus.CANCELLED if self.cancelled else FleetRunStatus.COMPLETED
+            assert self.owner.finish(finish) is self.terminal
+            self.expected_events.append(
+                FleetRunEventType.RUN_CANCELLED
+                if self.cancelled
+                else FleetRunEventType.RUN_COMPLETED
+            )
+            with self.unchanged(), pytest.raises(OwnershipLost):
+                self.owner.finish(lambda conn: pytest.fail("settled twice"))
 
         @property
         def has_worker(self) -> bool:
-            return self.session is not None and not self.session.finished and self.recovery is None
+            return self.session is not None and self.terminal is None and self.recovery is None
 
         @precondition(lambda m: m.has_worker)
         @rule()
@@ -222,30 +260,44 @@ def test_worker_lease_sequences() -> None:
             finally:
                 self.births[2] = "worker"
 
-        @precondition(lambda m: m.session is not None and not m.session.finished)
+        @precondition(lambda m: m.session is not None and m.terminal is None)
         @rule(outcome=st.sampled_from(("transfer", "live", "stale", "abort")))
         def recover(self, outcome: str) -> None:
             # Only the lease transfer is under test. Signed epoch fencing is separate.
             assert self.session is not None
-            successor = self.coordinator(3)
-            token = self.session.original_fleet_lease_token()
+            predecessor = self.recovery or self.session
+            token = predecessor.original_fleet_lease_token()
+            generation = len(self.retired) + 1
+            pid = 2 + generation
+            self.births[pid] = f"recovery-{generation}"
+            successor = self.coordinator(pid)
+            _, lease, _ = self.snapshot()
+            assert lease is not None and lease.custody is not None
+            custody = lease.custody
+            assert lease.token == token and custody.owner_pid == pid - 1
+            if outcome == "stale":
+                token = self.retired[-1].original_fleet_lease_token() if self.retired else "stale"
             if outcome != "live":
-                self.births.pop(2, None)
+                birth = self.births.pop(custody.owner_pid)
 
             def transfer() -> ExecutionTicket:
                 with self.db.transaction(write=True) as conn:
-                    ticket, _ = successor.transfer_dead_fleet_to_recovery_in(
+                    ticket, evidence = successor.transfer_dead_fleet_to_recovery_in(
                         conn,
                         run_id=RUN,
-                        predecessor_token="stale" if outcome == "stale" else token,
-                        predecessor_epoch=1,
+                        predecessor_token=token,
+                        predecessor_epoch=generation,
                     )
+                    assert evidence["predecessor_session"] == custody.owner_session_id
+                    assert evidence["predecessor_pid"] == custody.owner_pid
+                    assert evidence["predecessor_birth"] == custody.owner_identity
+                    assert evidence["successor_pid"] == pid
                     if outcome == "abort":
                         raise _Abort
                     return ticket
 
             try:
-                if self.recovery is not None or self.cancelled or outcome in ("live", "stale"):
+                if self.cancelled or outcome in ("live", "stale"):
                     with self.unchanged(), pytest.raises(OwnershipLost):
                         transfer()
                 elif outcome == "abort":
@@ -254,28 +306,44 @@ def test_worker_lease_sequences() -> None:
                 else:
                     ticket = transfer()
                     self.recovery = successor.activate_recovery(ticket)
-                    assert self.recovery.original_fleet_lease_token() != token
+                    self.retired.append(predecessor)
+                    assert self.recovery.original_fleet_lease_token() not in {
+                        former.original_fleet_lease_token() for former in self.retired
+                    }
                     # The same live process cannot move this ticket to a fresh DB session.
-                    other_session = self.coordinator(3)
+                    other_session = self.coordinator(pid)
                     with self.unchanged(), pytest.raises(OwnershipLost):
                         other_session.activate_recovery(ticket)
                     with self.unchanged(), pytest.raises(OwnershipLost):
                         successor.activate(replace(ticket, recovery_only=False))
             finally:
-                if self.recovery is None:
-                    self.births[2] = "worker"
+                # Retired sessions must be refused even with apparently live processes.
+                if outcome != "live":
+                    self.births[custody.owner_pid] = birth
 
         @invariant()
         def authority(self) -> None:
-            if self.owner.finished:
-                assert self.snapshot()[1] is None
+            _, lease, events = self.snapshot()
+            assert [event.event_type for event in events] == self.expected_events
+            assert self.owner.finished == (self.terminal is not None)
+            if self.terminal is not None:
+                assert lease is None
+                assert self.journal.read_view().required_run_detail(RUN).run.status is self.terminal
             elif self.recovery is not None:
                 assert self.session is not None
+                assert lease is not None and lease.custody is not None
+                assert lease.custody.phase == "RECOVERY_OWNED"
+                assert lease.token == self.recovery.original_fleet_lease_token()
                 with self.unchanged():
                     assert (
                         self.recovery.mutate_recovery(read_durable_revision)
                         == self.db.durable_revision()
                     )
+                    for former in self.retired[1:]:
+                        with pytest.raises(OwnershipLost):
+                            former.mutate_recovery(
+                                lambda conn: pytest.fail("revoked recovery entered callback")
+                            )
                     for owner in (self.session, self.recovery):
                         with pytest.raises(OwnershipLost):
                             owner.mutate(

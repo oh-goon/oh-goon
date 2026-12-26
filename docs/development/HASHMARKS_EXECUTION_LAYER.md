@@ -81,8 +81,14 @@ leaves, including resumed members. Even in a partial report each fresh pass
 requires ordered attempts for the same work, recorded retry decisions and
 a terminal zero exit. A resumed pass requires reuse without fresh attempts.
 A successful receipt also requires the original structured pytest member
-for each selector. An accurate partial report can show what remains.
-Contradictory evidence is rejected.
+for each selector and consistent [refinement history](FORMAL_VERIFICATION_HANDOFF.md#wp04-generated-verification-and-custody-tests).
+Each root describes its own work. Each split records two nonempty children
+that preserve the ordered membership, identify their immediate parent and
+root, advance one level and retain the process isolation setting. Work and
+attempt identities must each be unique. A fresh split ends in a timeout
+with no further retry admitted. Restoring a split records no fresh parent
+attempt and allows fresh or reused children. An accurate partial report
+can still show what remains.
 
 Historical interoperability series remain audit evidence for their original
 sources. They neither select the current dependency nor create a compatibility
