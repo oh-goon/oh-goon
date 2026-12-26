@@ -1001,6 +1001,19 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         from datetime import UTC, datetime
 
         now = datetime.now(UTC)
+        # Verdicts journaled on STEP_SUCCEEDED (O03) are visible before
+        # settlement; the OperationReport remains the settlement authority.
+        verdicts: dict[str, str] = {}
+        after = 0
+        while True:
+            batch = runtime.runs.events(tape.fleet_run_id, after=after, limit=100)
+            for event in batch.model_dump(mode="json")["events"]:
+                review = event.get("review")
+                if event.get("event_type") == "STEP_SUCCEEDED" and review:
+                    verdicts[event["step_id"]] = review.get("verdict", "")
+            if not batch.has_more or batch.next_sequence <= after:
+                break
+            after = batch.next_sequence
         print(f"Fleet Run ID: {tape.fleet_run_id}")
         for repo in tape.repositories:
             print(f"Repository: {repo.repository.name} ({repo.repository_execution_id})")
@@ -1023,6 +1036,8 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                     line += f" rc={step.exit_code}"
                 if step.attempt_count:
                     line += f" attempts={step.attempt_count}"
+                if verdicts.get(step.step_id):
+                    line += f" verdict={verdicts[step.step_id]}"
                 print(line)
         if tape.issue_focus:
             print("Original issue focus is available with --json or 'runs tape'.")
