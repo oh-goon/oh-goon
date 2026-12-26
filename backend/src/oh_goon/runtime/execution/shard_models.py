@@ -444,6 +444,27 @@ class ShardExecutionReport:
         )
 
 
+def physical_attempt_identity(
+    *,
+    plan: ShardExecutionPlan | ShardExecutionReport,
+    context_identity: str,
+    shard: ShardWork | ShardResult,
+    attempt: int,
+) -> str:
+    """Bind the same physical attempt at execution and receipt verification."""
+    return _identity(
+        {
+            "schema": "oh-goon.shard-physical-attempt/v1",
+            "execution_context_identity": context_identity,
+            "generation_identity": plan.generation_identity,
+            "plan_identity": plan.plan_identity,
+            "described_work_identity": shard.described_work_identity,
+            "physical_work_identity": shard.work_identity,
+            "attempt": attempt,
+        }
+    )
+
+
 def build_execution_report(
     *,
     plan: ShardExecutionPlan,
