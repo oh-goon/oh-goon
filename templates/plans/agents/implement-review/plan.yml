@@ -5,5 +5,3 @@ goons:
   pass: [verification_command]
 - import: agents/native-review
   pass: [repo, skill, goal]
-  with:
-    acceptance: agentic-review
