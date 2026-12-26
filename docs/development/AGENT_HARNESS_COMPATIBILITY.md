@@ -316,9 +316,10 @@ operator-owned server. These are separate accepting boundaries from physical
 transport-peer attestation, which was unqualified at that review. The later
 HUG-38 section below updates only the selected owned Linux peer-binding scope.
 
-Product cross-Run native-session adoption, persistent Pi sessions and OpenCode
-service-session execution remain unsupported. Cold resume cannot supply missing
-original instructions or silently change the model/profile. Native data is not
+This review predated [managed Pi persistence](#managed-pi-persistence-evidence).
+It did not qualify cross-Run adoption or OpenCode service-session execution.
+Cold resume cannot supply missing original instructions or silently change
+the model/profile. Native data is not
 patched, migrated or deleted to make continuation succeed. The native harness
 retains compaction and session storage; no generation manager, alternate worker
 or transcript interpreter is introduced.
@@ -983,8 +984,11 @@ managed persistence. Headless defaults and ephemeral RPC still use
 The history disclosure checks use synthetic recipients.
 
 **Scope.** The product revision is [2f5463ac](https://github.com/oh-goon/oh-goon/commit/2f5463ac1db6529aed15aa454efadf9b2254dba2).
-The changed tests are at [3c607821](https://github.com/oh-goon/oh-goon/commit/3c6078219578183f7eb984cbf2fb8e1f5e5ff931).
-The four rows marked #368 reuse the identical merged tree
+The installed cases at [3c607821](https://github.com/oh-goon/oh-goon/commit/3c6078219578183f7eb984cbf2fb8e1f5e5ff931)
+were strengthened at [19339496](https://github.com/oh-goon/oh-goon/commit/19339496aeb4cd44657f91165f66ddc92520a071)
+for `fresh`, `flow` and `duplex`.
+The four rows marked #368 reuse results from [9fc83b94](https://github.com/oh-goon/oh-goon/commit/9fc83b94ae9da74b5b7134a07d1950eaf75dc76b).
+That revision and the merged product revision have the same Git tree
 `b296e39b5fba28327a48350f4454869f115cbe3d`. The mid-turn switch, post-abort refusal,
 writer cancellation and policy checks resolve the applicable [#317](https://github.com/oh-goon/oh-goon/issues/317)
 prerequisite. Pi 1.4.0 coverage remains limited to the three guard cases in [#368](https://github.com/oh-goon/oh-goon/pull/368).
@@ -1007,24 +1011,32 @@ guarantee follows from this result.
 ### Evidence by test owner
 
 Use the [installed test setup](../../backend/tests/README.md#optional-native-qualification)
-and the indicated file and test name fragments below. For the handoff, set
-both OpenCode variables as well. A missing executable can skip a case.
-For the installed cases, run the file and matching selectors with the same
-pytest options below plus `-m certification`. Use the complete bracketed
-parameter where shown. The `fresh` test covers the original Step and
+and the indicated file and test name fragments below. For installed cases,
+replace `-m 'not certification'` with `-m certification` and select the
+corresponding tests. Use the complete bracketed parameter where shown.
+A missing executable can skip a case. Skipped cases provide no proof.
+
+The `journey` test can pass with only Pi installed. To reproduce `handoff`,
+also set `OH_GOON_NATIVE_OPENCODE` and `OH_GOON_NATIVE_OPENCODE_RUNTIME_ROOT`,
+run that same test with `-s` and check for `"cross_harness": true` in its
+summary. Otherwise the OpenCode handoff is NOT_RUN.
+
+The `fresh` test covers the original Step and
 its public projection. The Step retains tool and settlement observations.
 Game Tape accounts for omitted events without publishing their content.
 Interrupted tool effects quarantine the original operation. The `crash`
 cases also check refusal after the synthetic effect has been inspected.
 
-The installed RPC test constrains the prompt pipe and requires a real short
-write plus exactly one complete user message. The controlled child separately
-proves blocked writes during cancellation and timeout.
+The installed RPC test requires a short write on the marked input pipe.
+It checks the literal user message in the native events and the digest of
+the single prompt received by the synthetic provider. The controlled child
+separately proves blocked writes during cancellation and timeout.
 
 ```sh
 cd backend
-uv run --offline --frozen --no-sync pytest -o addopts="--strict-config --strict-markers" -v --tb=short \
+uv run --offline --frozen --no-sync pytest -o addopts="--strict-config --strict-markers" -v --tb=short -m 'not certification' \
   tests/unit/engine/test_command_input.py tests/integration/services/test_native_pi_rpc.py \
+  tests/integration/services/test_native_cli_readonly.py \
   tests/integration/services/test_native_detached_lifetime.py
 ```
 
@@ -1039,11 +1051,12 @@ uv run --offline --frozen --no-sync pytest -o addopts="--strict-config --strict-
 | `wire` | A | [Session][pis-Session], [Args][pis-Args] | [agent_pi_rpc][pis-R], [agent_native_execution][pis-N], [pi_rpc][pis-Q] · `rpc_relay_filters / rpc / pi_` |
 | `flow` | A | [Pipe][pis-Pipe] | [command_input][pis-I] |
 | `children` | A | [Worker][pis-Worker] | [detached_lifetime][pis-L] |
-| `typed` | A | [Turn][pis-Turn] | [cli_readonly][pis-D] · `controlled_readonly` |
-| `privacy` | A | [Tape][pis-Tape], [Retire][pis-Retire] | [pi_session_writer][pis-W], [cli_pi_session][pis-K], [cli_ai][pis-A] · `private_pi_readback / retirement / exact_pi_refusal` |
+| `typed` | A controlled OpenCode | [Turn][pis-Turn] | [cli_readonly][pis-D] · `controlled_readonly` |
+| `privacy` | A | [Tape][pis-Tape], [Readback][pis-Readback], [Retire][pis-Retire] | [pi_session_writer][pis-W], [cli_pi_session][pis-K], [cli_ai][pis-A] · `private_pi_readback / retirement / exact_pi_refusal` |
 | `default` | B Run ephemeral | [Args][pis-Args], [Turn][pis-Turn] | [cli_readonly][pis-D] · `read_only_boundary[pi] / [pi-rpc]` |
 | `fresh` | B Run | [Select][pis-Select], [Writer][pis-Writer], [Turn][pis-Turn], [Tape][pis-Tape] | [cli_readonly][pis-D] · `[pi-rpc-new] / [pi-rpc-new-cancel] / [pi-rpc-new-worker-crash]` |
 | `journey` | B Run | [Select][pis-Select], [Admit][pis-Admit], [Writer][pis-Writer], [Tape][pis-Tape] | [pi_session_journey][pis-J] · `session_reopens_via_initialized` |
+| `handoff` | B Run with OpenCode | [Select][pis-Select], [Handoff][pis-Handoff] | [pi_session_journey][pis-J] · `session_reopens_via_initialized` with `cross_harness` true |
 | `compact` | B Run [#368](https://github.com/oh-goon/oh-goon/pull/368) | [Turn][pis-Turn], [Session][pis-Session] | [cli_compaction][pis-C] · `compaction[pi-rpc-reopen]` |
 | `reject` | B Run | [Turn][pis-Turn], [Session][pis-Session] | [cli_compaction][pis-C] · `compaction[pi-rpc-reopen-verifier-fails]` |
 | `busy` | B Run [#368](https://github.com/oh-goon/oh-goon/pull/368) | [Writer][pis-Writer], [Worker][pis-Worker] | [pi_session_journey][pis-J] · `fences_second_controller` |
@@ -1083,7 +1096,7 @@ substitute for the related Run. A named issue is a follow-up, never evidence.
 | FR-04 | P0 | PASS | restore, compact | Fresh source, recipient and tool grants govern each turn. |
 | FR-05 | P0 | PASS | paths, store, journey | Only the admitted direct repository may reopen. |
 | FR-06 | P0 | PASS | journey, gate, drift | No discovery or recreation on lost identity. |
-| FR-07 | P0 | PASS | store, tools | Private slot survives disposable bootstrap. |
+| FR-07 | P0 | PASS | store, journey | Private slot survives disposable bootstrap. |
 | FR-08 | P0 | PASS | paths, store, drift | Revalidate pinned path, metadata and bytes at use. |
 | FR-09 | P0 | PASS | lease, busy, deadline | No takeover before original settlement. |
 | FR-10 | P0 | PASS | flags, nativeArgs | Freeze task, transport and session before native parsing. |
@@ -1097,13 +1110,13 @@ substitute for the related Run. A named issue is a follow-up, never evidence.
 | FR-18 | P0 | PASS | typed, reject, results | Stale output and verifier failure remain decisive. |
 | FR-19 | P0 | PASS | journey, privacy, disk, fresh | Readback separates observed save from current availability. |
 | FR-20 | P0 | PASS | journey, shared | Use common admission and refuse ineligible Shared sessions. |
-| FR-21 | P0 | PASS | cli, journey | Explicit handoff starts a new OpenCode Run with its own verifier. |
+| FR-21 | P0 | PASS | cli, handoff | Explicit handoff starts a new OpenCode Run with its own verifier. |
 | FR-22 | P0 | PASS | cli, journey, privacy | Help, example and prior Run reference avoid manual file selection. |
 | FR-23 | P1 | PASS | tools, restore | Pi owns selected configuration within each admitted profile. |
 | FR-24 | P1 | PASS | tools, startup, restore | Optional tools execute only in the tested ephemeral configuration. |
 | FR-25 | P1 | UNSUPPORTED | fork, guard | No product fork or branch picker. |
 | FR-26 | P1 | PASS | retire, privacy, lease | Explicit retirement revokes access and preserves earlier Runs. |
-| FR-27 | P1 | PASS | lease, gate, migration | Keep version-specific checks. Managed migration stays disabled. |
+| FR-27 | P1 | PASS | lease, paths, drift, migration | A changed launcher digest or unqualified file format blocks reopen. Managed migration stays disabled. See T36 for package changes. |
 | FR-28 | P1 | PASS | journey, deadline | Only the observed Linux profile is qualified. Other hosts below. |
 | FR-29 | P1 | PASS | privacy, journey, results | Bounded metadata preserves independent outcomes. |
 | FR-30 | P1 | NOT_RUN | — | Matched overhead comparison belongs to [#334](https://github.com/oh-goon/oh-goon/issues/334). |
@@ -1138,12 +1151,12 @@ substitute for the related Run. A named issue is a follow-up, never evidence.
 | T23 | P0 | PASS | flags, restore, compact | Current built-in grants apply even with earlier tool history. |
 | T24 | P0 | PASS | paths, store, tools | Disposable overlay leaves host settings intact. |
 | T25 | P0 | PASS | paths, store | Sibling slots, default personal state and control data excluded. |
-| T26 | P0 | PASS | typed, compact, results | Changed source and Skill reach resumed inference. |
+| T26 | P0 | PASS | compact, results | Changed source and Skill reach resumed inference. |
 | T27 | P0 | PASS | lease, privacy, journey, fresh | Original effect quarantine blocks admission. Session inspection distinguishes orphaned and unverified saves. |
-| T28 | P0 | PASS | journey, store | Exit, verified cleanup and synchronized save independently observed. |
+| T28 | P0 | PASS | journey, fresh, paths | The Run records exit, cleanup and a synchronized save. The storage fixture observes file and directory sync. |
 | T29 | P0 | PASS | strict | Strict Agent execution is refused before launch. |
 | T30 | P0 | PASS | journey, shared | Initialized Plan and CLI share custody. Shared persistence refuses. |
-| T31 | P0 | PASS | journey, cli | OpenCode gets an explicit handoff and a fresh verifier, with no Pi session authority. |
+| T31 | P0 | PASS | handoff, cli | OpenCode gets an explicit handoff and a fresh verifier, with no Pi session authority. |
 | T32 | P1 | PASS | tools, restore | Ephemeral MCP allow and deny observed. Persistent custom tools excluded ([#321](https://github.com/oh-goon/oh-goon/issues/321)). |
 | T33 | P1 | PASS | children, startup | Stalled startup is reaped. Later arbitrary plugin work remains outside this result. |
 | T34 | P1 | UNSUPPORTED | fork | Native clone cannot substitute for explicit product fork. |
@@ -1166,7 +1179,7 @@ substitute for the related Run. A named issue is a follow-up, never evidence.
 | B-06 | P0 | PASS | journey, shared | Do not admit persistence through an alternate Plan route. |
 | B-07 | P0 | PASS | journey, compact, busy | Original worker, Journal and verifier required alongside native probes. |
 | B-08 | P0 | PASS | journey, wire, duplex, shared | Keep command, admission and Journal owners. No fallback or extra service in this change. |
-| B-09 | P0 | PASS | birth, fresh, flow, duplex | Birth, writer, privacy and pipe controls retained here. Cumulative regression comparison stays with [#334](https://github.com/oh-goon/oh-goon/issues/334). |
+| B-09 | P0 | INCONCLUSIVE | birth, fresh, flow, duplex | Birth, writer, privacy and pipe controls passed. The cumulative regression and mutation comparison is outstanding in [#334](https://github.com/oh-goon/oh-goon/issues/334). |
 | B-10 | P0 | PASS | gate, migration, lease | No version or host support inferred from an executable name. |
 
 | Decisions | Scope | Result | Evidence | Observation or limit |
@@ -1175,7 +1188,7 @@ substitute for the related Run. A named issue is a follow-up, never evidence.
 | DG-02 | P0 | PASS | store, paths | One dedicated Pi-owned slot and opaque Journal evidence. |
 | DG-03 | P0 | PASS | lease, busy | Single current writer with no queue or takeover. |
 | DG-04 | P0 | PASS | restore, compact | Re-admit recipients and permissions for each Run. |
-| DG-05 | P0 | PASS | journey, cli | No implicit repository or agent migration. |
+| DG-05 | P0 | PASS | journey, handoff, cli | No implicit repository or agent migration. |
 | DG-06 | P0 | PASS | strict, journey | Retain strict refusal and the tested Linux boundary. |
 | DG-07 | P0 | PASS | gate, wire, fork | Keep current checks until an installed replacement passes the same controls. |
 
@@ -1203,8 +1216,10 @@ became the close and cancel cases in [#268](https://github.com/oh-goon/oh-goon/p
 Both still require a native ID, zero messages and no session file. For a
 saved session the former blanket refusal at CLI selection is obsolete.
 The installed checks now require the exact saved ID and leaf or a specific
-interruption state. They still reject rerun and check that refusal leaves
-the Journal revision and original file metadata unchanged.
+interruption state. They compare the successful save with the relay's
+session ID and leaf and the file digest with the Journal receipt.
+They still reject rerun and check that refusal leaves the Journal revision,
+slot membership, file identity, change and modification times and bytes unchanged.
 
 **Keep** exact-open RPC and the single-turn guard until a supported native
 path establishes the prior file, ID and leaf before the prompt, blocks
@@ -1246,7 +1261,9 @@ also needs the [fixed-host comparison](https://github.com/oh-goon/oh-goon/issues
 [pis-Pipe]: ../../backend/src/oh_goon/engine/command.py
 [pis-Policy]: ../../backend/src/oh_goon/runtime/pi_session_receiver.py
 [pis-Config]: ../../backend/src/oh_goon/integrations/fleet_plan_native_steps.py
-[pis-Tape]: ../../backend/src/oh_goon/core/game_tape_pi_session.py
+[pis-Tape]: ../../backend/src/oh_goon/core/game_tape_step_projection.py
+[pis-Readback]: ../../backend/src/oh_goon/core/game_tape_pi_session.py
+[pis-Handoff]: ../../backend/src/oh_goon/core/projections/run_handoff.py
 [pis-Retire]: ../../backend/src/oh_goon/cli_pi_session.py
 
 ## Conformance matrix
@@ -1300,15 +1317,16 @@ That A-level test does not qualify the three installed harnesses together.
 
 Remaining installed gaps include configuration-generation drift and restart
 uncertainty, real-account native sign-in/refresh retention, cross-Run native
-session adoption and complete private-store alias/API/plugin boundaries.
+session adoption outside [managed Pi](#managed-pi-persistence-evidence)
+and complete private-store alias/API/plugin boundaries.
 Linux proof does not qualify WSL2/container execution or strict custody.
 
 ## Pi persistent-session protocol QA — HUG-39
 
-[HUG-39](https://linear.app/hugloss/issue/HUG-39) qualifies the selected installed
-Pi protocol before any persistent-session execution feature is implemented.
-Existing Pi Runs remain ephemeral (`--no-session`); lifecycle and compaction
-checks above do not establish cross-Run session adoption.
+This investigation examined the installed Pi protocol when all Pi Runs
+were ephemeral (`--no-session`). See the
+[managed persistence evidence](#managed-pi-persistence-evidence) for the
+subsequent cross-Run qualification.
 
 Start with an explicitly selected public Pi installation and disposable native
 configuration, a local synthetic provider and a separate session directory.
@@ -1351,20 +1369,20 @@ this does not grant product authority for an external persistent session mount.
 | Cancellation after native assistant generation starts retains the user prompt without a successful assistant turn; the original command owner proves process-group quiescence. | Retained conversation does not establish successful work. Interrupted isolation acknowledgment and power-loss durability remain unproven. |
 
 **Retain** Pi's existing ephemeral command and terminal/compaction mappings.
-**Unqualified:** persistent Oh-Goon Runs, fail-before-effect exact open,
-exclusive/migration-safe custody, complete package sealing, WSL2/containers and
-power-loss durability. Neither JSON nor RPC supplies an opened-old flag or a
-durable-save acknowledgment. RPC is the minimum identity transport selected for
-the next work package, not permission to enable resume or a second process loop.
-Existing Run/Step/Journal admission, independent verification and the dependent
-HUG-40/41/43 work packages still own product enablement.
+These probes alone left persistent Runs and exact reopen unqualified.
+Neither JSON nor RPC supplies an opened-old flag or a durable-save
+acknowledgment. The [managed reopen](#exact-read-only-pi-reopen--hug-43)
+combines RPC identity with original Run, Step and Journal evidence.
+Exclusive custody against external writers, migration, complete package
+sealing, WSL2, containers and power-loss durability remain outside this proof.
 
 ### Ephemeral Pi RPC transport — HUG-139
 
 **Disposition:** retain default JSON and native terminal behavior; add the
 explicit `pi_rpc: true` capability only for a Pi-only, broker-backed Bubblewrap
-profile. Existing JSON qualification remains distinct. Persistent session
-selection/adoption stays refused; this transport always uses `--no-session`.
+profile. Existing JSON qualification remains distinct. The ephemeral RPC
+cases use `--no-session`. Explicit managed persistence uses the
+[separate writer and reopen checks](#managed-pi-persistence-evidence).
 
 The existing command owner supports bounded nonblocking input alongside its
 continuous output readers. Its same supervisor handles partial writes, native
@@ -1396,7 +1414,7 @@ entrypoint explicitly, outside personal authentication/configuration:
 OH_GOON_NATIVE_PI=/public/pi-release/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js \
 OH_GOON_NATIVE_PI_RUNTIME_ROOT=/public/pi-release \
 uv run --offline --frozen --no-sync --project backend pytest -q -s \
-  -m certification backend/tests/integration/services/test_native_pi_session_protocol.py
+  -m certification backend/tests/integration/services/test_native_pi_rpc.py
 ```
 
 The fixture verifies Pi 1.3.0 and records entrypoint SHA-256, host and original

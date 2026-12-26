@@ -36,11 +36,11 @@ conservative policy/refusal. Neither a native session nor an execution diagnosti
 may reconstruct the missing repository meaning.
 
 For [managed Pi continuity](AGENT_HARNESS_COMPATIBILITY.md#managed-pi-persistence-evidence),
-the CLI resolves the prior Run reference. Fleet admission and the original
-Journal check repository effects and writer eligibility. Pi owns history and
-compaction. The Step retains tool evidence while Game Tape omits private
-events. Each new Run has its own verification outcome. This scope supersedes
-earlier ephemeral-only observations for this profile.
+the CLI records the requested prior Run ID. Fleet admission checks for
+quarantined effects. The Journal resolves the eligible prior writer at
+admission and checks it again when reserving the next writer. Pi owns history
+and compaction. The Step retains tool evidence while Game Tape omits private
+events. Each new Run has its own verification outcome.
 
 ## Two different loops
 
