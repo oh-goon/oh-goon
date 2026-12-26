@@ -437,6 +437,19 @@ def exercise_regression_recovery(
                 readback["campaign_journal"]["complete"] is canonical_campaign["complete"] is True
             )
             assert readback["campaign_journal"]["records"] == canonical_campaign["records"]
+            if switch_on_repair and not milestones:
+                repairs = [
+                    phase
+                    for phase in runtime.runs.campaign_journal(result.repair_id).phases
+                    if phase.context.phase == "repair" and phase.context.review_pass == 2
+                ]
+                assert len(repairs) == 3
+                for index, phase in enumerate(repairs):
+                    diagnosis = phase.context.diagnosis
+                    assert diagnosis is not None
+                    assert diagnosis.failure_ref == result.admitted_run_ids[5]
+                    assert diagnosis.reproduction_ref == result.admitted_run_ids[4]
+                    assert phase.context.previous_run_id == result.admitted_run_ids[5 + index]
             failure_evidence = failure.operations[0].evidence
             assert isinstance(failure_evidence, FleetPlanOperationEvidence)
             report = {

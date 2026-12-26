@@ -2079,7 +2079,7 @@ class FleetPlanService:
                 if campaign and campaign.progress and campaign.progress.fleet_run_id == last_child
                 else None,
                 goal_proposal=campaign.proposal
-                if campaign and last_child and campaign.proposal_run_id == last_child
+                if campaign and last_child and campaign.review_run_id == last_child
                 else None,
                 provider_switch=provider_switch,
                 regression_recovery=campaign.regression_recovery
@@ -2606,25 +2606,6 @@ class FleetPlanService:
                     require_same_subject()
                 except (OSError, FleetPlanInvalid) as exc:
                     return result(RepairStop.SOURCE_CHANGED, str(exc))
-                repair_diagnosis = None
-                if (
-                    campaign is not None
-                    and campaign.phase == "repair"
-                    and campaign.adjudication is not None
-                    and len(attempts) >= 2
-                ):
-                    from oh_goon.services.fleet_plan_repair import (
-                        diagnosis_from_adjudication,
-                    )
-
-                    repair_diagnosis = diagnosis_from_adjudication(
-                        campaign.adjudication,
-                        campaign.reviews,
-                        failure_ref=attempts[-1].run.fleet_run_id,
-                        reproduction_ref=attempts[-2].run.fleet_run_id,
-                        candidate_ref=campaign.candidate_identity,
-                        write_roots=campaign.write_roots,
-                    )
                 repair_context = AgentRepairContext.model_validate(
                     {
                         "repair_id": repair_id,
@@ -2632,11 +2613,9 @@ class FleetPlanService:
                         "control_revision": validated_control,
                         "attempt": ordinal,
                         "max_attempts": maximum_runs,
-                        **(
-                            {"diagnosis": repair_diagnosis.model_dump(mode="json")}
-                            if repair_diagnosis is not None
-                            else {}
-                        ),
+                        "diagnosis": campaign.diagnosis
+                        if campaign and campaign.phase == "repair"
+                        else None,
                         **(
                             {
                                 "phase": campaign.phase,

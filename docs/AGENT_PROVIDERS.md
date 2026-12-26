@@ -835,6 +835,12 @@ switches. Cancellation or deadline expiry stops the wait. The new Run repeats
 the same phase and review pass after source and authority checks. Later Agent
 phases stay with that provider unless another eligible failure occurs.
 
+A replacement proposal keeps the diagnosis from the accepted adjudication.
+Its review and adjudication Run IDs remain fixed. The previous Run ID tracks
+the immediately preceding execution, which can be a refusal. Recovery
+reconstructs that same distinction from the Journal. A refused attempt
+cannot create a new reason to write.
+
 Each failed Run consumes a slot under the original deadline. For example,
 two review passes allow six Runs. After a refusal and a replacement review,
 four remain. A clean candidate can still proceed to verification, but a new

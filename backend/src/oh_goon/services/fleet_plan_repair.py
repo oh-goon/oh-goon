@@ -391,7 +391,8 @@ class AgentReviewRepairCampaign:
         self.goal: AgentGoalIntent | None = None
         self.progress: AgentGoalProgress | None = None
         self.proposal: AgentGoalProposal | None = None
-        self.proposal_run_id: str | None = None
+        self.review_run_id: str | None = None
+        self.diagnosis: DiagnosisRecord | None = None
         self.message = ""
         self.reviews: tuple[AgentReviewRecord, ...] = ()
         self.adjudication: AgentAdjudicationRecord | None = None
@@ -495,26 +496,12 @@ class AgentReviewRepairCampaign:
             or admission.write_roots != self.write_roots
         ):
             raise FleetPlanInvalid("Campaign context differs from its selected phase")
-        if admission.phase == "repair":
-            # Write authority requires an accepted diagnosis bound to
-            # the failed Run and inside the authorized write roots.
-            # An agent's explanation alone never authorizes repair.
-            from oh_goon.core.models.diagnosis import diagnosis_authorizes_repair
-
-            if (
-                admission.diagnosis is None
-                or admission.previous_run_id is None
-                or not (
-                    diagnosis_authorizes_repair(
-                        admission.diagnosis,
-                        failure_ref=admission.previous_run_id,
-                        authorized_scope=admission.write_roots,
-                    )
-                )
-            ):
-                raise FleetPlanInvalid(
-                    "Repair phase requires an accepted diagnosis bound to the failed Run"
-                )
+        if admission.phase == "repair" and (
+            self.diagnosis is None
+            or admission.diagnosis != self.diagnosis
+            or self.diagnosis.candidate_ref != admission.candidate_identity
+        ):
+            raise FleetPlanInvalid("Repair requires the accepted diagnosis for this candidate")
         self.plan = self._select_phase(admission)
         return self.plan
 
@@ -692,6 +679,31 @@ class AgentReviewRepairCampaign:
         self.handoffs = handoffs
         return identity
 
+    def _accept_adjudication(self, record: AgentAdjudicationRecord, run_id: str) -> None:
+        """Freeze authority at the adjudication, independent of later provider attempts."""
+        from oh_goon.core.models.diagnosis import diagnosis_authorizes_repair
+
+        record.verify(self.reviews)
+        if self.review_run_id is None:
+            raise FleetPlanInvalid("Adjudication lacks its accepted review Run")
+        diagnosis = diagnosis_from_adjudication(
+            record,
+            self.reviews,
+            failure_ref=run_id,
+            reproduction_ref=self.review_run_id,
+            candidate_ref=record.candidate_identity,
+            write_roots=self.write_roots,
+        )
+        if any(d.decision == "repair" for d in record.dispositions) and (
+            diagnosis is None
+            or not diagnosis_authorizes_repair(
+                diagnosis, failure_ref=run_id, authorized_scope=self.write_roots
+            )
+        ):
+            raise FleetPlanInvalid("Repair requires a diagnosis within the approved scope")
+        self.adjudication = record
+        self.diagnosis = diagnosis
+
     def _remember_findings(self) -> bool:
         fingerprint = tuple(
             (record.reviewer, finding.model_dump_json())
@@ -777,6 +789,7 @@ class AgentReviewRepairCampaign:
                     self.review_pass += 1
                 self.reviews = ()
                 self.adjudication = None
+                self.diagnosis = None
                 self.regression_feedback = None
                 if decision.regression_recovery is not None:
                     self.regression_feedback = regression_feedback_context(
@@ -798,7 +811,7 @@ class AgentReviewRepairCampaign:
                         self.proposal = require_goal_proposal(self.reviews, self.progress)
                         if self.proposal != decision.goal_proposal:
                             raise FleetPlanInvalid("Goal proposal changed during recovery")
-                        self.proposal_run_id = detail.run.fleet_run_id
+                    self.review_run_id = detail.run.fleet_run_id
                 else:
                     records = [
                         obs.record
@@ -808,8 +821,7 @@ class AgentReviewRepairCampaign:
                     ]
                     if len(records) != 1 or not isinstance(records[0], AgentAdjudicationRecord):
                         raise FleetPlanInvalid("Missing adjudication history")
-                    self.adjudication = records[0]
-                    self.adjudication.verify(self.reviews)
+                    self._accept_adjudication(records[0], detail.run.fleet_run_id)
             if (
                 campaign_successor(
                     self.phase,
@@ -905,10 +917,10 @@ class AgentReviewRepairCampaign:
                 except FleetPlanInvalid as exc:
                     self.message = str(exc)
                     return Stop.REVIEW_INCOMPLETE
-                self.proposal_run_id = detail.run.fleet_run_id
-                if self.proposal.action == "ask":
-                    self.message = self.proposal.question or ""
-                    return Stop.DECISION_REQUIRED
+            self.review_run_id = detail.run.fleet_run_id
+            if self.proposal and self.proposal.action == "ask":
+                self.message = self.proposal.question or ""
+                return Stop.DECISION_REQUIRED
             if not self._remember_findings():
                 return Stop.NO_PROGRESS
         elif self.phase == "adjudicate":
@@ -919,13 +931,12 @@ class AgentReviewRepairCampaign:
                 observations[0].record, AgentAdjudicationRecord
             ):
                 return Stop.ADJUDICATION_INCOMPLETE
-            self.adjudication = observations[0].record
             try:
-                self.adjudication.verify(self.reviews)
+                self._accept_adjudication(observations[0].record, detail.run.fleet_run_id)
             except FleetPlanInvalid as exc:
                 self.message = str(exc)
                 return Stop.ADJUDICATION_INCOMPLETE
-            if not any(d.decision == "repair" for d in self.adjudication.dispositions):
+            if self.diagnosis is None:
                 return Stop.NO_PROGRESS
             self._recapture(require_unchanged=True)
         elif self.phase in {"implementation", "repair"}:
@@ -948,6 +959,7 @@ class AgentReviewRepairCampaign:
                 self.review_pass += 1
             self.reviews = ()
             self.adjudication = None
+            self.diagnosis = None
             baseline_satisfied = bool(baseline and self.progress and not self.progress.unmet)
         else:
             self._recapture(require_unchanged=True)
