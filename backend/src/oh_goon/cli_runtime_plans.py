@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from types import FrameType
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_agent_providers import agent_connection_from_args
@@ -218,20 +218,23 @@ def _request_cli_run_termination(_signum: int, _frame: FrameType | None) -> None
 @contextmanager
 def _waited_run_sigterm(wait: bool) -> Generator[None, None, None]:
     # Embedding threads and explicit caller signal handlers retain their native
-    # authority. Only the ordinary executable's default SIGTERM is adapted.
-    if (
-        not wait
-        or threading.current_thread() is not threading.main_thread()
-        or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL
-    ):
+    # authority. Only the ordinary executable's default or inherited-ignored
+    # SIGINT/SIGTERM are adapted; supervisors such as `uv run` leave SIGINT
+    # ignored in children, which would silently defeat Ctrl-C cancellation.
+    if not wait or threading.current_thread() is not threading.main_thread():
         yield
         return
-    previous = signal.signal(signal.SIGTERM, _request_cli_run_termination)
+    previous: dict[int, Any] = {}
+    for number in (signal.SIGTERM, signal.SIGINT):
+        current = signal.getsignal(number)
+        if current in (signal.SIG_DFL, signal.SIG_IGN):
+            previous[number] = signal.signal(number, _request_cli_run_termination)
     try:
         yield
     finally:
-        if signal.getsignal(signal.SIGTERM) is _request_cli_run_termination:
-            signal.signal(signal.SIGTERM, previous)
+        for number, handler in previous.items():
+            if signal.getsignal(number) is _request_cli_run_termination:
+                signal.signal(number, handler)
 
 
 def _run(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
@@ -424,7 +427,7 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             )
         else:
             print(
-                "Plan invocation interrupted by SIGTERM."
+                "Plan invocation interrupted by signal."
                 if isinstance(interruption, CliTermination)
                 else "Plan invocation interrupted."
             )
