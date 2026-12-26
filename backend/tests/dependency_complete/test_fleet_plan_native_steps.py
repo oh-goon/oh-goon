@@ -1286,6 +1286,9 @@ def test_codex_service_failed_preflight_retains_original_cleanup_in_durable_step
                 finding = schema["$defs"]["ReviewFinding"]["properties"]
                 assert finding["explanation"]["maxLength"] == 4000
                 assert finding["evidence"]["maxItems"] == 16
+                binding = finding["requirement_id"]
+                assert "default" not in binding
+                assert {option["type"] for option in binding["anyOf"]} == {"string", "null"}
                 expanded, compact = schema["properties"]["reviewed_paths"]["anyOf"]
                 assert expanded["type"] == "array" and expanded["items"] == {"type": "string"}
                 assert compact["properties"]["complete_scope"]["enum"] == [review_scope(handoff)]

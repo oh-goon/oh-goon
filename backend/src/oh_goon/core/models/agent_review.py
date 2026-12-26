@@ -196,9 +196,6 @@ def review_output_schema(
     properties = schema["properties"]
     if planner:
         properties["goal_proposal"] = {"$ref": "#/$defs/AgentGoalProposal"}
-        proposal = schema["$defs"]["AgentGoalProposal"]
-        proposal["required"] = list(proposal["properties"])
-        proposal["properties"]["question"].pop("default", None)
     else:
         properties.pop("goal_proposal")
         schema["$defs"].pop("AgentGoalProposal")
@@ -221,7 +218,12 @@ def review_output_schema(
             },
         ]
     }
-    schema["required"] = list(properties)
+    # Strict generation requires each property in every object. Nullable
+    # values express absent bindings without changing the domain model.
+    for node in (schema, *schema["$defs"].values()):
+        node["required"] = list(node["properties"])
+        for field in node["properties"].values():
+            field.pop("default", None)
     return schema
 
 
