@@ -1154,6 +1154,7 @@ class Journal:
             output_count: int | None = None,
             cancellation: PlanStepCancellationEvidence | None = None,
             review_record: AgentReviewRecord | None = None,
+            activity: tuple[int, str] | None = None,
         ) -> None:
             self.record_execution_lifecycle(
                 fleet_run_id=fleet_run_id,
@@ -1172,6 +1173,7 @@ class Journal:
                 output_count=output_count,
                 cancellation=cancellation,
                 review_record=review_record,
+                activity=activity,
             )
 
         return observe
@@ -1196,6 +1198,7 @@ class Journal:
         output_count: int | None = None,
         cancellation: PlanStepCancellationEvidence | None = None,
         review_record: AgentReviewRecord | None = None,
+        activity: tuple[int, str] | None = None,
     ) -> None:
         """Append one live lifecycle fact inside a caller-owned write transaction."""
         view = self._facts.read_view(connection)
@@ -1221,6 +1224,7 @@ class Journal:
             cancellation,
             workspace_materialization_id,
             review_record,
+            activity,
         )
         identity = _execution_lifecycle_identity(candidate)
         for existing in events:
@@ -1253,6 +1257,7 @@ class Journal:
         output_count: int | None = None,
         cancellation: PlanStepCancellationEvidence | None = None,
         review_record: AgentReviewRecord | None = None,
+        activity: tuple[int, str] | None = None,
     ) -> None:
         """Append one live execution transition to the canonical Fleet journal."""
         with self._database.transaction(write=True) as connection:
@@ -1274,6 +1279,7 @@ class Journal:
                 output_count=output_count,
                 cancellation=cancellation,
                 review_record=review_record,
+                activity=activity,
             )
 
     def reserve_pi_session_writer(

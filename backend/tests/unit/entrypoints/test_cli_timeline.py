@@ -375,6 +375,7 @@ def test_every_canonical_event_type_validates_with_minimal_payload() -> None:
         "STEP_REACHED",
         "STEP_STARTED",
         "STEP_ATTEMPT_CREATED",
+        "AGENT_ACTIVITY",
         "STEP_SUCCEEDED",
         "STEP_FAILED",
         "STEP_SKIPPED",

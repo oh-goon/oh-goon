@@ -255,6 +255,7 @@ class StepLifecycleObserver(Protocol):
         output_count: int | None = None,
         cancellation: PlanStepCancellationEvidence | None = None,
         review_record: AgentReviewRecord | None = None,
+        activity: tuple[int, str] | None = None,
     ) -> None: ...
 
 
@@ -439,6 +440,7 @@ def execute_direct_step(
                     ),
                     runtime,
                     attempt_number=attempt_number,
+                    step_order=step_order,
                 )
             if process_boundary_settled(outcome) is not True:
                 if runtime.on_unsettled_run_process is not None:
@@ -542,6 +544,7 @@ def execute_strict_step(
         ),
         runtime,
         attempt_number=attempt_number,
+        step_order=step_order,
     )
 
 
@@ -552,6 +555,7 @@ def _execute_typed_step(
     runtime: StepRuntime,
     *,
     attempt_number: int,
+    step_order: int = 1,
 ) -> StepOutcome:
     try:
         if isinstance(step, ResolvedAgentStep):
@@ -632,6 +636,7 @@ def _execute_typed_step(
                         runtime,
                         deadline=native_deadline,
                         attempt_number=attempt_number,
+                        step_order=step_order,
                     )
                 observation_step = ResolvedCommandStep(
                     step_id=handoff.step_id,

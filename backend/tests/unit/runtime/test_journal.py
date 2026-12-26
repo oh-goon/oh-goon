@@ -90,6 +90,27 @@ def test_execution_lifecycle_duplicate_is_true_noop_including_revision(tmp_path:
     assert replayed.journal_revision == revision
 
 
+def test_agent_activity_heartbeat_is_observation_only(tmp_path: Path) -> None:
+    journal, identity = running_journal(tmp_path)
+    operation_id = repository_attempt_operation_id("run-1", identity.repository_id)
+    observer = journal.execution_lifecycle_observer("run-1", identity.repository_id, operation_id)
+    before = journal.run_events("run-1")
+    observer(
+        "agent.step",
+        1,
+        "AGENT_ACTIVITY",
+        attempt_number=1,
+        activity=(42, "tool_use"),
+    )
+    after = journal.run_events("run-1")
+    assert len(after.events) == len(before.events) + 1
+    heartbeat = after.events[-1]
+    assert heartbeat.event_type is FleetRunEventType.AGENT_ACTIVITY
+    assert heartbeat.event_count == 42
+    assert heartbeat.last_kind == "tool_use"
+    assert after.run.status == before.run.status
+
+
 def test_execution_lifecycle_conflicting_replay_fails_without_mutation(tmp_path: Path) -> None:
     journal, identity = running_journal(tmp_path)
     operation_id = repository_attempt_operation_id("run-1", identity.repository_id)

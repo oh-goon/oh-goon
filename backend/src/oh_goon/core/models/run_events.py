@@ -153,6 +153,24 @@ class StepAttemptCreatedEvent(_FleetRunEventBase):
     step_attempt_id: str = Field(min_length=1)
 
 
+class AgentActivityEvent(_FleetRunEventBase):
+    """Bounded live heartbeat from the streaming native harness parser.
+
+    Observation only: it proves the native process is consuming events
+    and reports the cumulative event count and last observation kind.
+    It grants no acceptance, verdict, or execution authority.
+    """
+
+    event_type: Literal[FleetRunEventType.AGENT_ACTIVITY]
+    repository_id: str = Field(min_length=1)
+    operation_id: str = Field(min_length=1)
+    step_id: str = Field(min_length=1)
+    step_order: int = Field(ge=1)
+    attempt_number: int = Field(ge=1)
+    event_count: int = Field(ge=1)
+    last_kind: str = Field(min_length=1, max_length=80)
+
+
 class PiSessionWriterReservedEvent(_FleetRunEventBase):
     """Original Run-owned writer fence for one admitted Pi session."""
 
@@ -348,6 +366,7 @@ type FleetRunEvent = Annotated[
     | StepReachedEvent
     | StepStartedEvent
     | StepAttemptCreatedEvent
+    | AgentActivityEvent
     | PiSessionWriterReservedEvent
     | PiSessionWriterObservedEvent
     | PiSessionRetirementRequestedEvent

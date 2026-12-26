@@ -693,6 +693,7 @@ class NativeAgentEventParser:
         self._failed = False
         self._assistant_failed = False
         self._event_count = 0
+        self._last_kind = "event"
         self._finished = False
         self._error: str | None = None
 
@@ -729,6 +730,10 @@ class NativeAgentEventParser:
         except AgentProviderError as error:
             self._latch_error(error)
             raise
+
+    def activity(self) -> tuple[int, str]:
+        """Bounded live activity snapshot: cumulative event count and last kind."""
+        return (self._event_count, self._last_kind)
 
     def finish(self, returncode: int | None = None) -> NativeAgentEvents:
         """Finish at the runner's physical EOF, preserving its actual exit status."""
@@ -847,6 +852,7 @@ class NativeAgentEventParser:
                 raise AgentProviderError("Invalid native Pi relay refusal") from None
             return
         self._event_count += 1
+        self._last_kind = str(event_type)
         if self._agent == "opencode":
             part = record.get("part")
             if event_type == "step_start":

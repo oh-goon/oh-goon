@@ -38,6 +38,7 @@ from oh_goon.core.models.run_admission import (
     PlanRepositoryAdmissionEvidence,
 )
 from oh_goon.core.models.run_events import (
+    AgentActivityEvent,
     DescendantsQuiescentEvent,
     FleetRunEvent,
     OutputAbandonedEvent,
@@ -144,6 +145,13 @@ class _RunFold:
 
     def apply(self, event: FleetRunEvent, resolve_operation: OperationResolver) -> None:
         state = self.state
+        if isinstance(event, AgentActivityEvent):
+            # Observation only: a live native harness heartbeat changes
+            # no Run state; it is retained in the event history.
+            if not isinstance(state, (RunningFleetRun, CancellingFleetRun)):
+                raise InvalidRunTransition("Agent activity requires a live Fleet Run")
+            self.lifecycle_events.append(event)
+            return
         if isinstance(event, RunAdmittedEvent):
             raise InvalidRunTransition(
                 "Fleet run event stream can contain only one RUN_ADMITTED event"

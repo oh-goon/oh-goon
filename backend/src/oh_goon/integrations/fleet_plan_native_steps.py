@@ -618,6 +618,7 @@ def execute_native_agent_step(
     *,
     deadline: float,
     attempt_number: int,
+    step_order: int = 1,
 ) -> StepOutcome:
     """Run initial producer evidence and one native workload through the supplied runner."""
     assert step.workload.harness == "native"
@@ -721,8 +722,10 @@ def execute_native_agent_step(
         if event.kind == "DESCENDANTS_QUIESCENT":
             quiescent_pi_process = event.physical_execution_id
 
+    _activity_last_at = 0.0
+
     def consume_native_output(stream: Literal["stdout", "stderr"], text: str) -> None:
-        nonlocal parser_error
+        nonlocal parser_error, _activity_last_at
         if stream != "stdout" or parser is None or parser_error is not None:
             return
         try:
@@ -731,6 +734,20 @@ def execute_native_agent_step(
             # Protocol data has no process authority. Drain under the same
             # original deadline, then refuse its claim at the typed boundary.
             parser_error = str(exc)
+            return
+        # Bounded native liveness: journal a heartbeat at most every
+        # 30s so observers see progress inside long agent Steps
+        # without flooding the journal.
+        observer = runtime.lifecycle_observer
+        if observer is not None and time.monotonic() - _activity_last_at >= 30.0:
+            _activity_last_at = time.monotonic()
+            observer(
+                step.step_id,
+                step_order,
+                "AGENT_ACTIVITY",
+                attempt_number=attempt_number,
+                activity=parser.activity(),
+            )
 
     with ExitStack() as writer_scope, ExitStack() as stack:
         writer = None

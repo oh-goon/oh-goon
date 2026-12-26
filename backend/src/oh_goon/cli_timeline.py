@@ -30,6 +30,7 @@ _STEP_EVENT_TYPES = frozenset(
         "STEP_REACHED",
         "STEP_STARTED",
         "STEP_ATTEMPT_CREATED",
+        "AGENT_ACTIVITY",
         "STEP_SUCCEEDED",
         "STEP_FAILED",
         "STEP_SKIPPED",
