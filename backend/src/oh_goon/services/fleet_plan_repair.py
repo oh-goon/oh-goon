@@ -811,10 +811,10 @@ class AgentReviewRepairCampaign:
                 if self.regression_feedback is not None:
                     return Stop.REGRESSION_FAILED
                 self.phase = "verification"
-            elif any(
-                record.verdict in ("LEAVE_ALONE", "INSUFFICIENT_EVIDENCE")
-                for record in self.reviews
-            ):
+            elif not any(record.verdict == "FINDING" for record in self.reviews):
+                # An inconclusive reviewer must not veto adjudication of
+                # proven findings from other reviewers; only a pass with
+                # no findings and no clean verdict is incomplete.
                 return Stop.REVIEW_INCOMPLETE
             elif self.review_pass >= self.passes:
                 return Stop.ATTEMPTS_EXHAUSTED
