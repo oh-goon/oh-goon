@@ -35,6 +35,7 @@ from oh_goon.integrations.fleet_plan_process_isolation import (
     StandardReadOnlyMount,
 )
 from oh_goon.runtime.termination import TerminationRequest
+from tests.fakes.command_input import constrain_input_pipe
 
 pytestmark = pytest.mark.no_resume
 
@@ -355,10 +356,13 @@ def _assert_rpc_process_lifetime(probe: _PiRpcProbe, physical_execution_id: str 
 
 @pytest.mark.certification
 def test_installed_pi_ephemeral_rpc_duplex_settles_and_preserves_literal_prompt(
-    pi_rpc_probe: _PiRpcProbe,
+    pi_rpc_probe: _PiRpcProbe, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    prompt = 'WP00_CANARY literal\n"quoted" 🧪\u2028line\u2029paragraph'
+    pressure = constrain_input_pipe(monkeypatch, marker=b"WP00_CANARY")
+    # Force partial writes before the Unicode tail of this single LF-framed request.
+    prompt = "WP00_CANARY " + ("input " * 12000) + 'literal\n"quoted" 🧪\u2028line\u2029paragraph'
     result = pi_rpc_probe.launch(prompt.encode("utf-8"))
+    assert pressure["partial"] > 0
     assert result.returncode == 0
     _assert_rpc_process_lifetime(pi_rpc_probe, result.physical_execution_id)
     records = [json.loads(event) for event in pi_rpc_probe.events]
