@@ -1150,11 +1150,12 @@ def execute_native_agent_step(
                 summary=(
                     "Controller diagnostic (not a native claim): NATIVE_PHASE_OUTPUT_REJECTED. "
                     "The original typed phase acceptor rejected the native role result; "
-                    "a completed conversation does not establish accepted review, adjudication or proposal output."
+                    "a completed conversation does not establish accepted review, adjudication or proposal output. "
+                    f"Reason: {str(exc)[:300]}"
                     if accepting_role_output
                     else "Controller diagnostic (not a native claim): NATIVE_PROTOCOL_SUBMISSION_REJECTED. "
                     "The original native protocol/submission checks rejected the conversation; "
-                    "no accepted phase output is established."
+                    f"no accepted phase output is established. Reason: {str(exc)[:300]}"
                 ),
             )
             outcome = replace(
@@ -1181,7 +1182,7 @@ def execute_native_agent_step(
                         _retained_native_summary(
                             step,
                             "",
-                            diagnostic="Native protocol was rejected; no valid final summary was retained. Rejected native event counts are unavailable.",
+                            diagnostic=f"Native protocol was rejected; no valid final summary was retained. Rejected native event counts are unavailable. Reason: {str(exc)[:300]}",
                             host_environment=process.host_environment,
                         ),
                     ),
