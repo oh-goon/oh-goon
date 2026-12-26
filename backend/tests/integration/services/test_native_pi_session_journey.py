@@ -1534,6 +1534,13 @@ def test_installed_pi_active_continuation_fences_second_controller_through_cance
         assert seed["outcome"] == "SUCCESS"
         seed_id = seed["fleet_run_id"]
         prior = f"run:{seed_id}"
+        reader = LocalDatabase(journey.database_path, read_only=True)
+        journal = Journal(reader)
+        seed_events = journal.run_events(seed_id).events
+        (seed_writer,) = (e for e in seed_events if isinstance(e, PiSessionWriterReservedEvent))
+        session_root = ApplicationStatePathLayout.from_database(journey.database_path).pi_sessions
+        transcript = session_root / seed_writer.storage_id / PI_SESSION_NEW_FILE.name
+        prior_bytes = _native_session_bytes(transcript)[1]
         selected, backend, git = resolve_native_cli_selection(
             agent="pi",
             profile="pi-rpc",
@@ -1557,8 +1564,6 @@ def test_installed_pi_active_continuation_fences_second_controller_through_cance
             )
             run_id = writer.fleet_run_id
             assert journey.held_inference_arrived.wait(65), journey.errors
-            reader = LocalDatabase(journey.database_path, read_only=True)
-            journal = Journal(reader)
             coordinator = ExecutionCoordinator(reader)
             live = journal.run_events(run_id)
             live_revision = journal.read_view().revision
@@ -1582,10 +1587,7 @@ def test_installed_pi_active_continuation_fences_second_controller_through_cance
             busy = journey.invoke(prior, _TASKS[1])
             assert busy.returncode == 2, (busy.stdout[-3000:], busy.stderr[-3000:])
             assert json.loads(busy.stdout)["code"] == PiSessionRefusalCode.BUSY
-            session_root = ApplicationStatePathLayout.from_database(
-                journey.database_path
-            ).pi_sessions
-            transcript = session_root / reservation.storage_id / PI_SESSION_NEW_FILE.name
+            assert reservation.storage_id == seed_writer.storage_id
             live_file_stat = transcript.stat()
             refused_retire = journey.runs("retire-pi-session", seed_id, "--authorize", "--json")
             assert refused_retire.returncode == 2
@@ -1615,6 +1617,10 @@ def test_installed_pi_active_continuation_fences_second_controller_through_cance
         retained = journal.run_events(run_id)
         assert retained.run.status is FleetRunStatus.CANCELLED
         assert retained.events[: len(live.events)] == live.events
+        assert journal.run_events(seed_id).events == seed_events
+        assert tuple(session_root.iterdir()) == (transcript.parent,)
+        assert tuple(transcript.parent.iterdir()) == (transcript,)
+        assert _native_session_bytes(transcript)[1].startswith(prior_bytes)
         original_lifetime = [
             event
             for event in retained.events

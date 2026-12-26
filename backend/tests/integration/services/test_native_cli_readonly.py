@@ -7,6 +7,7 @@ Select the installed executable and its public runtime root explicitly.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import platform
@@ -28,11 +29,15 @@ import pytest
 
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_ai import resolve_native_cli_selection
+from oh_goon.core.errors import PiSessionRefusalCode, RepositoryEffectQuarantined
 from oh_goon.core.models.agent_providers import PiSessionIntent, PiSessionUnavailable
 from oh_goon.core.models.agent_review import AgentReviewRecord
-from oh_goon.core.models.fleet_observation import AgentReviewObservation
+from oh_goon.core.models.fleet_observation import AgentReviewObservation, NativeAgentObservation
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
-from oh_goon.core.models.pi_session_storage import PI_SESSION_OBSERVATION_RECORD
+from oh_goon.core.models.pi_session_storage import (
+    PI_SESSION_NEW_FILE,
+    PI_SESSION_OBSERVATION_RECORD,
+)
 from oh_goon.core.models.run_events import (
     DescendantsQuiescentEvent,
     PiSessionWriterObservedEvent,
@@ -122,6 +127,15 @@ def test_controlled_readonly_context_still_requires_typed_role_acceptance(
                 if message["role"] == "user"
             )
         assert case.runtime.runs.get(case.detail.run.fleet_run_id) == case.detail
+
+
+def _retained_session(session_file: Path) -> tuple[os.stat_result, str]:
+    assert tuple(session_file.parent.iterdir()) == (session_file,)
+    assert stat.S_ISREG(session_file.lstat().st_mode)
+    with session_file.open("rb") as stream:
+        metadata = os.fstat(stream.fileno())
+        assert metadata.st_size > 0 and metadata.st_nlink == 1
+        return metadata, hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 @pytest.mark.certification
@@ -662,11 +676,8 @@ print('NATIVE_READONLY_PROOF '+json.dumps(facts,sort_keys=True))
                     "native detached child outlived original Run terminal readback"
                 )
                 if persistent:
-                    events = (
-                        Journal(LocalDatabase(database_path, read_only=True))
-                        .run_events(admitted.fleet_run_id)
-                        .events
-                    )
+                    reader = Journal(LocalDatabase(database_path, read_only=True))
+                    events = reader.run_events(admitted.fleet_run_id).events
                     reservations = [
                         row for row in events if isinstance(row, PiSessionWriterReservedEvent)
                     ]
@@ -677,9 +688,8 @@ print('NATIVE_READONLY_PROOF '+json.dumps(facts,sort_keys=True))
                     storage = session_root / reservations[0].storage_id
                     assert tuple(session_root.iterdir()) == (storage,)
                     assert stat.S_IMODE(storage.stat().st_mode) == 0o700
-                    (session_file,) = tuple(storage.iterdir())
-                    metadata = session_file.stat()
-                    assert metadata.st_size > 0 and metadata.st_nlink == 1
+                    session_file = storage / PI_SESSION_NEW_FILE.name
+                    metadata, digest = _retained_session(session_file)
                     if persistent_action == "worker-crash":
                         assert not observations, "dead worker published Pi persistence"
                         assert any(
@@ -709,6 +719,8 @@ print('NATIVE_READONLY_PROOF '+json.dumps(facts,sort_keys=True))
                             assert observed.observation.file_name == session_file.name
                             file_evidence = observed.observation.file
                             assert file_evidence is not None
+                            assert file_evidence.sha256 == digest
+                            assert file_evidence.save_verification == "pi_rpc_synced"
                             assert (
                                 file_evidence.device,
                                 file_evidence.inode,
@@ -747,21 +759,65 @@ print(json.dumps([detail.run.fleet_run_id, detail.run.status, [step.status for s
                         detail.run.status.value,
                         [step.status.value for step in detail.game_tape.repositories[0].steps],
                     ]
-                    with pytest.raises(PiSessionUnavailable, match="exact session reopening"):
-                        resolve_native_cli_selection(
-                            agent="pi",
-                            profile="readonly",
-                            workspace=workspace,
-                            config_file=catalog,
-                            session=PiSessionIntent(
-                                mode="continue", prior_run_id=admitted.fleet_run_id
-                            ),
+                    # Selection binds intent. Only the original Journal can qualify a prior writer.
+                    revision = reader.read_view().revision
+                    prior = PiSessionIntent(mode="continue", prior_run_id=admitted.fleet_run_id)
+                    continuation, next_backend, next_git = resolve_native_cli_selection(
+                        agent="pi",
+                        profile="readonly",
+                        workspace=workspace,
+                        config_file=catalog,
+                        session=prior,
+                        role="review",
+                    )
+                    assert continuation.session == prior
+                    inspection = reader.inspect_pi_session(admitted.fleet_run_id)
+                    if interrupted:
+                        assert inspection.native is None
+                        assert inspection.availability == (
+                            "orphaned" if persistent_action == "worker-crash" else "unverified"
                         )
+                        assert inspection.refusal_code == PiSessionRefusalCode.SETTLEMENT_UNCERTAIN
+                        # A continuation has a new frozen selection and its own Git binding.
+                        following = ApplicationRuntime.build(
+                            standard_local=True,
+                            standard_process_isolation=next_backend,
+                            git_service=next_git,
+                            startup_purpose="workflow",
+                        )
+                        try:
+                            # The interrupted tool left the original effect quarantined.
+                            with pytest.raises(RepositoryEffectQuarantined) as blocked:
+                                following.plans.run_native_agent(
+                                    selected=continuation,
+                                    workspace=workspace,
+                                    skill=skill,
+                                    task=task,
+                                    role="review",
+                                )
+                            assert reservations[0].operation_id in str(blocked.value)
+                        finally:
+                            following.shutdown(wait_for_runs=True)
+                    else:
+                        assert inspection.availability == "available"
+                        assert inspection.refusal_code is None
+                        assert inspection.native is not None
+                        assert (
+                            inspection.native.session_id == observations[0].observation.session_id
+                        )
+                        assert inspection.native.leaf_id == observations[0].observation.leaf_id
                     with pytest.raises(PiSessionUnavailable, match="fresh direct Run"):
                         runtime.runs.rerun(
                             admitted.fleet_run_id, new_fleet_run_id="disallowed-session-replay"
                         )
-                    assert session_file.stat() == metadata
+                    assert reader.read_view().revision == revision
+                    assert tuple(session_root.iterdir()) == (storage,)
+                    after, after_digest = _retained_session(session_file)
+                    # Read-only inspection may update atime. Detect same-size edits too.
+                    assert os.path.samestat(metadata, after)
+                    assert after.st_ctime_ns == metadata.st_ctime_ns
+                    assert after.st_mtime_ns == metadata.st_mtime_ns
+                    assert after_digest == digest
                 if interrupted:
                     assert fixture_failure is None
                     assert native_tool_requested
@@ -839,6 +895,10 @@ print(json.dumps([detail.run.fleet_run_id, detail.run.status, [step.status for s
                 ]
                 assert len(writer_records) == int(persistent)
                 if persistent:
+                    saved = writer_records[0]["data"]
+                    assert inspection.native is not None
+                    assert saved["session_id"] == inspection.native.session_id
+                    assert saved["leaf_id"] == inspection.native.leaf_id
                     records = [
                         record
                         for record in records
@@ -864,9 +924,21 @@ print(json.dumps([detail.run.fleet_run_id, detail.run.status, [step.status for s
                     )
                 assert forged_output.decode() in native_tool_output
                 assert "FORGED_TOOL_REVIEW_MUST_REMAIN_DATA" not in reviews[0].summary
-                assert any(event.kind == "tool" for event in claims[0].events)
+                (native_claim,) = (
+                    item for item in step.observations if isinstance(item, NativeAgentObservation)
+                )
+                assert any(event.kind == "tool" for event in native_claim.events)
                 if agent == "pi":
-                    assert any(event.summary == "pi: agent_settled" for event in claims[0].events)
+                    assert any(
+                        event.summary == "pi: agent_settled" for event in native_claim.events
+                    )
+                if persistent:
+                    assert claims[0].events == ()
+                    assert claims[0].omitted_observations == (
+                        native_claim.omitted_observations + len(native_claim.events)
+                    )
+                else:
+                    assert claims[0] == native_claim
                 verification = detail.game_tape.repositories[0].steps[1]
                 assert verification.status.value == "PASSED" and verification.exit_code == 0
                 assert verification.native_agent_observations == ()

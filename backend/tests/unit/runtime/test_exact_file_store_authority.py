@@ -303,3 +303,23 @@ def test_staging_cleanup_refuses_a_replaced_stage_inode(tmp_path):
             prepared.require_current()
     assert (prepared.path / "user.txt").read_text() == "user data"
     assert (tmp_path / ".oh-goon-init-moved-owned/run.yml").read_text() == "owned authoring"
+
+
+def test_private_export_requires_the_original_staging_directory(tmp_path: Path) -> None:
+    from oh_goon.integrations.exact_file_write import (
+        prepared_sibling_directory,
+        publish_prepared_file,
+    )
+
+    output = tmp_path / "receipt.json"
+    with (
+        prepared_sibling_directory(output) as original,
+        prepared_sibling_directory(output) as other,
+    ):
+        original.write_text("receipt.json", "original")
+        other.write_text("receipt.json", "different")
+        with pytest.raises(OSError, match="directory changed"):
+            publish_prepared_file(other.path / output.name, output, private_staging=original)
+        assert not output.exists()
+        publish_prepared_file(original.path / output.name, output, private_staging=original)
+    assert output.read_text() == "original"

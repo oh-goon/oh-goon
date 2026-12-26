@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.factories.lean_replay import LeanContract, replay_lean_contracts
+from tests.factories.lean_replay import LeanContract, LeanReplay, replay_lean_contracts
 
 ROOT = Path(__file__).resolve().parents[4]
 # Review changes to the specification separately from the proof that consumes it.
@@ -35,12 +35,11 @@ def test_step_permission_contract(tmp_path: Path) -> None:
     expected = (
         ROOT / "backend/tests/fixtures/step_observations/step_observations.csv"
     ).read_bytes()
-    data = replay_lean_contracts(
-        tmp_path,
-        permissions,
-        observations,
+    request = LeanReplay(
+        contracts=(permissions, observations),
+        expected_trace=expected,
         trace=(
             ROOT / "backend/tests/fixtures/step_observations/StepObservationsTrace.lean"
         ).read_bytes(),
     )
-    assert data == expected
+    replay_lean_contracts(tmp_path, request).require_current(request)

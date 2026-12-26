@@ -335,11 +335,16 @@ payloads, and free-form review records while reporting Step settlement.
 HTTP cancellation acknowledgements also omit private Pi task excerpts.
 
 Managed persistent Pi runs one turn on the session selected at admission.
-The Step owns the native command stream and uses its private session path
-even if the project sets a native session directory. In-Run session switching,
-creation, fork, clone, steering, and extension interaction are unsupported.
-Select `new` or an eligible saved Run through a separately admitted Run.
-A queued prompt acknowledgement leaves the managed turn unverified.
+The Step owns the native command stream and supplies a fixed guard from its
+read-only control directory. Before sending the task the relay requires the
+guard to report the same session ID as Pi's startup state. A missing guard
+or mismatched ID stops delivery. A queued prompt leaves the turn unverified.
+
+The guard refuses switching, creating, forking, cloning or navigating to
+another branch within that Step, including after a native abort. Ordinary
+appends and compaction can advance the selected history. Caller extensions,
+steering and interactive controls remain unsupported. To change sessions,
+select `new` or an eligible saved Run through a separately admitted Run.
 
 ### Inspect and retire a saved Pi session
 
@@ -502,6 +507,48 @@ The selected provider's explicit output-token-limit completion is retained as
 or a code defect. A missing result, uncertain cleanup, unsupported classification
 or lost acknowledgement stays unknown. Control availability describes existing
 product routes and required fresh admission; it never grants recovery permission.
+
+### Export execution evidence for an independent evaluation
+
+Obtain a frozen 64-digit lowercase hexadecimal trial ID from the evaluator
+before launch. Keep the approved prompt, write scope, resolved Step and
+profile limits, subject revision and the mapping to the admitted Run in
+the evaluator's private records. Inspect
+the original `journal_revision` in `runs handoff RUN_ID --json` in the same
+state root. Choose a new file in an existing private directory outside the
+repository and runtime state. The directory must belong to you and deny
+group and other access. The command leaves its permissions unchanged.
+
+```sh
+oh-goon runs export-evidence "$RUN_ID" --expected-revision "$JOURNAL_REVISION" \
+  --trial-id "$TRIAL_ID" --output "$PRIVATE_DIR/execution.json" --json
+```
+
+The command reads one revision of the existing Journal without starting a
+worker or recovering a campaign. Select one single-repository Agent Run or
+any admitted member of a repair campaign. The latter includes the entire
+ordered set of admitted Runs at that revision. Decisions retain the evidence
+available at the time. Unresolved Runs and selections that never started
+are recorded separately. If the revision has moved, inspect the newer cut
+and use a new destination. Keep earlier receipts.
+
+The result reports the file's SHA-256, byte count, revision and Run count.
+The `oh-goon.trial-evidence/v1` file is bounded to 1 MiB. It records
+execution and source references, timestamps, Step settlement, physical
+attempts, available model observations and campaign decisions. It omits
+prompt text, paths, command arguments, output bodies and control tokens.
+Keep references private. A digest can still identify a known input.
+
+The trial ID is a caller-supplied reference. Check it against the evaluator's
+original admission and preserve the file digest separately. A Step's
+`effective_timeout_seconds` is a configured ceiling. An absolute deadline
+can shorten the time left at launch. Missing observations stay unknown.
+Elapsed Run time, multiple linked Runs, controller recovery and the absence
+of recorded controls cannot establish a single uninterrupted session.
+The evaluator owns the frozen tasks, independent captures, intervention
+history, replay rules and verdicts.
+
+### Continue in a fresh session
 
 To seed a fresh session explicitly from one Run:
 

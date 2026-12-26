@@ -113,11 +113,15 @@ def replace_prepared_file(temporary: Path, target: Path) -> None:
     _sync_published_parent(target)
 
 
-def publish_prepared_file(temporary: Path, target: Path) -> None:
+def publish_prepared_file(
+    temporary: Path, target: Path, *, private_staging: PreparedDirectory | None = None
+) -> None:
     """Exclusively publish a staged file through pinned, no-follow native directories.
 
     The caller owns a private staging directory immediately beneath the target's
     parent. Existing targets, including symlinks, are never replaced.
+    A private export also pins its original staging identity and requires an
+    owner-only destination directory without changing existing permissions.
     """
     if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
         raise OSError("Safe file export requires native directory-relative file operations")
@@ -132,6 +136,13 @@ def publish_prepared_file(temporary: Path, target: Path) -> None:
             owned.callback(os.close, parent)
         staging = os.open(temporary.parent.name, flags, dir_fd=parent)
         owned.callback(os.close, staging)
+        if private_staging is not None:
+            private_staging.require_current()
+            if not os.path.samestat(os.fstat(staging), os.fstat(private_staging.descriptor)):
+                raise OSError("Prepared export directory changed before publication")
+            metadata = os.fstat(parent)
+            if metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+                raise PermissionError("Export requires an owner-only destination directory")
         source = os.open(temporary.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=staging)
         owned.callback(os.close, source)
         if not stat.S_ISREG(os.fstat(source).st_mode):

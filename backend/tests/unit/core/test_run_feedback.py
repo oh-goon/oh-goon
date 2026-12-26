@@ -1,6 +1,7 @@
 """Failure feedback binds accepted facts and leaves incomplete evidence explicit."""
 
 import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -44,12 +45,13 @@ from oh_goon.core.models.run import (
     RunningFleetRun,
 )
 from oh_goon.core.models.run_admission import DirectFleetExecutionAdmission, fleet_repository_scope
-from oh_goon.core.models.run_feedback import MAX_RUN_FEEDBACK_BYTES
+from oh_goon.core.models.run_feedback import MAX_RUN_FEEDBACK_BYTES, MAX_RUN_FEEDBACK_STEPS
 from oh_goon.core.models.shard_execution import (
     CanonicalShardExecutionEvidence,
     CanonicalShardResultEvidence,
 )
 from oh_goon.core.models.target import AgentStepDeliveryReference, FleetPlanTarget
+from oh_goon.core.projections import run_feedback
 from oh_goon.core.projections.run_feedback import project_run_feedback
 from oh_goon.core.vocabulary import FleetRunStatus, OperationAction, Verdict
 from tests.factories.capabilities import capability_snapshot
@@ -73,9 +75,24 @@ def _detail(
     physical_id: str = "original-physical-execution",
     failure_kind: str | None = None,
     agent_metadata: bool = False,
+    task_summary: str | None = None,
     provider_failure: ProviderFailureEvidence | None = None,
     failed_exit: int = 1,
 ) -> FleetRunDetail:
+    goal: dict[str, object] = {}
+    if task_summary is not None:
+        goal = {
+            "task_summary": task_summary,
+            "task_sha256": hashlib.sha256(task_summary.encode("utf-8")).hexdigest(),
+        }
+    elif agent_metadata:
+        goal = {
+            "task_summary": "Original bounded goal",
+            "task_sha256": "b" * 64,
+            "task_omitted_characters": 23,
+            "task_redacted": True,
+        }
+    agent = failure_kind is not None or bool(goal)
     declared = tuple(
         ResolvedAgentStep.model_validate(
             {
@@ -85,19 +102,10 @@ def _detail(
                 "workload": {"harness": "local-model-proposal", "model": "fixture"},
                 "delivery_sha256": "a" * 64,
                 "handoff_identity": "original-frozen-handoff",
-                **(
-                    {
-                        "task_summary": "Original bounded goal",
-                        "task_sha256": "b" * 64,
-                        "task_omitted_characters": 23,
-                        "task_redacted": True,
-                    }
-                    if agent_metadata
-                    else {}
-                ),
+                **goal,
             }
         )
-        if failure_kind is not None or agent_metadata
+        if agent
         else ResolvedCommandStep.model_validate(
             {
                 "step_id": f"verify-{index}",
@@ -150,7 +158,7 @@ def _detail(
                 if isinstance(step, ResolvedAgentStep)
             ),
         )
-        if failure_kind is not None or agent_metadata
+        if agent
         else structural_fleet_plan_target(plan)
     )
     if recoverable:
@@ -478,14 +486,106 @@ def test_large_flat_selection_is_omitted_whole_and_never_requalified():
     assert row.actual_count == row.omitted_actual_members == 1
     assert row.qualification == "omitted_not_qualified"
     assert row.selection_evidence_identity == _HASH
-    assert len(feedback.model_dump_json(by_alias=True).encode()) <= MAX_RUN_FEEDBACK_BYTES
+    assert (
+        len(_transport(feedback.model_dump(mode="json", by_alias=True))) <= MAX_RUN_FEEDBACK_BYTES
+    )
+
+
+def _transport(body: object) -> bytes:
+    return json.dumps(body, ensure_ascii=True, indent=2).encode("utf-8")
+
+
+@pytest.mark.parametrize("total", range(1, MAX_RUN_FEEDBACK_STEPS + 1))
+def test_every_step_prefix_matches_a_linear_cut(
+    total: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Begin with the complete public body. Vary only the byte budget to exercise
+    # every cutoff, including a failed last Step promoted ahead of successes.
+    count = total + 9 if total == MAX_RUN_FEEDBACK_STEPS else total
+    detail = _detail(count=count, failed_index=count - 1, physical_id='worker-"\n\\π🐍')
+    expected = detail.feedback.model_dump(mode="json", by_alias=True)
+    assert len(expected["steps"]) == total
+    assert expected["steps"][0]["step_id"] == f"verify-{count - 1}"
+    assert not expected["omissions"]["response_limit_applied"]
+    previous_size = len(_transport(expected))
+    for _ in range(total):
+        expected["steps"].pop()
+        expected["omissions"]["response_limit_applied"] = True
+        expected["omissions"]["steps"] += 1
+        wire = _transport(expected)
+        assert len(wire) < previous_size
+        previous_size = len(wire)
+        monkeypatch.setattr(run_feedback, "MAX_RUN_FEEDBACK_BYTES", len(wire))
+        assert _transport(detail.feedback.model_dump(mode="json", by_alias=True)) == wire
+
+
+@pytest.mark.parametrize("delta", [-1, 0, 1])
+def test_feedback_transport_limit_includes_escaping_and_indentation(delta: int) -> None:
+    escaped = 'worker-"\\\nπ🐍'
+    body = _detail(physical_id=escaped).feedback.model_dump(mode="json", by_alias=True)
+    identity = escaped + "x" * (64 * 1024 + delta - len(_transport(body)))
+    body["steps"][0]["attempts"][0]["physical_execution_id"] = identity
+    assert len(_transport(body)) == 64 * 1024 + delta
+    if delta > 0:
+        body["steps"] = []
+        body["omissions"].update(steps=1, response_limit_applied=True)
+    actual = _detail(physical_id=identity).feedback
+    assert _transport(actual.model_dump(mode="json", by_alias=True)) == _transport(body)
+
+
+def test_verification_is_omitted_whole_before_any_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    detail = _with_shards(_detail(count=4), ("first", "second"))
+    full = detail.feedback
+    row = full.verification[0]
+    assert row.evidence is not None and row.evidence.selected_members == ("first", "second")
+    wire = _transport(full.model_dump(mode="json", by_alias=True))
+    monkeypatch.setattr(run_feedback, "MAX_RUN_FEEDBACK_BYTES", len(wire) - 1)
+    limited = detail.feedback
+    assert limited.steps == full.steps
+    assert limited.omissions.response_limit_applied
+    omitted = limited.verification[0]
+    assert omitted.availability == "omitted" and omitted.qualification == "omitted_not_qualified"
+    assert omitted.evidence is None and not omitted.results
+    assert (omitted.omitted_selected_members, omitted.omitted_actual_members) == (2, 1)
+    assert omitted.omitted_results == row.result_count == 1
+    assert omitted.selected_membership_identity == row.selected_membership_identity
+
+
+def test_escaped_goals_force_step_and_goal_omissions_at_the_real_limit() -> None:
+    summary = "🐍" * 600
+    feedback = _detail(count=16, failed_index=15, task_summary=summary).feedback
+    assert feedback.steps == () and feedback.omissions.steps == 16
+    assert [goal.step_id for goal in feedback.goals] == [f"verify-{i}" for i in range(7)]
+    assert feedback.omissions.goals == 9
+    assert all(goal.summary == summary for goal in feedback.goals)
+    assert (
+        len(_transport(feedback.model_dump(mode="json", by_alias=True))) <= MAX_RUN_FEEDBACK_BYTES
+    )
+
+
+def test_empty_step_prefix_continues_to_goals_then_rejects_fixed_overflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    detail = _detail(count=4, agent_metadata=True)
+    expected = detail.feedback.model_dump(mode="json", by_alias=True)
+    expected["steps"] = []
+    expected["goals"].pop()
+    expected["omissions"].update(steps=4, goals=1, response_limit_applied=True)
+    wire = _transport(expected)
+    monkeypatch.setattr(run_feedback, "MAX_RUN_FEEDBACK_BYTES", len(wire))
+    assert _transport(detail.feedback.model_dump(mode="json", by_alias=True)) == wire
+    monkeypatch.setattr(run_feedback, "MAX_RUN_FEEDBACK_BYTES", 1)
+    with pytest.raises(ValueError, match="fixed metadata"):
+        project_run_feedback(_detail(recoverable=True))
 
 
 def test_whole_response_budget_omits_oversize_evidence_without_truncating_identity():
     feedback = _detail(physical_id="physical-" + "x" * MAX_RUN_FEEDBACK_BYTES).feedback
     assert feedback.steps == () and feedback.omissions.steps == 1
     assert feedback.omissions.response_limit_applied
-    assert len(feedback.model_dump_json(by_alias=True).encode()) <= MAX_RUN_FEEDBACK_BYTES
+    assert (
+        len(_transport(feedback.model_dump(mode="json", by_alias=True))) <= MAX_RUN_FEEDBACK_BYTES
+    )
 
 
 def test_active_run_never_turns_retained_report_into_recovery_permission():
@@ -572,7 +672,9 @@ def test_overlong_original_run_identity_is_hashed_and_omitted_everywhere_within_
     assert feedback.fleet_run_id is None and "fleet_run_id" in feedback.omissions.fields
     assert feedback.fleet_run_id_sha256 == hashlib.sha256(run_id.encode()).hexdigest()
     assert all(reference.fleet_run_id is None for reference in feedback.readback)
-    assert len(feedback.model_dump_json(by_alias=True).encode()) <= MAX_RUN_FEEDBACK_BYTES
+    assert (
+        len(_transport(feedback.model_dump(mode="json", by_alias=True))) <= MAX_RUN_FEEDBACK_BYTES
+    )
 
 
 def test_unsettled_cleanup_precedes_an_ordinary_settled_failure_in_summary():

@@ -24,6 +24,7 @@ from oh_goon.engine.command import (
     CommandTimeoutExpired,
     run_command,
 )
+from tests.fakes.command_input import constrain_input_pipe
 
 pytestmark = [
     pytest.mark.process,
@@ -77,31 +78,6 @@ def _owned_processes() -> Generator[
                 os.close(handle)
 
 
-@pytest.fixture
-def pipe_pressure(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
-    import fcntl
-
-    original_write = os.write
-    selected_fd: int | None = None
-    observed = {"partial": 0, "blocked": 0}
-
-    def write(descriptor: int, data: bytes | memoryview) -> int:
-        nonlocal selected_fd
-        if selected_fd is None:
-            selected_fd = descriptor
-            fcntl.fcntl(descriptor, fcntl.F_SETPIPE_SZ, 4096)
-        try:
-            count = original_write(descriptor, data)
-        except BlockingIOError:
-            observed["blocked"] += 1
-            raise
-        observed["partial"] += int(count < len(data))
-        return count
-
-    monkeypatch.setattr(os, "write", write)
-    return observed
-
-
 def test_output_can_provide_later_input_before_explicit_eof() -> None:
     source = _QueuedInput()
     observed = ""
@@ -148,9 +124,10 @@ print('EOF', flush=True)
 
 
 def test_dynamic_input_preserves_partial_writes_and_native_backpressure(
-    pipe_pressure: dict[str, int],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     payload = bytes(range(256)) * 512
+    pipe_pressure = constrain_input_pipe(monkeypatch, marker=payload[:32])
     source = _QueuedInput(payload[:65536], payload[65536:], b"")
     with _owned_processes() as (_, observe):
         result = run_command(
@@ -171,8 +148,9 @@ def test_dynamic_input_preserves_partial_writes_and_native_backpressure(
 @pytest.mark.parametrize("stop", ("cancel", "timeout"))
 def test_blocked_dynamic_input_keeps_original_cancel_and_deadline_cleanup(
     stop: str,
-    pipe_pressure: dict[str, int],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    pipe_pressure = constrain_input_pipe(monkeypatch, marker=b"x" * 32)
     source = _QueuedInput(b"x" * 65536)
     ready = threading.Event()
 
