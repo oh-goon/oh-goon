@@ -172,9 +172,7 @@ def prepare_configuration(
         "agent_repository_root": agent_repository_root,
         "agent_skill_root": agent_skill_root,
         "allow_agent_acceptance": (
-            sorted({agent.acceptance, *graph.acceptance_profiles()})
-            if agent is not None
-            else []
+            list(graph.acceptance_profiles(agent.acceptance)) if agent is not None else []
         ),
         "agent_model_profile": agent.model_profile if agent is not None else None,
         "agent_providers_file": None,

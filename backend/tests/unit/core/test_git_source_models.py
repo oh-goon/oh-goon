@@ -19,6 +19,7 @@ def _source(**overrides):
 
 def _lock(sources):
     return ExecutionLock(
+        implementation_version="test",
         lock_version=2,
         plan="sha256:" + "a" * 64,
         digest="sha256:" + "b" * 64,

@@ -32,12 +32,12 @@ def run_lock_with_owner(
         if hasattr(args, "_run_configuration"):
             from oh_goon.core.plan_validation_diagnostics import safe_plan_diagnostic
 
-            report = dict(safe_plan_diagnostic(exc))
+            failure_report = dict(safe_plan_diagnostic(exc))
             registration = getattr(args, "_target_registration", None)
             if registration is not None:
-                report["target_registration"] = registration
+                failure_report["target_registration"] = registration
             if getattr(args, "as_json", False):
-                print(json.dumps(report, ensure_ascii=False))
+                print(json.dumps(failure_report, ensure_ascii=False))
             else:
                 from oh_goon.cli_plan_diagnostics import print_safe_plan_diagnostic
 

@@ -5,20 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from oh_goon.cli_timeline import build_run_timeline
 from oh_goon.cli_timeline_html import publish_html, render_timeline_html
+from oh_goon.core.projections.run_timeline import build_run_timeline
 
 
 def test_timeline_projection_exposes_deadline_and_latest_event() -> None:
-    timeline = _timeline(
-        status="RUNNING",
-        ended_at=None,
-        duration_ms=None,
-    )
-    # Rebuild with limits through the public builder directly.
-    from oh_goon.cli_timeline import build_run_timeline as _build
-
-    built = _build(
+    built = build_run_timeline(
         [
             {
                 "step_id": "semantic-redecision.agent",
@@ -164,25 +156,42 @@ def test_html_has_search_filter_and_theme_toggle_without_external_resources() ->
     assert "src=" not in document.replace("id='timeline-data'", "")
 
 
-def test_html_reports_unavailable_and_truncated_output_explicitly() -> None:
+@pytest.mark.parametrize("redacted", [False, True])
+def test_retention_reports_source_and_display_sizes_without_inventing_truncation(redacted):
+    import hashlib
+
+    from oh_goon.core.models.fleet_plan_evidence import PlanRetainedStreamOutputEvidence
+
+    raw = b"example result\n"
+    text = "[REDACTED]" if redacted else raw.decode().strip()
+    retained = PlanRetainedStreamOutputEvidence.model_validate(
+        {
+            "text": text,
+            "redacted": redacted,
+            "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "byte_count": len(text.encode()),
+            "source": {
+                "byte_count": len(raw),
+                "line_count": 1,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            },
+            "physical_execution_id": "observed",
+        }
+    )
     timeline = _timeline(
         outputs=[
-            {
-                "name": "stdout",
-                "retained_stream": {
-                    "text": "prefix only",
-                    "redacted": True,
-                    "byte_count": 11,
-                    "line_count": 1,
-                    "source": {"byte_count": 9000, "line_count": 120},
-                },
-            },
-            {"name": "stderr"},
+            {"name": "report", "retained_stream": retained.model_dump(mode="json")},
+            {"name": "missing"},
         ]
     )
+    report = timeline["steps"][0]["outputs"][0]
+    assert report["source_byte_count"] == len(raw)
+    assert report["byte_count"] == len(text.encode())
+    assert not report.get("truncated")
     document = render_timeline_html(timeline)
-    assert "truncated — retained prefix only" in document
-    assert "(redacted)" in document
+    assert "retained prefix only" not in document
+    assert f"{len(raw)} source bytes" in document
+    assert ("(redacted)" in document) is redacted
     assert "retained output unavailable" in document
 
 
@@ -268,7 +277,7 @@ def test_attempts_have_stable_canonical_anchors() -> None:
 
 
 def test_html_shows_wait_and_overlap_from_projection() -> None:
-    from oh_goon.cli_timeline import build_run_timeline
+    from oh_goon.core.projections.run_timeline import build_run_timeline
 
     steps = [
         {
@@ -337,7 +346,10 @@ def test_html_status_classes_cover_recorded_terminal_statuses() -> None:
 
 def test_html_step_body_is_expandable_details() -> None:
     document = render_timeline_html(_timeline(), show_attempts=True)
-    assert '<details class="step-body"><summary><span class="status-icon" aria-hidden="true">×</span> verify.run' in document
+    assert (
+        '<details class="step-body"><summary><span class="status-icon" aria-hidden="true">×</span> verify.run'
+        in document
+    )
     assert document.count('<details class="step-body">') == 1
     assert "</details></li>" in document
 
@@ -349,11 +361,16 @@ def test_html_status_is_text_plus_icon_never_color_alone() -> None:
     assert _status_symbol("PASSED") == "✓"
     assert _status_symbol("SKIPPED") == "↷"
     assert _status_symbol("COMPLETED") == "✓"
-    document = render_timeline_html(_timeline())
+    recorded = _timeline()
+    recorded.update(game_tape_status="ATTENTION_REQUIRED", outcome="ATTENTION_REQUIRED")
+    document = render_timeline_html(recorded)
     # The failed step summary carries its icon glyph alongside the status
     # text, and the run header does the same for the run status.
     assert '<span class="status-icon" aria-hidden="true">×</span> verify.run — FAILED' in document
-    assert '<span class=\'status-icon\' aria-hidden=\'true\'>✓</span> Run fleet-1 — COMPLETED' in document
+    assert (
+        "<span class='status-icon' aria-hidden='true'>!</span> Run fleet-1 — COMPLETED · ATTENTION_REQUIRED"
+        in document
+    )
     assert 'data-status="FAILED"' in document
     # A skipped step keeps its own distinct glyph, not the failed one.
     skipped = render_timeline_html(_timeline(status="SKIPPED"))
@@ -377,7 +394,10 @@ def test_html_failure_event_rows_carry_text_marker_and_labelled_table() -> None:
         },
     ]
     document = render_timeline_html(_timeline(), events=events)
-    assert "<tr class='failure' data-failure='1'><td><span aria-hidden='true'>⚠</span> #2</td>" in document
+    assert (
+        "<tr class='failure' data-failure='1'><td><span aria-hidden='true'>⚠</span> #2</td>"
+        in document
+    )
     assert "<table aria-label='Journal events (chronological)'>" in document
 
 
@@ -404,3 +424,17 @@ def test_html_narrow_display_layout_stays_reachable() -> None:
     assert ".toolbar input { flex: 1 1 100%; }" in document
     assert "table { display: block; overflow-x: auto; }" in document
     assert "summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }" in document
+
+
+def test_html_completed_lifecycle_never_overrides_an_attention_outcome():
+    from oh_goon.cli_timeline import render_run_timeline
+
+    timeline = _timeline()
+    timeline.update(outcome="ATTENTION_REQUIRED", game_tape_status="ATTENTION_REQUIRED")
+    html = render_timeline_html(timeline)
+    assert "COMPLETED · ATTENTION_REQUIRED" in html
+    assert "✓</span> Run" not in html
+    passed = _timeline(status="PASSED", exit_code=0, failure=None)
+    passed.update(outcome="SUCCESS", game_tape_status="PASSED")
+    assert "✓</span> Run fleet-1 — COMPLETED · SUCCESS" in render_timeline_html(passed)
+    assert "ATTENTION_REQUIRED" in render_run_timeline(timeline, show_all=False, events=[])

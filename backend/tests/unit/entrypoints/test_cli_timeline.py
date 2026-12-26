@@ -6,7 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from oh_goon.cli_plan_run_readback import _timeline
-from oh_goon.cli_timeline import TimelineWindow, build_run_timeline, render_run_timeline
+from oh_goon.cli_timeline import render_run_timeline
+from oh_goon.core.projections.run_timeline import TimelineWindow, build_run_timeline
+from oh_goon.core.vocabulary import FleetRunStatus
 
 
 def _event(seq: int, kind: str, at: str, **extra: object) -> dict:
@@ -82,28 +84,61 @@ def test_timeline_consumes_game_tape_steps_and_journal_spine() -> None:
     assert timeline["event_count"] == 5
 
 
-def test_timeline_freezes_duration_at_terminal_event_before_settlement() -> None:
-    steps = [
-        _step(
-            "fix.agent",
-            1,
-            "SUCCEEDED",
-            "2026-12-23T10:00:00.000000Z",
-            None,
+def test_timeline_uses_game_tape_terminal_times_per_repository():
+    from datetime import UTC, datetime, timedelta
+
+    from oh_goon.core.game_tape_step_projection import project_steps
+    from oh_goon.core.models.fleet_plan import ResolvedCommandStep
+    from oh_goon.core.models.run_events import StepStartedEvent, StepSucceededEvent
+
+    started = datetime(2026, 1, 1, tzinfo=UTC)
+    events = []
+    for repo, seconds in [("alpha", 90), ("beta", 12)]:
+        fields = dict(
+            fleet_run_id="fleet-1",
+            repository_id=repo,
+            operation_id=repo,
+            step_id="verify",
+            step_order=1,
         )
-    ]
-    events = [
-        _event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z"),
-        _event(
-            2,
-            "STEP_SUCCEEDED",
-            "2026-12-23T10:01:30.000000Z",
-            step_id="fix.agent",
-            returncode=0,
-        ),
-    ]
-    timeline = build_run_timeline(steps, events, run_status="RUNNING")
-    assert timeline["steps"][0]["duration_seconds"] == 90.0
+        events.append(
+            StepStartedEvent.model_validate(
+                {
+                    **fields,
+                    "sequence": len(events) + 1,
+                    "event_type": "STEP_STARTED",
+                    "generated_at": started,
+                }
+            )
+        )
+        events.append(
+            StepSucceededEvent.model_validate(
+                {
+                    **fields,
+                    "sequence": len(events) + 1,
+                    "event_type": "STEP_SUCCEEDED",
+                    "generated_at": started + timedelta(seconds=seconds),
+                    "returncode": 0,
+                }
+            )
+        )
+    rows = []
+    for repo in ("alpha", "beta"):
+        (step,) = project_steps(
+            "fleet-1",
+            repo,
+            (ResolvedCommandStep(step_id="verify", argv=("true",)),),
+            (),
+            step_sources={},
+            source_label="plan",
+            terminal=False,
+            operation_reason_code=None,
+            lifecycle_events=tuple(events),
+        )
+        rows.append({**step.model_dump(mode="json"), "repository_id": repo})
+    timeline = build_run_timeline(rows, [], run_status="RUNNING")
+    assert [row["duration_seconds"] for row in timeline["steps"]] == [90.0, 12.0]
+    assert len({row["step_execution_id"] for row in timeline["steps"]}) == 2
 
 
 def test_timeline_detects_parallel_steps_from_game_tape_windows() -> None:
@@ -139,9 +174,9 @@ def test_timeline_projects_waiting_gap_only_from_recorded_timestamps() -> None:
     assert "waited" in render_run_timeline(timeline, show_all=False, events=[])
 
 
-def test_timeline_status_falls_back_to_terminal_event() -> None:
+def test_event_alone_has_no_run_status_authority() -> None:
     timeline = build_run_timeline([], [_event(1, "RUN_CANCELLED", "2026-12-23T10:00:01.000000Z")])
-    assert timeline["status"] == "CANCELLED"
+    assert timeline["status"] == "UNKNOWN"
 
 
 def test_validation_rejects_unknown_types_malformed_and_conflicting() -> None:
@@ -239,11 +274,15 @@ def test_running_step_elapsed_uses_observation_time_not_last_event() -> None:
     events = [_event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z")]
     timeline = build_run_timeline(steps, events, run_status="RUNNING")
     early = render_run_timeline(
-        timeline, show_all=False, events=events,
+        timeline,
+        show_all=False,
+        events=events,
         observed_at=datetime(2026, 12, 23, 10, 10, 0, tzinfo=UTC),
     )
     late = render_run_timeline(
-        timeline, show_all=False, events=events,
+        timeline,
+        show_all=False,
+        events=events,
         observed_at=datetime(2026, 12, 23, 10, 30, 0, tzinfo=UTC),
     )
     assert "elapsed 10m00.0s" in early and "remaining 50m00.0s" in early
@@ -268,7 +307,9 @@ def test_terminal_run_timing_is_immutable_to_observation_time() -> None:
     ]
     timeline = build_run_timeline(steps, events, run_status="COMPLETED")
     text = render_run_timeline(
-        timeline, show_all=False, events=events,
+        timeline,
+        show_all=False,
+        events=events,
         observed_at=datetime(2026, 12, 23, 12, 0, 0, tzinfo=UTC),
     )
     assert "5m00.0s" in text
@@ -448,8 +489,18 @@ def _fake_batch(events: list[dict], *, has_more: bool, next_sequence: int) -> Si
         events=events,
         has_more=has_more,
         next_sequence=next_sequence,
+        pi_session=None,
         model_dump=lambda mode="json": {"events": events},
     )
+
+
+def _runtime_from_view(**methods):
+    from oh_goon.services.fleet_run_control_plane import FleetRunControlPlane
+
+    view = SimpleNamespace(revision=101, **methods)
+    journal = SimpleNamespace(read_view=lambda: view)
+    runs = FleetRunControlPlane(None, journal, None, None, None, None)
+    return SimpleNamespace(runs=runs, view=view)
 
 
 def _fake_runtime(pages: list[SimpleNamespace]) -> SimpleNamespace:
@@ -458,9 +509,14 @@ def _fake_runtime(pages: list[SimpleNamespace]) -> SimpleNamespace:
 
     def get_detail(*a: object, **k: object) -> SimpleNamespace:
         return SimpleNamespace(
+            outcome=SimpleNamespace(value="ATTENTION_REQUIRED"),
             game_tape=SimpleNamespace(
+                status=SimpleNamespace(value="ATTENTION_REQUIRED"),
+                summary=SimpleNamespace(passed_steps=0, failed_steps=1, planned_steps=1),
                 repositories=[
                     SimpleNamespace(
+                        repository=SimpleNamespace(name="sample", repository_id="repo"),
+                        repository_execution_id="lane",
                         steps=[
                             SimpleNamespace(
                                 model_dump=lambda mode="json", **kw: _step(
@@ -471,17 +527,21 @@ def _fake_runtime(pages: list[SimpleNamespace]) -> SimpleNamespace:
                                     "2026-12-23T10:00:09.000000Z",
                                 )
                             )
-                        ]
+                        ],
                     )
-                ]
+                ],
             ),
-            run=SimpleNamespace(status=SimpleNamespace(value=next(statuses))),
+            run=SimpleNamespace(
+                fleet_run_id="fleet-1",
+                execution_limits=None,
+                status=FleetRunStatus(next(statuses)),
+            ),
             execution=SimpleNamespace(rerun_from_run_id=None, readmitted_from_run_id=None),
             campaign_journal=None,
         )
 
-    return SimpleNamespace(
-        runs=SimpleNamespace(events=lambda *a, **k: next(iterator), get=get_detail)
+    return _runtime_from_view(
+        run_events=lambda *a, **k: next(iterator), required_run_detail=get_detail
     )
 
 
@@ -655,7 +715,7 @@ def test_timeline_follow_waits_for_delayed_admission(
             ),
         ]
     )
-    original_events = runtime.runs.events
+    original_events = runtime.view.run_events
     state = {"misses": 2}
 
     def events_with_delay(*a: object, **k: object) -> object:
@@ -664,7 +724,7 @@ def test_timeline_follow_waits_for_delayed_admission(
             raise RunNotFound("Run not yet recorded")
         return original_events(*a, **k)
 
-    runtime.runs.events = events_with_delay
+    runtime.view.run_events = events_with_delay
     monkeypatch.setattr("oh_goon.cli_plan_run_readback.time.sleep", lambda *_: None)
     args = argparse.Namespace(
         command="runs",
@@ -724,9 +784,7 @@ def test_logs_unavailable_falls_back_to_durable_failure_summary(
             ],
         },
     )
-    args = argparse.Namespace(
-        fleet_run_id="fleet-1", after=0, follow=False, as_json=False
-    )
+    args = argparse.Namespace(fleet_run_id="fleet-1", after=0, follow=False, as_json=False)
     # UNAVAILABLE keeps its distinct exit code; the durable summary
     # is advisory context, not a claim that raw logs are available.
     assert _logs(runtime, args) == 3
@@ -744,20 +802,16 @@ def test_new_consumer_renders_failure_facts_from_projection_without_interpretati
     run_handoff_projection, with no interpretation logic of its own."""
     from oh_goon.core.projections.run_handoff import run_handoff_projection
 
-    monkeypatch.setattr(
-        "oh_goon.core.projections.run_handoff.handoff_evidence", lambda detail: {}
-    )
+    monkeypatch.setattr("oh_goon.core.projections.run_handoff.handoff_evidence", lambda detail: {})
 
     detail = SimpleNamespace(
         feedback=SimpleNamespace(model_dump=lambda **k: {}),
         run=SimpleNamespace(
             fleet_run_id="fleet-1",
-            status=SimpleNamespace(value="COMPLETED"),
+            status=FleetRunStatus.COMPLETED,
             progress=SimpleNamespace(model_dump=lambda **k: {}),
         ),
-        execution=SimpleNamespace(
-            rerun_from_run_id=None, readmitted_from_run_id=None
-        ),
+        execution=SimpleNamespace(rerun_from_run_id=None, readmitted_from_run_id=None),
         journal_revision=3,
         campaign_journal=None,
         outcome=SimpleNamespace(value="ATTENTION_REQUIRED"),
@@ -846,9 +900,14 @@ def test_timeline_chain_renders_linked_runs_oldest_first(
 
         parent = "fleet-parent" if fleet_run_id == "fleet-child" else None
         return SimpleNamespace(
+            outcome=SimpleNamespace(value="ATTENTION_REQUIRED"),
             game_tape=SimpleNamespace(
+                status=SimpleNamespace(value="ATTENTION_REQUIRED"),
+                summary=SimpleNamespace(passed_steps=0, failed_steps=1, planned_steps=1),
                 repositories=[
                     SimpleNamespace(
+                        repository=SimpleNamespace(name="sample", repository_id="repo"),
+                        repository_execution_id="lane",
                         steps=[
                             SimpleNamespace(
                                 model_dump=lambda mode="json", **kw: _step(
@@ -860,11 +919,15 @@ def test_timeline_chain_renders_linked_runs_oldest_first(
                                     exit_code=1 if fleet_run_id == "fleet-parent" else 0,
                                 )
                             )
-                        ]
+                        ],
                     )
-                ]
+                ],
             ),
-            run=SimpleNamespace(status=SimpleNamespace(value="COMPLETED")),
+            run=SimpleNamespace(
+                fleet_run_id=fleet_run_id,
+                execution_limits=None,
+                status=FleetRunStatus.COMPLETED,
+            ),
             execution=StrictFleetExecutionAdmission.model_construct(
                 kind="strict",
                 placement=None,
@@ -880,7 +943,7 @@ def test_timeline_chain_renders_linked_runs_oldest_first(
         event["fleet_run_id"] = fleet_run_id
         return _fake_batch([event], has_more=False, next_sequence=1)
 
-    runtime = SimpleNamespace(runs=SimpleNamespace(events=events_for, get=detail_for))
+    runtime = _runtime_from_view(run_events=events_for, required_run_detail=detail_for)
     args = argparse.Namespace(
         command="runs",
         runs_command="timeline",
@@ -906,9 +969,14 @@ def test_timeline_chain_single_run_without_lineage_renders_one_iteration(
 ) -> None:
     def detail_for(fleet_run_id: str) -> SimpleNamespace:
         return SimpleNamespace(
+            outcome=SimpleNamespace(value="ATTENTION_REQUIRED"),
             game_tape=SimpleNamespace(
+                status=SimpleNamespace(value="ATTENTION_REQUIRED"),
+                summary=SimpleNamespace(passed_steps=0, failed_steps=1, planned_steps=1),
                 repositories=[
                     SimpleNamespace(
+                        repository=SimpleNamespace(name="sample", repository_id="repo"),
+                        repository_execution_id="lane",
                         steps=[
                             SimpleNamespace(
                                 model_dump=lambda mode="json", **kw: _step(
@@ -920,11 +988,15 @@ def test_timeline_chain_single_run_without_lineage_renders_one_iteration(
                                     exit_code=0,
                                 )
                             )
-                        ]
+                        ],
                     )
-                ]
+                ],
             ),
-            run=SimpleNamespace(status=SimpleNamespace(value="COMPLETED")),
+            run=SimpleNamespace(
+                fleet_run_id=fleet_run_id,
+                execution_limits=None,
+                status=FleetRunStatus.COMPLETED,
+            ),
             execution=SimpleNamespace(rerun_from_run_id=None, readmitted_from_run_id=None),
             campaign_journal=None,
         )
@@ -934,7 +1006,7 @@ def test_timeline_chain_single_run_without_lineage_renders_one_iteration(
         event["fleet_run_id"] = fleet_run_id
         return _fake_batch([event], has_more=False, next_sequence=1)
 
-    runtime = SimpleNamespace(runs=SimpleNamespace(events=events_for, get=detail_for))
+    runtime = _runtime_from_view(run_events=events_for, required_run_detail=detail_for)
     args = argparse.Namespace(
         command="runs",
         runs_command="timeline",
@@ -970,12 +1042,21 @@ def test_timeline_follow_retries_transport_failures_only(
         )
 
     detail = SimpleNamespace(
-        game_tape=SimpleNamespace(repositories=[]),
-        run=SimpleNamespace(status=SimpleNamespace(value="CANCELLED")),
+        outcome=SimpleNamespace(value="CANCELLED"),
+        game_tape=SimpleNamespace(
+            repositories=[],
+            status=FleetRunStatus.CANCELLED,
+            summary=SimpleNamespace(passed_steps=0, failed_steps=0, planned_steps=0),
+        ),
+        run=SimpleNamespace(
+            fleet_run_id="fleet-1", execution_limits=None, status=FleetRunStatus.CANCELLED
+        ),
         execution=SimpleNamespace(rerun_from_run_id=None, readmitted_from_run_id=None),
         campaign_journal=None,
     )
-    runtime = SimpleNamespace(runs=SimpleNamespace(events=flaky_events, get=lambda *a, **k: detail))
+    runtime = _runtime_from_view(
+        run_events=flaky_events, required_run_detail=lambda *a, **k: detail
+    )
     monkeypatch.setattr("oh_goon.cli_plan_run_readback.time.sleep", lambda *_: None)
     args = argparse.Namespace(
         command="runs",
@@ -1000,11 +1081,11 @@ def test_timeline_follow_retries_transport_failures_only(
 def test_liveness_detects_dead_owner_identity(capsys: pytest.CaptureFixture[str]) -> None:
     from oh_goon.cli_plan_run_readback import _liveness
 
-    def history(limit: int = 100) -> SimpleNamespace:
+    def active_runs():
         run = SimpleNamespace(
             fleet_run_id="fleet-dead", status=SimpleNamespace(value="RUNNING", terminal=False)
         )
-        return SimpleNamespace(items=[SimpleNamespace(run=run)])
+        return (run,)
 
     def events(fleet_run_id: str, after: int = 0, limit: int | None = None) -> SimpleNamespace:
         event = {
@@ -1014,12 +1095,13 @@ def test_liveness_detects_dead_owner_identity(capsys: pytest.CaptureFixture[str]
             "process_identity": "boot:123",
         }
         return SimpleNamespace(
+            pi_session=None,
             model_dump=lambda mode="json", **kw: {"events": [event]},
             has_more=False,
             next_sequence=7,
         )
 
-    runtime = SimpleNamespace(runs=SimpleNamespace(history=history, events=events))
+    runtime = _runtime_from_view(active_runs=active_runs, run_events=events)
     args = argparse.Namespace(limit=10, as_json=False)
     assert _liveness(runtime, args) == 2
     assert "step_owner_lost" in capsys.readouterr().out
@@ -1030,22 +1112,74 @@ def test_liveness_completed_step_is_between_steps_not_abandoned(
 ) -> None:
     from oh_goon.cli_plan_run_readback import _liveness
 
-    def history(limit: int = 100) -> SimpleNamespace:
+    def active_runs():
         run = SimpleNamespace(
             fleet_run_id="fleet-between", status=SimpleNamespace(value="RUNNING", terminal=False)
         )
-        return SimpleNamespace(items=[SimpleNamespace(run=run)])
+        return (run,)
 
     def events(fleet_run_id: str, after: int = 0, limit: int | None = None) -> SimpleNamespace:
         # Step completed; its process legitimately exited. The Run
         # is between Steps, not abandoned.
         event = {"sequence": 9, "event_type": "STEP_SUCCEEDED"}
         return SimpleNamespace(
+            pi_session=None,
             model_dump=lambda mode="json", **kw: {"events": [event]},
             has_more=False,
             next_sequence=9,
         )
 
-    runtime = SimpleNamespace(runs=SimpleNamespace(history=history, events=events))
+    runtime = _runtime_from_view(active_runs=active_runs, run_events=events)
     assert _liveness(runtime, argparse.Namespace(limit=10, as_json=False)) == 0
     assert "between_steps" in capsys.readouterr().out
+
+
+def test_liveness_limits_probes_after_selecting_active_runs(capsys):
+    from oh_goon.cli_plan_run_readback import _liveness
+
+    runs = tuple(
+        SimpleNamespace(fleet_run_id=key, status=FleetRunStatus.RUNNING)
+        for key in ("first", "other")
+    )
+    seen = []
+
+    def events(fleet_run_id, **kwargs):
+        seen.append(fleet_run_id)
+        return _fake_batch(
+            [{"sequence": 1, "event_type": "STEP_SUCCEEDED"}], has_more=False, next_sequence=1
+        )
+
+    runtime = _runtime_from_view(active_runs=lambda: runs, run_events=events)
+    assert _liveness(runtime, argparse.Namespace(limit=1, as_json=True)) == 2
+    import json
+
+    report = json.loads(capsys.readouterr().out)
+    assert seen == ["first"]
+    assert report["active_runs"] == 2
+    assert report["unobserved"] == 1
+    assert report["escalations"] == 0
+
+
+def test_timeline_and_liveness_keep_owner_and_final_event_across_pages():
+    first = _event(
+        1, "RUN_STARTED", "2026-12-23T10:00:00Z", owner_pid=999999, owner_process_identity="boot:0"
+    )
+    last = _event(2, "STEP_SUCCEEDED", "2026-12-23T10:01:00Z", step_id="check", returncode=0)
+    runtime = _fake_runtime([])
+
+    def events(key, after, limit):
+        return _fake_batch(
+            [first if not after else last], has_more=not after, next_sequence=after + 1
+        )
+
+    runtime.view.run_events = events
+    runtime.view.active_runs = lambda: (
+        SimpleNamespace(fleet_run_id="fleet-1", status=FleetRunStatus.RUNNING),
+    )
+    (frame,) = runtime.runs.run_timeline("fleet-1")
+    report = runtime.runs.active_run_liveness()
+    assert frame["journal_revision"] == report["journal_revision"] == 101
+    for result in (frame["liveness"], report["runs"][0]):
+        assert result["last_event_sequence"] == 2
+        assert result["assessment"] == "run_owner_lost"
+        assert result["escalate"]

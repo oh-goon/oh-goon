@@ -6,7 +6,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from oh_goon.core.models.liveness import LivenessObservation, LivenessRequest
+from oh_goon.core.models.liveness import LivenessObservation, LivenessRequest, LivenessVerdict
+from oh_goon.core.process_birth import observe_process_birth, observe_process_liveness
 
 PROCESS_GROUP_POLL_INTERVAL_SECONDS = 0.1
 
@@ -21,23 +22,22 @@ class LocalProcessLivenessProbe:
     def observe(self, request: LivenessRequest) -> LivenessObservation:
         from datetime import UTC, datetime
 
-        alive = False
-        if os.name != "nt":
-            try:
-                stat_text = Path(f"/proc/{request.pid}/stat").read_text(encoding="utf-8")
-                start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
-                boot_id = (
-                    Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
-                )
-                alive = f"{boot_id}:{start_ticks}" == request.process_identity
-            except (OSError, IndexError):
-                alive = False
+        verdict: LivenessVerdict = "unknown"
+        live = observe_process_liveness(request.pid)
+        if live is False:
+            verdict = "dead"
+        elif live is True and (birth := observe_process_birth(request.pid)) is not None:
+            verdict = (
+                "alive"
+                if f"{birth.boot_id}:{birth.start_ticks}" == request.process_identity
+                else "dead"
+            )
         return LivenessObservation(
             execution_id=request.execution_id,
-            verdict="alive" if alive else ("unknown" if os.name == "nt" else "dead"),
+            verdict=verdict,
             source="local-process",
             observed_at=datetime.now(UTC),
-            identity_matched=alive,
+            identity_matched=verdict == "alive",
         )
 
 

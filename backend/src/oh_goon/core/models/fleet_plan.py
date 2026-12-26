@@ -489,7 +489,10 @@ class CompiledGoonImportStep(ImmutableModel):
     """One compiled ordered Goon edge; never an authored Atomic-Goon Step."""
 
     kind: Literal["goon"] = "goon"
-    phase: Literal["review", "adjudicate", "repair", "regression", "verification"] | None = None
+    phase: (
+        Literal["implementation", "review", "adjudicate", "repair", "regression", "verification"]
+        | None
+    ) = None
     source_root: str | None = Field(default=None, min_length=1, max_length=240)
     git_source: GitSourceSelection | None = None
 
@@ -944,9 +947,10 @@ class ResolvedImport(ImmutableModel):
     import_id: str = Field(min_length=1, max_length=160)
     parent_import_id: str | None = Field(default=None, min_length=1, max_length=160)
     kind: Literal["goon"] = "goon"
-    phase: Literal["review", "adjudicate", "repair", "regression", "verification"] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    phase: (
+        Literal["implementation", "review", "adjudicate", "repair", "regression", "verification"]
+        | None
+    ) = Field(default=None, exclude_if=lambda value: value is None)
     name: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*$")
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     step_ids: tuple[str, ...] = Field(min_length=1, max_length=50)

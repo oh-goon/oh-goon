@@ -16,6 +16,7 @@ from oh_goon.core.errors import (
     FleetPlanInputRejected,
     FleetPlanSourceAcquisitionRequired,
     PiSessionRefusalCode,
+    RepositoryEffectQuarantined,
     ReviewedRepositorySourceStale,
     RunConfigurationInvalid,
     RunControlOwnerUnavailable,
@@ -202,6 +203,11 @@ def safe_plan_diagnostic(exc: Exception) -> SafePlanValidationDiagnostic:
             "Wait for active execution to settle, or inspect retained ownership through "
             "the original matching runtime's recovery tools; then retry."
         )
+    elif isinstance(exc, RepositoryEffectQuarantined):
+        code = exc.code
+        inputs = []
+        stage = "execution_admission"
+        action = "Inspect the original Run and 'oh-goon dev effect-quarantines' before requesting new work."
     elif isinstance(exc, RuntimeSafetyBlocked):
         code = "PLAN_RESOLUTION_REJECTED"
         inputs = []

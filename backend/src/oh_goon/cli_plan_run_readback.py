@@ -20,14 +20,7 @@ from typing import Any
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
-from oh_goon.cli_timeline import (
-    MAX_CHAIN_RUNS,
-    TERMINAL_RUN_EVENTS,
-    TimelineWindow,
-    build_run_timeline,
-    format_duration,
-    render_run_timeline,
-)
+from oh_goon.cli_timeline import format_duration, render_run_timeline
 from oh_goon.cli_timeline_html import (
     publish_html,
     render_chain_html,
@@ -55,13 +48,11 @@ from oh_goon.core.projections.run_handoff import (
     recorded_run_lineage,
     run_handoff_projection,
 )
+from oh_goon.core.projections.run_timeline import TimelineWindow
 
 
 def _print_json(value: object) -> None:
     print(json.dumps(value, sort_keys=True, ensure_ascii=False))
-
-
-
 
 
 def _print_run_lineage(execution: FleetExecutionAdmission) -> None:
@@ -146,9 +137,6 @@ def run_completion_facts(detail: FleetRunDetail) -> dict[str, object]:
         "why_not": tape.why_not.model_dump(mode="json") if tape.why_not is not None else None,
         **({"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}),
     }
-
-
-
 
 
 def print_pi_session_readback(evidence: GameTapePiSessionEvidence | None) -> None:
@@ -499,30 +487,6 @@ def _events(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
-def _timeline_steps(
-    runtime: ApplicationRuntime, fleet_run_id: str
-) -> tuple[list[dict[str, Any]], str | None, str | None, dict[str, str], dict[str, Any] | None]:
-    """Canonical Game Tape step rows, Run status, campaign, lineage and limits."""
-    detail = runtime.runs.get(fleet_run_id)
-    steps: list[dict[str, Any]] = []
-    for repository in detail.game_tape.repositories:
-        for step in repository.steps:
-            steps.append(step.model_dump(mode="json", exclude_computed_fields=True))
-    lineage = {
-        key: value
-        for key, value in recorded_run_lineage(detail.execution).items()
-        if value is not None
-    }
-    campaign_id = detail.campaign_journal.campaign_id if detail.campaign_journal else None
-    target = getattr(detail.run, "target", None)
-    limits = (
-        target.agent_repair.limits.model_dump(mode="json")
-        if target is not None and getattr(target, "agent_repair", None) is not None
-        else None
-    )
-    return steps, detail.run.status.value, campaign_id, lineage, limits
-
-
 def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     # Presentation only: step rows come from the Game Tape projection;
     # journal events supply the Run spine, counts and full history.
@@ -542,131 +506,12 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     if args.chain and (args.follow or args.event is not None):
         raise InvalidRequest("--chain cannot be combined with --follow or --event")
 
-    def collect_events(
-        fleet_run_id: str, *, target_sequence: int | None = None
-    ) -> list[dict[str, Any]]:
-        collected: list[dict[str, Any]] = []
-        after = 0
-        while True:
-            batch = runtime.runs.events(fleet_run_id, after=after, limit=100)
-            collected.extend(batch.model_dump(mode="json")["events"])
-            # A single-event lookup stops at the page containing it;
-            # later pages are never fetched for a one-event answer.
-            if target_sequence is not None and any(
-                event.get("sequence") == target_sequence for event in collected
-            ):
-                return collected
-            if not batch.has_more or batch.next_sequence <= after:
-                break
-            after = batch.next_sequence
-        return collected
-
-    def build(
-        fleet_run_id: str,
-        collected: list[dict[str, Any]],
-        parts: tuple[list[dict[str, Any]], str | None, str | None, dict[str, str], dict[str, Any] | None] | None = None,
-        *,
-        include_outputs: bool = True,
-        include_attempt_details: bool = True,
-    ) -> dict[str, Any]:
-        if parts is None:
-            parts = _timeline_steps(runtime, fleet_run_id)
-        steps, run_status, campaign_id, lineage, limits = parts
-        try:
-            return build_run_timeline(
-                steps,
-                collected,
-                run_status=run_status,
-                campaign_id=campaign_id,
-                lineage=lineage,
-                include_outputs=include_outputs,
-                include_attempt_details=include_attempt_details,
-                limits=limits,
-            )
-        except ValueError as exc:
-            raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
-
-    if args.chain:
-        # Walk the lineage backward (readmission/rerun links), bounded
-        # and cycle-guarded; render oldest first as iterations.
-        chain: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
-        visited: set[str] = set()
-        current = args.fleet_run_id
-        while current and current not in visited and len(chain) < MAX_CHAIN_RUNS:
-            visited.add(current)
-            events = collect_events(current)
-            parts = _timeline_steps(runtime, current)
-            chain.append(
-                (
-                    build(
-                        current,
-                        events,
-                        parts=parts,
-                        include_outputs=bool(args.html or args.open or args.as_json),
-                        include_attempt_details=bool(args.attempts or args.as_json),
-                    ),
-                    events,
-                )
-            )
-            current = (
-                parts[3].get("readmitted_from_run_id") or parts[3].get("rerun_from_run_id") or ""
-            )
-        chain.reverse()
-        if args.html or args.open:
-            document = render_chain_html(
-                [timeline for timeline, _events in chain], show_attempts=args.attempts
-            )
-            return _publish_timeline_html(args, document)
-        summary = [
-            {
-                "fleet_run_id": timeline["fleet_run_id"],
-                "status": timeline["status"],
-                "duration_seconds": timeline["duration_seconds"],
-                "passed": sum(1 for step in timeline["steps"] if step["status"] == "PASSED"),
-                "failed": sum(
-                    1
-                    for step in timeline["steps"]
-                    if step["status"] in ("FAILED", "ATTENTION_REQUIRED")
-                ),
-                "other": sum(
-                    1
-                    for step in timeline["steps"]
-                    if step["status"] not in ("PASSED", "FAILED", "ATTENTION_REQUIRED")
-                ),
-                "steps": len(timeline["steps"]),
-            }
-            for timeline, _events in chain
-        ]
-        if args.as_json:
-            _print_json(
-                {
-                    "schema": "oh-goon.run-timeline-chain/v1",
-                    "summary": summary,
-                    "iterations": [
-                        {**timeline, **({"events": events} if args.all_events else {})}
-                        for timeline, events in chain
-                    ],
-                }
-            )
-        else:
-            for index, (timeline, events) in enumerate(chain, start=1):
-                print(f"Iteration {index}")
-                print(
-                    render_run_timeline(
-                        timeline,
-                        show_all=args.all_events,
-                        events=events,
-                        show_attempts=args.attempts,
-                    )
-                )
-                print()
-            print("Chain summary:")
-            for entry in summary:
-                print(
-                    f"  {entry['fleet_run_id']}  {entry['status']}  "
-                    f"{entry['passed']} passed · {entry['failed']} failed · "
-                    f"{entry['steps']} steps"
-                )
+    if args.event is not None:
+        batch = runtime.runs.events(args.fleet_run_id, after=args.event - 1, limit=1)
+        events = fleet_run_event_readback(batch)["events"]
+        if not events or events[0]["sequence"] != args.event:
+            raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
+        _print_json(events[0])
         return 0
 
     if args.follow:
@@ -675,7 +520,6 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         ):
             raise InvalidRequest("--duration-seconds requires a positive number")
         window = TimelineWindow()
-        after = 0
         consecutive_failures = 0
         observation_started = time.monotonic()
         try:
@@ -691,7 +535,12 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                     )
                     return 0
                 try:
-                    batch = runtime.runs.events(args.fleet_run_id, after=after, limit=100)
+                    frames = runtime.runs.run_timeline(
+                        args.fleet_run_id,
+                        window=window,
+                        include_outputs=False,
+                        include_attempt_details=args.attempts,
+                    )
                     consecutive_failures = 0
                 except RunNotFound:
                     # Detached admission allocates the identity before
@@ -727,49 +576,19 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                     )
                     time.sleep(min(0.5 * consecutive_failures, 2.0))
                     continue
-                page = batch.model_dump(mode="json")["events"]
-                if page:
-                    try:
-                        fresh = window.ingest(page)
-                    except ValueError as exc:
-                        raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
-                    if fresh:
-                        events, stats = window.snapshot()
-                        steps, run_status, campaign_id, lineage, limits = _timeline_steps(
-                            runtime, args.fleet_run_id
+                if frames:
+                    timeline = frames[0]
+                    if sys.stdout.isatty():
+                        sys.stdout.write("\033[H\033[J")
+                    print(
+                        render_run_timeline(
+                            timeline, show_all=False, events=[], show_attempts=args.attempts
                         )
-                        try:
-                            timeline = build_run_timeline(
-                                steps,
-                                events,
-                                run_status=run_status,
-                                campaign_id=campaign_id,
-                                lineage=lineage,
-                                history_stats=stats,
-                                # Text-only live view: outputs are never
-                                # rendered; attempt rows only on request.
-                                include_outputs=False,
-                                include_attempt_details=bool(args.attempts),
-                                limits=limits,
-                            )
-                        except ValueError as exc:
-                            raise InvalidRequest(
-                                f"Journal events failed validation: {exc}"
-                            ) from exc
-                        if sys.stdout.isatty():
-                            sys.stdout.write("\033[H\033[J")
-                        print(
-                            render_run_timeline(
-                                timeline,
-                                show_all=args.all_events,
-                                events=events,
-                                show_attempts=args.attempts,
-                            )
-                        )
-                if batch.next_sequence > after:
-                    after = batch.next_sequence
-                if any(event["event_type"] in TERMINAL_RUN_EVENTS for event in page):
-                    break
+                    )
+                    if timeline["has_more"]:
+                        continue
+                    if timeline["terminal"]:
+                        break
                 time.sleep(0.5)
         except KeyboardInterrupt as exc:
             print(
@@ -778,52 +597,53 @@ def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             )
             return 143 if isinstance(exc, CliTermination) else 130
         return 0
-    collected = collect_events(args.fleet_run_id, target_sequence=args.event)
-    if args.event is not None:
-        for event in collected:
-            if event.get("sequence") == args.event:
-                _print_json(event)
-                return 0
-        raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
-    timeline = build(
+    frames = runtime.runs.run_timeline(
         args.fleet_run_id,
-        collected,
+        chain=args.chain,
+        include_events=args.all_events,
         include_outputs=bool(args.html or args.open or args.as_json),
         include_attempt_details=bool(args.attempts or args.as_json),
     )
-    if not any(event.get("event_type") in TERMINAL_RUN_EVENTS for event in collected):
-        # Current liveness observation from the canonical Game Tape
-        # projection; historical readback never claims health.
-        from datetime import UTC, datetime
-
-        from oh_goon.core.game_tape_liveness import project_game_tape_liveness
-        from oh_goon.runtime.process_group import LocalProcessLivenessProbe
-
-        timeline["liveness"] = project_game_tape_liveness(
-            collected,
-            fleet_run_id=args.fleet_run_id,
-            lifecycle_state=timeline["status"],
-            terminal=False,
-            probe=LocalProcessLivenessProbe(),
-            observed_at=datetime.now(UTC),
-        ).model_dump(mode="json")
     if args.html or args.open:
-        document = render_timeline_html(
-            timeline,
-            show_attempts=args.attempts,
-            events=collected if args.all_events else None,
+        document = (
+            render_chain_html(frames, show_attempts=args.attempts)
+            if args.chain
+            else render_timeline_html(
+                frames[0], show_attempts=args.attempts, events=frames[0].get("events")
+            )
         )
         return _publish_timeline_html(args, document)
     if args.as_json:
-        if args.all_events:
-            timeline["events"] = collected
-        _print_json(timeline)
-    else:
+        _print_json(
+            {
+                "schema": "oh-goon.run-timeline-chain/v1",
+                "summary": [frame["summary"] for frame in frames],
+                "iterations": frames,
+            }
+            if args.chain
+            else frames[0]
+        )
+        return 0
+    for index, timeline in enumerate(frames, start=1):
+        if args.chain:
+            print(f"Iteration {index}")
         print(
             render_run_timeline(
-                timeline, show_all=args.all_events, events=collected, show_attempts=args.attempts
+                timeline,
+                show_all=args.all_events,
+                events=timeline.get("events", []),
+                show_attempts=args.attempts,
             )
         )
+    if args.chain:
+        print("Chain summary:")
+        for frame in frames:
+            entry = frame["summary"]
+            print(
+                f"  {entry['fleet_run_id']}  {entry['status']} · {entry['outcome']}  "
+                f"{entry['passed']} passed · {entry['failed']} failed · "
+                f"{entry['steps']} steps"
+            )
     return 0
 
 
@@ -1005,35 +825,6 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         from datetime import UTC, datetime
 
         now = datetime.now(UTC)
-        # Verdicts journaled on STEP_SUCCEEDED (O03) are visible before
-        # settlement; the OperationReport remains the settlement authority.
-        verdicts: dict[str, str] = {}
-        # Terminal journal events freeze a Step's elapsed before the
-        # settlement OperationReport populates finished_at.
-        terminal_at: dict[str, datetime] = {}
-        after = 0
-        while True:
-            batch = runtime.runs.events(tape.fleet_run_id, after=after, limit=100)
-            for event in batch.model_dump(mode="json")["events"]:
-                review = event.get("review")
-                if event.get("event_type") == "STEP_SUCCEEDED" and review:
-                    verdicts[event["step_id"]] = review.get("verdict", "")
-                if (
-                    event.get("event_type")
-                    in {"STEP_SUCCEEDED", "STEP_FAILED", "STEP_SKIPPED", "STEP_CANCELLED"}
-                    and event.get("step_id")
-                    and event["step_id"] not in terminal_at
-                    and event.get("generated_at")
-                ):
-                    try:
-                        terminal_at[event["step_id"]] = datetime.fromisoformat(
-                            event["generated_at"].replace("Z", "+00:00")
-                        )
-                    except ValueError:
-                        pass
-            if not batch.has_more or batch.next_sequence <= after:
-                break
-            after = batch.next_sequence
         print(f"Fleet Run ID: {tape.fleet_run_id}")
         for repo in tape.repositories:
             print(f"Repository: {repo.repository.name} ({repo.repository_execution_id})")
@@ -1043,7 +834,7 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                     f"({step.step_execution_id})"
                 )
                 if step.started_at is not None:
-                    frozen = step.finished_at or terminal_at.get(step.step_id)
+                    frozen = step.finished_at or step.terminal_observed_at
                     end = frozen or now
                     elapsed = (end - step.started_at).total_seconds()
                     line += f" elapsed {format_duration(elapsed)}"
@@ -1057,8 +848,8 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                     line += f" rc={step.exit_code}"
                 if step.attempt_count:
                     line += f" attempts={step.attempt_count}"
-                if verdicts.get(step.step_id):
-                    line += f" verdict={verdicts[step.step_id]}"
+                if step.review_verdict:
+                    line += f" verdict={step.review_verdict}"
                 print(line)
         if tape.issue_focus:
             print("Original issue focus is available with --json or 'runs tape'.")
@@ -1128,12 +919,6 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print("Evidence metadata only; raw output uses 'runs logs' when available.")
         _print_artifact_observation(tape)
     return 0
-
-
-
-
-
-
 
 
 def _handoff(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
@@ -1316,64 +1101,22 @@ def _feedback(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
 
 
 def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
-    """Present the canonical Game Tape liveness projection.
-
-    All interpretation lives in `core.game_tape_liveness`; this
-    handler only collects Journal events, supplies the native
-    process probe, and renders the result. Read-only; never
-    terminalizes a Run.
-    """
-    from datetime import UTC, datetime
-
-    from oh_goon.core.game_tape_liveness import project_game_tape_liveness
-    from oh_goon.runtime.process_group import LocalProcessLivenessProbe
-
-    page = runtime.runs.history(limit=getattr(args, "limit", 100))
-    observations = []
-    for item in page.items:
-        run = item.run
-        if run.status.terminal:
-            continue
-        after = 0
-        collected: list[dict[str, Any]] = []
-        while True:
-            batch = runtime.runs.events(run.fleet_run_id, after=after, limit=100)
-            collected.extend(batch.model_dump(mode="json")["events"])
-            if not batch.has_more or batch.next_sequence <= after:
-                break
-            after = batch.next_sequence
-        observations.append(
-            project_game_tape_liveness(
-                collected,
-                fleet_run_id=run.fleet_run_id,
-                lifecycle_state=run.status.value,
-                terminal=False,
-                probe=LocalProcessLivenessProbe(),
-                observed_at=datetime.now(UTC),
-            )
-        )
-    escalations = [o for o in observations if o.escalate]
+    report = runtime.runs.active_run_liveness(limit=args.limit)
     if args.as_json:
-        _print_json(
-            {
-                "schema": "oh-goon.run-liveness/v1",
-                "active_runs": len(observations),
-                "escalations": len(escalations),
-                "unverifiable": sum(1 for o in observations if o.assessment == "unverifiable"),
-                "runs": [o.model_dump(mode="json") for o in observations],
-            }
-        )
+        _print_json(report)
     else:
-        for observation in observations:
+        for observation in report["runs"]:
             print(
-                f"{observation.fleet_run_id} {observation.lifecycle_state} {observation.assessment}"
-                f" last_event={observation.last_event_sequence} ({observation.last_event_type})"
+                f"{observation['fleet_run_id']} {observation['lifecycle_state']} {observation['assessment']}"
+                f" last_event={observation['last_event_sequence']} ({observation['last_event_type']})"
             )
-        if escalations:
-            print(f"{len(escalations)} execution owner(s) lost; reconciliation required.")
-        elif not observations:
+        if report["escalations"]:
+            print(f"{report['escalations']} execution owner(s) lost; reconciliation required.")
+        if report["unobserved"]:
+            print(f"{report['unobserved']} active Run(s) outside the observation limit.")
+        if not report["active_runs"]:
             print("No active Runs.")
-    return 2 if escalations else 0
+    return 2 if report["escalations"] or report["unobserved"] else 0
 
 
 def run_reconcile_command(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:

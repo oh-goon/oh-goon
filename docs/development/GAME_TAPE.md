@@ -426,7 +426,7 @@ This split is intentionally not another framework layer. These are narrow Game T
 
 ## Bounded presentation (phase Q)
 
-Presentation reads select before they project. `project_bounded_execution_timeline` projects only the selected repository page through `project_repository_run_observations(repository_ids=...)`; `runs timeline --event N` stops paging at the containing page; text and `--follow` timeline renders build output and attempt-detail projections only when they will be rendered. No caching layer was added.
+Presentation reads select before they project. `project_bounded_execution_timeline` projects only the selected repository page through `project_repository_run_observations(repository_ids=...)`; `runs timeline --event N` requests one event from cursor N − 1; text and `--follow` timeline renders build output and attempt-detail projections only when they will be rendered. No caching layer was added.
 
 Representative measurement, recorded 2026-12-25 on this host (synthetic in-memory fixtures, median of 5 runs, `time.perf_counter`):
 
@@ -437,3 +437,16 @@ Representative measurement, recorded 2026-12-25 on this host (synthetic in-memor
 | `project_bounded_execution_timeline`: 200 runs × 20 repositories, `limit=1` | 5.5 ms | 1.3 ms |
 
 The HTML render showed no measurable change (the first-event timestamp is now parsed once instead of per row, but document serialization dominates at this scale); the other two workloads improved with the redundant work removed. These are local synthetic timings, not a qualification bound.
+
+Text, JSON, HTML, follow and lineage views use `FleetRunControlPlane.run_timeline`.
+Each read binds the selected Run, its Game Tape and public events to one
+Journal revision. The Run lifecycle can be complete while its outcome still
+requires attention. Use the recorded outcome for success indicators.
+`active_run_liveness` selects nonterminal Runs before applying the probe limit
+and reports unobserved Runs. Both reads use the same process observations.
+
+Timeline Steps carry the repository and Step execution identifiers from Game
+Tape. Match live terminal events by repository and Step together. The public
+event projection omits private Pi review records, including on timeline reads.
+A process identity that cannot be observed is unverifiable. Only the recovery
+owner may act after independently revalidating custody.

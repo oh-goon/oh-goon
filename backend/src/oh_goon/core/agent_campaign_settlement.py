@@ -5,14 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from oh_goon.core.agent_campaign_attempts import plan_steps, settled_attempt
 from oh_goon.core.agent_goal_settlement import goal_history_error
 from oh_goon.core.agent_provider_failover import superseded_provider_failures
+from oh_goon.core.agent_review_plan import campaign_order
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
+    AgentCampaignIntent,
     AgentCampaignReadback,
     AgentRegressionFeedbackReference,
     AgentRegressionRecovery,
@@ -35,6 +37,39 @@ from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.target import FleetPlanTarget
 
 
+def review_transition(
+    records: Sequence[AgentReviewRecord],
+) -> Literal["verification", "adjudicate", "incomplete"]:
+    """Proven findings may advance to adjudication. Only unanimous clean can verify."""
+    if records and all(record.verdict == "CLEAN" for record in records):
+        return "verification"
+    if any(record.verdict == "FINDING" for record in records):
+        return "adjudicate"
+    return "incomplete"
+
+
+def campaign_successor(
+    phase: str,
+    *,
+    implement_first: bool,
+    reviews: Sequence[AgentReviewRecord] = (),
+    baseline_satisfied: bool = False,
+) -> str | None:
+    """Select the successor after the phase owner has accepted its evidence."""
+    order = campaign_order(implement_first=implement_first)
+    if phase not in order:
+        raise FleetPlanInvalid("Unexpected campaign phase")
+    if phase == "review":
+        choice = review_transition(reviews)
+        if choice == "incomplete" or (implement_first and choice != "verification"):
+            raise FleetPlanInvalid("Review is incomplete")
+        return None if implement_first else choice
+    if phase == "regression":
+        return "verification" if baseline_satisfied else "review"
+    index = order.index(phase) + 1
+    return order[index] if index < len(order) else None
+
+
 def completed_phase_steps(
     detail: FleetRunDetail, plan: ResolvedFleetPlan
 ) -> tuple[PlanStepExecution, ...]:
@@ -45,6 +80,8 @@ def completed_phase_steps(
         or detail.outcome.value != "SUCCESS"
     ):
         raise FleetPlanInvalid("phase Run did not finish successfully")
+    if detail.operations[0].resource_settlement == "UNRESOLVED":
+        raise FleetPlanInvalid("phase lacks settled resource evidence")
     operation = detail.operations[0].evidence
     if not isinstance(operation, FleetPlanOperationEvidence):
         raise FleetPlanInvalid("phase Run lacks native Plan evidence")
@@ -228,21 +265,6 @@ def regression_feedback_context(
     }
 
 
-def _successful(detail: FleetRunDetail) -> bool:
-    steps = plan_steps(detail)
-    return (
-        detail.outcome.value == "SUCCESS"
-        and steps is not None
-        and all(
-            step.status == "COMPLETED"
-            and step.settlement.outcome == "SUCCESS"
-            and step.settlement.cleanup == "VERIFIED"
-            and not isinstance(step.teardown, FailedPlanStepTeardownEvidence)
-            for step in steps
-        )
-    )
-
-
 def regression_phase_context_error(
     campaign: AgentCampaignReadback,
     details: Sequence[FleetRunDetail],
@@ -283,15 +305,70 @@ def regression_phase_context_error(
     return None
 
 
-def _review_records(detail: FleetRunDetail) -> tuple[AgentReviewRecord, ...]:
-    steps = plan_steps(detail)
-    return tuple(
-        observation.record
-        for step in steps or ()
-        for observation in step.observations
-        if isinstance(observation, AgentReviewObservation)
-        and isinstance(observation.record, AgentReviewRecord)
+def phase_reviews(
+    steps: Sequence[PlanStepExecution], candidate: str | None, scope: str | None
+) -> tuple[AgentReviewRecord, ...]:
+    """Require one source-bound record for every admitted reviewer, in order."""
+    if not steps or not candidate or not scope:
+        raise FleetPlanInvalid("Review lacks a selected candidate, scope or reviewer")
+    records: list[AgentReviewRecord] = []
+    for step in steps:
+        rows = [o.record for o in step.observations if isinstance(o, AgentReviewObservation)]
+        if (
+            len(rows) != 1
+            or not isinstance(rows[0], AgentReviewRecord)
+            or rows[0].reviewer != step.step_id
+            or rows[0].candidate_identity != candidate
+            or rows[0].scope_identity != scope
+        ):
+            raise FleetPlanInvalid("Review lacks exact candidate-bound reviewer evidence")
+        records.append(rows[0])
+    return tuple(records)
+
+
+def require_campaign_advancement(
+    intent: AgentCampaignIntent, detail: FleetRunDetail, decision: AgentCampaignDecision
+) -> None:
+    """Check proposed progress before the Journal authorizes a successor Run."""
+    target = detail.run.target
+    if not isinstance(target, FleetPlanTarget) or target.agent_repair is None:
+        raise FleetPlanInvalid("Missing campaign phase target")
+    context = target.agent_repair
+    if context.phase is None or intent.goal is not None or decision.provider_switch is not None:
+        # Failure-driven tests, measured goals and provider switches each
+        # validate their own evidence at the same commit boundary.
+        return
+    steps = (
+        completed_phase_steps(detail, target.plan) if decision.regression_recovery is None else ()
     )
+    reviews = (
+        phase_reviews(steps, context.candidate_identity, context.scope_identity)
+        if context.phase == "review"
+        else ()
+    )
+    expected = campaign_successor(
+        context.phase, implement_first=intent.initial_phase == "implementation", reviews=reviews
+    )
+    if expected != decision.next_phase:
+        raise FleetPlanInvalid("Proposed successor conflicts with the settled campaign phase")
+    if context.phase not in {"repair", "implementation"} and (
+        context.candidate_identity != decision.candidate_identity
+        or context.scope_identity != decision.scope_identity
+    ):
+        raise FleetPlanInvalid("Campaign advancement changed the candidate outside a write phase")
+
+
+def missing_verification_outputs(
+    steps: Sequence[PlanStepExecution], names: tuple[str, ...]
+) -> set[str]:
+    observed = {output.name for step in steps for output in step.outputs if output.byte_count > 0}
+    observed.update(
+        artifact.path
+        for step in steps
+        for artifact in step.artifacts
+        if artifact.status == "PRESENT" and artifact.byte_count > 0
+    )
+    return set(names).difference(observed)
 
 
 def campaign_convergence_error(
@@ -299,23 +376,49 @@ def campaign_convergence_error(
     details: Sequence[FleetRunDetail],
     decision: AgentCampaignDecision,
 ) -> str | None:
-    """Validate historical failures without converting them into successful Runs."""
+    """Revalidate the complete phase sequence, including all-success histories."""
     phases = campaign.phases
     if tuple(phase.fleet_run_id for phase in phases) != tuple(
         detail.run.fleet_run_id for detail in details
     ):
         return "Campaign convergence lacks exact admitted child membership"
+    intent = campaign.intent
+    if (
+        not intent
+        or not phases
+        or phases[0].context.phase != intent.initial_phase
+        or phases[0].selected_step_ids != intent.initial_step_ids
+        or phases[0].context.candidate_identity != intent.candidate_identity
+        or phases[0].context.scope_identity != intent.scope_identity
+    ):
+        return "Campaign lacks its original starting phase"
+    implement_first = intent.initial_phase == "implementation"
+    if intent.initial_phase not in {"review", "implementation", "regression"}:
+        return "Campaign lacks its initial review, implementation or regression"
+    if intent.milestone is not None and decision.verified_execution_digest is None:
+        return "Milestone lacks its verified execution identity"
     if error := goal_history_error(campaign, details, decision=decision):
         return error
     try:
         switched = superseded_provider_failures(campaign, details)
     except FleetPlanInvalid as exc:
         return str(exc)
-    failed = [
-        index
-        for index, detail in enumerate(details)
-        if index not in switched and not _successful(detail)
-    ]
+    # Goal settlement also accounts for the frozen check set, baseline and
+    # measured progress. Its phase choices use this same successor policy.
+    if intent.goal is not None:
+        return None
+    failed: list[int] = []
+    settled: dict[int, tuple[PlanStepExecution, ...]] = {}
+    for index, detail in enumerate(details):
+        if index in switched:
+            continue
+        target = detail.run.target
+        if not isinstance(target, FleetPlanTarget):
+            return "Campaign lacks the original Plan target"
+        try:
+            settled[index] = completed_phase_steps(detail, target.plan)
+        except FleetPlanInvalid:
+            failed.append(index)
     recoveries = [
         record.fact.regression_recovery
         for record in campaign.records
@@ -331,8 +434,6 @@ def campaign_convergence_error(
         for recovery in recoveries
     ):
         return "Campaign convergence contains spurious regression recovery"
-    if not failed and not switched:
-        return None
     for index in failed:
         recovery = regression_recovery(details[index])
         phase = phases[index]
@@ -361,17 +462,11 @@ def campaign_convergence_error(
             != tuple(item.fleet_run_id for item in phases[: index + 1])
         ):
             return "Campaign convergence conflicts with an unsuperseded child failure"
-    allowed = {
-        "review": {"adjudicate", "verification"},
-        "adjudicate": {"repair"},
-        "repair": {"regression"},
-        "regression": {"review"},
-    }
-    first = 0 if switched else failed[0]
-    seen_candidates = {phase.context.candidate_identity for phase in phases[: first + 1]}
+    seen_candidates = {phases[0].context.candidate_identity}
     passing_candidate = None
     regression_required = False
-    for index in range(first, len(phases)):
+    reviews: tuple[AgentReviewRecord, ...] = ()
+    for index in range(len(phases)):
         context = phases[index].context
         target = details[index].run.target
         if (
@@ -379,6 +474,9 @@ def campaign_convergence_error(
             or target.agent_repair != context
             or context.candidate_identity is None
             or context.scope_identity is None
+            or target.execution_digest != phases[index].execution_digest
+            or tuple(step.step_id for step in target.plan.steps) != phases[index].selected_step_ids
+            or len(details[index].operations) != 1
             or details[index].operations[0].provenance.fleet_run_id
             != details[index].run.fleet_run_id
             or details[index].operations[0].target != target
@@ -390,31 +488,33 @@ def campaign_convergence_error(
             # The replacement has the same selected phase and review pass. Its
             # own accepted result is required before advancing logical work.
             continue
-        if switched and index not in failed:
-            try:
-                completed_phase_steps(details[index], target.plan)
-            except FleetPlanInvalid:
-                return "Provider campaign lacks fully settled successful phase evidence"
+        steps = settled.get(index, ())
         if context.phase == "regression":
             regression_required = True
-            passing_candidate = context.candidate_identity if _successful(details[index]) else None
-        if context.phase == "review":
-            records = _review_records(details[index])
-            if not records or any(
-                record.candidate_identity != context.candidate_identity
-                or record.scope_identity != context.scope_identity
-                for record in records
-            ):
-                return "Campaign recovery lacks fresh candidate-bound review evidence"
-            clean = all(record.verdict == "CLEAN" for record in records)
-            if switched and tuple(r.reviewer for r in records) != phases[index].selected_step_ids:
-                return "Provider campaign lacks each admitted reviewer result"
-            if clean and regression_required and passing_candidate != context.candidate_identity:
-                return "A CLEAN review cannot supersede a known failed regression"
-            if not clean and any(record.verdict not in {"CLEAN", "FINDING"} for record in records):
-                return "Campaign recovery lacks an accepted fresh review"
+            passing_candidate = context.candidate_identity if index in settled else None
+        if context.phase == "verification" and intent.milestone is not None:
+            if missing_verification_outputs(steps, intent.milestone.outputs):
+                return "Milestone lacks its declared native verification outputs"
+        try:
+            records = (
+                phase_reviews(steps, context.candidate_identity, context.scope_identity)
+                if context.phase == "review"
+                else ()
+            )
+            if records:
+                reviews = records
+            expected = campaign_successor(
+                context.phase or "", implement_first=implement_first, reviews=records
+            )
+        except FleetPlanInvalid as exc:
+            return str(exc)
+        if (
+            expected == "verification"
+            and regression_required
+            and passing_candidate != context.candidate_identity
+        ):
+            return "A CLEAN review cannot supersede a known failed regression"
         if context.phase == "adjudicate":
-            steps = plan_steps(details[index])
             adjudications = [
                 observation.record
                 for step in steps or ()
@@ -422,41 +522,40 @@ def campaign_convergence_error(
                 if isinstance(observation, AgentReviewObservation)
                 and isinstance(observation.record, AgentAdjudicationRecord)
             ]
-            if not adjudications or any(
+            if len(adjudications) != 1 or any(
                 record.candidate_identity != context.candidate_identity
                 or record.scope_identity != context.scope_identity
                 or not any(item.decision == "repair" for item in record.dispositions)
                 for record in adjudications
             ):
                 return "Campaign recovery lacks fresh repair adjudication"
+            try:
+                adjudications[0].verify(reviews)
+            except FleetPlanInvalid as exc:
+                return str(exc)
         if index == len(phases) - 1:
             if (
-                context.phase != "verification"
+                expected is not None
+                or context.phase != intent.final_phase
                 or context.candidate_identity != decision.candidate_identity
                 or context.scope_identity != decision.scope_identity
                 or (regression_required and passing_candidate != decision.candidate_identity)
-                or index == 0
-                or phases[index - 1].context.phase != "review"
-                or not all(
-                    record.verdict == "CLEAN" for record in _review_records(details[index - 1])
-                )
             ):
-                return "Campaign recovery lacks verification of the repaired final candidate"
+                return "Campaign lacks final verification and review of the same candidate"
             continue
         successor = phases[index + 1].context
-        baseline = index == 0 and campaign.intent is not None and campaign.intent.goal is not None
+        writes = context.phase in {"repair", "implementation"}
         if (
-            successor.phase not in allowed.get(context.phase or "", set())
+            successor.phase != expected
             or successor.previous_run_id != phases[index].fleet_run_id
-            or (context.phase != "repair" and successor.scope_identity != context.scope_identity)
-            or successor.review_pass
-            != (context.review_pass or 0) + (context.phase == "regression" and not baseline)
+            or (not writes and successor.scope_identity != context.scope_identity)
+            or successor.review_pass != (context.review_pass or 0) + (context.phase == "regression")
         ):
-            return "Campaign recovery has a conflicting phase or predecessor chain"
+            return "Campaign has a conflicting phase or predecessor chain"
         if context.phase == "repair":
             if successor.candidate_identity in seen_candidates:
                 return "Campaign recovery repeated an earlier candidate"
             seen_candidates.add(successor.candidate_identity)
-        elif successor.candidate_identity != context.candidate_identity:
+        elif not writes and successor.candidate_identity != context.candidate_identity:
             return "Campaign recovery changed candidate outside its repair phase"
     return None

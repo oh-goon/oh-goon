@@ -82,3 +82,19 @@ def test_default_probe_reports_current_process_alive() -> None:
     )
     assert observation.verdict == "alive"
     assert observation.identity_matched
+
+
+def test_unreadable_process_identity_is_unknown(monkeypatch):
+    import os
+    from pathlib import Path
+
+    def denied(*args, **kwargs):
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    assert (
+        LocalProcessLivenessProbe()
+        .observe(LivenessRequest(execution_id="self", pid=os.getpid(), process_identity="boot:1"))
+        .verdict
+        == "unknown"
+    )

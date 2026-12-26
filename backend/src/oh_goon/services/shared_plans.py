@@ -450,6 +450,7 @@ class SharedPlanService:
         return self._plans.repair(
             self._store.path(document.plan_key),
             budget=repair.budget(),
+            milestone=repair.milestone,
             repository_id=next(iter(repository_ids)),
             inputs=dict(inputs or {}),
             agent_repository_root=Path(agent.repository_root),

@@ -76,6 +76,10 @@ class _PlanSourceIdentity(TypedDict, total=False):
 
 
 def run_plan_command(runtime: ApplicationRuntime, args: argparse.Namespace) -> int | None:
+    if args.command == "campaign":
+        from oh_goon.cli_campaign_plan import run_campaign_plan_command
+
+        return run_campaign_plan_command(args, runtime.runs)
     if args.command == "runs":
         if args.runs_command in {"verify-candidate", "export-candidate"}:
             from oh_goon.cli_candidate_workspace import run_parallel_candidate_command
@@ -224,7 +228,7 @@ def _waited_run_sigterm(wait: bool) -> Generator[None, None, None]:
     if not wait or threading.current_thread() is not threading.main_thread():
         yield
         return
-    previous: dict[int, Any] = {}
+    previous: dict[signal.Signals, Any] = {}
     for number in (signal.SIGTERM, signal.SIGINT):
         current = signal.getsignal(number)
         if current in (signal.SIG_DFL, signal.SIG_IGN):
@@ -320,6 +324,7 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             result = runtime.plans.repair(
                 args.plan,
                 budget=repair_budget,
+                milestone=getattr(args, "milestone", None),
                 repository_id=args.repository_ids[0],
                 inputs=selected_inputs,
                 agent_repository_root=args.agent_repository_root,
@@ -593,13 +598,7 @@ def _print_agent_repair_result(
             print(
                 f"Run {attempt.run.fleet_run_id}: {attempt.run.status.value} / {attempt.outcome.value}"
             )
-    return (
-        0
-        if result.test_passed or result.converged
-        else 130
-        if result.stop_reason.value == "cancelled"
-        else 1
-    )
+    return 0 if result.test_passed else 130 if result.stop_reason.value == "cancelled" else 1
 
 
 _PROGRESS_WAIT_SLICE_SECONDS = 1.0

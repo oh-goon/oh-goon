@@ -45,7 +45,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="One generic startup report: tools, local state, provider catalog, native warmup",
     )
     doctor.add_argument("--json", action="store_true", dest="as_json")
-    _add_loop_commands(subparsers)
     _add_campaign_commands(subparsers)
     _add_agent_commands(subparsers)
     from oh_goon.cli_ai import add_ai_command
@@ -64,44 +63,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _add_loop_commands[_Parser: argparse.ArgumentParser](
-    subparsers: argparse._SubParsersAction[_Parser],
-) -> None:
-    loop = subparsers.add_parser(
-        "loop", help="Nested verify-fix loop over fresh oh-goon admissions"
-    )
-    actions = loop.add_subparsers(dest="loop_command", required=True)
-    verify = actions.add_parser(
-        "verify",
-        help="Run a verify Plan; fix and rerun inside the inner deadline, "
-        "then start a fresh inner deadline inside the outer deadline",
-    )
-    verify.add_argument("configuration", type=Path)
-    verify.add_argument(
-        "--verify-step", required=True, help="Step whose PASSED status ends the loop"
-    )
-    verify.add_argument("--outer-seconds", type=float, default=7200.0)
-    verify.add_argument("--inner-seconds", type=float, default=360.0)
-    verify.add_argument("--json", action="store_true", dest="as_json")
-    verify.add_argument(
-        "--scope",
-        choices=("task", "milestone", "iteration", "integration", "final"),
-        default="milestone",
-        help="Verification scope for this loop; final qualification requires explicit authorization",
-    )
-    verify.add_argument(
-        "--allow-final-qualification",
-        action="store_true",
-        help="Authorize a final-scope verification loop (full qualification)",
-    )
-    verify.add_argument(
-        "--detach",
-        action="store_true",
-        help="Admit the loop under a systemd --user unit and return immediately; "
-        "the campaign survives terminal and shell closure",
-    )
-
-
 def _add_campaign_commands[_Parser: argparse.ArgumentParser](
     subparsers: argparse._SubParsersAction[_Parser],
 ) -> None:
@@ -117,35 +78,20 @@ def _add_campaign_commands[_Parser: argparse.ArgumentParser](
     validate.add_argument(
         "--require-accepted",
         action="store_true",
-        help="Require a matching acceptance record for this exact revision",
+        help="Require applicable campaign evidence for the selected phase or entire plan",
     )
-    accept = actions.add_parser(
-        "accept",
-        help="Record acceptance of this exact plan revision "
-        "(requires current phase-digest verification evidence)",
+    validate.add_argument("--phase", help="Require acceptance of this phase only", default=None)
+    status = actions.add_parser(
+        "status", help="Read verified phases for a recorded campaign candidate"
     )
-    accept.add_argument("plan_file", type=Path)
-    accept.add_argument("--phase", default=None, help="Accept only this phase (dependencies first)")
-    verify_plan = actions.add_parser(
-        "verify",
-        help="Admit one phase's declared verification checks as evidence before acceptance",
-    )
-    verify_plan.add_argument("plan_file", type=Path)
-    verify_plan.add_argument("--phase", required=True)
-    verify_plan.add_argument(
-        "--level",
-        choices=("task", "milestone", "iteration", "integration", "final"),
-        default=None,
-        help="Requested verification scope (escalation requires --justification)",
-    )
-    verify_plan.add_argument("--justification", default=None)
-    status = actions.add_parser("status", help="Show acceptance and evidence applicability")
     status.add_argument("plan_file", type=Path)
-    status.add_argument("--json", action="store_true", dest="as_json")
+    for reader in (validate, status):
+        reader.add_argument("--campaign-id", help="Select the recorded repository and candidate")
+        reader.add_argument("--json", action="store_true", dest="as_json")
     show = actions.add_parser("show", help="Show a validated plan file")
     show.add_argument("plan_file", type=Path)
     show.add_argument("--json", action="store_true", dest="as_json")
-    review = actions.add_parser("review", help="Semantic quality review of a validated plan")
+    review = actions.add_parser("review", help="Inspect verification declarations for gaps")
     review.add_argument("plan_file", type=Path)
     review.add_argument("--json", action="store_true", dest="as_json")
 

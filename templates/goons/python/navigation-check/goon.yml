@@ -1,0 +1,16 @@
+inputs:
+  path:
+    non_empty: true
+    default: .
+    description: Repository-relative scope for the Hashmarks overlap sample
+  limit:
+    type: integer
+    min: 1
+    max: 16
+    default: 16
+    description: Maximum number of navigation targets
+steps:
+- id: observe
+  run: oh-goon-navigation-check --path ${{ inputs.path }} --limit ${{ inputs.limit }}
+  outputs:
+    report: {stream: stdout, max_bytes: 2048, retain: true, non_empty: true}

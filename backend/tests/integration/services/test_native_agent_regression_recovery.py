@@ -356,3 +356,233 @@ def test_installed_pi_compacts_during_review_of_a_failed_campaign_regression(
     assert final.outcome.value == "SUCCESS"
     (verifier,) = final.game_tape.repositories[0].steps
     assert not verifier.native_agent_observations and verifier.settlement.cleanup == "VERIFIED"
+
+
+def test_implementation_verifies_and_reviews_the_recaptured_candidate(
+    tmp_path, monkeypatch, capsys
+):
+    """The synthetic protocol only accepts a fresh handoff with the changed file set."""
+    import yaml
+
+    from oh_goon.cli import main
+    from oh_goon.runtime.agent_providers import create_agent_providers
+
+    repo = tmp_path / "targets/repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src/before").write_text("initial")
+    (repo / "src/change").write_text("before")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "verify").write_text(
+        "#!/bin/sh\nset -eu\ntest -f src/added\ntest ! -e src/before\ngrep after src/change\n"
+    )
+    (repo / "verify").chmod(0o755)
+    skill = tmp_path / "skills/task"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# Test\nInspect candidate files.")
+    public = tmp_path / "public"
+    public.mkdir()
+    program = public / "codex"
+    program.write_text("""#!/usr/bin/python3
+import sys,json,pathlib
+data=json.load(sys.stdin)
+scope=pathlib.Path(data["captured_repository"])/"src"
+if data["working_workspace"]["repository_access"]=="write":
+    assert (scope/"change").read_text()=="before"
+    root=pathlib.Path("src")
+    (root/"change").write_text("after")
+    (root/"added").write_text("created")
+    (root/"before").unlink()
+    answer="edited"
+else:
+    assert sorted(p.name for p in scope.iterdir())==["added","change"]
+    assert (scope/"change").read_text()=="after"
+    assert data["context"]["milestone"]["verification"]=="Check additions and deletions."
+    ident=data["identity"]
+    answer=json.dumps(dict(schema="oh-goon.agent-review/v1",**ident,verdict="CLEAN",summary="Fresh review",reviewed_paths={"complete_scope":ident["scope_identity"]},findings=[]))
+print(json.dumps(dict(type="turn.started")))
+print(json.dumps(dict(type="item.completed",item=dict(type="agent_message",text=answer))))
+print(json.dumps(dict(type="turn.completed")))
+""")
+    program.chmod(0o755)
+    cfg = tmp_path / "providers.json"
+    create_agent_providers(
+        cfg,
+        AgentProvidersConfig.model_validate(
+            {
+                "providers": {
+                    "test": {"api": "openai-responses", "base_url": "http://127.0.0.1:12345/v1"}
+                },
+                "models": {"selected": {"provider": "test", "model": "test"}},
+                "native_agents": {
+                    "codex": {"executable": str(program), "runtime_roots": [str(public)]}
+                },
+                "native_profiles": {
+                    "test": {
+                        "backend": "bubblewrap",
+                        "allowed_agents": ["codex"],
+                        "inference_profile": "selected",
+                        "workspace_roots": [str(repo.parent)],
+                    }
+                },
+            }
+        ),
+    )
+    for k, v in {
+        "OH_GOON_DB": tmp_path / "control/runtime.db",
+        "OH_GOON_LEAGUE_FILE": tmp_path / "config/league.yml",
+        "OH_GOON_PROVIDERS_FILE": cfg,
+        "XDG_CONFIG_HOME": tmp_path / "config",
+        "XDG_DATA_HOME": tmp_path / "data",
+        "XDG_STATE_HOME": tmp_path / "state",
+    }.items():
+        monkeypatch.setenv(k, str(v))
+    config = tmp_path / "run.yml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "version": 2,
+                "source": {"kind": "catalog-plan", "name": "agents/implement-review"},
+                "target": {"repository": str(repo)},
+                "inputs": {
+                    "repo": "local:repo",
+                    "skill": "local:skills/task",
+                    "verification_command": "verify",
+                    "goal": "Change src",
+                },
+                "agent": {
+                    "implementation": "codex",
+                    "profile": "test",
+                    "acceptance": "native-coding",
+                    "repository_root": str(repo.parent),
+                    "skill_root": ".",
+                },
+                "repair": {
+                    "review_passes": 1,
+                    "write_roots": ["src"],
+                    "timeout_seconds": 120,
+                    "step_timeout_seconds": 30,
+                },
+            }
+        )
+    )
+    milestone = tmp_path / "phase.yml"
+    phase = {
+        "id": "p",
+        "title": "Test",
+        "owner": "sample",
+        "verification": "Check additions and deletions.",
+        "verification_checks": [{"kind": "plan", "name": "agents/implement-review"}],
+        "scope": ["src"],
+        "verification_inputs": ["src"],
+        "tasks": [
+            {
+                "id": "task",
+                "title": "Apply",
+                "requirement_ids": ["r"],
+                "acceptance": "Changes verified",
+            }
+        ],
+        "timeout_seconds": 120,
+    }
+    plan = {
+        "plan_id": "test",
+        "revision": 1,
+        "objective": "Exercise the campaign",
+        "requirements": [{"id": "r", "statement": "Change src", "acceptance": "Fresh review"}],
+        "phases": [phase],
+    }
+    milestone.write_text(yaml.safe_dump(plan))
+    assert main(["workflow", "prepare", str(config), "--register-target"]) == 0
+    capsys.readouterr()
+    verify_args = [
+        "run",
+        str(config),
+        "--implementation-plan",
+        str(milestone),
+        "--phase",
+        "p",
+        "--authorize-repair",
+        "--json",
+    ]
+    code = main(verify_args)
+    out = capsys.readouterr()
+    result = json.loads(out.out)
+    assert code == 0, (
+        result.get("code"),
+        result.get("stop_reason"),
+        result.get("message"),
+        result.get("attempts"),
+        out.err[-1200:],
+    )
+    runs = result["campaign"]["runs"]
+    assert [r["phase"] for r in runs] == ["implementation", "verification", "review"]
+    assert (
+        runs[0]["candidate_identity"]
+        != runs[1]["candidate_identity"]
+        == runs[2]["candidate_identity"]
+    )
+    assert result["campaign"]["result"] == "converged"
+    select = ["--campaign-id", result["repair_id"]]
+    assert (
+        main(["campaign", "plan", "validate", str(milestone), "--require-accepted", *select]) == 0
+    )
+    # A fresh lock after the edit must not cause another implementation or review.
+    assert main(["workflow", "prepare", str(config)]) == 0
+    capsys.readouterr()
+    assert main(verify_args) == 0
+    replay = json.loads(capsys.readouterr().out)
+    assert replay["admitted_run_ids"] == result["admitted_run_ids"]
+    assert replay["committed_decision_id"] == result["committed_decision_id"]
+    phase["verification_outputs"] = ["missing"]
+    milestone.write_text(yaml.safe_dump(plan))
+    assert (
+        main(["campaign", "plan", "validate", str(milestone), "--require-accepted", *select]) != 0
+    )
+    del phase["verification_outputs"]
+    second = {
+        **phase,
+        "id": "second",
+        "depends_on": ["p"],
+        "tasks": [{**phase["tasks"][0], "id": "task2"}],
+    }
+    plan["phases"].append(second)
+    milestone.write_text(yaml.safe_dump(plan))
+    assert (
+        main(
+            [
+                "campaign",
+                "plan",
+                "validate",
+                str(milestone),
+                "--require-accepted",
+                "--phase",
+                "p",
+                *select,
+            ]
+        )
+        == 0
+    )
+    assert (
+        main(["campaign", "plan", "validate", str(milestone), "--require-accepted", *select]) != 0
+    )
+    phase["scope"] = ["other"]
+    milestone.write_text(yaml.safe_dump(plan))
+    assert (
+        main(
+            [
+                "campaign",
+                "plan",
+                "validate",
+                str(milestone),
+                "--require-accepted",
+                "--phase",
+                "p",
+                *select,
+            ]
+        )
+        != 0
+    )
+    assert main(verify_args) != 0
+    assert (
+        main(["campaign", "plan", "validate", str(milestone), "--require-accepted", *select]) != 0
+    )

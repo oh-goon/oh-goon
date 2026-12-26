@@ -554,9 +554,9 @@ def _main(
                 file=sys.stderr,
             )
             return 2
-        from oh_goon.cli_loop import detach_run_command
+        from oh_goon.cli_run_detach import detach_run_command
 
-        return detach_run_command(args)
+        return detach_run_command(args, list(argv) if argv is not None else sys.argv[1:])
     if args.command == "runs":
         if (
             args.runs_command not in {"list", "export-artifact"}
@@ -663,6 +663,12 @@ def _main(
                 args.fleet_run_id = resource_handoff.scope.fleet_run_id
             else:
                 snapshot = load_run_configuration(args.configuration)
+            if args.command == "run":
+                from oh_goon.services.run_configuration import select_implementation_milestone
+
+                args.milestone = select_implementation_milestone(
+                    snapshot, args.implementation_plan, args.phase, args.allow_final_qualification
+                )
             if snapshot.selection.resources is not None:
                 if args.command == "run" and resource_handoff is None:
                     require_run_repair_authorization(snapshot, authorized=args.authorize_repair)
@@ -752,12 +758,7 @@ def _main(
 
         return run_stateless_lock(args)
 
-    if args.command == "loop":
-        from oh_goon.cli_loop import run_loop_verify_command
-
-        return run_loop_verify_command(args)
-
-    if args.command == "campaign":
+    if args.command == "campaign" and not getattr(args, "campaign_id", None):
         from oh_goon.cli_campaign_plan import run_campaign_plan_command
 
         return run_campaign_plan_command(args)
@@ -821,6 +822,10 @@ def _main(
         from oh_goon.cli_parallel_agents import run_parallel_agent_command
 
         return run_parallel_agent_command(args)
+    elif args.command == "campaign":
+        runtime = _build_application_runtime(
+            startup_purpose="observation", as_json=args.as_json, readback_id=args.campaign_id
+        )
     elif args.command == "runs":
         runtime = _build_application_runtime(
             startup_purpose=(

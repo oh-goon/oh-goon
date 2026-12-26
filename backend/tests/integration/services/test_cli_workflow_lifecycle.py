@@ -1512,3 +1512,52 @@ def test_current_target_preview_cannot_admit_a_later_changed_run(
     assert not marker.exists()
     assert _database_snapshot(database) == before_database
     assert (_snapshot(repository), _snapshot(workflow)) == before_sources
+
+
+@pytest.mark.process
+def test_verification_accounts_for_each_target_and_keeps_timeout_settlement(tmp_path: Path) -> None:
+    env = _environment(tmp_path / "state")
+    repos = [tmp_path / "targets" / name for name in ("alpha", "beta")]
+    for repo in repos:
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+        (repo / "name").write_text(repo.name)
+    package = tmp_path / "goons/test/verification"
+    package.mkdir(parents=True)
+    (package / "README.md").write_text("# test/verification\n")
+    goon = package / "goon.yml"
+    goon.write_text("steps:\n- id: check\n  run: grep alpha name\n")
+    imports = "goons:\n- import: test/verification\n  from: goons\n  as: verify\n"
+    plan = tmp_path / "plan.yml"
+    plan.write_text(imports)
+    config = tmp_path / "run.yml"
+    source = {"kind": "file-plan", "path": "plan.yml"}
+    config.write_text(
+        yaml.safe_dump(
+            {"version": 2, "source": source, "target": {"repositories": list(map(str, repos))}}
+        )
+    )
+    _cli(env, tmp_path, "workflow", "prepare", "run.yml", "--register-target")
+    mixed = json.loads(_cli(env, tmp_path, "run", "run.yml", "--json", expected=1))
+    assert mixed["outcome"] == "ATTENTION_REQUIRED"
+    timeline = json.loads(_cli(env, tmp_path, "runs", "timeline", mixed["fleet_run_id"], "--json"))
+    assert timeline["status"] == "COMPLETED"
+    assert timeline["outcome"] == timeline["game_tape_status"] == mixed["outcome"]
+    rows = timeline["steps"]
+    assert {s["repository_name"]: s["status"] for s in rows} == {
+        "alpha": "PASSED",
+        "beta": "FAILED",
+    }
+    assert len({s["step_execution_id"] for s in rows}) == 2
+    assert {s["step_id"] for s in rows} == {"verify.check"}
+
+    config.write_text(
+        yaml.safe_dump({"version": 2, "source": source, "target": {"repository": str(repos[0])}})
+    )
+    plan.write_text("execution: {purpose: verification, timeout_seconds: 15}\n" + imports)
+    goon.write_text("steps:\n- id: check\n  run: sleep 45\n")
+    _cli(env, tmp_path, "workflow", "prepare", "run.yml")
+    expired = json.loads(_cli(env, tmp_path, "run", "run.yml", "--json", expected=1))
+    receipt = json.loads(_cli(env, tmp_path, "runs", "steps", expired["fleet_run_id"], "--json"))
+    settlement = receipt["repositories"][0]["steps"][0]["settlement"]
+    assert settlement["outcome"] == "TIMED_OUT" and settlement["cleanup"] == "VERIFIED"
+    assert json.loads(_cli(env, tmp_path, "runs", "liveness", "--json"))["active_runs"] == 0

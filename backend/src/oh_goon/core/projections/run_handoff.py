@@ -221,9 +221,7 @@ def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
                 "step_id": step.step_id,
                 "status": step.status.value,
                 "exit_code": step.exit_code,
-                "reason": (
-                    step.failure.reason_code if getattr(step, "failure", None) is not None else None
-                ),
+                "reason": (step.failure.reason_code if step.failure is not None else None),
             }
             for repository in tape.repositories
             for step in repository.steps

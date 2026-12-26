@@ -739,7 +739,11 @@ def execute_native_agent_step(
         # 30s so observers see progress inside long agent Steps
         # without flooding the journal.
         observer = runtime.lifecycle_observer
-        if observer is not None and time.monotonic() - _activity_last_at >= 30.0:
+        if (
+            observer is not None
+            and time.monotonic() - _activity_last_at >= 30.0
+            and parser.activity()[0]
+        ):
             _activity_last_at = time.monotonic()
             observer(
                 step.step_id,

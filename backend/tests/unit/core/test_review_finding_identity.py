@@ -108,12 +108,30 @@ def _review_obj():
     )
 
 
-def test_convergence_decision_rules() -> None:
-    from oh_goon.core.models.agent_review import FindingComparison, convergence_decision
+@pytest.mark.parametrize(
+    ("verdicts", "expected"),
+    [
+        (("CLEAN", "CLEAN"), "verification"),
+        (("FINDING", "INSUFFICIENT_EVIDENCE"), "adjudicate"),
+        (("CLEAN", "LEAVE_ALONE"), "incomplete"),
+        ((), "incomplete"),
+    ],
+)
+def test_review_transition_requires_actual_coverage(verdicts, expected):
+    from oh_goon.core.agent_campaign_settlement import review_transition
+    from oh_goon.core.models.agent_review import AgentReviewRecord
 
-    clean = FindingComparison()
-    assert convergence_decision(clean, uncovered=()) == "accept"
-    assert convergence_decision(clean, uncovered=("R-1",)) == "block"
-    assert convergence_decision(clean, uncovered=(), budget_exhausted=True) == "stop"
-    assert convergence_decision(FindingComparison(persistent=("f1",)), uncovered=()) == "continue"
-    assert convergence_decision(FindingComparison(new=("f2",)), uncovered=()) == "continue"
+    records = [
+        AgentReviewRecord(
+            reviewer=str(index),
+            candidate_identity="candidate",
+            scope_identity="scope",
+            skill_identity="skill",
+            verdict=v,
+            summary="review",
+            reviewed_paths=("repo/code.py",),
+            findings=(_finding(),) if v == "FINDING" else (),
+        )
+        for index, v in enumerate(verdicts)
+    ]
+    assert review_transition(records) == expected

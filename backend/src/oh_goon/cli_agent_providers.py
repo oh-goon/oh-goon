@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
@@ -568,9 +569,7 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
         # whose backend requirement (Bubblewrap overlay) and auth presence
         # both check out. Presence only — never qualification.
         entry["ready_profiles"] = [
-            name
-            for name, profile, auth in own_profiles
-            if _warmup_profile_ready(profile, auth)
+            name for name, profile, auth in own_profiles if _warmup_profile_ready(profile, auth)
         ]
         entry["ready"] = entry["status"] == "present" and bool(entry["ready_profiles"])
         entry["blockers"] = _warmup_blockers(harness, entry, own_profiles)
@@ -806,7 +805,9 @@ def _run_native_setup_add_workspace_root(args: argparse.Namespace) -> int:
         mode = (
             "codex-service"
             if extended.codex_service is not None
-            else "codex-login" if extended.codex_login is not None else "managed"
+            else "codex-login"
+            if extended.codex_login is not None
+            else "managed"
         )
         report = {
             "schema_version": "oh-goon.native-agent-setup/v1",
@@ -836,15 +837,13 @@ def _run_native_setup_add_workspace_root(args: argparse.Namespace) -> int:
     return 0
 
 
-def _opencode_global_config_paths(environment: Any) -> list[Path]:
+def _opencode_global_config_paths(environment: Mapping[str, str]) -> list[Path]:
     """Candidate OpenCode global configuration locations, in preference order."""
     home = Path.home()
     candidates = [home / ".opencode" / "opencode.json"]
-    config_home = environment.get("XDG_CONFIG_HOME") if isinstance(environment, dict) else None
+    config_home = environment.get("XDG_CONFIG_HOME")
     base = Path(config_home).expanduser() if config_home else home / ".config"
-    candidates.extend(
-        [base / "opencode" / "opencode.json", base / "opencode" / "opencode.jsonc"]
-    )
+    candidates.extend([base / "opencode" / "opencode.json", base / "opencode" / "opencode.jsonc"])
     return candidates
 
 
@@ -886,7 +885,7 @@ def _strip_jsonc_comments(text: str) -> str:
     return "".join(out)
 
 
-def _discover_opencode_default(environment: Any) -> dict[str, Any] | None:
+def _discover_opencode_default(environment: Mapping[str, str]) -> dict[str, Any] | None:
     """Read only provider names, base URLs and model IDs from OpenCode's
     own global configuration. Key values are never read or copied; the
     result reports only whether a credential is present inline."""
@@ -916,12 +915,14 @@ def _discover_opencode_default(environment: Any) -> dict[str, Any] | None:
         entry = providers.get(provider_name)
         if not isinstance(entry, dict):
             continue
-        settings = entry.get("settings") if isinstance(entry.get("settings"), dict) else {}
+        settings = entry.get("settings")
+        if not isinstance(settings, dict):
+            continue
         base_url = settings.get("baseURL")
         if not isinstance(base_url, str) or not base_url:
             continue
-        models = entry.get("models") if isinstance(entry.get("models"), dict) else {}
-        if model_id not in models:
+        models = entry.get("models")
+        if not isinstance(models, dict) or model_id not in models:
             continue
         return {
             "provider": provider_name,
@@ -932,9 +933,7 @@ def _discover_opencode_default(environment: Any) -> dict[str, Any] | None:
     return None
 
 
-def _derive_opencode_inference(
-    args: argparse.Namespace, config: Any
-) -> tuple[Any, str] | None:
+def _derive_opencode_inference(args: argparse.Namespace, config: Any) -> tuple[Any, str] | None:
     """Derive a managed inference profile from OpenCode's own config.
 
     Returns (updated catalog config, inference profile name) or None
@@ -981,9 +980,7 @@ def _derive_opencode_inference(
             update={
                 "models": {
                     **config.models,
-                    profile_name: AgentModel(
-                        provider=provider_name, model=discovered["model"]
-                    ),
+                    profile_name: AgentModel(provider=provider_name, model=discovered["model"]),
                 }
             }
         ), profile_name
@@ -1101,7 +1098,9 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                 inference_value = (
                     args.inference_profile
                     if args.inference_profile is not None
-                    else derived_inference if derived_inference is not None else config.default_model
+                    else derived_inference
+                    if derived_inference is not None
+                    else config.default_model
                 )
                 inference = _setup_choice(
                     args,
@@ -1172,9 +1171,7 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
             # copy in attempt-owned scratch with the same guarantees.
             bwrap_executable, _overlay_supported = _bubblewrap_overlay_supported()
             if bwrap_executable is None:
-                raise AgentProviderError(
-                    "Managed native setup requires a bubblewrap executable"
-                )
+                raise AgentProviderError("Managed native setup requires a bubblewrap executable")
         if mode == "codex-service":
             from oh_goon.integrations.agent_native_execution import (
                 native_agent_qualified_service_version,

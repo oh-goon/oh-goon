@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
+from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.base import ImmutableModel
 
 
@@ -55,10 +56,7 @@ class PlanPhase(ImmutableModel):
         "milestone"
     )
     verification_checks: tuple[PlanTaskExecution, ...] = Field(default=(), max_length=32)
-    # Declarative verification contract: names only. `verify` checks
-    # inputs against `scope` and records outputs in the evidence
-    # admission; `accept` checks outputs against current evidence.
-    # Membership is enforced by the campaign-plan owner, not here.
+    # Inputs select scope members. Output names must be observed in the verification Run.
     verification_inputs: tuple[str, ...] = Field(default=(), max_length=32)
     verification_outputs: tuple[str, ...] = Field(default=(), max_length=32)
     scope: tuple[str, ...] = Field(default=(), max_length=32)
@@ -97,8 +95,21 @@ class ImplementationPlan(ImmutableModel):
     requirements: tuple[PlanRequirement, ...] = Field(min_length=1, max_length=64)
     phases: tuple[PlanPhase, ...] = Field(min_length=1, max_length=32)
 
+    def verification_gaps(self) -> list[str]:
+        gaps = []
+        for phase in self.phases:
+            if not phase.scope:
+                gaps.append(f"{phase.id} has no declared scope")
+            if not phase.verification_checks:
+                gaps.append(f"{phase.id} has no executable checks")
+            if not set(phase.verification_inputs).issubset(phase.scope):
+                gaps.append(f"{phase.id} has inputs outside its scope")
+        return gaps
+
     @model_validator(mode="after")
     def validate_plan(self) -> ImplementationPlan:
+        if any(phase.verification_scope == "final" for phase in self.phases[:-1]):
+            raise ValueError("Final qualification must be the last phase")
         if self.supersedes is not None and self.supersedes >= self.revision:
             raise ValueError("supersedes must name an earlier revision")
         requirement_ids = [requirement.id for requirement in self.requirements]
@@ -166,10 +177,13 @@ def phase_digest(phase: PlanPhase) -> str:
     phase (its checks, scope, inputs, outputs and verification
     statement) participate. Titles, budgets, task wording and
     unrelated model additions do not stale recorded evidence, and
-    changing one phase never invalidates another phase's evidence.
+    prerequisite decisions are bound separately by milestone_binding.
     """
     projection = {
         "id": phase.id,
+        "scope": list(phase.scope),
+        "non_scope": list(phase.non_scope),
+        "depends_on": list(phase.depends_on),
         "verification": phase.verification,
         "verification_scope": phase.verification_scope,
         "verification_checks": [
@@ -183,6 +197,7 @@ def phase_digest(phase: PlanPhase) -> str:
             {
                 "id": task.id,
                 "requirement_ids": list(task.requirement_ids),
+                "execution": task.execution.model_dump(mode="json") if task.execution else None,
                 "acceptance": task.acceptance,
             }
             for task in phase.tasks
@@ -195,3 +210,57 @@ def phase_digest(phase: PlanPhase) -> str:
         ensure_ascii=True,
     ).encode("utf-8")
     return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
+
+
+class MilestoneSelection(ImmutableModel):
+    """Same explicit selection for run.yml and Shared Plan execution."""
+
+    plan: ImplementationPlan
+    phase_id: str = Field(min_length=1, max_length=80)
+    allow_final_qualification: bool = Field(default=False, strict=True)
+
+
+class MilestoneBinding(ImmutableModel):
+    """What a committed campaign decision may establish for a planning artifact."""
+
+    plan_id: str
+    phase_id: str
+    declaration_digest: str
+    prerequisite_decisions: tuple[str, ...]
+    outputs: tuple[str, ...]
+
+
+def milestone_binding(
+    plan: ImplementationPlan, phase: PlanPhase, decisions: dict[str, str]
+) -> MilestoneBinding:
+    if not phase.verification_checks:
+        raise FleetPlanInvalid("A milestone requires native verification checks")
+    missing = set(phase.verification_inputs).difference(phase.scope)
+    if missing:
+        raise FleetPlanInvalid(
+            "Missing verification inputs in phase scope: " + ", ".join(sorted(missing))
+        )
+    dependencies = (
+        tuple(p.id for p in plan.phases if p.id != phase.id)
+        if phase.verification_scope == "final"
+        else phase.depends_on
+    )
+    if any(dep not in decisions for dep in dependencies):
+        raise FleetPlanInvalid("Missing accepted predecessor for the selected candidate")
+    required = {key for task in phase.tasks for key in task.requirement_ids}
+    identity = {
+        "kind": plan.kind,
+        "objective": plan.objective,
+        "requirements": [
+            req.model_dump(mode="json") for req in plan.requirements if req.id in required
+        ],
+        "phase": phase_digest(phase),
+    }
+    encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+    return MilestoneBinding(
+        plan_id=plan.plan_id,
+        phase_id=phase.id,
+        declaration_digest="sha256:" + hashlib.sha256(encoded).hexdigest(),
+        prerequisite_decisions=tuple(decisions[dep] for dep in dependencies),
+        outputs=phase.verification_outputs,
+    )

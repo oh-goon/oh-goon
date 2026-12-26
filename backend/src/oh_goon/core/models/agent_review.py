@@ -84,6 +84,9 @@ def finding_stable_id(finding: ReviewFinding) -> str:
     )
 
 
+ReviewVerdict = Literal["FINDING", "CLEAN", "LEAVE_ALONE", "INSUFFICIENT_EVIDENCE"]
+
+
 class AgentReviewRecord(ImmutableModel):
     model_config = ConfigDict(extra="forbid", frozen=True, serialize_by_alias=True)
     schema_id: Literal["oh-goon.agent-review/v1"] = Field(
@@ -93,7 +96,7 @@ class AgentReviewRecord(ImmutableModel):
     candidate_identity: str
     scope_identity: str
     skill_identity: str
-    verdict: Literal["FINDING", "CLEAN", "LEAVE_ALONE", "INSUFFICIENT_EVIDENCE"]
+    verdict: ReviewVerdict
     summary: str = Field(min_length=1, max_length=4000)
     reviewed_paths: tuple[str, ...] = Field(max_length=4096)
     findings: tuple[ReviewFinding, ...] = Field(default=(), max_length=64)
@@ -325,27 +328,6 @@ def uncovered_requirements(
         if finding.requirement_id is not None
     }
     return tuple(sorted(set(requirement_ids) - bound))
-
-
-def convergence_decision(
-    comparison: FindingComparison,
-    *,
-    uncovered: tuple[str, ...],
-    budget_exhausted: bool = False,
-) -> Literal["accept", "continue", "block", "stop"]:
-    """Decide iteration outcome from qualified evidence only.
-
-    Uncovered requirements block acceptance; exhausted budget stops
-    the campaign explicitly; persistent or new findings continue
-    repair; only resolved findings with full coverage accept.
-    """
-    if uncovered:
-        return "block"
-    if budget_exhausted:
-        return "stop"
-    if comparison.persistent or comparison.new:
-        return "continue"
-    return "accept"
 
 
 def repair_plan_from_adjudication(

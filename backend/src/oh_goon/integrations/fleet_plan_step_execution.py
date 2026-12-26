@@ -287,6 +287,7 @@ class StepRuntime:
     execution_policy: PlanExecutionPolicy | None = None
     execution_identity: ExecutionIdentity | None = None
     workspace_pin: Callable[[Path], AbstractContextManager[Callable[[], None]]] | None = None
+    evidence_directory: Path | None = None
     native_profile: ResolvedNativeAgent | None = None
     pi_session_writer: PiSessionWriter | None = None
     agent_notes_for_step: AgentNotesForStep | None = None
@@ -327,11 +328,6 @@ def execute_direct_step(
 ) -> StepOutcome:
     if runtime.cancel_requested is not None and runtime.cancel_requested():
         raise OperationCancelledError("Fleet Step cancelled before preparation")
-    # Plain repo-authored command Steps are trusted-local verification:
-    # run them with the host PATH (uv, npm) instead of the native
-    # profile's strict namespace, which binds only the agent toolchain.
-    # Agent and uv Steps keep the native profile isolation.
-    plain_command = isinstance(step, ResolvedCommandStep) and step.uv is None
     physical_runner = (
         native_profile_command_runner(
             repository,
@@ -344,7 +340,7 @@ def execute_direct_step(
             workspace_directory_fd=runtime.workspace_directory_fd,
             require_candidate_current=runtime.require_candidate_current,
         )
-        if runtime.native_profile is not None and not plain_command
+        if runtime.native_profile is not None
         else _direct_step_command_runner
     )
     uv_step = step if isinstance(step, ResolvedCommandStep) and step.uv is not None else None
@@ -620,7 +616,9 @@ def _execute_typed_step(
             if step.workload.harness == "local-search":
                 with prepare_frozen_readonly_skill_search(handoff) as (root, tool_step):
                     return _execute_command_step(root, tool_step, process, runtime)
-            with prepare_agent_evidence(handoff) as prepared:
+            with prepare_agent_evidence(
+                handoff, run_directory=runtime.evidence_directory
+            ) as prepared:
                 if native_input is not None:
                     from oh_goon.integrations.fleet_plan_native_steps import (
                         execute_native_agent_step,

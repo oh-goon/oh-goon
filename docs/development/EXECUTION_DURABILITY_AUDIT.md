@@ -1,10 +1,10 @@
 # Execution durability audit (LOOP067–085)
 
-Audit of the current implementation against the durability,
-diagnosis, and budget requirements raised by the 60-minute
-verify-all experiment. Each item maps to its existing owner or is
-marked genuinely missing. No new subsystem is introduced by this
-audit; the two gaps found here were fixed in the same change.
+This is a historical audit of the earlier experiment. Its command examples
+and acceptance observations predate the unified Run flow. Use the
+[current execution owner map](AGENT_RUNTIME_OWNERS.md#current-execution-path),
+[supervision](EXECUTION_SUPERVISOR.md) and
+[milestone contract](IMPLEMENTATION_PLAN_ARTIFACT.md) for current behavior.
 
 ## Supported by existing owners
 

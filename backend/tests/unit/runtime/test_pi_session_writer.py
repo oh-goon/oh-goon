@@ -294,7 +294,10 @@ def _accepted_pi_result(
     observe = attempt.journal.execution_lifecycle_observer(
         run_id, attempt.repository.repository_id, attempt.operation_id
     )
-    observe("agent", 1, "STEP_SUCCEEDED", returncode=0)
+    review = next(
+        (x.record for x in agent_observations if isinstance(x, AgentReviewObservation)), None
+    )
+    observe("agent", 1, "STEP_SUCCEEDED", returncode=0, review_record=review)
     if following_failure is not None:
         step_id = following_failure.step_id
         observe(step_id, 2, "STEP_REACHED")
@@ -420,6 +423,7 @@ def test_private_pi_readback_keeps_save_and_settlement_without_review_text(
     assert writer.history_receiver_proof == reservation.history_receiver_proof is not None
     public_events = fleet_run_event_readback(batch)
     assert public_events["pi_session"] == pi
+    assert echo not in repr(public_events)
     assert "history_receiver_proof" not in repr(public_events)
 
     monkeypatch.setenv("OH_GOON_DB", str(database.path))

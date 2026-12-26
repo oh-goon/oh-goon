@@ -425,16 +425,16 @@ def test_discover_opencode_default_parses_jsonc_without_corrupting_urls(
     config_dir = tmp_path / ".config" / "opencode"
     config_dir.mkdir(parents=True)
     (config_dir / "opencode.jsonc").write_text(
-        '{\n'
-        '  // default model\n'
+        "{\n"
+        "  // default model\n"
         '  "model": "test-provider/test-model-1", // trailing\n'
         '  "providers": {\n'
         '    "test-provider": {\n'
         '      "settings": { "baseURL": "https://inference.example/v1" },\n'
         '      "models": { "test-model-1": {} }\n'
-        '    }\n'
-        '  }\n'
-        '}\n'
+        "    }\n"
+        "  }\n"
+        "}\n"
     )
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
@@ -543,14 +543,23 @@ def test_setup_refreshes_derived_model_when_harness_default_changes(
 
     def setup(profile: str, *, with_executable: bool) -> int:
         argv = [
-            "agent", "setup", "opencode", "--config", str(config_path),
-            "--profile", profile,
+            "agent",
+            "setup",
+            "opencode",
+            "--config",
+            str(config_path),
+            "--profile",
+            profile,
         ]
         if with_executable:
             argv += ["--executable", str(executable)]
         argv += [
-            "--workspace-root", str(tmp_path), "--mode", "managed",
-            "--no-input", "--json",
+            "--workspace-root",
+            str(tmp_path),
+            "--mode",
+            "managed",
+            "--no-input",
+            "--json",
         ]
         return main(argv)
 
@@ -605,14 +614,23 @@ def test_setup_refuses_endpoint_drift_and_inline_key(
 
     def setup(profile: str, *, with_executable: bool) -> int:
         argv = [
-            "agent", "setup", "opencode", "--config", str(config_path),
-            "--profile", profile,
+            "agent",
+            "setup",
+            "opencode",
+            "--config",
+            str(config_path),
+            "--profile",
+            profile,
         ]
         if with_executable:
             argv += ["--executable", str(executable)]
         argv += [
-            "--workspace-root", str(tmp_path), "--mode", "managed",
-            "--no-input", "--json",
+            "--workspace-root",
+            str(tmp_path),
+            "--mode",
+            "managed",
+            "--no-input",
+            "--json",
         ]
         return main(argv)
 
@@ -678,10 +696,21 @@ def test_setup_explicit_inference_profile_ignores_native_drift(
     assert (
         main(
             [
-                "agent", "setup", "opencode", "--config", str(config_path),
-                "--profile", "opencode-pinned", "--workspace-root", str(tmp_path),
-                "--mode", "managed", "--inference-profile", "pinned",
-                "--no-input", "--json",
+                "agent",
+                "setup",
+                "opencode",
+                "--config",
+                str(config_path),
+                "--profile",
+                "opencode-pinned",
+                "--workspace-root",
+                str(tmp_path),
+                "--mode",
+                "managed",
+                "--inference-profile",
+                "pinned",
+                "--no-input",
+                "--json",
             ]
         )
         == 0
@@ -735,9 +764,7 @@ def test_derive_refuses_derived_name_collision_with_other_provider(
         }
     )
     with pytest.raises(AgentProviderError, match="already exists for a different"):
-        providers_cli._derive_opencode_inference(
-            argparse.Namespace(api_key_env=None), config
-        )
+        providers_cli._derive_opencode_inference(argparse.Namespace(api_key_env=None), config)
 
 
 def test_warmup_bubblewrap_backend_ready_without_overlay_src(
@@ -1040,3 +1067,29 @@ def test_add_workspace_root_refuses_missing_root_and_creation_options_before_pro
     assert main(argv) == 2
     assert json.loads(capsys.readouterr().out)["status"] == "rejected"
     assert path.read_bytes() == before
+
+
+def test_opencode_uses_actual_xdg_environment(tmp_path, monkeypatch):
+    import os
+
+    from oh_goon.cli_agent_providers import _discover_opencode_default
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    directory = tmp_path / "xdg/opencode"
+    directory.mkdir(parents=True)
+    (directory / "opencode.json").write_text(
+        json.dumps(
+            {
+                "model": "sample/test",
+                "providers": {
+                    "sample": {
+                        "settings": {"baseURL": "https://example.test"},
+                        "models": {"test": {}},
+                    }
+                },
+            }
+        )
+    )
+    result = _discover_opencode_default(os.environ)
+    assert result and result["provider"] == "sample"

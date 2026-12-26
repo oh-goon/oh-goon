@@ -300,7 +300,9 @@ class NativeProfileCommandRunner:
         )
         admitted_roots = (
             tuple(workspace / root for root in repair_context.write_roots)
-            if protected and repair_context is not None and repair_context.phase == "repair"
+            if protected
+            and repair_context is not None
+            and repair_context.phase in {"implementation", "repair"}
             else ()
         )
 
@@ -635,8 +637,7 @@ def _discover_linked_worktree(workspace: Path) -> LinkedWorktreeDiscovery | None
     ):
         return None
     if (
-        _read_git_pointer(git_dir / "gitdir", base=git_dir, prefix=None)
-        != selected / ".git"
+        _read_git_pointer(git_dir / "gitdir", base=git_dir, prefix=None) != selected / ".git"
         or _read_git_pointer(git_dir / "commondir", base=git_dir, prefix=None) != common_dir
         or not _is_registered_worktree(workspace)
     ):

@@ -16,6 +16,7 @@ from oh_goon.core.agent_campaign_settlement import (
     completed_phase_steps,
     regression_phase_context_error,
     regression_recovery,
+    require_campaign_advancement,
 )
 from oh_goon.core.agent_goal_settlement import goal_history_error
 from oh_goon.core.agent_provider_failover import (
@@ -239,16 +240,8 @@ def _terminal_event(
 
 
 def _current_process_identity() -> str | None:
-    """Identity-safe identity of this process (boot_id:start_ticks)."""
-    if os.name == "nt":
-        return None
-    try:
-        stat_text = Path(f"/proc/{os.getpid()}/stat").read_text(encoding="utf-8")
-        start_ticks = stat_text.rsplit(")", 1)[1].split()[19]
-        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
-    except (OSError, IndexError):
-        return None
-    return f"{boot_id}:{start_ticks}"
+    birth = observe_process_birth()
+    return f"{birth.boot_id}:{birth.start_ticks}" if birth is not None else None
 
 
 def _campaign_controller_identity() -> tuple[ProcessBirthIdentity, tuple[int, int]]:
@@ -580,7 +573,7 @@ class Journal:
         last = current.records[-1].fact
         if (
             isinstance(last, AgentCampaignPhase)
-            and last.context.phase == "repair"
+            and last.context.phase in {"repair", "implementation"}
             and not provider_failure_can_resume(
                 current, view.required_run_detail(last.fleet_run_id)
             )
@@ -819,7 +812,7 @@ class Journal:
                 )
             if (
                 decision.stop_reason is AgentRepairStopReason.CONVERGED
-                and latest.phase != "verification"
+                and latest.phase != intent.final_phase
             ):
                 raise JournalConflict(
                     "Campaign convergence requires its final settled verification phase"
@@ -923,6 +916,10 @@ class Journal:
                 raise JournalConflict("Campaign advancement contains spurious regression recovery")
             elif intent.provider_routes and phases[-1].context.phase == decision.next_phase:
                 raise JournalConflict("Provider phase replay requires an exact switch decision")
+            try:
+                require_campaign_advancement(intent, latest_detail, decision)
+            except FleetPlanInvalid as exc:
+                raise JournalConflict(str(exc)) from exc
         if decision.stop_reason is AgentRepairStopReason.CONVERGED:
             error = campaign_convergence_error(
                 current,

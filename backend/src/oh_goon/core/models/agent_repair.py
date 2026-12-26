@@ -13,6 +13,7 @@ from oh_goon.core.models.agent_goal import AgentGoalIntent, AgentGoalProgress, A
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.diagnosis import DiagnosisRecord
 from oh_goon.core.models.fleet_plan_execution_policy import FleetPlanRunLimits
+from oh_goon.core.models.implementation_plan import MilestoneBinding
 from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 from oh_goon.core.product_identity import stable_id
 
@@ -75,9 +76,10 @@ class AgentRepairContext(ImmutableModel):
     max_attempts: int = Field(strict=True, ge=1, le=160)
     limits: FleetPlanRunLimits
     previous_run_id: str | None = Field(default=None, min_length=1)
-    phase: Literal["review", "adjudicate", "repair", "regression", "verification"] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    phase: (
+        Literal["implementation", "review", "adjudicate", "repair", "regression", "verification"]
+        | None
+    ) = Field(default=None, exclude_if=lambda value: value is None)
     review_pass: int | None = Field(
         default=None, ge=1, le=32, exclude_if=lambda value: value is None
     )
@@ -234,6 +236,7 @@ class AgentCampaignIntent(ImmutableModel):
     budget: AgentRepairBudget
     maximum_runs: int = Field(ge=1, le=160)
     deadline_at: AwareDatetime
+    milestone: MilestoneBinding | None = Field(default=None, exclude_if=lambda value: value is None)
     initial_phase: str = Field(min_length=1)
     initial_step_ids: tuple[str, ...] = Field(min_length=1)
     goal: AgentGoalIntent | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -252,6 +255,12 @@ class AgentCampaignIntent(ImmutableModel):
     candidate_identity: str | None = None
     scope_identity: str | None = None
     write_roots: tuple[str, ...] = ()
+
+    @property
+    def final_phase(self) -> str:
+        from oh_goon.core.agent_review_plan import campaign_order
+
+        return campaign_order(implement_first=self.initial_phase == "implementation")[-1]
 
     @model_validator(mode="after")
     def validate_provider_routes(self) -> AgentCampaignIntent:
@@ -340,6 +349,9 @@ class AgentCampaignDecision(ImmutableModel):
     phase_ordinal: int = Field(ge=0, le=160)
     remaining_runs: int = Field(ge=0, le=160)
     consumed_runs: tuple[AgentCampaignRunEvidence, ...] = ()
+    verified_execution_digest: str | None = Field(
+        default=None, pattern=r"^sha256:[0-9a-f]{64}$", exclude_if=lambda value: value is None
+    )
     candidate_identity: str | None = None
     scope_identity: str | None = None
     next_phase: str | None = None

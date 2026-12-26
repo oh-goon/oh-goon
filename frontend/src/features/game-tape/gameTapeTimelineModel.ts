@@ -29,8 +29,9 @@ export function gameTapeTimelineInterval(step: GameTapeStepExecution): GameTapeT
   if (!step.started_at) return null;
   const startMs = new Date(step.started_at).getTime();
   if (!Number.isFinite(startMs)) return null;
-  if (step.finished_at) {
-    const endMs = new Date(step.finished_at).getTime();
+  const observedEnd = step.finished_at ?? step.terminal_observed_at;
+  if (observedEnd) {
+    const endMs = new Date(observedEnd).getTime();
     return Number.isFinite(endMs) && endMs >= startMs ? { startMs, endMs } : null;
   }
   if (step.duration_ms !== null && step.duration_ms !== undefined && step.duration_ms >= 0) {
@@ -84,17 +85,20 @@ export interface GameTapeTimelineGap {
  */
 export function gameTapeTimelineGaps(steps: readonly GameTapeStepExecution[]): GameTapeTimelineGap[] {
   const gaps: GameTapeTimelineGap[] = [];
-  for (let index = 1; index < steps.length; index += 1) {
-    const previous = gameTapeTimelineInterval(steps[index - 1]);
-    const next = gameTapeTimelineInterval(steps[index]);
-    if (previous && next && next.startMs > previous.endMs) {
+  let previousStep: GameTapeStepExecution | undefined;
+  let previous: GameTapeTimelineInterval | null = null;
+  for (const step of steps) {
+    const next = gameTapeTimelineInterval(step);
+    if (previousStep && previous && next && next.startMs > previous.endMs) {
       gaps.push({
         startMs: previous.endMs,
         endMs: next.startMs,
-        beforeStepExecutionId: steps[index - 1].step_execution_id,
-        afterStepExecutionId: steps[index].step_execution_id,
+        beforeStepExecutionId: previousStep.step_execution_id,
+        afterStepExecutionId: step.step_execution_id,
       });
     }
+    previousStep = step;
+    previous = next;
   }
   return gaps;
 }

@@ -20,6 +20,13 @@ describe("Game Tape timeline model", () => {
     expect(value).toEqual({ startMs: Date.parse("2026-08-22T00:00:00Z"), endMs: Date.parse("2026-08-22T00:00:12Z") });
   });
 
+  it("freezes an unsettled Step at its recorded terminal observation", () => {
+    const open = step("2026-08-22T00:00:00Z", null, null);
+    const value = gameTapeTimelineInterval({ ...open, terminal_observed_at: "2026-08-22T00:00:12Z" });
+    expect(value?.endMs).toBe(Date.parse("2026-08-22T00:00:12Z"));
+    expect(open.finished_at).toBeNull();
+  });
+
   it("uses recorded duration for an open Step without inventing current time", () => {
     const value = gameTapeTimelineInterval(step("2026-08-22T00:00:10Z", null, 5_000));
     expect(value?.endMs).toBe(Date.parse("2026-08-22T00:00:15Z"));

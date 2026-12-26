@@ -1,7 +1,12 @@
 goons:
 - import: agents/native-coding
+  phase: implementation
   pass: [repo, skill, goal, acceptance]
 - import: agents/verification
+  phase: verification
   pass: [verification_command]
-- import: agents/diff-review
+- import: agents/native-review
+  phase: review
   pass: [repo, skill]
+  with:
+    goal: Independently review every member of the new captured candidate against the selected Skill. Report source-bound findings or CLEAN only after complete review.

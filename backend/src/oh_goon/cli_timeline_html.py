@@ -180,13 +180,15 @@ def _duration(value: Any) -> str:
 
 
 def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
+    occurrence = step.get("step_execution_id") or step["step_id"]
+    lane = f"{_esc(step['repository_name'])}/" if step.get("repository_name") else ""
     parts = [
-        f'<li class="step {_status_class(step["status"])}" id="step-{_esc(step["step_id"])}"'
+        f'<li class="step {_status_class(step["status"])}" id="step-{_esc(occurrence)}"'
         f' data-status="{_esc(step["status"])}">'
     ]
     summary = (
         f'<span class="status-icon" aria-hidden="true">{_status_symbol(step["status"])}</span> '
-        f"{_esc(step['step_id'])} — {_esc(step['status'])} · "
+        f"{lane}{_esc(step['step_id'])} — {_esc(step['status'])} · "
         f"{_duration(step.get('duration_seconds'))}"
     )
     if step.get("timeout_seconds") and step["duration_seconds"] is None:
@@ -210,8 +212,8 @@ def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
                 if detail.get("retry_next_attempt"):
                     retry += f" → attempt {detail['retry_next_attempt']}"
             parts.append(
-                f'<div class="attempt" id="attempt-{_esc(step["step_id"])}-{detail["attempt"]}"'
-                f' data-step="{_esc(step["step_id"])}">attempt {detail["attempt"]} · '
+                f'<div class="attempt" id="attempt-{_esc(occurrence)}-{detail["attempt"]}"'
+                f' data-step="{_esc(occurrence)}">attempt {detail["attempt"]} · '
                 f"{_duration(detail['duration_seconds'])} · rc={detail['returncode']}{retry}</div>"
             )
     if not step.get("outputs"):
@@ -229,10 +231,11 @@ def _step_html(step: dict[str, Any], *, show_attempts: bool) -> str:
             )
             continue
         redacted = " (redacted)" if output.get("redacted") else ""
-        truncated = " · truncated — retained prefix only" if output.get("truncated") else ""
+        source_bytes = output.get("source_byte_count")
+        source_size = f" · {source_bytes} source bytes" if source_bytes is not None else ""
         parts.append(
-            f'<details class="output"><summary>{label}{redacted}{truncated} · '
-            f"{output.get('byte_count', '?')} bytes</summary>"
+            f'<details class="output"><summary>{label}{redacted} · '
+            f"{output.get('byte_count', '?')} retained bytes{source_size}</summary>"
             f"<button onclick='copyOutput(this)'>Copy</button>"
             f"<pre>{_esc(output['text'])}</pre></details>"
         )
@@ -250,8 +253,8 @@ def render_timeline_html(
     header = (
         f"<h1>OH-Goon Execution Viewer</h1>"
         f"<p class='meta'><span class='status-icon' aria-hidden='true'>"
-        f"{_status_symbol(timeline['status'])}</span> Run {_esc(timeline['fleet_run_id'])} — "
-        f"{_esc(timeline['status'])} · {_duration(timeline['duration_seconds'])}</p>"
+        f"{_status_symbol(timeline.get('game_tape_status', 'UNKNOWN'))}</span> Run {_esc(timeline['fleet_run_id'])} — "
+        f"{_esc(timeline['status'])} · {_esc(timeline.get('outcome', 'UNKNOWN'))} · {_duration(timeline['duration_seconds'])}</p>"
     )
     context = []
     if timeline.get("campaign_id"):
@@ -291,14 +294,21 @@ def render_timeline_html(
             except (KeyError, TypeError, ValueError):
                 return ""
 
+        anchors = {
+            (row.get("repository_id"), row["step_id"]): row.get("step_execution_id")
+            or row["step_id"]
+            for row in timeline["steps"]
+        }
+
         def _row(event: dict[str, Any]) -> str:
             # PROCESS_EXITED is lifecycle, not failure: any exit
             # (including rc 0) would otherwise flag as a failure row.
             is_failure = event.get("event_type") in {"STEP_FAILED", "RUN_FAILED"}
             opening = "<tr class='failure' data-failure='1'>" if is_failure else "<tr>"
             step_cell = _esc(event.get("step_id") or "")
-            if event.get("step_id"):
-                step_cell = f"<a href='#step-{_esc(event['step_id'])}'>{step_cell}</a>"
+            anchor = anchors.get((event.get("repository_id"), event.get("step_id")))
+            if anchor:
+                step_cell = f"<a href='#step-{_esc(anchor)}'>{step_cell}</a>"
             attempt = (
                 f" attempt {event['attempt_number']}"
                 if event.get("attempt_number") is not None
@@ -389,10 +399,10 @@ def render_chain_html(
         )
         parts.append(
             f"<h2><span class='status-icon' aria-hidden='true'>"
-            f"{_status_symbol(timeline['status'])}</span> Iteration {index} — "
+            f"{_status_symbol(timeline.get('game_tape_status', 'UNKNOWN'))}</span> Iteration {index} — "
             f"{_esc(timeline['fleet_run_id'])} · "
-            f"{_esc(timeline['status'])} · {_duration(timeline['duration_seconds'])}</h2>"
-            f"<ol class='steps'{ ' id=\'steps\'' if index == 1 else ''}>{steps_html}</ol>"
+            f"{_esc(timeline['status'])} · {_esc(timeline.get('outcome', 'UNKNOWN'))} · {_duration(timeline['duration_seconds'])}</h2>"
+            f"<ol class='steps'{" id='steps'" if index == 1 else ''}>{steps_html}</ol>"
         )
     parts.append(f"<script>{_JS}</script></body></html>\n")
     return "".join(parts)

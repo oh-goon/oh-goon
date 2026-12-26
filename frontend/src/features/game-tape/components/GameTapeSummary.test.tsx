@@ -12,7 +12,7 @@ describe("GameTapeSummary failure answer", () => {
       ...detail.game_tape,
       repositories: detail.game_tape.repositories.map((repository) => ({
         ...repository,
-        steps: repository.steps.map((step, index) => (index === 1 ? { ...step, status: "INTERRUPTED" as const } : step)),
+        steps: repository.steps?.map((step, index) => (index === 1 ? { ...step, status: "INTERRUPTED" as const } : step)),
       })),
       issue_focus: [{ scope: "REPOSITORY" as const, repository_name: "canonical-repo", message: "Canonical repository failure" }],
     };
@@ -27,7 +27,7 @@ describe("GameTapeSummary failure answer", () => {
       ...detail.game_tape,
       repositories: detail.game_tape.repositories.map((repository) => ({
         ...repository,
-        steps: repository.steps.map((step, index) => (index === 1 ? { ...step, status: "INTERRUPTED" as const } : step)),
+        steps: repository.steps?.map((step, index) => (index === 1 ? { ...step, status: "INTERRUPTED" as const } : step)),
       })),
       issue_focus: [],
     };

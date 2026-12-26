@@ -82,11 +82,12 @@ describe("GameTapeTimeline keyboard navigation", () => {
 
   it("renders recorded elapsed gaps between Steps and reports elapsed time before the selected Step", () => {
     render(<ControlledTimeline />);
-    const rows = screen.getAllByRole("button", { name: /—/ });
+    const format = screen.getByRole("button", { name: /format — Passed/ });
+    const verify = screen.getByRole("button", { name: /verify\.run — Failed/ });
     // format ends at 12s, verify.run starts at 13s: one 1s elapsed gap.
     // The gap states elapsed time only; it does not claim a cause.
-    expect(rows[1].querySelector(".game-tape-timeline-gap")?.getAttribute("data-gap-ms")).toBe("1000");
-    expect(rows[0].querySelector(".game-tape-timeline-gap")).toBeNull();
+    expect(verify.querySelector(".game-tape-timeline-gap")?.getAttribute("data-gap-ms")).toBe("1000");
+    expect(format.querySelector(".game-tape-timeline-gap")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /verify\.run — Failed/ }));
     expect(screen.getByText("Elapsed before this Step")).toBeTruthy();
   });

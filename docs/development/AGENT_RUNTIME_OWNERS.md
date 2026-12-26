@@ -66,6 +66,34 @@ same-session continuation remains a separate, mode-specific capability.
 
 ## Current execution path
 
+CLI, HTTP and viewer authors start here. Choose a workflow and transport the
+resolved request. The execution order is independent of the client.
+
+```text
+run.yml / Shared Plan request
+    → FleetPlanService (run or bounded repair)
+    → FleetRunControlPlane.start_prepared_plan
+    → RunExecutionSupervisor → claimed worker → FleetPlanRunExecutor
+    → FleetPlanStepSequence → selected native tool or harness
+    → OperationReport → Journal → Game Tape and campaign projections
+    → CLI / HTTP / HTML
+```
+
+[Phase order](../../backend/src/oh_goon/core/agent_review_plan.py) and
+[successors and settlement](../../backend/src/oh_goon/core/agent_campaign_settlement.py)
+govern live advancement, Journal commits and readback. Successful child
+processes still require one matching review record per reviewer and a settled
+verification of the reviewed candidate. Change the selected harness in the
+profile, change ordered work in the Plan, and extend a recorded observation in
+its projection. The same [campaign service](../../backend/src/oh_goon/services/fleet_plans.py)
+owns linked admissions from either ingress. A new viewer consumes these facts
+without starting work or interpreting process exits.
+
+For readback, use `FleetRunControlPlane.agent_campaign` for one decision and its
+linked Runs, `implementation_progress` for the selected declaration and candidate,
+and `run_timeline` for timeline renderers. Extend [Game Tape](GAME_TAPE.md)
+when a new observation is missing. Do not select a winning Step in a client.
+
 Repository and Skill deliveries contain the admitted public source closure.
 The canonical source-tree privacy policy omits grader-only answer subtrees before
 content acquisition, and refuses a private subtree selected as a source root.

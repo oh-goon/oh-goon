@@ -29,7 +29,8 @@ def _runner_with_stubs(monkeypatch, execution):
 def _request():
     target = SimpleNamespace(
         candidate_workspace=SimpleNamespace(),
-        plan=SimpleNamespace(plan_id="plan-1", steps=()),
+        plan=SimpleNamespace(plan_id="plan-1", steps=(), execution=None),
+        agent_repair=None,
         agent_deliveries=None,
     )
     attempt = SimpleNamespace(
@@ -40,6 +41,7 @@ def _request():
     )
     return SimpleNamespace(
         attempt=attempt,
+        admitted_run=None,
         cancel_requested=lambda: True,
         repository_admission=None,
         termination_requested=None,

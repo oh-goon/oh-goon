@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from oh_goon.core.errors import FleetPlanInvalid
+from oh_goon.core.game_tape_pi_session import is_private_pi_step
 from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
 from oh_goon.core.models.fleet_plan import ResolvedPlanStep, StepFailurePolicy
@@ -257,7 +258,7 @@ class FleetPlanStepSequence:
                 step_order,
                 "STEP_SUCCEEDED",
                 returncode=execution.returncode,
-                review_record=review_record,
+                review_record=None if is_private_pi_step(step) else review_record,
             )
         elif isinstance(execution, FailedPlanStepExecution):
             observer(step.step_id, step_order, "STEP_FAILED", returncode=execution.returncode)

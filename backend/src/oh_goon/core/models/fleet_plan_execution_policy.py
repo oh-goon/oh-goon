@@ -90,6 +90,10 @@ class MigrationExecutionPolicy(ImmutableModel):
 
 
 class VerificationExecutionPolicy(ImmutableModel):
+    # The Run clock starts at admission and is shared by every target.
+    timeout_seconds: float | None = Field(
+        default=None, gt=0, le=21600, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
     purpose: Literal[ExecutionPurpose.VERIFICATION] = ExecutionPurpose.VERIFICATION
     repositories: RepositoryExecutionPolicy = Field(default_factory=SerialRepositoryExecution)
 

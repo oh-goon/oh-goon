@@ -1,4 +1,4 @@
-// OPENAPI_SHA256: 4c17ab96b0383fdf740335f82c513e691de9e417df6d62b16021a01f4f08399e
+// OPENAPI_SHA256: 275f137c40ed80b861e90f458f092d494de9de141c2a2257869f05160d4cd023
 // AUTO-GENERATED static runtime validators compiled from FastAPI/OpenAPI.
 // Component validators live in deterministic internal shards; transport consumes this facade only.
 // This file executes schema-specific checks; it does not interpret JSON Schema at runtime.
@@ -30,26 +30,22 @@ import { validateGameTapeRunDiff } from "@generated/validatorParts/validatorPart
 import { validateIncludeRepositoryRequest, validateIncludedRepositoryCatalogEntry } from "@generated/validatorParts/validatorPart032";
 import { validateLeagueLineupCatalog, validateLeagueLineupDocument, validateLeagueLineupInspection, validateLeagueLineupSaveRequest, validateLeagueMap, validateLocationRequest, validateLocationsResponse } from "@generated/validatorParts/validatorPart034";
 import { validatePlacementQueueSnapshot } from "@generated/validatorParts/validatorPart040";
-import { validatePlanTemplateCatalog } from "@generated/validatorParts/validatorPart045";
-import { validatePrivacyResponse } from "@generated/validatorParts/validatorPart046";
-import { validateQueueCancelRequest, validateQueueReprioritizeRequest } from "@generated/validatorParts/validatorPart047";
-import { validateRecoveryAcknowledgeRequest, validateRecoveryReconcileRequest } from "@generated/validatorParts/validatorPart048";
-import { validateRecoveryStatus, validateRemoveLocationRequest, validateRepositoryCatalogEntry, validateRepositoryDependencyPage } from "@generated/validatorParts/validatorPart049";
-import { validateRetainedReviewScheduleCreateRequest } from "@generated/validatorParts/validatorPart054";
-import { validateRunArtifactExport, validateRunArtifactExportRequest } from "@generated/validatorParts/validatorPart055";
-import { validateRunFeedback } from "@generated/validatorParts/validatorPart056";
-import { validateScheduleCatalog } from "@generated/validatorParts/validatorPart058";
-import { validateScheduleDefinition, validateScheduleDeleteRequest, validateScheduleOccurrence, validateScheduleOccurrenceRepositoryPage, validateScheduleReplace, validateScheduleRunRequest } from "@generated/validatorParts/validatorPart059";
-import { validateScoutFindingsPage } from "@generated/validatorParts/validatorPart060";
-import { validateScoutGoonDetail, validateScoutGoonLeadersPage, validateScoutHealth, validateScoutMetricDictionary, validateScoutOverview } from "@generated/validatorParts/validatorPart061";
-import { validateScoutPlanDetail, validateScoutRepositoryDetail } from "@generated/validatorParts/validatorPart062";
-import { validateScoutRunEvidence, validateScoutSearchPage } from "@generated/validatorParts/validatorPart063";
-import { validateSharedPlanCatalog, validateSharedPlanDocument, validateSharedPlanFromTemplateRequest, validateSharedPlanInputInspection } from "@generated/validatorParts/validatorPart064";
-import { validateSharedPlanLockPreview, validateSharedPlanLockPreviewRequest, validateSharedPlanPreview, validateSharedPlanPreviewRequest, validateSharedPlanRepairRequest, validateSharedPlanRunHistory, validateSharedPlanRunRequest, validateSharedPlanSaveRequest } from "@generated/validatorParts/validatorPart065";
-import { validateSharedPlanScheduleCreateRequest } from "@generated/validatorParts/validatorPart066";
-import { validateSystemHealth, validateTeamRunRequest } from "@generated/validatorParts/validatorPart067";
-import { validateWaitingPlacementQueueEntry } from "@generated/validatorParts/validatorPart069";
-import { validateWritableScheduleCreateRequest } from "@generated/validatorParts/validatorPart070";
+import { validatePlanTemplateCatalog, validatePrivacyResponse } from "@generated/validatorParts/validatorPart046";
+import { validateQueueCancelRequest, validateQueueReprioritizeRequest } from "@generated/validatorParts/validatorPart048";
+import { validateRecoveryAcknowledgeRequest, validateRecoveryReconcileRequest, validateRecoveryStatus, validateRemoveLocationRequest } from "@generated/validatorParts/validatorPart049";
+import { validateRepositoryCatalogEntry, validateRepositoryDependencyPage } from "@generated/validatorParts/validatorPart050";
+import { validateRetainedReviewScheduleCreateRequest, validateRunArtifactExport } from "@generated/validatorParts/validatorPart055";
+import { validateRunArtifactExportRequest, validateRunFeedback } from "@generated/validatorParts/validatorPart056";
+import { validateScheduleCatalog, validateScheduleDefinition, validateScheduleDeleteRequest, validateScheduleOccurrence, validateScheduleOccurrenceRepositoryPage, validateScheduleReplace } from "@generated/validatorParts/validatorPart059";
+import { validateScheduleRunRequest } from "@generated/validatorParts/validatorPart060";
+import { validateScoutFindingsPage, validateScoutGoonDetail, validateScoutGoonLeadersPage } from "@generated/validatorParts/validatorPart061";
+import { validateScoutHealth, validateScoutMetricDictionary, validateScoutOverview, validateScoutPlanDetail } from "@generated/validatorParts/validatorPart062";
+import { validateScoutRepositoryDetail, validateScoutRunEvidence } from "@generated/validatorParts/validatorPart063";
+import { validateScoutSearchPage } from "@generated/validatorParts/validatorPart064";
+import { validateSharedPlanCatalog, validateSharedPlanDocument, validateSharedPlanFromTemplateRequest, validateSharedPlanInputInspection, validateSharedPlanLockPreview, validateSharedPlanLockPreviewRequest, validateSharedPlanPreview, validateSharedPlanPreviewRequest } from "@generated/validatorParts/validatorPart065";
+import { validateSharedPlanRepairRequest, validateSharedPlanRunHistory, validateSharedPlanRunRequest, validateSharedPlanSaveRequest, validateSharedPlanScheduleCreateRequest } from "@generated/validatorParts/validatorPart066";
+import { validateSystemHealth, validateTeamRunRequest } from "@generated/validatorParts/validatorPart068";
+import { validateWaitingPlacementQueueEntry, validateWritableScheduleCreateRequest } from "@generated/validatorParts/validatorPart070";
 
 export { ContractValidationError } from "@generated/validatorRuntime";
 

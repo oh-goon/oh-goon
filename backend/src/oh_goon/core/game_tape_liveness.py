@@ -10,7 +10,7 @@ source and observation time and are never historical lifecycle facts.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Literal
 
@@ -71,7 +71,7 @@ class GameTapeLivenessObservation(ImmutableModel):
 
 
 def project_game_tape_liveness(
-    events: Sequence[Mapping[str, object]],
+    events: Iterable[Mapping[str, object]],
     *,
     fleet_run_id: str,
     lifecycle_state: str,
@@ -91,6 +91,11 @@ def project_game_tape_liveness(
             LivenessRequest(execution_id=fleet_run_id, pid=pid, process_identity=identity)
         ).verdict
 
+    started = last = None
+    for event in events:
+        if started is None and event.get("event_type") == FleetRunEventType.RUN_STARTED:
+            started = event
+        last = event
     if terminal:
         return GameTapeLivenessObservation(
             fleet_run_id=fleet_run_id,
@@ -98,13 +103,9 @@ def project_game_tape_liveness(
             assessment="settled",
             observed_at=observed_at,
             run_owner_identity_recorded=False,
-            last_event_sequence=events[-1].get("sequence") if events else None,  # type: ignore[arg-type]
-            last_event_type=str(events[-1]["event_type"]) if events else None,
+            last_event_sequence=last.get("sequence") if last else None,  # type: ignore[arg-type]
+            last_event_type=str(last["event_type"]) if last else None,
         )
-    started = next(
-        (event for event in events if event.get("event_type") == FleetRunEventType.RUN_STARTED),
-        None,
-    )
     owner_pid = started.get("owner_pid") if started else None
     owner_identity = started.get("owner_process_identity") if started else None
     if isinstance(owner_pid, int) and isinstance(owner_identity, str):
@@ -124,11 +125,10 @@ def project_game_tape_liveness(
             assessment=assessment,
             observed_at=observed_at,
             run_owner_identity_recorded=True,
-            last_event_sequence=events[-1].get("sequence") if events else None,  # type: ignore[arg-type]
-            last_event_type=str(events[-1]["event_type"]) if events else None,
+            last_event_sequence=last.get("sequence") if last else None,  # type: ignore[arg-type]
+            last_event_type=str(last["event_type"]) if last else None,
             escalate=escalate,
         )
-    last = events[-1] if events else None
     event_type = last.get("event_type") if last else None
     pid = last.get("pid") if last else None
     identity = last.get("process_identity") if last else None

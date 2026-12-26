@@ -136,6 +136,11 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
     run.add_argument("--json", action="store_true", dest="as_json")
     run.add_argument("--no-input", action="store_true")
     run.add_argument(
+        "--implementation-plan", type=Path, help="Implementation plan for this campaign"
+    )
+    run.add_argument("--phase", help="Selected implementation milestone")
+    run.add_argument("--allow-final-qualification", action="store_true")
+    run.add_argument(
         "--detach",
         action="store_true",
         help="Admit the Run under a systemd --user unit and return immediately; "

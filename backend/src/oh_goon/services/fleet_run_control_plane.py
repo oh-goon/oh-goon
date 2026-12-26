@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from oh_goon.integrations.run_resource_envelope import ResolvedNativeRuntimeBudget
     from oh_goon.services.fleet_local_lace_takeover import OriginalLocalLaceTakeoverCoordinator
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -41,7 +41,9 @@ from oh_goon.core.errors import (
 from oh_goon.core.file_digest import sha256_file_with_size
 from oh_goon.core.game_tape_comparison import compare_game_tapes
 from oh_goon.core.game_tape_failure_history import project_game_tape_failure_history
+from oh_goon.core.game_tape_liveness import GameTapeLivenessObservation, project_game_tape_liveness
 from oh_goon.core.game_tape_performance import project_game_tape_performance
+from oh_goon.core.game_tape_pi_session import fleet_run_event_readback
 from oh_goon.core.models.agent_campaign_control import (
     AgentCampaignControlReceipt,
     AgentCampaignControlRequest,
@@ -79,6 +81,7 @@ from oh_goon.core.models.game_tape import (
 from oh_goon.core.models.game_tape_failure_history import GameTapeFailureHistory
 from oh_goon.core.models.game_tape_live_output import GameTapeLiveOutputBatch
 from oh_goon.core.models.game_tape_performance import GameTapePerformanceReport
+from oh_goon.core.models.implementation_plan import ImplementationPlan, milestone_binding
 from oh_goon.core.models.pi_session_storage import PiSessionInspection
 from oh_goon.core.models.run import (
     FleetRunDetail,
@@ -102,7 +105,15 @@ from oh_goon.core.models.target import AgentStepDeliveryReference, FleetPlanTarg
 from oh_goon.core.path_authority import RepositoryScopedPath
 from oh_goon.core.ports.diagnostics import DiagnosticEmitter
 from oh_goon.core.product_identity import new_fleet_run_id, repository_subject_instance_id
-from oh_goon.core.projections.agent_campaign import project_agent_campaign
+from oh_goon.core.projections.agent_campaign import (
+    project_agent_campaign,
+    project_implementation_progress,
+)
+from oh_goon.core.projections.run_timeline import (
+    MAX_CHAIN_RUNS,
+    TimelineWindow,
+    project_run_timeline,
+)
 from oh_goon.core.run_identity import (
     require_fleet_run_detail_binding,
     require_fleet_run_scheduling_binding,
@@ -135,7 +146,9 @@ from oh_goon.runtime.execution.run_supervisor import (
 )
 from oh_goon.runtime.game_tape_live_output import GameTapeLiveOutputStore
 from oh_goon.runtime.journal import Journal, RunResourceObservationContext
+from oh_goon.runtime.journal_view import JournalReadView
 from oh_goon.runtime.lifecycle import RuntimeDrainPolicy
+from oh_goon.runtime.process_group import LocalProcessLivenessProbe
 from oh_goon.runtime.schedule_executions import ScheduleExecutionStore
 from oh_goon.services.fleet_admission import FleetAdmissionPlanner
 from oh_goon.services.fleet_caller_file_freshness import require_target_caller_file_fresh
@@ -1294,6 +1307,83 @@ class FleetRunControlPlane:
     def agent_campaign_result(self, campaign_id: str) -> AgentRepairResult:
         return self._journal.agent_campaign_result(campaign_id)
 
+    def implementation_progress(
+        self, plan: ImplementationPlan, campaign_id: str, *, requested: str | None = None
+    ) -> dict[str, Any]:
+        view = self._journal.read_view()
+        anchor = view.campaign(campaign_id)
+        intent, decision = anchor.intent, anchor.terminal_decision
+        if (
+            intent is None
+            or intent.milestone is None
+            or intent.milestone.plan_id != plan.plan_id
+            or decision is None
+            or not decision.candidate_identity
+        ):
+            raise FleetPlanInvalid(
+                "Campaign lacks a recorded candidate for this implementation plan"
+            )
+        accepted = self.accepted_milestones(
+            plan,
+            repository_id=intent.repository_id,
+            candidate=decision.candidate_identity,
+            view=view,
+        )
+        evidence = {
+            key: {
+                "campaign_id": item.campaign_id,
+                "candidate": decision.candidate_identity,
+                "decision_id": item.terminal_decision.decision_id,
+                "runs": [p.fleet_run_id for p in item.phases],
+            }
+            for key, item in accepted.items()
+            if item.terminal_decision
+        }
+        return project_implementation_progress(plan, evidence, requested=requested)
+
+    def accepted_milestones(
+        self,
+        plan: ImplementationPlan,
+        *,
+        repository_id: str,
+        candidate: str,
+        view: JournalReadView | None = None,
+    ) -> dict[str, AgentCampaignReadback]:
+        """Resolve evidence once per read cut, scoped to one captured repository candidate."""
+        view = view or self._journal.read_view()
+        matches = {}
+        for campaign in view.campaigns():
+            intent = campaign.intent
+            decision = campaign.terminal_decision
+            if (
+                intent is None
+                or intent.repository_id != repository_id
+                or intent.milestone is None
+                or intent.milestone.plan_id != plan.plan_id
+                or decision is None
+                or decision.candidate_identity != candidate
+            ):
+                continue
+            matches[intent.milestone.phase_id] = campaign
+        accepted: dict[str, AgentCampaignReadback] = {}
+        decisions: dict[str, str] = {}
+        for phase in sorted(plan.phases, key=lambda p: p.verification_scope == "final"):
+            current = matches.get(phase.id)
+            if current is None or current.intent is None or current.terminal_decision is None:
+                continue
+            try:
+                binding = milestone_binding(plan, phase, decisions)
+            except FleetPlanInvalid:
+                continue
+            if current.intent.milestone != binding or view.campaign_results_invalidated(current):
+                continue
+            details = tuple(view.required_run_detail(p.fleet_run_id) for p in current.phases)
+            projected = project_agent_campaign(current.campaign_id, details, campaign=current)
+            if projected["result"] == "converged":
+                accepted[phase.id] = current
+                decisions[phase.id] = current.terminal_decision.decision_id
+        return accepted
+
     def agent_campaign(self, campaign_or_run_id: str) -> dict[str, Any]:
         """Inspect campaign intent and linked Runs from one verified Journal cut."""
         view = self._journal.read_view()
@@ -1402,6 +1492,86 @@ class FleetRunControlPlane:
             offset=offset,
             limit=limit,
         )
+
+    def run_timeline(
+        self,
+        fleet_run_id: str,
+        *,
+        chain: bool = False,
+        window: TimelineWindow | None = None,
+        include_events: bool = False,
+        include_outputs: bool = True,
+        include_attempt_details: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Read one Run or its lineage oldest first from one Journal revision.
+
+        A live observer advances one bounded page per read and receives no
+        frame until the original Journal has new evidence.
+        """
+        if window is not None and chain:
+            raise InvalidRequest("A live timeline must select one Run")
+        view = self._journal.read_view()
+        visited: set[str] = set()
+        frames: list[dict[str, Any]] = []
+        current = fleet_run_id
+        while current and current not in visited and len(frames) < MAX_CHAIN_RUNS:
+            visited.add(current)
+            stats = None
+            more = False
+            try:
+                if window is None:
+                    events = list(_public_run_events(view, current))
+                else:
+                    page = view.run_events(current, after=window.after, limit=100)
+                    more = page.has_more
+                    if not window.ingest(fleet_run_event_readback(page)["events"]):
+                        return []
+                    events, stats = window.snapshot()
+                detail = view.required_run_detail(current)
+                frame = project_run_timeline(
+                    detail,
+                    events,
+                    history_stats=stats,
+                    include_outputs=include_outputs,
+                    include_attempt_details=include_attempt_details,
+                )
+            except ValueError as exc:
+                raise InvalidRequest(f"Journal events failed validation: {exc}") from exc
+            frame["journal_revision"] = view.revision
+            if include_events:
+                frame["events"] = events
+            if window is not None:
+                frame["has_more"] = more
+            elif not detail.run.status.terminal:
+                frame["liveness"] = _observe_run(detail.run, events).model_dump(mode="json")
+            frames.append(frame)
+            if not chain:
+                break
+            lineage = frame["lineage"]
+            current = (
+                lineage.get("readmitted_from_run_id") or lineage.get("rerun_from_run_id") or ""
+            )
+        frames.reverse()
+        return frames
+
+    def active_run_liveness(self, *, limit: int = 100) -> dict[str, Any]:
+        """Limit live probes only after selecting the Journal's nonterminal Runs."""
+        if not 1 <= limit <= 100:
+            raise InvalidRequest("Liveness limit must be between 1 and 100")
+        view = self._journal.read_view()
+        active = view.active_runs()
+        observed = [
+            _observe_run(run, _public_run_events(view, run.fleet_run_id)) for run in active[:limit]
+        ]
+        return {
+            "schema": "oh-goon.run-liveness/v1",
+            "journal_revision": view.revision,
+            "active_runs": len(active),
+            "unobserved": len(active) - len(observed),
+            "escalations": sum(o.escalate for o in observed),
+            "unverifiable": sum(o.assessment == "unverifiable" for o in observed),
+            "runs": [o.model_dump(mode="json") for o in observed],
+        }
 
     def game_tape_comparison(self, fleet_run_id: str, baseline_run_id: str) -> GameTapeRunDiff:
         tapes = _game_tape_comparison_cut(self._journal, baseline_run_id, fleet_run_id)
@@ -1701,6 +1871,31 @@ class FleetRunControlPlane:
                 if launch is not None and launch.cleanup is not None:
                     launch.cleanup()
             raise
+
+
+def _public_run_events(view: JournalReadView, fleet_run_id: str) -> Iterator[dict[str, Any]]:
+    after = 0
+    while True:
+        batch = view.run_events(fleet_run_id, after=after, limit=100)
+        yield from fleet_run_event_readback(batch)["events"]
+        if not batch.has_more:
+            return
+        if batch.next_sequence <= after:
+            raise InvalidRequest("Journal event cursor did not advance")
+        after = batch.next_sequence
+
+
+def _observe_run(
+    run: FleetRunState, events: Iterable[dict[str, Any]]
+) -> GameTapeLivenessObservation:
+    return project_game_tape_liveness(
+        events,
+        fleet_run_id=run.fleet_run_id,
+        lifecycle_state=run.status.value,
+        terminal=run.status.terminal,
+        probe=LocalProcessLivenessProbe(),
+        observed_at=utc_now(),
+    )
 
 
 def _game_tape_comparison_cut(

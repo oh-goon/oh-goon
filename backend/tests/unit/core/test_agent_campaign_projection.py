@@ -896,19 +896,39 @@ def test_recovery_cycle_guard_includes_the_initial_pre_failure_candidate(
         assert result["final_candidate"] == final_candidate
 
 
-def test_existing_successful_history_does_not_require_new_recovery_metadata() -> None:
+@pytest.mark.parametrize("invalid", ["missing", "finding", "stale", "scope", "reviewer"])
+def test_successful_processes_cannot_replace_the_final_review(invalid):
+    record = _reviews("before", clean=True)
+    if invalid == "missing":
+        record = None
+    elif invalid == "finding":
+        record = _reviews("before")
+    else:
+        field = {"scope": "scope_identity", "reviewer": "reviewer", "stale": "candidate_identity"}[
+            invalid
+        ]
+        record = record.model_copy(update={field: "different"})
+    details = (_phase(1, "review", record=record), _phase(2, "verification"))
+    result = project_agent_campaign("campaign", details, campaign=_journal(_receipt(details)))
+    assert result["result"] == "incomplete"
+    assert result["final_candidate"] is None
+
+
+def test_convergence_requires_the_recorded_operation_target() -> None:
     details = (
         _phase(1, "review", record=_reviews("before", clean=True)),
         _phase(2, "verification"),
     )
-    legacy = tuple(
+    result = project_agent_campaign("campaign", details, campaign=_journal(_receipt(details)))
+    assert result["result"] == "converged" and result["incomplete_reasons"] == []
+    unbound = tuple(
         detail.model_copy(
             update={"operations": (detail.operations[0].model_copy(update={"target": None}),)}
         )
         for detail in details
     )
-    result = project_agent_campaign("campaign", legacy, campaign=_journal(_receipt(legacy)))
-    assert result["result"] == "converged" and result["incomplete_reasons"] == []
+    result = project_agent_campaign("campaign", unbound, campaign=_journal(_receipt(unbound)))
+    assert result["result"] == "incomplete" and result["final_candidate"] is None
 
 
 @pytest.mark.parametrize(
@@ -1358,7 +1378,10 @@ def test_bounded_context_export_accounts_for_excluded_events_and_summary_text() 
 def test_terminal_candidate_and_scope_must_match_the_original_final_verification(
     field: str,
 ) -> None:
-    details = (_phase(1, "review"), _phase(2, "verification"))
+    details = (
+        _phase(1, "review", record=_reviews("before", clean=True)),
+        _phase(2, "verification"),
+    )
     journal = _journal(_receipt(details))
     assert project_agent_campaign("campaign", details, campaign=journal)["result"] == "converged"
     terminal = journal.records[-1]

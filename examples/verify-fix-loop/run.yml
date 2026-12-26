@@ -1,11 +1,19 @@
 version: 2
-source: {kind: file-plan, path: plan.yml}
-target: {repository: REPOSITORY_PATH}
+source: {kind: catalog-plan, name: agents/implement-review}
+target: {repository: /approved/repositories/repo}
 inputs:
-  goal: Fix the failing verify command.
+  repo: local:repo
+  skill: local:skills/fix
+  goal: Fix the failing verification at its source.
+  verification_command: scripts/verify
 agent:
   implementation: opencode
-  profile: opencode-local
-  acceptance: agentic-review
+  profile: opencode-managed
+  acceptance: native-coding
   repository_root: /approved/repositories
   skill_root: .
+repair:
+  review_passes: 1
+  write_roots: [src, tests]
+  timeout_seconds: 1800
+  step_timeout_seconds: 480

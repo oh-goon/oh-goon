@@ -44,6 +44,7 @@ def exercise_regression_recovery(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
+    mixed_review: bool = False,
     false_clean: bool = False,
     switch_on_repair: bool = False,
     milestones: bool = False,
@@ -116,6 +117,14 @@ def exercise_regression_recovery(
                         )
                     ],
                 )
+                if (
+                    mixed_review
+                    and stage == "introduced-regression"
+                    and "semantic-redecision" in identity["reviewer"]
+                ):
+                    record.update(
+                        verdict="INSUFFICIENT_EVIDENCE", findings=[], summary="Inconclusive"
+                    )
             elif 'schema="oh-goon.agent-adjudication/v1"' in system:
                 findings = [
                     dict(reviewer=review["reviewer"], finding_id=finding["finding_id"])
@@ -212,7 +221,10 @@ def exercise_regression_recovery(
             composite = yaml.safe_load(
                 GoonTemplateStore().source("agents/agentic-review-repair-loop").content
             )
-            composite["goons"] = [composite["goons"][0], *composite["goons"][4:]]
+            composite["goons"] = [
+                *composite["goons"][: 2 if mixed_review else 1],
+                *composite["goons"][4:],
+            ]
             package = root / "goons/agents/single-review-loop"
             if native_agent is not None:
                 for edge in composite["goons"]:
@@ -512,10 +524,11 @@ def test_refused_proposals_preserve_failed_regression_and_apply_only_once(
     assert report["observed"][-1]["regression_feedback"] is None
 
 
+@pytest.mark.parametrize("mixed_review", [False, True])
 def test_failed_regression_recovers_with_fresh_candidate_and_preserved_history(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mixed_review: bool
 ) -> None:
-    report = exercise_regression_recovery(tmp_path, monkeypatch)
+    report = exercise_regression_recovery(tmp_path, monkeypatch, mixed_review=mixed_review)
     assert report["stop_reason"] == "converged", report
     assert report["phases"] == [
         "review",
@@ -533,7 +546,9 @@ def test_failed_regression_recovers_with_fresh_candidate_and_preserved_history(
     assert report["failed_step"]["status"] == "FAILED"
     assert report["projection"]["result"] == "converged"
     second = [item for item in report["observed"] if item["code"] == "introduced-regression"]
-    assert len(second) == 3
+    assert len(second) == (4 if mixed_review else 3)
+    if mixed_review:
+        assert any(reply.get("verdict") == "INSUFFICIENT_EVIDENCE" for reply in report["replies"])
     for observation in second:
         feedback = observation["regression_feedback"]
         assert feedback["fleet_run_id"] == report["failed_run"]

@@ -274,7 +274,13 @@ def _started_process_event(
 
 def _execution_lifecycle_identity(event: FleetRunEvent) -> tuple[object, ...] | None:
     if isinstance(event, AgentActivityEvent):
-        return (event.event_type, event.step_id, event.attempt_number, event.event_count)
+        return (
+            event.event_type,
+            event.operation_id,
+            event.step_id,
+            event.attempt_number,
+            event.event_count,
+        )
     if isinstance(event, RepositoryStartedEvent):
         return (event.event_type, event.operation_id)
     if isinstance(event, (StepReachedEvent, StepStartedEvent)):

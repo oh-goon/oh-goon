@@ -17,7 +17,7 @@ Canonical ownership stays deliberately narrow:
 ## Minimal format
 
 The current generated format is **`lock_version: 2`**. It contains the resolved
-Plan/root digest (`plan`), ordered top-level Goon reference/digest pairs
+generating runtime version (`implementation_version`), Plan/root digest (`plan`), ordered top-level Goon reference/digest pairs
 (`execution`), optional explicitly relevant external artifact path/digest pairs
 (`external`), optional Git execution-source pins (`execution_sources`), optional
 Git Skill collection pins (`skill_sources`), and the overall `digest`.
