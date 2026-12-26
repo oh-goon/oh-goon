@@ -339,6 +339,28 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
     )
     recovery.add_argument("fleet_run_id", metavar="CAMPAIGN_ID", type=_campaign_id)
     recovery.add_argument("--json", action="store_true", dest="as_json")
+    evidence = plan_subparsers.add_parser(
+        "export-evidence",
+        allow_abbrev=False,
+        help="Export bounded observations from one exact Run or its linked repair campaign",
+        description="Read the existing Journal without starting or recovering work. "
+        "A campaign member selects every admitted Run in that campaign. "
+        "The external trial reference grants no execution authority.",
+    )
+    evidence.add_argument("fleet_run_id", metavar="RUN_ID")
+    evidence.add_argument(
+        "--expected-revision", type=_admission_revision, action="append", required=True
+    )
+    evidence.add_argument("--trial-id", metavar="HEX64", action="append", required=True)
+    evidence.add_argument(
+        "--output",
+        type=Path,
+        metavar="FILE",
+        action="append",
+        required=True,
+        help="Create one new private file outside repository and runtime state",
+    )
+    evidence.add_argument("--json", action="store_true", dest="as_json")
     supervision = plan_subparsers.add_parser(
         "supervision",
         allow_abbrev=False,
