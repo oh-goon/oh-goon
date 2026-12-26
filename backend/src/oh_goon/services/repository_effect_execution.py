@@ -562,19 +562,10 @@ class RepositoryEffectExecution:
             # report is committed as evidence; interruption disposition
             # still governs the Run's terminal state.
             partial = error.__dict__.get("partial_operation_execution")
-            with open("/tmp/opencode/m01-debug.log", "a") as _dbg:
-                _dbg.write(
-                    f"settle partial_present={partial is not None} "
-                    f"error={type(error).__name__}\n"
-                )
             if partial is not None:
                 try:
                     self._journal.commit_operation_in(connection, partial.report)
-                    with open("/tmp/opencode/m01-debug.log", "a") as _dbg:
-                        _dbg.write("partial commit OK\n")
                 except Exception as commit_error:
-                    with open("/tmp/opencode/m01-debug.log", "a") as _dbg:
-                        _dbg.write(f"partial commit FAILED: {commit_error!r}\n")
                     # Evidence preservation must not block interruption
                     # settlement; the original execution error governs.
                     # Preserve the failure as a note on the error so the
