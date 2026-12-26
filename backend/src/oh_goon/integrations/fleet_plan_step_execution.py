@@ -324,6 +324,11 @@ def execute_direct_step(
 ) -> StepOutcome:
     if runtime.cancel_requested is not None and runtime.cancel_requested():
         raise OperationCancelledError("Fleet Step cancelled before preparation")
+    # Plain repo-authored command Steps are trusted-local verification:
+    # run them with the host PATH (uv, npm) instead of the native
+    # profile's strict namespace, which binds only the agent toolchain.
+    # Agent and uv Steps keep the native profile isolation.
+    plain_command = isinstance(step, ResolvedCommandStep) and step.uv is None
     physical_runner = (
         native_profile_command_runner(
             repository,
@@ -336,7 +341,7 @@ def execute_direct_step(
             workspace_directory_fd=runtime.workspace_directory_fd,
             require_candidate_current=runtime.require_candidate_current,
         )
-        if runtime.native_profile is not None
+        if runtime.native_profile is not None and not plain_command
         else _direct_step_command_runner
     )
     uv_step = step if isinstance(step, ResolvedCommandStep) and step.uv is not None else None
