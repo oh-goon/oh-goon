@@ -280,6 +280,18 @@ def build_run_timeline(
         else ("UNKNOWN" if not ordered else "IN_PROGRESS")
     )
 
+    # Terminal journal events freeze a Step's duration before the
+    # settlement OperationReport populates finished_at.
+    terminal_at: dict[str, datetime] = {}
+    for event in ordered:
+        if event["event_type"] in {
+            "STEP_SUCCEEDED",
+            "STEP_FAILED",
+            "STEP_SKIPPED",
+            "STEP_CANCELLED",
+        } and event.get("step_id") and event["step_id"] not in terminal_at:
+            terminal_at[event["step_id"]] = _parse(event["generated_at"])
+
     step_rows: list[dict[str, Any]] = []
     # Each step's timestamps are parsed once here and reused for the
     # duration, waiting and overlap calculations below.
@@ -288,7 +300,7 @@ def build_run_timeline(
         started = step.get("started_at")
         finished = step.get("finished_at")
         parsed_start = _parse(started) if started else None
-        parsed_end = _parse(finished) if finished else None
+        parsed_end = _parse(finished) if finished else terminal_at.get(step.get("step_id", ""))
         parsed_bounds.append((parsed_start, parsed_end))
         duration_ms = step.get("duration_ms")
         if duration_ms is not None:

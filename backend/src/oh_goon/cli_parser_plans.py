@@ -517,14 +517,22 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
     )
     timeline.add_argument("--json", action="store_true", dest="as_json")
     logs = plan_subparsers.add_parser(
-        "logs", help="Read retained transient Game Tape output (not durable Run truth)"
+        "logs",
+        help=(
+            "Read retained transient Game Tape output (not durable Run truth); "
+            "serves CLI-owned Runs only — worker Runs do not share the "
+            "live-output owner, use 'runs timeline --follow' for those"
+        ),
     )
     _add_run_selector(logs)
     logs.add_argument("--after", type=_nonnegative_cursor, default=0)
     logs.add_argument(
         "--follow",
         action="store_true",
-        help="Follow only while the original live-output owner is active",
+        help=(
+            "Follow only while the original CLI-owned live-output owner is "
+            "active; for worker Runs use 'runs timeline --follow'"
+        ),
     )
     logs.add_argument("--json", action="store_true", dest="as_json")
     export = plan_subparsers.add_parser(

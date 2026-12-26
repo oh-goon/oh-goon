@@ -858,6 +858,10 @@ def _logs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print(f"Live output: {batch.state}")
         _print_log_batch(batch)
         if batch.state == "UNAVAILABLE" and not follow:
+            print(
+                "Live output is CLI-owned only; for worker Runs use "
+                "'runs timeline --follow' for live progress."
+            )
             # Raw output is transient and process-local by design; after
             # settlement it is gone. Render the canonical durable
             # failure facts from the shared handoff projection rather
@@ -1004,6 +1008,9 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         # Verdicts journaled on STEP_SUCCEEDED (O03) are visible before
         # settlement; the OperationReport remains the settlement authority.
         verdicts: dict[str, str] = {}
+        # Terminal journal events freeze a Step's elapsed before the
+        # settlement OperationReport populates finished_at.
+        terminal_at: dict[str, datetime] = {}
         after = 0
         while True:
             batch = runtime.runs.events(tape.fleet_run_id, after=after, limit=100)
@@ -1011,6 +1018,19 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 review = event.get("review")
                 if event.get("event_type") == "STEP_SUCCEEDED" and review:
                     verdicts[event["step_id"]] = review.get("verdict", "")
+                if (
+                    event.get("event_type")
+                    in {"STEP_SUCCEEDED", "STEP_FAILED", "STEP_SKIPPED", "STEP_CANCELLED"}
+                    and event.get("step_id")
+                    and event["step_id"] not in terminal_at
+                    and event.get("generated_at")
+                ):
+                    try:
+                        terminal_at[event["step_id"]] = datetime.fromisoformat(
+                            event["generated_at"].replace("Z", "+00:00")
+                        )
+                    except ValueError:
+                        pass
             if not batch.has_more or batch.next_sequence <= after:
                 break
             after = batch.next_sequence
@@ -1023,12 +1043,13 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                     f"({step.step_execution_id})"
                 )
                 if step.started_at is not None:
-                    end = step.finished_at or now
+                    frozen = step.finished_at or terminal_at.get(step.step_id)
+                    end = frozen or now
                     elapsed = (end - step.started_at).total_seconds()
                     line += f" elapsed {format_duration(elapsed)}"
                     if step.timeout_seconds is not None:
                         line += f" · limit {format_duration(step.timeout_seconds)}"
-                        if step.finished_at is None:
+                        if frozen is None:
                             remaining = step.timeout_seconds - elapsed
                             if remaining > 0:
                                 line += f" · remaining {format_duration(remaining)}"
