@@ -6,7 +6,6 @@ import { GameTapeObservabilityReceipt } from "@/features/game-tape/components/Ga
 import { GameTapeConfiguration } from "@/features/game-tape/components/GameTapeConfiguration";
 import { GameTapeTeamOverview } from "@/features/game-tape/components/GameTapeTeamOverview";
 import { GameTapeCampaignJournal } from "@/features/game-tape/components/GameTapeCampaignJournal";
-import { GameTapeStatus } from "@generated/enums";
 import type { GameTape } from "@generated/models";
 import { runLineage } from "@/domain/presentation/runProvenance";
 import {
@@ -23,11 +22,13 @@ const SUMMARY_REPOSITORY_PAGE_SIZE = 50;
 export function GameTapeSummary({ tape, compact = false }: { tape: GameTape; compact?: boolean }) {
   const { t } = useTranslation();
   const summary = tape.summary;
+  // Canonical issue_focus is the only failure authority; never
+  // re-derive failures by scanning raw Step statuses.
   const firstIssue = tape.issue_focus?.[0] ?? null;
-  const failedContext = tape.repositories.flatMap((repository) => (repository.steps ?? []).map((step) => ({ repository, step })))
-    .find(({ step }) => step.status === GameTapeStatus.FAILED || step.status === GameTapeStatus.INTERRUPTED || step.status === GameTapeStatus.ATTENTION_REQUIRED);
   const failureAnswer = firstIssue?.message
-    ?? (failedContext ? `${failedContext.repository.repository.name} → ${failedContext.step.step_id}` : t("gameTape.summary.noFailure"));
+    ?? (firstIssue
+      ? [firstIssue.repository_name, firstIssue.step_id, firstIssue.code].filter(Boolean).join(" → ")
+      : t("gameTape.summary.noFailure"));
   const executionReference = gameTapeExecutionReference(tape);
   return <div className="game-tape-summary">
     <section className="game-tape-summary__answer" aria-label={t("gameTape.summary.answerTitle")}>
