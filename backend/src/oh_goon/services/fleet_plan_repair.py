@@ -41,6 +41,7 @@ from oh_goon.core.models.agent_review import (
     review_wire_record,
 )
 from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
+from oh_goon.core.models.diagnosis import DiagnosisRecord
 from oh_goon.core.models.execution_lock_models import LockedExternalArtifact
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
 from oh_goon.core.models.fleet_plan import (
@@ -274,6 +275,62 @@ def repair_attempt_decision(
     if not _has_feedback(retest, steps.feedback_name):
         return Stop.FEEDBACK_UNAVAILABLE
     return None
+
+
+def diagnosis_from_adjudication(
+    adjudication: AgentAdjudicationRecord,
+    reviews: tuple[AgentReviewRecord, ...],
+    *,
+    failure_ref: str,
+    reproduction_ref: str,
+    candidate_ref: str,
+    write_roots: tuple[str, ...],
+) -> DiagnosisRecord | None:
+    """Bind a verified adjudication to a confirmed repair diagnosis.
+
+    Review-driven repair has no failed Run: the adjudication Run is
+    the failure_ref and the review Run is the reproduction. Only
+    repair-admitted findings contribute, and the proposed scope is
+    the write roots actually containing their evidence, so the
+    existing diagnosis gate still confines write authority.
+    Returns None when no admitted finding evidence falls inside the
+    authorized write roots; the gate then fails closed.
+    """
+    admitted = {
+        (d.reviewer, d.finding_id)
+        for d in adjudication.dispositions
+        if d.decision == "repair"
+    }
+    if not admitted:
+        return None
+    roots: set[str] = set()
+    evidence_refs: list[str] = []
+    for review in reviews:
+        for finding in review.findings:
+            if (review.reviewer, finding.finding_id) not in admitted:
+                continue
+            evidence_refs.append(finding.finding_id)
+            for item in finding.evidence:
+                rel = item.path.removeprefix("repo/")
+                for root in write_roots:
+                    if rel == root or rel.startswith(root.rstrip("/") + "/"):
+                        roots.add(root)
+    if not roots:
+        return None
+    expectations = " ".join(
+        entry.regression_expectation for entry in adjudication.queue
+    )[:2000]
+    return DiagnosisRecord(
+        failure_ref=failure_ref,
+        candidate_ref=candidate_ref,
+        classification="product",
+        reproduction_ref=reproduction_ref,
+        evidence_refs=tuple(evidence_refs[:32]),
+        responsible_owner="campaign-adjudication",
+        proposed_scope=tuple(sorted(roots)),
+        disposition="confirmed",
+        expected_verification=expectations or "Regression review of admitted findings.",
+    )
 
 
 def _has_feedback(step: PlanStepExecution, name: str) -> bool:

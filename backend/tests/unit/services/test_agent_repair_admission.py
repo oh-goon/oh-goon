@@ -114,6 +114,83 @@ def test_unsafe_loop_shape_is_refused_before_execution(tmp_path, monkeypatch, at
     assert not (tmp_path / "calls").exists()
 
 
+def test_diagnosis_from_adjudication_scopes_to_evidence_roots():
+    from oh_goon.core.models.agent_review import (
+        AgentAdjudicationRecord,
+        AgentReviewRecord,
+        FindingDisposition,
+        RepairQueueEntry,
+        ReviewEvidence,
+        ReviewFinding,
+    )
+    from oh_goon.services.fleet_plan_repair import diagnosis_from_adjudication
+
+    evidence = ReviewEvidence(
+        path="repo/backend/src/oh_goon/scout/findings.py",
+        sha256="a" * 64,
+        line=241,
+    )
+    review = AgentReviewRecord(
+        reviewer="semantic-redecision.agent",
+        candidate_identity="candidate-1",
+        scope_identity="scope-1",
+        skill_identity="skill-1",
+        verdict="FINDING",
+        summary="duplicated sets",
+        reviewed_paths=["repo/backend/src/oh_goon/scout/findings.py"],
+        findings=[
+            ReviewFinding(
+                finding_id="dup-sets",
+                explanation="duplicated",
+                evidence=[evidence],
+            )
+        ],
+    )
+    adjudication = AgentAdjudicationRecord(
+        candidate_identity="candidate-1",
+        scope_identity="scope-1",
+        dispositions=[
+            FindingDisposition(
+                reviewer="semantic-redecision.agent",
+                finding_id="dup-sets",
+                decision="repair",
+                rationale="centralize",
+            )
+        ],
+        queue=[
+            RepairQueueEntry(
+                queue_id="q1",
+                findings=[{"reviewer": "semantic-redecision.agent", "finding_id": "dup-sets"}],
+                rationale="single owner",
+                regression_expectation="both paths agree",
+            )
+        ],
+    )
+    diagnosis = diagnosis_from_adjudication(
+        adjudication,
+        (review,),
+        failure_ref="adjudicate-run",
+        reproduction_ref="review-run",
+        candidate_ref="candidate-1",
+        write_roots=("backend/src", "frontend/src"),
+    )
+    assert diagnosis is not None
+    assert diagnosis.disposition == "confirmed"
+    assert diagnosis.proposed_scope == ("backend/src",)
+    assert diagnosis.failure_ref == "adjudicate-run"
+    assert diagnosis.reproduction_ref == "review-run"
+    # Evidence outside every write root fails closed.
+    outside = diagnosis_from_adjudication(
+        adjudication,
+        (review,),
+        failure_ref="adjudicate-run",
+        reproduction_ref="review-run",
+        candidate_ref="candidate-1",
+        write_roots=("frontend/src",),
+    )
+    assert outside is None
+
+
 def test_saved_incompatible_plan_requires_explicit_re_resolution():
     payload = (
         Path(__file__).resolve().parents[2] / "fixtures/agent_repair_legacy_plan43.json"
