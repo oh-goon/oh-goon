@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 
 import pytest
 
@@ -12,17 +13,21 @@ def constrain_input_pipe(monkeypatch: pytest.MonkeyPatch, *, marker: bytes) -> d
     import fcntl
 
     original_write = os.write
-    selected_fd: int | None = None
+    selected: tuple[int, os.stat_result] | None = None
     observed = {"partial": 0, "blocked": 0}
 
     def write(descriptor: int, data: bytes | memoryview) -> int:
-        nonlocal selected_fd
-        if selected_fd is None:
+        nonlocal selected
+        if selected is None:
             if marker not in bytes(data):
                 return original_write(descriptor, data)
-            selected_fd = descriptor
+            info = os.fstat(descriptor)
+            if not stat.S_ISFIFO(info.st_mode) or os.get_blocking(descriptor):
+                return original_write(descriptor, data)
             fcntl.fcntl(descriptor, fcntl.F_SETPIPE_SZ, 4096)
-        if descriptor != selected_fd:
+            selected = descriptor, info
+        # The command closes stdin before the patch expires. Its number can be reused.
+        elif descriptor != selected[0] or not os.path.samestat(selected[1], os.fstat(descriptor)):
             return original_write(descriptor, data)
         try:
             count = original_write(descriptor, data)
