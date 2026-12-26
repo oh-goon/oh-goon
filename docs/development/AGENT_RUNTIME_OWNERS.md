@@ -35,6 +35,13 @@ Missing, stale or incomplete producer facts remain qualified or cause existing
 conservative policy/refusal. Neither a native session nor an execution diagnostic
 may reconstruct the missing repository meaning.
 
+For [managed Pi continuity](AGENT_HARNESS_COMPATIBILITY.md#managed-pi-persistence-evidence),
+the CLI resolves the prior Run reference. Fleet admission and the original
+Journal check repository effects and writer eligibility. Pi owns history and
+compaction. The Step retains tool evidence while Game Tape omits private
+events. Each new Run has its own verification outcome. This scope supersedes
+earlier ephemeral-only observations for this profile.
+
 ## Two different loops
 
 Oh-Goon owns the outer workflow. Findings can lead to adjudication and a
