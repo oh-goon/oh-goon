@@ -39,6 +39,41 @@ _FINAL_ENTRIES_PREFIX = (
 _TOOL_EVENTS = frozenset(("tool_execution_start", "tool_execution_update", "tool_execution_end"))
 _TOOL_CALL_TRACKING_OVERHEAD_BYTES = 128
 
+# Loaded explicitly from the Step's read-only control mount. Pi calls these
+# hooks before replacing a session or moving to a different branch. Clone is
+# a fork at the current leaf. Ordinary appends and compaction can advance it.
+PI_SESSION_GUARD = """
+export default function fixedSession(pi) {
+    const refuse = () => ({ cancel: true });
+    pi.on("session_before_switch", refuse);
+    pi.on("session_before_fork", refuse);
+    pi.on("session_before_tree", refuse);
+
+    pi.on("session_start", (_event, ctx) => {
+        const session = ctx.sessionManager;
+        const id = session.getSessionId();
+        const file = session.getSessionFile();
+        const directory = session.getSessionDir();
+        const unchanged = current => {
+            const manager = current.sessionManager;
+            if (manager.getSessionId() === id && manager.getSessionFile() === file
+                && manager.getSessionDir() === directory) return true;
+            // Withdraw readiness. The relay rejects further status changes.
+            current.ui.setStatus("oh-goon:fixed-session", undefined);
+            current.abort();
+            return false;
+        };
+        pi.on("session_before_compact", (_event, current) => {
+            if (!unchanged(current)) return refuse();
+        });
+        pi.on("tool_call", (_call, current) => {
+            if (!unchanged(current)) return { block: true, reason: "Managed Pi session changed" };
+        });
+        ctx.ui.setStatus("oh-goon:fixed-session", id);
+    });
+}
+"""
+
 
 def _observe_saved_tool_entry(entry: object, pending: dict[str, str]) -> bool:
     """Check the native append's tool identities without consuming tool data."""
@@ -130,6 +165,7 @@ class PiRpcControl:
         self._state_seen = False
         self._entries_seen = False
         self._session_id: str | None = None
+        self._guard_session_id: str | None = None
         self._leaf_id: str | None = None
         self._save_observation: PiSessionSaveObservation | None = None
         self._active_tool_calls: dict[str, int] = {}
@@ -191,7 +227,7 @@ class PiRpcControl:
         with self._lock:
             return (
                 (self._session_id, self._leaf_id)
-                if self._state_seen and self._entries_seen and self._session_id is not None
+                if self._prompt_sent and self._session_id is not None
                 else None
             )
 
@@ -263,7 +299,24 @@ class PiRpcControl:
             return None
         if value["type"] in {PI_SESSION_OBSERVATION_RECORD, PI_SESSION_REFUSAL_RECORD}:
             self._fail("Pi RPC child emitted a relay-owned control record")
+        if self._persistent and value["type"] == "extension_error":
+            self._fail("Persistent Pi session guard failed")
         if value["type"] == "extension_ui_request":
+            # The fixed startup notification requires no UI response. Never
+            # forward it, accept another interaction or allow re-registration.
+            guarded = value.get("statusText")
+            if (
+                self._persistent
+                and self._guard_session_id is None
+                and not self._answered
+                and value.get("method") == "setStatus"
+                and value.get("statusKey") == "oh-goon:fixed-session"
+                and value.keys() == {"type", "method", "id", "statusKey", "statusText"}
+                and isinstance(guarded, str)
+                and 0 < len(guarded) <= 256
+            ):
+                self._guard_session_id = guarded
+                return None
             self._fail("Pi RPC extension interaction is not qualified in headless execution")
         if (
             value["type"]
@@ -457,6 +510,15 @@ class PiRpcControl:
                 )
         self._close_after_final_responses()
         if self._state_seen and self._entries_seen and not self._prompt_sent:
+            if self._persistent and self._guard_session_id != self._session_id:
+                self._fail(
+                    "Persistent Pi session guard did not confirm the selected session",
+                    refusal=(
+                        PiSessionRefusalCode.NATIVE_CONFIGURATION_MISMATCH
+                        if self._guard_session_id is None
+                        else PiSessionRefusalCode.IDENTITY_MISMATCH
+                    ),
+                )
             self._prompt_sent = True
             self._requests["oh-goon:prompt"] = "prompt"
             self._outbox.append(self._prompt)

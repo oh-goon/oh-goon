@@ -90,6 +90,21 @@ removed; it is not current MCP conformance evidence. The supported probe supplie
 no native credential/configuration mount and proves no live model quality,
 complete native-store exclusion or CLI cancellation.
 
+To check the persistent session guard, select a public Pi 1.3.0 or 1.4.0
+release as above. Export both variables and run these Linux Bubblewrap cases
+with synthetic providers from the repository root.
+
+```sh
+uv run --offline --frozen --no-sync --project backend pytest -q -m certification \
+  backend/tests/integration/services/test_native_pi_session_protocol.py::test_installed_pi_refuses_session_replacement_during_turn_and_after_abort \
+  backend/tests/integration/services/test_native_pi_session_journey.py::test_installed_pi_active_continuation_fences_second_controller_through_cancel \
+  backend/tests/integration/services/test_native_pi_configuration.py::test_installed_pi_continuation_enforces_current_native_policy
+```
+
+The first case exercises live RPC refusals and a delayed switch after abort.
+The others exercise the actual worker, Journal and managed configuration.
+The remaining version-specific protocol tests retain their own selection.
+
 The separate OpenCode service probes use synthetic private state and no model.
 They establish authenticated readiness, matching original process identity,
 client closure preserving a running service, and original-owner cancellation.

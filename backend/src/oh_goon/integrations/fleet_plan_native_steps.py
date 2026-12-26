@@ -92,7 +92,7 @@ from oh_goon.integrations.agent_pi_notes import (
     PiNoteChannel,
     pi_notes_arguments,
 )
-from oh_goon.integrations.agent_pi_rpc import PiRpcContinuation, pi_broker_api
+from oh_goon.integrations.agent_pi_rpc import PI_SESSION_GUARD, PiRpcContinuation, pi_broker_api
 from oh_goon.integrations.agent_review_execution import (
     accept_agent_phase_output,
     agent_phase_output_contract,
@@ -933,6 +933,9 @@ def execute_native_agent_step(
                 )
             session_options: tuple[str, ...] = ()
             if writer is not None:
+                guard = control / "fixed-session.mjs"
+                _write_private(guard, PI_SESSION_GUARD.encode("utf-8"))
+                invocation = replace(invocation, argv=(*invocation.argv, "--extension", str(guard)))
                 if writer.prior_native is None:
                     session_options = ("--pi-session-new",)
                 else:
