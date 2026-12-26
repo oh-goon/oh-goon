@@ -872,6 +872,13 @@ class NativeAgentEventParser:
                 self._settled = True
                 self._observe("agent", "step_finish")
             elif event_type == "tool_use":
+                # Text before a tool call is commentary, not the role
+                # payload: the typed phase acceptor requires final_text to
+                # be exactly one JSON object. Keep only text emitted after
+                # the last tool call, as the Pi branch already does.
+                self._set_final_text("")
+                self._opencode_has_text = False
+                self._opencode_completed_text = False
                 self._observe(
                     "tool", "tool_use", part.get("id") if isinstance(part, dict) else None
                 )
