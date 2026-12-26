@@ -149,7 +149,10 @@ def _validate_capture_and_binding(
     capture.verify()
     if candidate_identity != capture.repository.content_identity:
         raise _fail("candidate identity does not bind to the captured repository")
-    if expected_capture_identity is not None and expected_capture_identity != capture.capture_identity:
+    if (
+        expected_capture_identity is not None
+        and expected_capture_identity != capture.capture_identity
+    ):
         raise _fail("expected capture identity does not bind to the capture")
     members = tuple(
         BlindSnapshotMember(path=item.path, sha256=item.sha256, bytes=len(item.data))
@@ -205,7 +208,9 @@ def prepare_blind_snapshot(
     is removed and the destination is never created.
     """
     capture_identity, repository_content_identity = _validate_capture_and_binding(
-        capture, candidate_identity=candidate_identity, expected_capture_identity=expected_capture_identity
+        capture,
+        candidate_identity=candidate_identity,
+        expected_capture_identity=expected_capture_identity,
     )
     resolved = _require_preparable_destination(destination)
     members = tuple(
@@ -389,20 +394,31 @@ def verify_blind_snapshot(
     manifest = _parse_manifest(destination)
     if manifest["candidate_identity"] != expected_candidate_identity:
         raise _fail("prepared target is bound to a different candidate")
-    if expected_capture_identity is not None and manifest["capture_identity"] != expected_capture_identity:
+    if (
+        expected_capture_identity is not None
+        and manifest["capture_identity"] != expected_capture_identity
+    ):
         raise _fail("prepared target is bound to a different capture")
     members = tuple(
-        BlindSnapshotMember(path=str(entry["path"]), sha256=str(entry["sha256"]), bytes=int(entry["bytes"]))
+        BlindSnapshotMember(
+            path=str(entry["path"]), sha256=str(entry["sha256"]), bytes=int(entry["bytes"])
+        )
         for entry in manifest["members"]
     )
-    if _snapshot_digest(
-        candidate_identity=str(manifest["candidate_identity"]),
-        capture_identity=str(manifest["capture_identity"]),
-        repository_content_identity=str(manifest["repository_content_identity"]),
-        members=members,
-    ) != manifest["snapshot_digest"]:
+    if (
+        _snapshot_digest(
+            candidate_identity=str(manifest["candidate_identity"]),
+            capture_identity=str(manifest["capture_identity"]),
+            repository_content_identity=str(manifest["repository_content_identity"]),
+            members=members,
+        )
+        != manifest["snapshot_digest"]
+    ):
         raise _fail("blind snapshot digest does not bind the manifest members")
-    if expected_snapshot_digest is not None and manifest["snapshot_digest"] != expected_snapshot_digest:
+    if (
+        expected_snapshot_digest is not None
+        and manifest["snapshot_digest"] != expected_snapshot_digest
+    ):
         raise _fail("prepared target has a different snapshot digest")
     found = _walk_prepared_tree(destination)
     expected_paths = {item.path for item in members} | {MANIFEST_NAME}

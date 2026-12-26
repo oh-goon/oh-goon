@@ -20,6 +20,17 @@ from oh_goon.core.models.fleet_plan import (
 if TYPE_CHECKING:
     from oh_goon.core.models.fleet_plan import ResolvedFleetPlan
 
+REVIEW_PHASE_ROLES: dict[str, AgentResultRole] = {
+    "review": "review",
+    "adjudicate": "adjudication",
+    "repair": "proposal",
+}
+PROVIDER_HARNESSES: dict[AgentResultRole, str] = {
+    "review": "provider-review",
+    "adjudication": "provider-adjudicate",
+    "proposal": "provider-proposal",
+}
+
 IMPLEMENTATION_PHASES = ("implementation", "verification", "review")
 PHASES = ("review", "adjudicate", "repair", "regression", "verification")
 
@@ -37,16 +48,11 @@ def agent_phase_role(step: PlanStep | ResolvedPlanStep) -> AgentResultRole | Non
         if step.workload.harness == "native":
             return step.workload.role
         harness: str = step.workload.harness
-    elif step.harness == "native":
+    elif step.harness in {"native", "selected"}:
         return step.role
     else:
         harness = step.harness
-    roles: dict[str, AgentResultRole] = {
-        "provider-review": "review",
-        "provider-adjudicate": "adjudication",
-        "provider-proposal": "proposal",
-    }
-    return roles.get(harness)
+    return next((role for role, name in PROVIDER_HARNESSES.items() if name == harness), None)
 
 
 def agent_review_phases(plan: ResolvedFleetPlan) -> dict[str, tuple[str, ...]]:
@@ -92,8 +98,8 @@ def validate_agent_phase_steps(
     if order != sorted(order):
         raise FleetPlanInvalid("Agent phases must follow " + ", ".join(phases) + " order")
     for phase, role in (
-        ("review", "review"),
-        ("adjudicate", "adjudication"),
+        ("review", REVIEW_PHASE_ROLES["review"]),
+        ("adjudicate", REVIEW_PHASE_ROLES["adjudicate"]),
         ("implementation", "report"),
     ):
         if any(agent_phase_role(steps[item]) != role for item in selected.get(phase, ())):
@@ -112,7 +118,7 @@ def validate_agent_phase_steps(
         repair = [steps[item] for item in selected["repair"]]
         if (
             len(repair) != 2
-            or agent_phase_role(repair[0]) != "proposal"
+            or agent_phase_role(repair[0]) != REVIEW_PHASE_ROLES["repair"]
             or repair[1].kind != "command"
         ):
             raise FleetPlanInvalid(

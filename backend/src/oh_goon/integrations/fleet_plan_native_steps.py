@@ -78,6 +78,7 @@ from oh_goon.integrations.agent_inference_broker import (
 )
 from oh_goon.integrations.agent_inference_relay import model_inference_relay
 from oh_goon.integrations.agent_native_execution import (
+    OPENCODE_PACKAGES,
     NativeAgentCommand,
     NativeAgentEventParser,
     NativeAgentEvents,
@@ -338,11 +339,6 @@ def _bootstrap(
     environment = dict(command.environment)
     environment["OH_GOON_NATIVE_BROKER_KEY"] = "oh-goon-local"
     if selected.agent == "opencode":
-        packages = {
-            "openai-chat-completions": "@opencode/ai/providers/openai-compatible",
-            "openai-responses": "@opencode/ai/providers/openai-compatible/responses",
-            "anthropic-messages": "@opencode/ai/providers/anthropic-compatible",
-        }
         native = directory / "opencode-bootstrap"
         native.mkdir()
         content = {
@@ -351,7 +347,7 @@ def _bootstrap(
                 "oh-goon": {
                     "name": "Approved inference",
                     "env": ["OH_GOON_NATIVE_BROKER_KEY"],
-                    "package": packages[api],
+                    "package": OPENCODE_PACKAGES[api],
                     "settings": {"baseURL": base_url + "/v1", "transport": "http"},
                     "models": {"approved": {"modelID": model, "name": model}},
                 }

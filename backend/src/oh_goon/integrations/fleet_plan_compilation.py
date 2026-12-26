@@ -515,9 +515,7 @@ def _normalize_template_fields(normalized: dict[str, Any], *, source: str = "Goo
     raw_requires = normalized.pop("requires", None)
     if raw_requires is not None:
         if not isinstance(raw_requires, dict) or set(raw_requires) != {"env"}:
-            raise FleetPlanInvalid(
-                f"Invalid {source}: requires declares only an env list"
-            )
+            raise FleetPlanInvalid(f"Invalid {source}: requires declares only an env list")
         entries = raw_requires["env"]
         if not isinstance(entries, list) or not entries:
             raise FleetPlanInvalid(f"Invalid {source}: requires.env must be a non-empty list")
@@ -533,7 +531,9 @@ def _normalize_template_fields(normalized: dict[str, Any], *, source: str = "Goo
             if "sensitive" in entry and not isinstance(entry["sensitive"], bool):
                 raise FleetPlanInvalid(f"Invalid {source}: requires.env sensitive must be boolean")
             if entry["name"] in seen:
-                raise FleetPlanInvalid(f"Invalid {source}: duplicate requires.env name {entry['name']}")
+                raise FleetPlanInvalid(
+                    f"Invalid {source}: duplicate requires.env name {entry['name']}"
+                )
             seen.add(entry["name"])
             normalized_entries.append(
                 {"name": entry["name"], "sensitive": entry.get("sensitive", False)}

@@ -226,9 +226,6 @@ def exercise_regression_recovery(
                 *composite["goons"][4:],
             ]
             package = root / "goons/agents/single-review-loop"
-            if native_agent is not None:
-                for edge in composite["goons"]:
-                    edge["from"] = Path(os.path.relpath(root / "native-goons", package)).as_posix()
             package.mkdir(parents=True)
             (package / "goon.yml").write_text(yaml.safe_dump(composite, sort_keys=False))
             (package / "README.md").write_text("# agents/single-review-loop\n")

@@ -52,7 +52,9 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
     }
     result = subprocess.run(["git", *args], cwd=cwd, env=env, text=True, capture_output=True)
     if check and result.returncode != 0:
-        raise AssertionError(f"git {' '.join(args)} failed in {cwd}:\n{result.stdout}\n{result.stderr}")
+        raise AssertionError(
+            f"git {' '.join(args)} failed in {cwd}:\n{result.stdout}\n{result.stderr}"
+        )
     return result
 
 
@@ -263,7 +265,9 @@ def test_preparation_refuses_excluded_members_in_hand_built_capture(tmp_path: Pa
         destination = tmp_path / f"blind-{name}"
         with pytest.raises(FleetPlanInvalid):
             prepare_blind_snapshot(
-                capture, destination=destination, candidate_identity=capture.repository.content_identity
+                capture,
+                destination=destination,
+                candidate_identity=capture.repository.content_identity,
             )
         assert not destination.exists(), name
 
@@ -328,7 +332,9 @@ def test_verify_rejects_manifest_tampering(tmp_path: Path) -> None:
     )
     manifest = json.loads((destination / MANIFEST_NAME).read_text(encoding="utf-8"))
     manifest["candidate_identity"] = "forged-candidate"
-    (destination / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (destination / MANIFEST_NAME).write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
     with pytest.raises(FleetPlanInvalid):
         verify_blind_snapshot(
             destination, expected_candidate_identity=capture.repository.content_identity

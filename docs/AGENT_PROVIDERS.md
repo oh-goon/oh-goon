@@ -1,6 +1,14 @@
 # Agent provider configuration
 
-Oh-Goon defaults to the installed Codex CLI for managed coding tasks. Save the trusted local sign-in profile below as `default_native_profile` once, then run tasks without repeating `--agent` or `--profile`. Codex retains authentication, refresh and native session authority. No API key or local model server is needed for that profile. OpenCode, Pi and managed API connections remain explicit choices. Direct OpenAI API connections use API keys.
+Choose an execution profile and a permitted harness. For an unspecified harness
+the preference is OpenCode, Pi, then Codex. An explicit selection or a profile
+limited to one harness takes precedence. Selection happens once before execution.
+Changing a harness requires a fresh admission.
+
+A native executable, its login and an HTTP provider are separate choices.
+A managed profile uses the connection selected in the provider catalog. A
+[Codex sign-in profile](#use-an-existing-codex-sign-in) uses Codex-owned
+authentication. Neither choice gives an Agent access to the other's secrets.
 
 Native selection resolves before FleetRun admission and remains frozen through
 the original Step/Attempt. CLI and owned-service transports share the same
@@ -64,11 +72,11 @@ start/sync commands, whether the
 observed version matches the service qualification pin
 (`service_version_qualified`; Codex service `0.164.0`, OpenCode
 service `2.1.2`), and a presence-only readiness verdict per harness:
-`ready` is true only when the executable and version are observed
-and at least one profile's backend requirement (Bubblewrap overlay)
-and auth presence check out. Each harness also lists its supported
-`modes` and explicit `blockers` (missing executable, no profile,
-overlay or auth gaps) so the next action is unambiguous. Both
+`ready` checks the executable, version and local credential prerequisites.
+A key file can exist while the provider refuses the key. Warmup sends no
+provider request. Bubblewrap overlay support is a capability observation.
+The isolated execution owner can use its private copy when overlay support
+is unavailable. Each harness lists supported `modes` and `blockers`. Both
 commands lead with a single `DECISION` verdict — `run`, `fix`,
 `setup`, or `install` — naming the harness, profile, and exact
 next command. It never
@@ -109,7 +117,35 @@ its qualified service version and grants when a Run is admitted. Setup retains
 the current native model/configuration contract; it does not read settings to
 guess these protected connection choices.
 
-For Pi, OpenCode or broker-backed Codex, first configure a model/provider profile.
+### OpenCode model selection
+
+For a supported OpenCode global configuration, use the installed executable
+and the existing managed broker.
+
+```sh
+oh-goon agent setup opencode --profile review --mode managed \
+  --workspace-root /approved/repositories --no-input --json
+```
+
+Setup reads one user-level `opencode.json` or `opencode.jsonc` from the
+OpenCode XDG configuration directory, or `~/.opencode/opencode.json`. It
+binds the selected model alias, underlying model ID, supported provider
+package, base URL and a single named credential environment variable.
+`--api-key-env NAME` selects a reference explicitly. The broker reads the
+credential at execution. Setup never stores the inline key or exports a
+native login. A local login alone cannot authenticate a managed request.
+
+For multiple configuration sources, overrides, unsupported provider settings
+or a separately managed connection, choose `--inference-profile NAME`
+explicitly. This selects the approved catalog entry without importing any
+OpenCode settings. Setup records the source of the selection. Existing
+profiles keep their admitted connection. After a configuration change,
+resolve a new selection before launching new work.
+
+### Explicit managed connection
+
+For Pi, broker-backed Codex or a separately selected OpenCode provider,
+configure a model in the same catalog first.
 For example, create a new managed catalog, then bind its `models.approved-code`
 connection to a Pi execution profile:
 
@@ -161,7 +197,7 @@ do not transfer to a newly authored profile.
 
 ## Run a native coding agent
 
-`oh-goon ai` runs the installed Codex CLI through the existing Fleet
+`oh-goon ai` runs the selected native implementation through the existing Fleet
 Run and Step lifecycle. `oh-goon-ai` is the same command with `ai` supplied.
 Select a configured execution profile and start from a Git repository root, or
 select the repository explicitly. The first command uses the default
@@ -173,12 +209,12 @@ oh-goon ai --config providers.json --prompt-file task.txt --headless --verify "p
 oh-goon ai --agent pi --config managed-providers.json --profile company-pi --prompt-file task.txt --headless
 ```
 
-Omitting `--agent` selects `codex`; an explicit `--agent` is preserved. `--profile`
-overrides the catalog's `default_native_profile`. If neither selects a profile,
-the built-in `isolated-managed` profile applies. Agent selection does not discover
-native authentication or start a model server. New native `init` selections also name Codex
-with the `isolated-managed` profile; existing `run.yml` selections stay explicit.
-Missing configuration fails before work.
+`--profile` overrides the catalog's `default_native_profile`. With neither,
+the built-in `isolated-managed` profile uses the catalog's default managed
+model. An explicit `--agent` must be allowed by the selected profile.
+Pi session and candidate operations require Pi. New native workflow drafts
+select OpenCode with `isolated-managed`. Existing workflows keep their
+explicit choices. A failed request never selects a different recipient.
 
 For a read-only review, use an explicitly configured managed review profile and
 select the Skill you want to apply. For example, with the managed Pi profile

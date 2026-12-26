@@ -334,8 +334,7 @@ class FleetPlanResolver:
                 raise FleetPlanInvalid(
                     "Agent Goons require environment variables that no step "
                     "imports and that are not provider credential names, so "
-                    "they would not be visible inside execution: "
-                    + ", ".join(sorted(unpropagated))
+                    "they would not be visible inside execution: " + ", ".join(sorted(unpropagated))
                 )
             authored_session = graph.validate_agent_selection(
                 native_selected=native_agent is not None,

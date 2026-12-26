@@ -23,7 +23,7 @@ from oh_goon.cli_plan_diagnostics import pi_prior_run_readback
 from oh_goon.cli_result import CliTermination, record_cli_cleanup_failure
 from oh_goon.core.errors import FleetDomainError, RepositoryEffectQuarantined
 from oh_goon.core.models.agent_providers import (
-    DEFAULT_NATIVE_AGENT,
+    NATIVE_AGENT_PREFERENCE,
     AgentProviderError,
     AgentProvidersConfig,
     PiSessionHostPreflightUnavailable,
@@ -115,9 +115,8 @@ def add_ai_command[_Parser: argparse.ArgumentParser](
     parser = subparsers.add_parser("ai", help="Run a native coding agent through a managed Run")
     parser.add_argument(
         "--agent",
-        default=DEFAULT_NATIVE_AGENT,
-        choices=("opencode", "pi", "codex"),
-        help="Native coding agent (default: codex)",
+        choices=NATIVE_AGENT_PREFERENCE,
+        help="Native coding agent (otherwise use the selected profile in preference order)",
     )
     parser.add_argument(
         "--profile", help="Native execution profile; otherwise use the catalog default"
@@ -241,7 +240,7 @@ def _isolation(selected: ResolvedNativeAgent) -> ProcessIsolationBackend | None:
 
 def resolve_native_cli_selection(
     *,
-    agent: str,
+    agent: str | None,
     profile: str | None,
     workspace: Path,
     config_file: Path | None,
@@ -334,6 +333,8 @@ def run_ai_command(args: argparse.Namespace) -> int:
         if len(choices) > 1:
             raise PiSessionSelectionError("Select one Pi session with --session")
         session = PiSessionIntent.from_selector(choices[0]) if choices else None
+        if args.agent is None and (session is not None or candidate):
+            args.agent = "pi"
         if review:
             if args.interactive or args.verify:
                 raise _NativeCliRequirementError("REVIEW_MODE_UNAVAILABLE")
@@ -341,12 +342,13 @@ def run_ai_command(args: argparse.Namespace) -> int:
                 raise PiSessionSelectionError("A read-only review requires a fresh session")
             if args.agent == "pi" and session is None:
                 session = PiSessionIntent(mode="ephemeral")
-        require_pi_session_execution(
-            session,
-            agent=args.agent,
-            interactive=args.interactive,
-            handoff=args.handoff_from is not None,
-        )
+        if session is not None:
+            require_pi_session_execution(
+                session,
+                agent=args.agent,
+                interactive=args.interactive,
+                handoff=args.handoff_from is not None,
+            )
         if session is not None and session.persistent and candidate:
             raise PiSessionSelectionError("Persistent Pi sessions require the direct repository")
         interactive = False if review or session is not None else _interactive(args)
@@ -369,6 +371,7 @@ def run_ai_command(args: argparse.Namespace) -> int:
             session=session,
             role=role,
         )
+        args.agent = selected.agent
         if candidate:
             from oh_goon.core.errors import FleetPlanInvalid
             from oh_goon.services.fleet_plan_candidate import require_native_candidate_selection

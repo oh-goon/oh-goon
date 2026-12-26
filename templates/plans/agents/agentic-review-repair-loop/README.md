@@ -21,7 +21,8 @@ inputs:
   regression_command: scripts/regression
   verification_command: scripts/verify
 agent:
-  model_profile: local
+  implementation: opencode
+  profile: opencode-managed
   acceptance: agentic-review
   repository_root: /approved/repositories
   skill_root: .
@@ -34,10 +35,15 @@ repair:
 
 ```sh
 oh-goon workflow inspect ./workflow/run.yml
-oh-goon workflow validate ./workflow/run.yml
 oh-goon workflow prepare ./workflow/run.yml
+oh-goon workflow validate ./workflow/run.yml
 oh-goon run ./workflow/run.yml --authorize-repair
 ```
+
+The same Plan accepts Pi, Codex or a direct provider. Change the selected
+implementation and profile, or replace both fields with `model_profile` for
+a direct provider. Prepare a new lock before execution. The declared roles
+and phase order remain unchanged.
 
 **Expected outputs:** Linked Run/candidate records, native regression results and final verification; model CLEAN/repair claims alone do not prove success.
 

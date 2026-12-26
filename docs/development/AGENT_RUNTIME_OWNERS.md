@@ -89,6 +89,13 @@ its projection. The same [campaign service](../../backend/src/oh_goon/services/f
 owns linked admissions from either ingress. A new viewer consumes these facts
 without starting work or interpreting process exits.
 
+For a swappable read-only role, declare `harness: selected` on the existing
+Agent Step. [Step resolution](../../backend/src/oh_goon/services/fleet_plan_step_resolution.py)
+binds the role, implementation and recipient once before capture. Native and
+direct provider campaigns share the shipped Plan, phase imports and checks.
+Exercise both selections in tests against the same authored bytes. A test
+that rewrites the Goons to switch harnesses misses selection failures.
+
 For readback, use `FleetRunControlPlane.agent_campaign` for one decision and its
 linked Runs, `implementation_progress` for the selected declaration and candidate,
 and `run_timeline` for timeline renderers. Extend [Game Tape](GAME_TAPE.md)

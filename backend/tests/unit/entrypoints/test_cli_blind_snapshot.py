@@ -212,9 +212,7 @@ def test_blind_snapshot_fails_closed_without_agent_capture(
     )
     destination = tmp_path / "blind"
 
-    assert (
-        main(["workflow", "prepare", str(selected), "--blind-snapshot", str(destination)]) == 2
-    )
+    assert main(["workflow", "prepare", str(selected), "--blind-snapshot", str(destination)]) == 2
     assert not destination.exists()
     assert not selected.with_name("goon.lock").exists()
 

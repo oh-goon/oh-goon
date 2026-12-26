@@ -16,6 +16,6 @@ Set `target.repository` and caller choices in `workflow/run.yml`. [`goon.yml`](g
 
 **Result:** Typed findings with their original evidence and scope limits.
 
-Read-only Agent. `repo`, `skill`, `goal` and `acceptance` select the captured source and task. The invocation selects a provider profile; the Skill grants no effects. Returns a typed candidate-, scope- and Skill-bound record. Import this Goon repeatedly with different Skills and occurrence aliases.
+Read-only Agent. `repo`, `skill`, `goal` and `acceptance` select the captured source and task. The invocation selects a native implementation and profile or a direct model profile. The Skill grants no effects. Returns a typed candidate-, scope- and Skill-bound record. Import this Goon repeatedly with different Skills and occurrence aliases.
 
-For a single review, import this Goon in a verification Plan, bind `skill` and select source roots, acceptance and provider profile in the same `run.yml` used for `workflow prepare` and `run`. Loop limits are needed only when the Plan declares phases. See [Agent Skills](../../../../docs/AGENT_SKILLS.md#native-agentic-reviewrepair-loop).
+For a single review, import this Goon in a verification Plan, bind `skill` and select source roots, acceptance and Agent selection in the same `run.yml` used for `workflow prepare` and `run`. Loop limits are needed only when the Plan declares phases. See [Agent Skills](../../../../docs/AGENT_SKILLS.md#native-agentic-reviewrepair-loop).

@@ -20,6 +20,7 @@ from oh_goon.core.agent_harness_contract import AgentHarnessObservation
 from oh_goon.core.errors import PiSessionRefusalCode
 from oh_goon.core.models.agent_providers import (
     AgentProviderError,
+    ProviderApi,
     ResolvedNativeAgent,
     require_pi_session_execution,
 )
@@ -31,6 +32,12 @@ from oh_goon.core.models.pi_session_storage import (
     PiSessionDirectoryPin,
     PiSessionSaveObservation,
 )
+
+OPENCODE_PACKAGES: dict[ProviderApi, str] = {
+    "openai-chat-completions": "@opencode/ai/providers/openai-compatible",
+    "openai-responses": "@opencode/ai/providers/openai-compatible/responses",
+    "anthropic-messages": "@opencode/ai/providers/anthropic-compatible",
+}
 
 _MAX_EVENT_STREAM_BYTES = 1024 * 1024
 _MAX_EVENT_RECORD_BYTES = 256 * 1024

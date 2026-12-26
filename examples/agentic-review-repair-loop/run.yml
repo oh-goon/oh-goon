@@ -6,7 +6,8 @@ inputs:
   regression_command: scripts/regression
   verification_command: scripts/verify
 agent:
-  model_profile: local
+  implementation: opencode
+  profile: opencode-managed
   acceptance: agentic-review
   repository_root: /approved/repositories
   skill_root: .

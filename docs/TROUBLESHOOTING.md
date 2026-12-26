@@ -20,6 +20,34 @@ make dev
 
 Open the exact `http://127.0.0.1:5173/#access=...` URL printed by `make dev`. Use `make diagnostic-system-check` only when you need diagnostics. `oh-goon app start` is for built releases.
 
+## Managed authentication and native configuration
+
+Inspect `oh-goon agent warmup --json` for the selected harness, profile and
+credential reference. Local readiness cannot establish provider acceptance.
+When an explicit connection test is appropriate, use
+`oh-goon agent providers request --model PROFILE --prompt "Reply OK" --json`
+with the same catalog. This sends the supplied text to that provider and
+may incur a charge. A provider-origin HTTP 401 identifies an authentication
+refusal. It does not establish whether the credential expired or the wrong
+connection was selected. Check the [connection owner](AGENT_PROVIDERS.md#opencode-model-selection)
+before admitting more work. Keep secrets out of commands and reports.
+
+If setup reports `OPENCODE_SELECTION_REQUIRED`, resolve the ambiguous
+selection or name the authorized managed profile. A saved OpenCode session
+does not grant access to the managed broker. An interrupted or multi-request
+Run may have an unknown provider outcome. Preserve that Run's recorded facts
+separately from a later connection test.
+
+## Verification availability
+
+An HTTP 404 for a locked wheel is a distribution availability problem.
+Check the precise release and asset with the producer. Keep the existing
+lock and any valid prepared environment intact. A warm installation can
+exercise that environment while clean installation remains unverified.
+If `make check` stops during selection, record selection as incomplete.
+Use the original verification owner with the intended base when resuming.
+Avoid inferring a test pass from an empty or interrupted selection.
+
 ## Local database schema mismatch
 
 Incompatible SQLite generations are refused without migration, conversion or automatic reset. Normal startup tells you the **exact configured database path**. Preserve its database, sidecars and ownership evidence; the new runtime cannot safely decide whether an older store has an unresolved writer.

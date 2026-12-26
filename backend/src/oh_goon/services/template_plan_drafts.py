@@ -242,7 +242,7 @@ def initialize_run_configuration(
             )
             selection = (
                 {"implementation": DEFAULT_NATIVE_AGENT, "profile": DEFAULT_NATIVE_AGENT_PROFILE}
-                if any(step.harness == "native" for step in agent_steps)
+                if any(step.harness in {"native", "selected"} for step in agent_steps)
                 else {}
             )
             agent: dict[str, PlanInputValue] = {
@@ -262,12 +262,12 @@ def initialize_run_configuration(
                 missing.append("agent.repository_root")
         if values:
             payload["inputs"] = values
-        if "repair" in phases:
+        if phases.intersection({"implementation", "repair"}):
             # Long-running loops are the norm: one hour per Step and two
             # hours per campaign by default. Short loops lower these
             # explicitly; the campaign model allows 86400/21600.
             payload["repair"] = {
-                "review_passes": 5,
+                "review_passes": 1 if "implementation" in phases else 5,
                 "timeout_seconds": 7200,
                 "step_timeout_seconds": 3600,
             }

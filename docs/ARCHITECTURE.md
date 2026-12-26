@@ -40,6 +40,19 @@ The [execution boundary](execution-boundary.md) and
 [supervisor owner](development/EXECUTION_SUPERVISOR.md) describe the implemented
 boundary and the remaining qualification.
 
+### Extending an Agent workflow
+
+Start at the [execution owner map](development/AGENT_RUNTIME_OWNERS.md#current-execution-path).
+CLI and HTTP transport selections into the same Fleet services. Add a new
+check to the Plan or Goon, a new harness protocol to the native adapter, and
+a new phase transition to the shared campaign policy. The controller,
+Journal and recovery code must agree on each permitted successor before it
+can run. Use the same candidate and a failed child when testing that change.
+
+A new view reads the [recorded projection](OBSERVABILITY.md#execution-truth).
+It cannot launch a retry, choose the first Step with a matching name, count
+a declaration as evidence or infer success from a completed process.
+
 Selected Agent Steps use this same execution lifecycle and a neutral immutable
 intent with explicit search, bounded model, provider and native workload variants.
 The [Agent Skills guide](AGENT_SKILLS.md) describes captured resources and explicit

@@ -7,7 +7,9 @@ import pytest
 from oh_goon.repository_tooling.navigation_check import main, navigation_report
 
 
-def test_native_navigation_reports_parse_errors_omitted_from_overlap(tmp_path, monkeypatch, capsys):
+def test_native_navigation_reports_parse_errors_omitted_from_overlap(
+    tmp_path, monkeypatch, capsys
+):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "source.py").write_text("def example(): return 42\n")
     assert main([]) == 0
@@ -44,7 +46,9 @@ def test_bounded_or_empty_sample_stays_incomplete(change):
 @pytest.mark.parametrize("bad", [None, -1, "0", False])
 def test_malformed_accounting_cannot_pass(bad):
     packet = {
-        "profile": {"overlap": {"files_observed": 1, "files_skipped": bad, "more_files": False}},
+        "profile": {
+            "overlap": {"files_observed": 1, "files_skipped": bad, "more_files": False}
+        },
         "repository_parse_errors": 0,
     }
     with pytest.raises(ValueError):

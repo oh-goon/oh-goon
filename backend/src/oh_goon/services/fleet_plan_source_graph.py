@@ -202,7 +202,10 @@ class FleetPlanSourceGraph:
         walk(self.root, "", None)
         if not agent_steps:
             raise FleetPlanInvalid("Agent selection requires authored Agent Steps")
-        if any((step.harness == "native") != native_selected for step in agent_steps):
+        if any(
+            step.harness != "selected" and (step.harness == "native") != native_selected
+            for step in agent_steps
+        ):
             raise FleetPlanInvalid(
                 "Selected native/provider agent differs from the authored harness"
             )

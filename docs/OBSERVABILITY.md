@@ -22,6 +22,14 @@ the shared read-only repository/Step observability vocabulary. Execution Overvie
 may bucket, count, filter and page these facts, but it must not invent another
 status vocabulary or persist another copy.
 
+For example, `COMPLETED` with `ATTENTION_REQUIRED` is a settled Run with
+work to inspect. Use the recorded outcome for success indicators. Select
+Steps by repository execution ID and Step execution ID, including when
+several repositories run an identically named check. Timeline text, JSON,
+HTML and live observation share [one projection](development/GAME_TAPE.md).
+The source stream and the retained value can differ in size after whitespace
+normalization or redaction. Their sizes alone cannot establish truncation.
+
 Worker health, process exit, logs and diagnostic events cannot establish custody
 or terminal success. The [execution supervisor](development/EXECUTION_SUPERVISOR.md)
 owns fresh-worker process submission and the atomic SQLite claim. Complete

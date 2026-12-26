@@ -9,7 +9,11 @@ from typing import Any
 
 from oh_goon.core.agent_campaign_attempts import plan_steps, settled_attempt
 from oh_goon.core.agent_provider_routes import validate_failover_connections
-from oh_goon.core.agent_review_plan import require_native_verification_step
+from oh_goon.core.agent_review_plan import (
+    REVIEW_PHASE_ROLES,
+    agent_phase_role,
+    require_native_verification_step,
+)
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_providers import AgentConnection
 from oh_goon.core.models.agent_repair import (
@@ -28,11 +32,6 @@ from oh_goon.core.models.run import CompletedFleetRun, FleetRunDetail
 from oh_goon.core.models.target import FleetPlanTarget
 
 _MINIMUM_REMAINING = {"review": 2, "adjudicate": 5, "repair": 4, "regression": 3, "verification": 1}
-_HARNESS = {
-    "review": "provider-review",
-    "adjudicate": "provider-adjudicate",
-    "repair": "provider-proposal",
-}
 
 
 def minimum_phase_runs(phase: str) -> int:
@@ -53,7 +52,11 @@ def _route_index(campaign: AgentCampaignReadback, ordinal: int) -> int:
 
 def _phase_connection(target: FleetPlanTarget) -> AgentConnection | None:
     context = target.agent_repair
-    if context is None or context.phase not in _HARNESS or target.plan.native_agent is not None:
+    if (
+        context is None
+        or context.phase not in REVIEW_PHASE_ROLES
+        or target.plan.native_agent is not None
+    ):
         return None
     steps = target.plan.steps
     if context.phase == "repair":
@@ -67,7 +70,7 @@ def _phase_connection(target: FleetPlanTarget) -> AgentConnection | None:
         if (
             not isinstance(step, ResolvedAgentStep)
             or not isinstance(step.workload, ResolvedProviderAgentWorkload)
-            or step.workload.harness != _HARNESS[context.phase]
+            or agent_phase_role(step) != REVIEW_PHASE_ROLES[context.phase]
             or step.workload.model is not None
             or (connection is not None and step.workload.connection != connection)
         ):
@@ -186,7 +189,7 @@ def _eligible_refusal(
     phase = context.phase
     index = _route_index(campaign, ordinal)
     if (
-        phase not in _HARNESS
+        phase not in REVIEW_PHASE_ROLES
         or ordinal > len(campaign.phases)
         or index + 1 >= len(intent.provider_routes)
         or context.repair_id != campaign.campaign_id

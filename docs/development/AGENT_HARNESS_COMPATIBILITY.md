@@ -1928,6 +1928,16 @@ environment-specific and privileged qualification runs only when selected.
 [cli-compaction-tests]: ../../backend/tests/integration/services/test_native_cli_compaction.py
 [pi-session-tests]: ../../backend/tests/integration/services/test_native_pi_session_protocol.py
 
+## OpenCode managed selection
+
+Retain the isolated OpenCode 2.1.2 CLI bootstrap and the managed broker.
+The installed CLI exposes a native model alias and provider package. Setup
+carries these through the [existing provider owner](../../backend/src/oh_goon/runtime/agent_providers.py).
+The bootstrap uses the same package mapping. Remove implicit selection of an
+unrelated catalog model during OpenCode setup. An explicit managed selection
+continues to use that catalog. Native account export, private configuration
+mounts and live provider acceptance remain outside this setup observation.
+
 ## Implementation and review phases
 
 Retain native profile enforcement for ordinary commands inside an isolated

@@ -26,9 +26,7 @@ def prepare_blind_snapshot_for_args(args: argparse.Namespace) -> PreparedBlindSn
     """Materialize the blind snapshot bound to the lock owner's capture."""
     destination = getattr(args, "blind_snapshot", None)
     if not isinstance(destination, Path):
-        raise FleetPlanInvalid(
-            "--blind-snapshot requires an explicit destination directory"
-        )
+        raise FleetPlanInvalid("--blind-snapshot requires an explicit destination directory")
     capture = getattr(args, "_blind_snapshot_capture", None)
     if capture is None:
         raise FleetPlanInvalid(

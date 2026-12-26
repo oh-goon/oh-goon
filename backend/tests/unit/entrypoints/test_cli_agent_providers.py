@@ -408,6 +408,7 @@ def test_setup_derives_inference_from_opencode_global_config(
         )
         == 0
     )
+    assert json.loads(capsys.readouterr().out)["inference_source"] == "opencode_configuration"
     catalog = json.loads(config_path.read_text())
     assert catalog["providers"]["test-provider"]["base_url"] == "https://inference.example/v1"
     assert "api_key_env" not in catalog["providers"]["test-provider"]
@@ -420,7 +421,8 @@ def test_setup_derives_inference_from_opencode_global_config(
 def test_discover_opencode_default_parses_jsonc_without_corrupting_urls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import oh_goon.cli_agent_providers as providers_cli
+    from oh_goon.core.models.agent_providers import AgentProvidersConfig
+    from oh_goon.runtime.agent_providers import derive_opencode_inference
 
     config_dir = tmp_path / ".config" / "opencode"
     config_dir.mkdir(parents=True)
@@ -438,10 +440,9 @@ def test_discover_opencode_default_parses_jsonc_without_corrupting_urls(
     )
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    discovered = providers_cli._discover_opencode_default({})
-    assert discovered is not None
-    assert discovered["base_url"] == "https://inference.example/v1"
-    assert discovered["model"] == "test-model-1"
+    catalog, selected = derive_opencode_inference(AgentProvidersConfig(), environment={})
+    assert catalog.providers["test-provider"].base_url == "https://inference.example/v1"
+    assert catalog.models[selected].model == "test-model-1"
 
 
 def test_warmup_prefers_opencode_then_pi_then_codex() -> None:
@@ -726,10 +727,8 @@ def test_derive_refuses_derived_name_collision_with_other_provider(
 ) -> None:
     """A generated ``provider-model`` name already bound to a different
     provider/model must refuse, never bind to the unrelated entry."""
-    import argparse
-
-    import oh_goon.cli_agent_providers as providers_cli
     from oh_goon.core.models.agent_providers import AgentProvidersConfig
+    from oh_goon.runtime.agent_providers import derive_opencode_inference
 
     home = tmp_path / "home"
     (home / ".opencode").mkdir(parents=True)
@@ -764,7 +763,7 @@ def test_derive_refuses_derived_name_collision_with_other_provider(
         }
     )
     with pytest.raises(AgentProviderError, match="already exists for a different"):
-        providers_cli._derive_opencode_inference(argparse.Namespace(api_key_env=None), config)
+        derive_opencode_inference(config, environment={})
 
 
 def test_warmup_bubblewrap_backend_ready_without_overlay_src(
@@ -960,6 +959,7 @@ def test_add_workspace_root_extends_existing_profile_reusing_inference_and_harne
     assert report["default_native_profile"] == "other-profile"
     assert report["workspace_roots"] == [str(first), str(second)]
     assert report["added_workspace_roots"] == [str(second)]
+    assert report["inference_source"] == "managed_catalog"
 
     config = load_agent_providers(path)
     profile = config.native_profiles["opencode-managed"]
@@ -1018,12 +1018,10 @@ def test_add_workspace_root_refuses_unknown_profile_and_foreign_harness_before_p
     capsys: pytest.CaptureFixture[str],
     harness: str,
 ) -> None:
-    import oh_goon.cli_agent_providers as providers_cli
-
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("refused root extension reached a native probe")
 
-    monkeypatch.setattr(providers_cli, "_native_setup_version", forbidden)
+    monkeypatch.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
     path, _first, second, _other = _write_opencode_catalog(tmp_path, monkeypatch)
     before = path.read_bytes()
     profile = "missing-profile" if harness == "opencode" else "opencode-managed"
@@ -1037,7 +1035,14 @@ def test_add_workspace_root_refuses_unknown_profile_and_foreign_harness_before_p
 
 @pytest.mark.parametrize(
     "defect",
-    ["missing-root", "with-workspace-root", "with-executable", "with-mode", "missing-profile"],
+    [
+        "missing-root",
+        "with-workspace-root",
+        "with-executable",
+        "with-mode",
+        "missing-profile",
+        "with-key",
+    ],
 )
 def test_add_workspace_root_refuses_missing_root_and_creation_options_before_probe(
     tmp_path: Path,
@@ -1045,12 +1050,10 @@ def test_add_workspace_root_refuses_missing_root_and_creation_options_before_pro
     capsys: pytest.CaptureFixture[str],
     defect: str,
 ) -> None:
-    import oh_goon.cli_agent_providers as providers_cli
-
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("refused root extension reached a native probe")
 
-    monkeypatch.setattr(providers_cli, "_native_setup_version", forbidden)
+    monkeypatch.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
     path, first, second, _other = _write_opencode_catalog(tmp_path, monkeypatch)
     before = path.read_bytes()
     argv = _extend_argv(path, "opencode-managed", second)
@@ -1060,6 +1063,8 @@ def test_add_workspace_root_refuses_missing_root_and_creation_options_before_pro
         argv.extend(["--workspace-root", str(first)])
     elif defect == "with-executable":
         argv.extend(["--executable", str(tmp_path / "bin" / "opencode")])
+    elif defect == "with-key":
+        argv.extend(["--api-key-env", "NEW_KEY"])
     elif defect == "with-mode":
         argv.extend(["--mode", "managed"])
     elif defect == "missing-profile":
@@ -1072,7 +1077,8 @@ def test_add_workspace_root_refuses_missing_root_and_creation_options_before_pro
 def test_opencode_uses_actual_xdg_environment(tmp_path, monkeypatch):
     import os
 
-    from oh_goon.cli_agent_providers import _discover_opencode_default
+    from oh_goon.core.models.agent_providers import AgentProvidersConfig
+    from oh_goon.runtime.agent_providers import derive_opencode_inference
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
@@ -1091,5 +1097,55 @@ def test_opencode_uses_actual_xdg_environment(tmp_path, monkeypatch):
             }
         )
     )
-    result = _discover_opencode_default(os.environ)
-    assert result and result["provider"] == "sample"
+    config, model = derive_opencode_inference(AgentProvidersConfig(), environment=os.environ)
+    assert config.models[model].provider == "sample"
+
+
+def test_explicit_provider_request_preserves_observed_401_without_secret_text(
+    tmp_path, monkeypatch, capsys
+):
+    from oh_goon.integrations.agent_provider_client import (
+        AgentProviderClient,
+        AgentProviderRequestError,
+    )
+    from oh_goon.integrations.agent_provider_failures import upstream_failure
+
+    path = tmp_path / "providers.toml"
+    path.write_text(CONFIG)
+    monkeypatch.setenv("MY_KEY", "PRIVATE_KEY")
+    monkeypatch.setenv("MY_OTHER_KEY", "OTHER_PRIVATE_KEY")
+
+    def refused(*_args):
+        raise AgentProviderRequestError(
+            "PRIVATE_PROVIDER_ERROR_TEXT",
+            upstream_failure(401, b"", api="openai-responses"),
+            tool_effects="not_applicable",
+        )
+
+    monkeypatch.setattr(AgentProviderClient, "complete", refused)
+    assert (
+        main(["agent", "providers", "request", "--config", str(path), "--json", "--prompt", "Task"])
+        == 2
+    )
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert report["provider_failure"]["http_status"] == 401
+    assert report["provider_failure"]["kind"] == "authentication"
+    assert not report["retryable"]
+    assert "PRIVATE" not in output
+
+
+def test_profile_extension_preserves_catalog_relative_roots(tmp_path, monkeypatch, capsys):
+    _stub_setup_preflights(monkeypatch)
+    catalog, first, second, unrelated = _write_opencode_catalog(tmp_path, monkeypatch)
+    saved = json.loads(catalog.read_text())
+    saved["native_profiles"]["opencode-managed"]["workspace_roots"] = [first.name]
+    catalog.write_text(json.dumps(saved))
+    monkeypatch.chdir(unrelated)
+    assert main(_extend_argv(catalog, "opencode-managed", second)) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["workspace_roots"] == [str(first), str(second)]
+    assert report["added_workspace_roots"] == [str(second)]
+    assert json.loads(catalog.read_text())["native_profiles"]["opencode-managed"][
+        "workspace_roots"
+    ] == [first.name, str(second)]

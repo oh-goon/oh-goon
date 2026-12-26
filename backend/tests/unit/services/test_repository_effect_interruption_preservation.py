@@ -32,9 +32,7 @@ def test_interruption_commits_partial_before_settling():
     error = RuntimeError("cancelled")
     error.__dict__["partial_operation_execution"] = partial
 
-    executor._record_interruption(
-        Session(), "op-1", error=error, close_execution=False
-    )
+    executor._record_interruption(Session(), "op-1", error=error, close_execution=False)
 
     assert order == ["commit:partial-report", "settle"]
 
@@ -66,9 +64,7 @@ def test_interruption_settles_when_partial_commit_fails():
     error = RuntimeError("cancelled")
     error.__dict__["partial_operation_execution"] = SimpleNamespace(report=SimpleNamespace())
 
-    executor._record_interruption(
-        Session(), "op-1", error=error, close_execution=False
-    )
+    executor._record_interruption(Session(), "op-1", error=error, close_execution=False)
 
     assert order == ["commit-attempt", "settle"]
     assert any("partial operation preservation failed" in note for note in error.__notes__)

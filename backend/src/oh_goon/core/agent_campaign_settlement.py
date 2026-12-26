@@ -80,8 +80,6 @@ def completed_phase_steps(
         or detail.outcome.value != "SUCCESS"
     ):
         raise FleetPlanInvalid("phase Run did not finish successfully")
-    if detail.operations[0].resource_settlement == "UNRESOLVED":
-        raise FleetPlanInvalid("phase lacks settled resource evidence")
     operation = detail.operations[0].evidence
     if not isinstance(operation, FleetPlanOperationEvidence):
         raise FleetPlanInvalid("phase Run lacks native Plan evidence")
@@ -108,6 +106,8 @@ def completed_phase_steps(
             or step.settlement.cleanup != "VERIFIED"
         ):
             raise FleetPlanInvalid("phase lacks complete successful native attempt evidence")
+    if detail.operations[0].resource_settlement == "UNRESOLVED":
+        raise FleetPlanInvalid("phase lacks settled resource evidence")
     return evidence.steps
 
 

@@ -2,6 +2,7 @@
 
 import os
 
+from oh_goon.core.agent_review_plan import PROVIDER_HARNESSES
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_providers import AgentConnection, AgentProviderError
 from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
@@ -49,7 +50,7 @@ def validate_failover_handoffs(
         raise FleetPlanInvalid("Failover requires a complete direct provider campaign")
     for handoff in handoffs.values():
         if (
-            handoff.harness not in {"provider-review", "provider-adjudicate", "provider-proposal"}
+            handoff.harness not in PROVIDER_HARNESSES.values()
             or handoff.requested_effects.recipients != ("configured_model",)
             or handoff.requested_effects.model is not None
         ):

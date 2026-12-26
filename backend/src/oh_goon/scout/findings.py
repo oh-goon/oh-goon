@@ -68,13 +68,9 @@ def eligible_repository_rows(
     re-spelling the predicates.
     """
     return EligibleRepositoryRows(
-        heavy_hitters=tuple(
-            row for row in repository_rows if (row.total_cpu_seconds or 0) > 0
-        ),
+        heavy_hitters=tuple(row for row in repository_rows if (row.total_cpu_seconds or 0) > 0),
         failure_waste=tuple(
-            row
-            for row in repository_rows
-            if row.failed_cpu_seconds + row.cancelled_cpu_seconds > 0
+            row for row in repository_rows if row.failed_cpu_seconds + row.cancelled_cpu_seconds > 0
         ),
     )
 
