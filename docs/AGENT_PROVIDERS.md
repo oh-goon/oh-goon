@@ -250,11 +250,16 @@ payloads, and free-form review records while reporting Step settlement.
 HTTP cancellation acknowledgements also omit private Pi task excerpts.
 
 Managed persistent Pi runs one turn on the session selected at admission.
-The Step owns the native command stream and uses its private session path
-even if the project sets a native session directory. In-Run session switching,
-creation, fork, clone, steering, and extension interaction are unsupported.
-Select `new` or an eligible saved Run through a separately admitted Run.
-A queued prompt acknowledgement leaves the managed turn unverified.
+The Step owns the native command stream and supplies a fixed guard from its
+read-only control directory. Before sending the task the relay requires the
+guard to report the same session ID as Pi's startup state. A missing guard
+or mismatched ID stops delivery. A queued prompt leaves the turn unverified.
+
+The guard refuses switching, creating, forking, cloning or navigating to
+another branch within that Step, including after a native abort. Ordinary
+appends and compaction can advance the selected history. Caller extensions,
+steering and interactive controls remain unsupported. To change sessions,
+select `new` or an eligible saved Run through a separately admitted Run.
 
 ### Inspect and retire a saved Pi session
 

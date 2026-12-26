@@ -241,8 +241,8 @@ def _omit_verification(row: RunFeedbackVerification) -> RunFeedbackVerification:
 
 
 def _encoded_size(value: BaseModel) -> int:
-    # These models contain no source files or raw logs. JSON is the actual public
-    # transport representation, including escaping of retained untrusted text.
+    # Use one conservative budget for the CLI and API. Their wire encodings
+    # can be smaller than this indented, ASCII-escaped representation.
     return len(
         json.dumps(
             value.model_dump(mode="json", by_alias=True), ensure_ascii=True, indent=2

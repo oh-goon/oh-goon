@@ -33,9 +33,10 @@ An empty time-grid cell means there is no execution observation for that reposit
 ### Bounded agent feedback
 
 `FleetRunDetail.feedback`, `runs feedback RUN_ID --json`, and the Run feedback
-API project the same immutable read cut. The feedback body is bounded to 64 KiB,
-including escaped text, with explicit whole-field and membership omissions and
-references back to the original Run. It introduces no state store or execution
+API project the same immutable read cut. The projection applies a 64 KiB
+budget using indented, ASCII-escaped JSON. It reports whole-field and
+membership omissions and retains references to the original Run.
+It introduces no state store or execution
 route. Game Tape and campaign presentation consume its typed diagnostic,
 settlement, recorded budgets and separate native control/qualification facts.
 Current candidate identity means the latest recorded campaign fact at that cut;

@@ -126,8 +126,46 @@ def _final_identity(control: PiRpcControl) -> None:
     control.finish()
 
 
+def _guard_status(session_id: str) -> str:
+    return _line(
+        {
+            "type": "extension_ui_request",
+            "method": "setStatus",
+            "id": "request",
+            "statusKey": "oh-goon:fixed-session",
+            "statusText": session_id,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("guard", "expected"),
+    [
+        (None, PiSessionRefusalCode.NATIVE_CONFIGURATION_MISMATCH),
+        ("other-session", PiSessionRefusalCode.IDENTITY_MISMATCH),
+    ],
+)
+def test_persistent_rpc_withholds_prompt_without_matching_session_guard(
+    guard: str | None, expected: PiSessionRefusalCode
+) -> None:
+    control = PiRpcControl(b"private task", persistent=True)
+    _commands(control)
+    if guard:
+        assert control.feed_stdout(_guard_status(guard)) == ()
+    state = {"sessionId": "selected", "sessionFile": str(PI_SESSION_NEW_FILE), "messageCount": 0}
+    control.feed_stdout(_response("oh-goon:state", "get_state", state))
+    with pytest.raises(AgentProviderError, match="guard"):
+        control.feed_stdout(
+            _response("oh-goon:entries", "get_entries", {"entries": [], "leafId": None})
+        )
+    assert control.read_input(8192) == b""
+    assert control.refusal_code is expected
+    assert control.session_identity is None
+
+
 def _persistent_start() -> PiRpcControl:
     control = PiRpcControl(b"prompt", persistent=True)
+    assert control.feed_stdout(_guard_status("native-session")) == ()
     assert _commands(control) == [
         {"id": "oh-goon:state", "type": "get_state"},
         {"id": "oh-goon:entries", "type": "get_entries"},
@@ -779,7 +817,7 @@ def _reopen_state() -> dict[str, Any]:
 
 
 def _reopen_control() -> PiRpcControl:
-    return PiRpcControl(
+    control = PiRpcControl(
         b"fresh authorized task",
         continuation=PiRpcContinuation(
             prior=PiSessionNativeObservation(session_id="prior-session", leaf_id="prior-leaf"),
@@ -788,6 +826,43 @@ def _reopen_control() -> PiRpcControl:
             base_url="http://127.0.0.1:18743/v1",
         ),
     )
+    assert control.feed_stdout(_guard_status("prior-session")) == ()
+    return control
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        _guard_status("prior-session"),
+        _line(
+            {
+                "type": "extension_ui_request",
+                "method": "setStatus",
+                "statusKey": "oh-goon:fixed-session",
+            }
+        ),
+        _line({"type": "extension_error", "error": "private error"}),
+        _line({"type": "extension_ui_request", "method": "input"}),
+    ],
+)
+def test_persistent_guard_failure_closes_input_and_prevents_settlement(event: str) -> None:
+    control = _reopen_control()
+    _commands(control)
+    control.feed_stdout(_response("oh-goon:state", "get_state", _reopen_state()))
+    control.feed_stdout(
+        _response("oh-goon:entries", "get_entries", {"leafId": "prior-leaf", "entries": []})
+    )
+    with pytest.raises(AgentProviderError) as error:
+        control.feed_stdout(event)
+    assert "private error" not in str(error.value)
+    assert control.read_input(8192) == b""
+    with pytest.raises(AgentProviderError):
+        control.finish()
+
+
+def test_ephemeral_rpc_rejects_unsolicited_guard_status() -> None:
+    with pytest.raises(AgentProviderError):
+        PiRpcControl(b"task").feed_stdout(_guard_status("unowned"))
 
 
 @pytest.mark.parametrize("continuing", [False, True], ids=["new", "continue"])

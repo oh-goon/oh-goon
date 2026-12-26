@@ -58,7 +58,7 @@ from oh_goon.integrations.agent_native_execution import (
     native_executable_sha256,
     validate_native_agent_arguments,
 )
-from oh_goon.integrations.agent_pi_rpc import PiRpcContinuation, PiRpcControl
+from oh_goon.integrations.agent_pi_rpc import PI_SESSION_GUARD, PiRpcContinuation, PiRpcControl
 from oh_goon.integrations.fleet_plan_bubblewrap_isolation import BubblewrapProcessIsolation
 from oh_goon.integrations.fleet_plan_preview import repository_plan_admission_evidence
 from oh_goon.integrations.fleet_plan_process_isolation import (
@@ -97,10 +97,15 @@ export default function (pi) {
           cacheWrite: 0, totalTokens: 0,
           cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}}};
       stream.push({type: "start", partial: output});
-      if (storageProbeCommand !== null && !context.messages.some(
-          m => m.role === "toolResult" && m.toolCallId === "wp02_storage_probe")) {
-        const toolCall = {type: "toolCall", id: "wp02_storage_probe", name: "bash",
-          arguments: {command: storageProbeCommand, timeout: 4}};
+      const readProbe = users.at(-1)?.includes("WP00_CONTROL");
+      const callId = readProbe ? "session_read" : "wp02_storage_probe";
+      if ((readProbe || storageProbeCommand !== null) && !context.messages.some(
+          m => m.role === "toolResult" && m.toolCallId === callId)) {
+        const toolCall = readProbe
+          ? {type: "toolCall", id: callId, name: "read",
+             arguments: {path: users.some(t => t.includes("WP00_CANARY")) ? "other" : "selected"}}
+          : {type: "toolCall", id: callId, name: "bash",
+             arguments: {command: storageProbeCommand, timeout: 4}};
         output.content.push(toolCall);
         stream.push({type: "toolcall_start", contentIndex: 0, partial: output});
         stream.push({type: "toolcall_end", contentIndex: 0, toolCall, partial: output});
@@ -218,6 +223,76 @@ class _PersistentStorageProbeInput:
             assert len(self._partial) <= 65536
 
 
+class _SessionControlTurn:
+    """Hold one synthetic turn open and serialize controls on the same RPC pipe."""
+
+    def __init__(self, other: str, user_entry: str) -> None:
+        self._lock = Lock()
+        self._partial = ""
+        self._read_completed = False
+        self._streaming = False
+        self._aborted = False
+        self._commands = deque(
+            [
+                {"id": "prompt", "type": "prompt", "message": "WP00_CONTROL WP00_HANG"},
+                {"id": "active", "type": "get_state"},
+                {"id": "switch", "type": "switch_session", "sessionPath": other},
+                {"id": "new", "type": "new_session"},
+                {"id": "fork", "type": "fork", "entryId": user_entry},
+                {"id": "clone", "type": "clone"},
+                {"id": "held", "type": "get_state"},
+                {"id": "abort", "type": "abort"},
+                {"id": "delayed", "type": "switch_session", "sessionPath": other},
+                {"id": "final", "type": "get_state"},
+                {"id": "history", "type": "get_entries"},
+            ]
+        )
+        self._outgoing = b""
+        self._waiting = False
+        self.replies: dict[str, Any] = {}
+
+    def read_input(self, max_bytes: int) -> bytes | None:
+        with self._lock:
+            if not self._commands:
+                return b""
+            if not self._waiting:
+                command = self._commands[0]
+                if command["id"] == "active" and not self._streaming:
+                    return None
+                if command["id"] == "delayed" and not self._aborted:
+                    return None
+                self._outgoing = json.dumps(command).encode() + b"\n"
+                self._waiting = True
+            data, self._outgoing = self._outgoing[:max_bytes], self._outgoing[max_bytes:]
+            return data or None
+
+    def observe_stdout(self, text: str) -> None:
+        with self._lock:
+            records = (self._partial + text).split("\n")
+            self._partial = records.pop()
+            for line in records:
+                if not line:
+                    continue
+                assert len(line) <= 65536
+                event = json.loads(line)
+                if event["type"] == "tool_execution_end":
+                    self._read_completed = True
+                elif event["type"] == "message_start" and event["message"]["role"] == "assistant":
+                    self._streaming = self._read_completed
+                elif event["type"] == "agent_settled":
+                    self._aborted = event["aborted"] is True
+                elif event["type"] == "response":
+                    command = self._commands.popleft()
+                    assert event["id"] == command["id"] and event["command"] == command["type"]
+                    self.replies[event["id"]] = event.get("data")
+                    self._waiting = False
+                    if not event["success"] or (event.get("data") or {}).get("cancelled") is False:
+                        # End input immediately on a failed assertion path, even if
+                        # replacing the session already interrupted the held turn.
+                        self._commands.clear()
+                        return
+
+
 @dataclass
 class _PiProbe:
     root: Path
@@ -247,6 +322,7 @@ class _PiProbe:
         interrupt_rewrite: bool = False,
         persistent_storage: PiSessionDirectoryPin | None = None,
         storage_probe_command: str | None = None,
+        controls: _SessionControlTurn | None = None,
     ) -> CommandResult:
         storage_turn = None
         if persistent_storage is not None:
@@ -279,6 +355,13 @@ class _PiProbe:
             persistent_storage.workspace if persistent_storage is not None else self.workspace
         )
         launcher: tuple[str, ...] = (str(self.program),)
+        tool_flags = ("--tools", "bash") if storage_turn is not None else ("--no-tools",)
+        if controls is not None:
+            assert mode == "rpc" and prompt is None and storage_turn is None and cancel_on is None
+            tool_flags = ("--tools", "read,grep,find,ls")
+            guard = config / "fixed-session.mjs"
+            guard.write_text(PI_SESSION_GUARD, encoding="utf-8")
+            launcher += ("--extension", str(guard))
         if interrupt_rewrite:
             assert mode == "rpc" and prompt is None and session_id is None
             assert persistent_storage is None and cancel_on is None
@@ -299,7 +382,7 @@ class _PiProbe:
             "--no-skills",
             "--no-prompt-templates",
             "--no-themes",
-            *(("--tools", "bash") if storage_turn is not None else ("--no-tools",)),
+            *tool_flags,
             "--provider",
             "wp00",
             "--model",
@@ -324,6 +407,8 @@ class _PiProbe:
 
         def observe(_stream: Literal["stdout", "stderr"], text: str) -> None:
             nonlocal cancellation_ready, pending
+            if _stream == "stdout" and controls is not None:
+                controls.observe_stdout(text)
             if _stream == "stdout" and storage_turn is not None:
                 storage_turn.observe_stdout(text)
             if _stream != "stdout" or cancel_on is None:
@@ -343,7 +428,7 @@ class _PiProbe:
                 ):
                     cancellation_ready = True
 
-        input_source = storage_turn or setup_input
+        input_source = storage_turn or setup_input or controls
         initial_input = _RPC_SETUP_QUERIES if mode == "rpc" else b""
         request = StandardIsolatedProcessRequest(
             workspace=workspace,
@@ -422,6 +507,10 @@ class _PiProbe:
 
 @pytest.fixture
 def pi_probe(tmp_path: Path) -> _PiProbe:
+    return _installed_probe(tmp_path, {"1.3.0"})
+
+
+def _installed_probe(tmp_path: Path, versions: set[str]) -> _PiProbe:
     executable = os.environ.get("OH_GOON_NATIVE_PI")
     runtime_root = os.environ.get("OH_GOON_NATIVE_PI_RUNTIME_ROOT")
     if not executable or not runtime_root:
@@ -436,7 +525,7 @@ def pi_probe(tmp_path: Path) -> _PiProbe:
         env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
         max_capture_bytes_per_stream=4096,
     )
-    assert version.returncode == 0 and version.stdout.strip() == "1.3.0", (
+    assert version.returncode == 0 and version.stdout.strip() in versions, (
         "Requalify the installed protocol observations for a different Pi version"
     )
     print(
@@ -512,6 +601,48 @@ def test_installed_pi_exact_reopen_retains_identity_leaf_and_conversation(
     assert after["sessionId"] == state["sessionId"]
     assert branch["leafId"] != entries["leafId"]
     assert pi_probe.session.read_bytes().startswith(retained)
+
+
+def test_installed_pi_refuses_session_replacement_during_turn_and_after_abort(
+    tmp_path: Path,
+) -> None:
+    pi_probe = _installed_probe(tmp_path, {"1.3.0", "1.4.0"})
+    (pi_probe.workspace / "project" / "selected").write_text("selected-tool-result")
+    (pi_probe.workspace / "project" / "other").write_text("foreign-tool-result")
+    other = pi_probe.session.with_name("other.jsonl")
+    foreign = _records(pi_probe.launch(prompt="Remember WP00_CANARY", session=other))
+    assert _assistant(foreign)["canarySeen"]
+    original = _records(pi_probe.launch(prompt="Keep the selected history"))
+    assert original[0]["id"] != foreign[0]["id"]
+    state, tree = _state(pi_probe)
+    user = next(e for e in tree["entries"] if e.get("message", {}).get("role") == "user")
+    other_state, _ = _state(pi_probe, session=other)
+    assert other_state["sessionId"] == foreign[0]["id"]
+    before = other.read_bytes()
+    selected = pi_probe.session.read_bytes()
+    controls = _SessionControlTurn(other_state["sessionFile"], user["id"])
+    result = pi_probe.launch(mode="rpc", controls=controls)
+    replies = controls.replies
+    for key in ("switch", "new", "fork", "clone", "delayed"):
+        assert replies[key]["cancelled"] is True, key
+    for key in ("active", "held", "final"):
+        assert replies[key]["sessionId"] == state["sessionId"]
+        assert replies[key]["sessionFile"] == state["sessionFile"]
+        assert replies[key]["isStreaming"] is (key != "final")
+    records = _records(result)
+    assert not any(e["type"] == "extension_error" for e in records)
+    (tool,) = [e for e in records if e["type"] == "tool_execution_end"]
+    assert tool["toolName"] == "read" and tool["isError"] is False
+    assert "selected-tool-result" in json.dumps(tool["result"])
+    assert "WP00_CANARY" not in result.stdout and "foreign-tool-result" not in result.stdout
+    assert replies["prompt"]["disposition"] == "started"
+    entries = replies["history"]["entries"]
+    assert entries[: len(tree["entries"])] == tree["entries"]
+    assert "WP00_HANG" in json.dumps(entries)
+    assert pi_probe.session.read_bytes().startswith(selected)
+    assert other.read_bytes() == before
+    assert set(other.parent.iterdir()) == {other, pi_probe.session}
+    assert not _assistant(_records(pi_probe.launch(prompt="Check retained history")))["canarySeen"]
 
 
 def test_installed_pi_provider_repair_only_adds_an_error_placeholder(pi_probe: _PiProbe) -> None:
@@ -799,6 +930,7 @@ def test_installed_pi_clone_at_validated_tip_cannot_replace_explicit_leaf_fork(
         ("model", PiSessionRefusalCode.NATIVE_CONFIGURATION_MISMATCH),
         ("api", PiSessionRefusalCode.NATIVE_CONFIGURATION_MISMATCH),
         ("endpoint", PiSessionRefusalCode.NATIVE_CONFIGURATION_MISMATCH),
+        ("missing-guard", PiSessionRefusalCode.NATIVE_CONFIGURATION_MISMATCH),
     ],
 )
 def test_installed_pi_pre_prompt_gate_refuses_unproved_reopen_authority(
@@ -903,7 +1035,7 @@ def test_installed_pi_pre_prompt_gate_refuses_unproved_reopen_authority(
     outbound = [json.loads(line)["type"] for line in wire.splitlines()]
     assert outbound in (["get_state"], ["get_state", "get_entries"])
     if expected is PiSessionRefusalCode.NATIVE_CONFIGURATION_MISMATCH:
-        # Pi really loaded its configured model, while this Run expects different authority.
+        # All other native facts may match while the fixed guard is absent.
         # The control may send both read-only queries before the state reply arrives.
         assert state["sessionFile"] == str(PI_SESSION_NEW_FILE)
         assert state["messageCount"] == prior["messageCount"] > 0
@@ -917,6 +1049,10 @@ def test_installed_pi_pre_prompt_gate_refuses_unproved_reopen_authority(
             assert entries["success"] is True and entries["data"]["leafId"] == leaf
             assert entries["data"]["entries"] == []
         assert control.session_identity is None
+        if resource == "missing-guard":
+            assert "oh-goon:entries" in responses
+            with pytest.raises(AgentProviderError, match="guard"):
+                control.finish()
     with pytest.raises(AgentProviderError):
         control.finish()
     assert control.refusal_code is expected

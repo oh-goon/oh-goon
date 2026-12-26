@@ -3,7 +3,9 @@
 [Run feedback](../OBSERVABILITY.md#bounded-agent-feedback) limits the complete
 response to 65,536 bytes. The [projection](../../backend/src/oh_goon/core/projections/run_feedback.py)
 measures the aliased JSON model with ASCII escaping, two-space indentation and
-UTF-8 encoding. A compact encoding can fit when the actual response cannot.
+UTF-8 encoding. This fixed budget applies before rendering. The CLI and
+API can serialize the same model more compactly, so the selected prefix
+is maximal for the budget representation alone.
 
 ## Scope of the equivalence claim
 
