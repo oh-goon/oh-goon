@@ -310,6 +310,8 @@ def agent_phase_output_contract(step: ResolvedAgentStep) -> str:
             "Also include verdict (FINDING, CLEAN, LEAVE_ALONE, INSUFFICIENT_EVIDENCE), summary, reviewed_paths and findings array. "
             "For CLEAN or FINDING, explicitly assert complete review with reviewed_paths="
             '{"complete_scope":"<exact scope_identity>"}, or list every supplied repo/ member exactly once. '
+            "Every reviewed_paths entry is exactly one supplied member path including its "
+            "repo/ prefix; do not use bare repository-relative paths. "
             "This asserts that the entire captured scope was reviewed; bounded evidence does not reduce it. "
             "Partial review uses an explicit reviewed_paths list and INSUFFICIENT_EVIDENCE or LEAVE_ALONE. "
             "The entire JSON record must fit 65536 UTF-8 bytes. "
