@@ -395,6 +395,53 @@ def _configuration_path(catalog: Path, value: str | None) -> str | None:
     return None if value is None else str((catalog.parent / Path(value).expanduser()).resolve())
 
 
+def _require_native_policy(
+    name: NativeAgentName,
+    definition: NativeAgentDefinition,
+    profile: NativeAgentProfile,
+    session: PiSessionIntent | None,
+) -> None:
+    """Reject incompatible roles, argument overrides and private mounts before tool lookup."""
+    if profile.pi_rpc and name != "pi":
+        raise AgentProviderError("Pi RPC requires Pi execution")
+    require_pi_session_execution(session, agent=name, profile=profile, definition=definition)
+    if name in {"codex", "opencode"} and definition.configuration_directory is not None:
+        raise AgentProviderError(
+            "Native authentication and configuration remain service-owned; "
+            "Codex/OpenCode configuration directories cannot be exposed to agent tools"
+        )
+    service = profile.codex_service
+    if service is not None and (
+        name != "codex"
+        or definition.arguments
+        or definition.configuration_directory is not None
+        or profile.codex_login is not None
+        or profile.inference_profile is not None
+        or profile.backend != "local"
+        or profile.sandbox_owner != "harness"
+    ):
+        raise AgentProviderError(
+            "Codex service requires Codex with its native tool sandbox and no login-home, "
+            "broker inference or native argument/config overrides"
+        )
+    login = profile.codex_login
+    if login is not None:
+        if (
+            name != "codex"
+            or definition.arguments
+            or definition.configuration_directory is not None
+        ):
+            raise AgentProviderError(
+                "Codex login requires Codex with its typed connection and no native argument/config overrides"
+            )
+        if profile.backend != "local" or profile.sandbox_owner != "harness":
+            raise AgentProviderError(
+                "Protected native sign-in requires a qualified service connection; "
+                "authentication and configuration files cannot be mounted into agent tools"
+            )
+    validate_native_agent_arguments(name, definition.arguments, sandbox_owner=profile.sandbox_owner)
+
+
 def resolve_native_agent(
     config: AgentProvidersConfig,
     agent: str | None,
@@ -429,21 +476,11 @@ def resolve_native_agent(
             raise AgentProviderError("Select a configured native execution profile")
     # Resolve before admission. A missing executable can affect discovery,
     # but a failed invocation never changes the selected harness.
+    if agent is None and session is not None:
+        agent = "pi"
     choices = (agent,) if agent is not None else NATIVE_AGENT_PREFERENCE
     if not any(choice in profile.allowed_agents for choice in choices):
         raise AgentProviderError("Selected native agent is not allowed by the execution profile")
-    for name in choices:
-        if name not in profile.allowed_agents:
-            continue
-        if profile.pi_rpc and name != "pi":
-            raise AgentProviderError("Pi RPC requires Pi execution")
-        definition = config.native_agents.get(name, NativeAgentDefinition())
-        executable = definition.executable or shutil.which(name, path=environment.get("PATH", ""))
-        if executable is not None:
-            break
-    else:
-        raise AgentProviderError("Selected native agent is not installed on the supplied PATH")
-    require_pi_session_execution(session, agent=name, profile=profile, definition=definition)
     try:
         selected_workspace = workspace.resolve(strict=True)
         if not selected_workspace.is_dir():
@@ -461,25 +498,17 @@ def resolve_native_agent(
         raise AgentProviderError(
             "Selected native workspace is outside the profile's workspace roots"
         )
-    if name in {"codex", "opencode"} and definition.configuration_directory is not None:
-        raise AgentProviderError(
-            "Native authentication and configuration remain service-owned; "
-            "Codex/OpenCode configuration directories cannot be exposed to agent tools"
-        )
+    for name in choices:
+        if name not in profile.allowed_agents:
+            continue
+        definition = config.native_agents.get(name, NativeAgentDefinition())
+        _require_native_policy(name, definition, profile, session)
+        executable = definition.executable or shutil.which(name, path=environment.get("PATH", ""))
+        if executable is not None:
+            break
+    else:
+        raise AgentProviderError("Selected native agent is not installed on the supplied PATH")
     service = profile.codex_service
-    if service is not None and (
-        name != "codex"
-        or definition.arguments
-        or definition.configuration_directory is not None
-        or profile.codex_login is not None
-        or profile.inference_profile is not None
-        or profile.backend != "local"
-        or profile.sandbox_owner != "harness"
-    ):
-        raise AgentProviderError(
-            "Codex service requires Codex with its native tool sandbox and no login-home, "
-            "broker inference or native argument/config overrides"
-        )
     service_home = None
     if service is not None:
         try:
@@ -494,19 +523,6 @@ def resolve_native_agent(
         )
     login = profile.codex_login
     if login is not None:
-        if (
-            name != "codex"
-            or definition.arguments
-            or definition.configuration_directory is not None
-        ):
-            raise AgentProviderError(
-                "Codex login requires Codex with its typed connection and no native argument/config overrides"
-            )
-        if profile.backend != "local" or profile.sandbox_owner != "harness":
-            raise AgentProviderError(
-                "Protected native sign-in requires a qualified service connection; "
-                "authentication and configuration files cannot be mounted into agent tools"
-            )
         try:
             native_home = _existing_native_path(login.home, directory=True)
         except OSError:
@@ -520,7 +536,6 @@ def resolve_native_agent(
         profile = profile.model_copy(
             update={"codex_login": login.model_copy(update={"home": str(native_home)})}
         )
-    validate_native_agent_arguments(name, definition.arguments, sandbox_owner=profile.sandbox_owner)
     try:
         selected_executable = _existing_native_path(executable, directory=False)
         runtime_roots = tuple(_existing_native_path(root) for root in definition.runtime_roots)
