@@ -31,6 +31,7 @@ from oh_goon.runtime.execution.shard_models import (
     _identity,
     build_execution_report,
     execution_policy_identity,
+    physical_attempt_identity,
 )
 from oh_goon.runtime.execution.shard_models import (
     ShardExecutionContext as ShardExecutionContext,
@@ -62,26 +63,6 @@ def _retry_admitted(
     if status == "FAIL" and returncode is not None:
         return returncode in policy.retryable_exit_codes
     return False
-
-
-def _attempt_identity(
-    *,
-    plan: ShardExecutionPlan,
-    context: ShardExecutionContext,
-    shard: ShardWork,
-    attempt: int,
-) -> str:
-    return _identity(
-        {
-            "schema": "oh-goon.shard-physical-attempt/v1",
-            "execution_context_identity": context.context_identity,
-            "generation_identity": plan.generation_identity,
-            "plan_identity": plan.plan_identity,
-            "described_work_identity": shard.described_work_identity,
-            "physical_work_identity": shard.work_identity,
-            "attempt": attempt,
-        }
-    )
 
 
 def _attempt(
@@ -148,8 +129,11 @@ def _attempt_evidence(
     runtime = command.runtime_authority if command is not None else None
     supervisor = command.supervisor if command is not None else None
     return ShardAttemptEvidence(
-        attempt_identity=_attempt_identity(
-            plan=plan, context=context, shard=shard, attempt=attempt_number
+        attempt_identity=physical_attempt_identity(
+            plan=plan,
+            context_identity=context.context_identity,
+            shard=shard,
+            attempt=attempt_number,
         ),
         physical_work_identity=shard.work_identity,
         attempt=attempt_number,

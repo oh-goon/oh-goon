@@ -3,11 +3,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from pydantic import ValidationError
+
 from oh_goon.core.models.pytest_selection import StructuredPytestMember
 from oh_goon.runtime.execution.executed_membership_identity import (
     executed_verification_membership_identity,
 )
-from oh_goon.runtime.execution.shard_models import ShardExecutionReport, ShardResult
+from oh_goon.runtime.execution.shard_models import (
+    ShardExecutionContext,
+    ShardExecutionReport,
+    ShardResult,
+    physical_attempt_identity,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,8 +90,10 @@ def _require_passing_attempts(result: ShardResult) -> None:
         if number < len(result.attempts):
             if (
                 attempt.retry_admitted is not True
-                or not attempt.retry_reason
+                or not isinstance(attempt.retry_reason, str)
+                or not attempt.retry_reason.strip()
                 or attempt.status not in {"FAIL", "TIMEOUT", "ENVIRONMENT_BLOCKED"}
+                or (attempt.returncode is not None and type(attempt.returncode) is not int)
                 or attempt.returncode == 0
                 or (attempt.status == "TIMEOUT" and attempt.returncode is not None)
                 or (attempt.status == "FAIL" and attempt.returncode is None)
@@ -109,10 +118,27 @@ def _require_passing_attempts(result: ShardResult) -> None:
 
 
 def _require_successful_lineage(
-    roots: tuple[ShardResult, ...], walked: tuple[ShardResult, ...]
+    report: ShardExecutionReport, walked: tuple[ShardResult, ...]
 ) -> None:
-    """Validate recorded relationships without deriving new work or attempt identities."""
-    for root in roots:
+    """Check the canonical evidence and its relationship to the admitted work."""
+    try:
+        report.canonical_evidence()
+    except ValidationError:
+        raise ValueError("execution report has invalid canonical evidence") from None
+    context = ShardExecutionContext(
+        runner_toolchain_identity=report.runner_toolchain_identity,
+        dependency_identity=report.dependency_identity,
+        environment_identity=report.environment_identity,
+        execution_contract_version=report.execution_contract_version,
+    )
+    if report.execution_context_identity != context.context_identity:
+        raise ValueError("execution report differs from its recorded context")
+    if (
+        tuple(member for root in report.results for member in root.members)
+        != report.selected_test_nodes
+    ):
+        raise ValueError("verification roots disagree with admitted member order")
+    for root in report.results:
         if (
             root.parent_work_identity is not None
             or root.refinement_depth != 0
@@ -121,15 +147,24 @@ def _require_successful_lineage(
             raise ValueError("verification root has inconsistent work lineage")
 
     work_ids: set[str] = set()
-    attempt_ids: set[str] = set()
+    shard_ids: set[str] = set()
     for result in walked:
-        if not result.work_identity or result.work_identity in work_ids:
+        if not result.shard_id.strip() or result.shard_id in shard_ids:
+            raise ValueError("verification shards must have distinct nonblank identifiers")
+        shard_ids.add(result.shard_id)
+        if result.work_identity in work_ids:
             raise ValueError("verification work must have a distinct identity")
         work_ids.add(result.work_identity)
         for attempt in result.attempts:
-            if not attempt.attempt_identity or attempt.attempt_identity in attempt_ids:
-                raise ValueError("verification attempts must have distinct identities")
-            attempt_ids.add(attempt.attempt_identity)
+            if attempt.attempt_identity != physical_attempt_identity(
+                plan=report,
+                context_identity=report.execution_context_identity,
+                shard=result,
+                attempt=attempt.attempt,
+            ):
+                raise ValueError("verification attempt identity disagrees with its work")
+        if type(result.isolated_process) is not bool:
+            raise ValueError("verification work requires a boolean process isolation setting")
         if not result.members or type(result.refinement_depth) is not int:
             raise ValueError("verification work requires members and an integer depth")
         if not result.children:
@@ -190,7 +225,7 @@ def build_execution_coverage(
         raise ValueError("execution report membership disagrees with terminal results")
     success = report.passed and not missing and not extras and not duplicates
     if success:
-        _require_successful_lineage(report.results, walked)
+        _require_successful_lineage(report, walked)
         # A selector string alone cannot establish the original producer member.
         for result in walked:
             if len(result.members) != len(result.pytest_members) or any(

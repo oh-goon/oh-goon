@@ -253,21 +253,24 @@ Hypothesis.
 
 The [property](../../scripts/tests/test_hashmarks_verification_execution.py)
 generates two to eight synthetic pytest members, retry decisions and sets of
-reused results. It builds a real verification plan, uses the
+reused results. It varies restoration of the root split independently of
+child reuse. It builds a real verification plan, uses the
 [runtime split](../../backend/src/oh_goon/runtime/execution/_shard_refinement.py)
 and submits synthetic attempt outcomes through the execution report and
 [receipt](../../backend/src/oh_goon/repository_tooling/hashmarks_verification_execution.py)
 builders. The expected membership and projections come from the admitted
 selection. Each valid tree must account for every member exactly once.
-Changing only the recorded ancestry, work identity or physical attempt
-must then fail even though all leaves still pass.
+Detaching a child, changing its depth or root, reusing an identity or
+assigning a timeout to another shard must fail even when the passing
+leaves still cover the entire selection.
 
 Against [the original receipt owner](https://github.com/oh-goon/oh-goon/commit/9461fc5394ce27ab9caf28eb350903fcdab40641),
 seed `21704` reduced the failure to `reuse=[False, False]`,
-`retry=False`, `fault='parent'`. One parent times out and both children
+`restore_root=False`, `retry=False`, `fault='parent'`. One parent times out and both children
 pass. Naming the sibling as the first child's parent still produced
 terminal success. The ordinary bisection test retains this case alongside
-the valid split and a restored split with one fresh leaf. The
+the valid split, restored splits with fresh leaves and a fresh timeout
+whose children reuse earlier results. The
 [receipt checks](HASHMARKS_EXECUTION_LAYER.md#current-admitted-contract) validate
 recorded relationships. This property neither launches pytest children
 nor independently authenticates the work identities.
@@ -286,11 +289,13 @@ database sessions. The real [coordinator](../../backend/src/oh_goon/runtime/exec
 - Start an admitted Run with no targets. Predict the ordered Journal events
   and terminal status. Completion succeeds unless cancellation committed
   first. Abort a settlement after writing its events, retry with the same
-  session and refuse a second finish.
+  session and refuse a second finish. Count each callback invocation
+  because repeated terminalization can return the same durable decision.
 - Transfer the worker lease and then transfer recovery custody again.
   Check each predecessor, token rotation and the successor's limited authority.
   Exercise live predecessors, stale tokens and aborted transfers. Restore
-  simulated liveness to check that retired sessions cannot enter a callback.
+  simulated liveness to check that retired sessions cannot enter a mutation
+  or settlement callback.
   A fresh database session in the same process cannot reuse the recovery ticket.
 - Compare the retained lease, durable revision and Journal events across
   refusals and rollbacks. Observe callback entry separately from commit.
@@ -310,6 +315,11 @@ changes in disposable copies failed with seed `21704` after a passing baseline.
 | --- | --- |
 | Ignore the cancelling state when selecting the terminal event | `admit(prefix='cancelling')` claims, starts and requests cancellation. `settle(rollback=False)` attempts an invalid completion instead of recording cancellation. |
 | Report the wrong predecessor session only when replacing recovery custody | `admit(prefix='recovering')` claims and transfers once. `recover(outcome='transfer')` reports a predecessor that disagrees with the retained lease. |
+
+With the same seed, invoking the worker settlement callback twice in one
+transaction reduced to `admit(prefix='running')` and `settle(rollback=False)`.
+The callback count caught the extra entry even though both invocations
+returned the same completed state.
 
 ### Reproduce the generated sequences
 

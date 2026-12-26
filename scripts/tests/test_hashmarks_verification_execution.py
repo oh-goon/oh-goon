@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import hashlib
 from dataclasses import replace
+from typing import cast
 
 import pytest
 
@@ -31,12 +31,14 @@ from oh_goon.runtime.execution.shard_models import (
     ExecutionStatus,
     ShardAttemptEvidence,
     ShardExecutionContext,
+    ShardExecutionPlan,
     ShardExecutionReport,
     ShardResult,
     ShardRetryPolicy,
     ShardWork,
     build_execution_report,
     execution_policy_identity,
+    physical_attempt_identity,
 )
 
 pytestmark = pytest.mark.dependency_complete
@@ -91,12 +93,16 @@ def _context() -> ShardExecutionContext:
 
 
 def _attempt(
-    work_identity: str, number: int = 1, *, retry: bool = False
+    plan: ShardExecutionPlan, work: ShardWork, number: int = 1, *, retry: bool = False
 ) -> ShardAttemptEvidence:
-    key = f"synthetic-attempt:{work_identity}:{number}".encode()
     return ShardAttemptEvidence(
-        attempt_identity="sha256:" + hashlib.sha256(key).hexdigest(),
-        physical_work_identity=work_identity,
+        attempt_identity=physical_attempt_identity(
+            plan=plan,
+            context_identity=_context().context_identity,
+            shard=work,
+            attempt=number,
+        ),
+        physical_work_identity=work.work_identity,
         attempt=number,
         status="PASS" if not retry else "TIMEOUT",
         returncode=0 if not retry else None,
@@ -169,11 +175,11 @@ def retry_report() -> tuple[
             work_identity=shard.work_identity,
             status="PASS",
             attempts=(
-                _attempt(shard.work_identity, 1, retry=True),
-                _attempt(shard.work_identity, 2),
+                _attempt(plan, shard, 1, retry=True),
+                _attempt(plan, shard, 2),
             )
             if index == 0
-            else (_attempt(shard.work_identity),),
+            else (_attempt(plan, shard),),
             members=shard.members,
             pytest_members=shard.pytest_members,
         )
@@ -253,6 +259,11 @@ def test_receipt_rejects_substituted_selection_or_execution_evidence(
         replace(report, actual_executed_members=("tests/other.py",)),
         replace(report, actual_executed_membership_identity=other),
         replace(report, membership_complete=False),
+        replace(report, results=(second, first)),
+        replace(report, results=(replace(first, shard_id=second.shard_id), second)),
+        replace(report, execution_context_identity=other),
+        replace(report, runner_toolchain_identity=other),
+        replace(report, plan_identity=other),
         replace(
             report, results=(replace(first, described_work_identity=other), second)
         ),
@@ -280,6 +291,8 @@ def test_passing_leaf_requires_a_complete_retry_chain_for_its_own_work(
         replace(first, attempts=()),
         replace(first, resumed=True),
         replace(first, attempts=(retry, replace(passed, attempt=3))),
+        replace(first, attempts=(retry, replace(passed, attempt_identity=_sha("7")))),
+        replace(first, attempts=(replace(retry, retry_reason=" "), passed)),
         replace(first, attempts=(replace(retry, retry_admitted=False), passed)),
         replace(first, attempts=(replace(retry, status="PASS", returncode=0), passed)),
         replace(first, attempts=(retry, replace(passed, status="FAIL", returncode=1))),
@@ -297,6 +310,7 @@ def _refined_report(
     selection: VerifiedHashmarksVerificationSelection,
     reused: frozenset[str] = frozenset(),
     *,
+    restore_root: bool = False,
     retry: bool = False,
 ) -> ShardExecutionReport:
     plan = build_verification_execution_plan(
@@ -306,21 +320,25 @@ def _refined_report(
     )
 
     def result(work: ShardWork) -> ShardResult:
-        # A previously completed group can be reused whole below a restored split.
+        # A previously completed group can be reused whole after a fresh or restored split.
         completed_group = work.refinement_depth > 0 and reused.issuperset(work.members)
         children = (
             tuple(result(child) for child in refine_children(work))
             if len(work.members) > 1 and not completed_group
             else ()
         )
-        # A reused leaf requires every split on its path to have been restored.
-        resumed = not reused.isdisjoint(work.members)
+        # Vary the root independently. Below it, restore paths to reused leaves.
+        resumed = (
+            restore_root
+            if work.refinement_depth == 0
+            else not reused.isdisjoint(work.members)
+        )
         leaf_status: ExecutionStatus = "RESUMED_PASS" if resumed else "PASS"
         attempts: tuple[ShardAttemptEvidence, ...] = ()
         if not resumed:
             if retry:
-                attempts = (_attempt(work.work_identity, retry=True),)
-            final = _attempt(work.work_identity, len(attempts) + 1)
+                attempts = (_attempt(plan, work, retry=True),)
+            final = _attempt(plan, work, len(attempts) + 1)
             if children:
                 final = replace(final, status="TIMEOUT", returncode=None)
             attempts += (final,)
@@ -372,31 +390,43 @@ def test_bisection_children_preserve_terminal_membership_without_duplicate_cover
     assert receipt.missing == receipt.duplicates == receipt.extras == ()
     assert len(receipt.retry_bisection_lineage) == 3
 
-    # Resuming the split does not mean every child reused a completed result.
-    reused = replace(left, status="RESUMED_PASS", attempts=(), resumed=True)
-    mixed = replace(result, attempts=(), resumed=True, children=(reused, right))
-    continuation = build_verification_execution_receipt(
-        selection, replace(report, results=(mixed,))
-    )
-    assert continuation.terminal_success
-    assert continuation.resumed == reused.members
-    assert continuation.attempted == right.members
+    # Split evidence and child pass evidence can survive independently.
+    for restore_root, reused, attempted in (
+        (True, left.members, right.members),
+        (True, (), result.members),
+        (False, result.members, result.members),
+    ):
+        continuation = build_verification_execution_receipt(
+            selection,
+            _refined_report(selection, frozenset(reused), restore_root=restore_root),
+        )
+        assert continuation.terminal_success
+        assert continuation.resumed == tuple(sorted(reused))
+        assert continuation.attempted == tuple(sorted(attempted))
+        assert continuation.completed == receipt.completed
 
     # A complete leaf set cannot repair a contradictory parent or detached child.
     whole = replace(left, members=result.members, pytest_members=result.pytest_members)
     empty = replace(right, members=(), pytest_members=())
     detached = replace(left, parent_work_identity=right.work_identity)
+    (timeout,) = result.attempts
+    retried = replace(timeout, retry_admitted=True, retry_reason="bounded retry")
     for changed in (
         replace(result, members=left.members, pytest_members=left.pytest_members),
         replace(result, children=(detached, right)),
+        replace(result, children=(replace(left, shard_id=right.shard_id), right)),
         replace(result, children=(replace(left, isolated_process=True), right)),
+        # A malformed integer flag compares equal to False.
+        replace(
+            result, children=(replace(left, isolated_process=cast(bool, 0)), right)
+        ),
         replace(result, children=(whole,)),
         replace(result, children=(whole, empty)),
         replace(result, parent_work_identity=right.work_identity),
         replace(result, refinement_depth=1),
         replace(result, attempts=()),
-        replace(result, attempts=(_attempt(result.work_identity),)),
-        replace(result, attempts=(_attempt(result.work_identity, retry=True),)),
+        replace(result, attempts=(replace(timeout, status="PASS", returncode=0),)),
+        replace(result, attempts=(retried,)),
         replace(result, resumed=True),
     ):
         with pytest.raises(ValueError):
@@ -424,15 +454,8 @@ def test_refinement_receipt_requires_exact_coverage_and_connected_lineage() -> N
         elif fault == "root":
             left = replace(left, described_work_identity=right.work_identity)
         elif fault == "duplicate work":
-            # Keep each leaf's attempts internally consistent with its work.
-            left = replace(
-                left,
-                work_identity=right.work_identity,
-                attempts=tuple(
-                    replace(a, physical_work_identity=right.work_identity)
-                    for a in left.attempts
-                ),
-            )
+            # Use two restored leaves so no attempt mismatch can mask the duplicate.
+            left = replace(left, work_identity=right.work_identity)
         else:
             *prior, timeout = split.attempts
             if fault == "duplicate attempt":
@@ -444,15 +467,21 @@ def test_refinement_receipt_requires_exact_coverage_and_connected_lineage() -> N
             return replace(split, attempts=(*prior, wrong))
         return replace(split, children=(left, right))
 
-    def check(reuse: list[bool], retry: bool, fault: str) -> None:
+    def check(reuse: list[bool], restore_root: bool, retry: bool, fault: str) -> None:
         selection = _selection(len(reuse))
         selected = selection.selected_test_nodes
+        # Attempt controls need both a fresh parent timeout and fresh leaf evidence.
+        restore_root = restore_root and fault not in attempt_faults
         reused = frozenset(
             node
             for node, restore in zip(selected, reuse, strict=True)
             if restore and fault not in attempt_faults
         )
-        report = _refined_report(selection, reused, retry=retry)
+        if fault == "duplicate work":
+            reused = frozenset(selected)
+        report = _refined_report(
+            selection, reused, restore_root=restore_root, retry=retry
+        )
         receipt = build_verification_execution_receipt(selection, report)
         assert receipt.terminal_success
         assert receipt.terminal_membership_identity == selection.membership_identity
@@ -460,7 +489,8 @@ def test_refinement_receipt_requires_exact_coverage_and_connected_lineage() -> N
             member.projection_identity for member in selection.members
         )
         assert receipt.completed == tuple(sorted(selected))
-        assert receipt.attempted == tuple(sorted(set(selected) - reused))
+        attempted = set(selected) - reused if restore_root else set(selected)
+        assert receipt.attempted == tuple(sorted(attempted))
         assert receipt.resumed == tuple(sorted(reused))
         assert receipt.missing == receipt.duplicates == receipt.extras == ()
 
@@ -471,6 +501,7 @@ def test_refinement_receipt_requires_exact_coverage_and_connected_lineage() -> N
 
     generate = hypothesis.given(
         reuse=st.lists(st.booleans(), min_size=2, max_size=8),
+        restore_root=st.booleans(),
         retry=st.booleans(),
         fault=st.sampled_from(
             ("parent", "depth", "root", "duplicate work", *attempt_faults)
@@ -496,7 +527,7 @@ def test_incomplete_terminal_receipt_names_missing_member_and_never_claims_hashm
         described_work_identity=plan.shards[0].work_identity,
         work_identity=plan.shards[0].work_identity,
         status="PASS",
-        attempts=(_attempt(plan.shards[0].work_identity),),
+        attempts=(_attempt(plan, plan.shards[0]),),
         members=plan.shards[0].members,
     )
     failed = ShardResult(
@@ -584,7 +615,8 @@ def test_resumed_terminal_member_is_completed_without_being_attempted() -> None:
     assert receipt.completed == selection.selected_test_nodes
     for changed in (
         replace(resumed, resumed=False),
-        replace(resumed, attempts=(_attempt(shard.work_identity),)),
+        replace(resumed, attempts=(_attempt(plan, shard),)),
+        replace(resumed, work_identity="invalid", described_work_identity="invalid"),
     ):
         with pytest.raises(ValueError):
             build_verification_execution_receipt(
@@ -608,7 +640,7 @@ def test_attempted_unselected_member_is_explicit_extra_even_when_not_completed()
         described_work_identity=shard.work_identity,
         work_identity=shard.work_identity,
         status="FAIL",
-        attempts=(_attempt(shard.work_identity),),
+        attempts=(_attempt(plan, shard),),
         members=(extra,),
     )
     report = build_execution_report(
@@ -652,7 +684,7 @@ def test_killed_or_timed_out_attempt_is_not_terminal_completion() -> None:
         described_work_identity=shard.work_identity,
         work_identity=shard.work_identity,
         status="TIMEOUT",
-        attempts=(_attempt(shard.work_identity, retry=True),),
+        attempts=(_attempt(plan, shard, retry=True),),
         members=shard.members,
     )
     report = build_execution_report(
@@ -698,7 +730,9 @@ def test_two_terminal_pass_coverages_are_explicit_duplicates() -> None:
             described_work_identity=shard.work_identity,
             work_identity=_sha(str(index + 6)),
             status="PASS",
-            attempts=(_attempt(_sha(str(index + 6))),),
+            attempts=(
+                _attempt(plan, replace(shard, work_identity=_sha(str(index + 6)))),
+            ),
             members=(member,),
         )
         for index in range(2)

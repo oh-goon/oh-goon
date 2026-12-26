@@ -82,13 +82,19 @@ requires ordered attempts for the same work, recorded retry decisions and
 a terminal zero exit. A resumed pass requires reuse without fresh attempts.
 A successful receipt also requires the original structured pytest member
 for each selector and consistent [refinement history](FORMAL_VERIFICATION_HANDOFF.md#wp04-generated-verification-and-custody-tests).
-Each root describes its own work. Each split records two nonempty children
-that preserve the ordered membership, identify their immediate parent and
-root, advance one level and retain the process isolation setting. Work and
-attempt identities must each be unique. A fresh split ends in a timeout
-with no further retry admitted. Restoring a split records no fresh parent
-attempt and allows fresh or reused children. An accurate partial report
-can still show what remains.
+The roots preserve admitted order and each describes its own work. Shard
+IDs and work identities must each be unique. The receipt validates the
+[canonical evidence](../../backend/src/oh_goon/core/models/shard_execution.py)
+and checks each fresh attempt against the executor's identity for the
+recorded plan, generation, context, work and attempt number.
+
+Each split records two nonempty children that preserve the ordered membership,
+identify their immediate parent and root, advance one level and retain the
+process isolation setting. A fresh split ends in a timeout with no further
+retry admitted. Restoring a split records no fresh parent attempt. Either
+kind of split allows fresh or reused children, so attempted and resumed
+membership can overlap. Only passing leaves count toward completion.
+An accurate partial report can still show what remains.
 
 Historical interoperability series remain audit evidence for their original
 sources. They neither select the current dependency nor create a compatibility

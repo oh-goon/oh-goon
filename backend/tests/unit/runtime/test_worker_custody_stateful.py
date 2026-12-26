@@ -212,8 +212,13 @@ def test_worker_lease_sequences() -> None:
             intent = (
                 FleetRunTerminalIntent.COMPLETE if self.started else FleetRunTerminalIntent.CANCEL
             )
+            entries = 0
 
             def finish(conn: sqlite3.Connection) -> FleetRunStatus:
+                # Terminalization is idempotent. Journal state alone cannot
+                # distinguish one callback invocation from two.
+                nonlocal entries
+                entries += 1
                 return self.journal.terminalize_run_in(conn, RUN, intent).status
 
             def abort(conn: sqlite3.Connection) -> None:
@@ -223,11 +228,13 @@ def test_worker_lease_sequences() -> None:
             if rollback or not (self.started or self.cancelled):
                 with self.unchanged(), pytest.raises(_Abort):
                     self.owner.finish(abort)
+                assert entries == 1
                 assert not self.owner.finished
             if not (self.started or self.cancelled):
                 return
             self.terminal = FleetRunStatus.CANCELLED if self.cancelled else FleetRunStatus.COMPLETED
             assert self.owner.finish(finish) is self.terminal
+            assert entries == (2 if rollback else 1)
             self.expected_events.append(
                 FleetRunEventType.RUN_CANCELLED
                 if self.cancelled
@@ -348,6 +355,10 @@ def test_worker_lease_sequences() -> None:
                         with pytest.raises(OwnershipLost):
                             owner.mutate(
                                 lambda conn: pytest.fail("revoked execution entered callback")
+                            )
+                        with pytest.raises(OwnershipLost):
+                            owner.finish(
+                                lambda conn: pytest.fail("revoked settlement entered callback")
                             )
             elif self.session is not None:
                 self.session.assert_owner()
