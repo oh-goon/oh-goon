@@ -52,6 +52,33 @@ _UNSUCCESSFUL_STATUSES = frozenset(
 _CANCELLED_STATUSES = frozenset({GameTapeStatus.CANCELLED, GameTapeStatus.INTERRUPTED})
 
 
+@dataclass(frozen=True)
+class EligibleRepositoryRows:
+    heavy_hitters: tuple[ScoutRankingRow, ...]
+    failure_waste: tuple[ScoutRankingRow, ...]
+
+
+def eligible_repository_rows(
+    repository_rows: tuple[ScoutRankingRow, ...],
+) -> EligibleRepositoryRows:
+    """Decide heavy-hitter and failure-waste eligibility once.
+
+    Every consumer (findings previews, finding counts, and the scout
+    overview) derives from this single eligible set instead of
+    re-spelling the predicates.
+    """
+    return EligibleRepositoryRows(
+        heavy_hitters=tuple(
+            row for row in repository_rows if (row.total_cpu_seconds or 0) > 0
+        ),
+        failure_waste=tuple(
+            row
+            for row in repository_rows
+            if row.failed_cpu_seconds + row.cancelled_cpu_seconds > 0
+        ),
+    )
+
+
 def all_findings(
     snapshot: ScoutEvidenceSnapshot,
     window: ScoutWindow,
@@ -94,8 +121,11 @@ def _ranking_findings(
 ) -> tuple[ScoutFinding, ...]:
     result: list[ScoutFinding] = []
     if category is None or category == "HEAVY_HITTER":
-        for row in sorted(repository_rows, key=cpu_rank_key, reverse=True)[:limit]:
-            if row.total_cpu_seconds is None or row.total_cpu_seconds <= 0:
+        eligible = eligible_repository_rows(repository_rows).heavy_hitters
+        for row in sorted(eligible, key=cpu_rank_key, reverse=True)[:limit]:
+            # Eligibility already guarantees a positive total; this only
+            # narrows the optional field for the finding's observed value.
+            if row.total_cpu_seconds is None:
                 continue
             result.append(
                 ScoutFinding(
@@ -211,14 +241,12 @@ def _failure_waste_findings(
         if item.run.repository_status in _UNSUCCESSFUL_STATUSES:
             unsuccessful_by_repo[item.run.repository_id].append(item)
     candidates = sorted(
-        rows,
+        eligible_repository_rows(rows).failure_waste,
         key=lambda item: item.failed_cpu_seconds + item.cancelled_cpu_seconds,
         reverse=True,
     )
     for row in candidates[:limit]:
         waste = row.failed_cpu_seconds + row.cancelled_cpu_seconds
-        if waste <= 0:
-            continue
         evidence = unsuccessful_by_repo.get(row.repository_id or "", [])
         representative = max(evidence, key=lambda item: item.observed_cpu_seconds, default=None)
         result.append(
@@ -582,15 +610,19 @@ def _median_repository_cpu(items: tuple[ScoutStepObservation, ...]) -> float:
 
 
 def finding_counts(
-    findings: tuple[ScoutFinding, ...], repository_rows: tuple[ScoutRankingRow, ...]
+    findings: tuple[ScoutFinding, ...],
+    repository_rows: tuple[ScoutRankingRow, ...],
+    *,
+    eligible_rows: EligibleRepositoryRows | None = None,
 ) -> tuple[ScoutFindingCount, ...]:
     counts: defaultdict[ScoutFindingCategory, int] = defaultdict(int)
     for finding in findings:
         counts[finding.category] += 1
-    heavy_count = sum(1 for row in repository_rows if (row.total_cpu_seconds or 0) > 0)
-    failure_waste_count = sum(
-        1 for row in repository_rows if row.failed_cpu_seconds + row.cancelled_cpu_seconds > 0
+    eligible = (
+        eligible_rows if eligible_rows is not None else eligible_repository_rows(repository_rows)
     )
+    heavy_count = len(eligible.heavy_hitters)
+    failure_waste_count = len(eligible.failure_waste)
     explanations: tuple[tuple[ScoutFindingCategory, str], ...] = (
         ("HEAVY_HITTER", "Highest total observed CPU consumption"),
         ("RUN_SPIKE", "Repositories running much more often than their own historical baseline"),

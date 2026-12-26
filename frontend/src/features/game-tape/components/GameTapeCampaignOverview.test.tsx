@@ -99,6 +99,51 @@ describe("GameTapeCampaignOverview", () => {
     expect(screen.getByText(/Only committed campaign decisions/)).toBeTruthy();
   });
 
+  it("filters facts by kind even when marker fields disagree with kind", () => {
+    const disagreeingHistory = [
+      {
+        revision: 3,
+        session_id: "session-1",
+        fact: {
+          kind: "phase",
+          campaign_id: "campaign-1",
+          fleet_run_id: "fleet-1",
+          execution_digest: "digest-1",
+          expected_revision: 3,
+          selected_step_ids: ["verify"],
+          context: { phase: "repair", attempt: 2, repair_id: "repair-1", max_attempts: 3, limits: {} as never },
+          // Decision marker fields on a phase fact: must not make it a decision.
+          decision_id: "bogus-decision",
+          next_phase: "bogus-next",
+          stop_reason: "bogus-stop",
+        },
+      },
+      {
+        revision: 4,
+        session_id: "session-1",
+        fact: {
+          kind: "decision",
+          campaign_id: "campaign-1",
+          decision_id: "decision-1",
+          expected_revision: 4,
+          phase_ordinal: 2,
+          remaining_runs: 1,
+          next_phase: "verification",
+          stop_reason: null,
+          // Phase marker fields on a decision fact: must not make it a phase.
+          context: { phase: "bogus-phase", attempt: 99, repair_id: "repair-1", max_attempts: 3, limits: {} as never },
+          execution_digest: "bogus-digest",
+        },
+      },
+    ] as unknown as AgentCampaignResult["decision_history"];
+    render(<GameTapeCampaignOverview result={result({ decision_history: disagreeingHistory })} />);
+    expect(screen.getByText("repair · attempt 2")).toBeTruthy();
+    expect(screen.queryByText(/bogus-phase/)).toBeNull();
+    expect(screen.getByText("verification")).toBeTruthy();
+    expect(screen.queryByText("bogus-next")).toBeNull();
+    expect(screen.queryByText("bogus-stop")).toBeNull();
+  });
+
   it("shows unknown rather than inventing facts when the operator is absent", () => {
     render(<GameTapeCampaignOverview result={result({ operator: null, decision_history: [] })} />);
     expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);

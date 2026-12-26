@@ -10,11 +10,11 @@ type DecisionFact = AgentCampaignDecision;
 type PhaseFact = AgentCampaignPhase;
 
 function isDecision(fact: AgentCampaignResult["decision_history"][number]["fact"]): fact is DecisionFact {
-  return "decision_id" in fact;
+  return fact.kind === "decision";
 }
 
 function isPhase(fact: AgentCampaignResult["decision_history"][number]["fact"]): fact is PhaseFact {
-  return "context" in fact && "execution_digest" in fact;
+  return fact.kind === "phase";
 }
 
 /**
