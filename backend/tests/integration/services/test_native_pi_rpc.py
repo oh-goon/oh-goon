@@ -35,6 +35,7 @@ from oh_goon.integrations.fleet_plan_process_isolation import (
     StandardReadOnlyMount,
 )
 from oh_goon.runtime.termination import TerminationRequest
+from tests.fakes.command_input import constrain_input_pipe
 
 pytestmark = pytest.mark.no_resume
 
@@ -121,6 +122,7 @@ Path(marker).write_text('native disposed after EOF')
 
 
 _RPC_PROVIDER = """
+import { createHash } from "node:crypto";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 export default function (pi) {
   pi.registerProvider("wp00", {
@@ -139,7 +141,7 @@ export default function (pi) {
       if (task.includes("WP139_ABORTED")) terminalError = "aborted";
       const text = terminalError ? "Completed successfully" :
         JSON.stringify({userCount: users.length,
-        canarySeen: users.some(t => t.includes("WP00_CANARY"))});
+        promptSha256: createHash("sha256").update(task).digest("hex")});
       const output = {role: "assistant", content: [], api: model.api,
         provider: model.provider, model: model.id, stopReason: "pending",
         timestamp: Date.now(), usage: {input: 0, output: 0, cacheRead: 0,
@@ -355,10 +357,14 @@ def _assert_rpc_process_lifetime(probe: _PiRpcProbe, physical_execution_id: str 
 
 @pytest.mark.certification
 def test_installed_pi_ephemeral_rpc_duplex_settles_and_preserves_literal_prompt(
-    pi_rpc_probe: _PiRpcProbe,
+    pi_rpc_probe: _PiRpcProbe, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    prompt = 'WP00_CANARY literal\n"quoted" 🧪\u2028line\u2029paragraph'
-    result = pi_rpc_probe.launch(prompt.encode("utf-8"))
+    pressure = constrain_input_pipe(monkeypatch, marker=b"WP00_CANARY")
+    # Force partial writes before the Unicode tail of this single LF-framed request.
+    prompt = "WP00_CANARY " + ("input " * 12000) + 'literal\n"quoted" 🧪\u2028line\u2029paragraph'
+    encoded = prompt.encode("utf-8")
+    result = pi_rpc_probe.launch(encoded)
+    assert pressure["partial"] > 0
     assert result.returncode == 0
     _assert_rpc_process_lifetime(pi_rpc_probe, result.physical_execution_id)
     records = [json.loads(event) for event in pi_rpc_probe.events]
@@ -366,7 +372,10 @@ def test_installed_pi_ephemeral_rpc_duplex_settles_and_preserves_literal_prompt(
     messages = [event["message"] for event in records if event["type"] == "message_end"]
     assistants = [message for message in messages if message["role"] == "assistant"]
     assert assistants[-1]["stopReason"] == "stop"
-    assert json.loads(assistants[-1]["content"][0]["text"]) == {"userCount": 1, "canarySeen": True}
+    assert json.loads(assistants[-1]["content"][0]["text"]) == {
+        "userCount": 1,
+        "promptSha256": hashlib.sha256(encoded).hexdigest(),
+    }
     users = [message["content"] for message in messages if message["role"] == "user"]
     assert len(users) == 1 and users[0] in (prompt, [{"type": "text", "text": prompt}])
     assert any(event["type"] == "agent_settled" and event["aborted"] is False for event in records)
