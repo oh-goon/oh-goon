@@ -1172,7 +1172,8 @@ the persistent profile boundary. Both `new` and `continue` require their
 dedicated managed selection before any caller configuration or argv effects.
 Use the [installed operator journey](#managed-pi-operator-journey--hug-53) for
 actual persistent execution evidence. Requalify framing on a native upgrade.
-Arbitrary extension behavior remains HUG-136 scope.
+See the [managed session boundary](#managed-pi-session-control-during-a-step--hug-136)
+for the fixed guard and limits on extension behavior.
 
 ### Pi session intent — HUG-40
 
@@ -1183,8 +1184,8 @@ intent selects headless Pi and travels with its resolved profile, executable
 and original Run Step. The JSON and RPC headless launchers continue to select
 `--no-session` for ephemeral Runs. HUG-40 defined both persistent choices
 and fenced them at admission. The native parser proof covers argument
-ownership. Extension code that changes the effective session remains in
-HUG-136's scope.
+ownership. Persistent execution also requires the
+[managed session guard](#managed-pi-session-control-during-a-step--hug-136).
 
 ### Private Pi session storage — HUG-41
 
@@ -1502,23 +1503,34 @@ disclosure are separately tracked in HUG-109 and HUG-131.
 
 ### Managed Pi session control during a Step — HUG-136
 
-**Disposition**. Retain the fixed session selection, managed Pi RPC relay,
-and original Step process owner. Treat native session mutation commands and
-interactive extensions as unqualified in persistent mode. Pi 1.3.0 exposes
-session creation, switch, fork, and clone as separate RPC commands. The relay
-owns child input and supplies only startup observations, one frozen prompt,
-and settlement observations. It sends no streaming behavior and requires a
-started prompt acknowledgement. A queued acknowledgement refuses settlement.
-Physical cancellation closes the original command under the same Run owner.
+**Retain** the single-turn [RPC relay](../../backend/src/oh_goon/integrations/agent_pi_rpc.py)
+and original worker. Matching IDs at startup and settlement alone cannot
+exclude an intervening switch. The Step keeps discovery disabled and loads
+one explicit guard from its read-only control mount. Pi's before-switch hook
+cancels both new and switch. Its before-fork hook also covers clone at the
+current leaf. The tree hook vetoes branch navigation. Tool calls and
+compaction check the original ID, file and directory while letting the leaf
+advance. The relay consumes the guard's one startup status privately and
+requires the selected identity before releasing the prompt. The existing
+file, continuation leaf, started-turn and final-state checks still apply.
 
-The [installed configuration journey][pi-native-config-tests] checks that
-fresh and continuing Runs keep the exact managed slot with a conflicting
-project session-directory setting. It exercises native discovery controls
-and verifies that the continued Run preserves its session ID and advances
-its leaf. The scope is Pi 1.3.0, managed RPC, Bubblewrap on Linux, and
-synthetic inference. Startup and settlement observations establish identity
-at those checkpoints. Continuous identity attestation and session mutations
-within a Step remain unqualified.
+The [installed protocol test][pi-session-tests] drives a single Pi child
+with two disposable histories, a real read tool and a synthetic provider.
+It checks each cancellation while the assistant is streaming, then sends a
+delayed switch after native abort and settlement. It checks retained history,
+tool results and exact file membership. These extra requests exist only in
+the test. The product relay sends no session mutation commands.
+
+The [managed configuration journey][pi-native-config-tests] checks original
+Run creation and continuation with conflicting project settings and excluded
+project extensions. The [worker cancellation test](../../backend/tests/integration/services/test_native_pi_session_journey.py)
+checks the prior Journal events, the only reserved file, process quiescence
+and refused reopen after cancellation. A canceled writer leaves persistence
+unverified. These three cases cover Pi 1.3.0 and 1.4.0 with Linux Bubblewrap
+and synthetic inference.
+Arbitrary extensions, steering, untrusted protocol origin and bypasses of
+native hooks remain outside the supported profile. The startup status reports
+readiness within the selected runtime's trust boundary.
 
 ### Pi history disclosure after exact reopen — HUG-131
 
