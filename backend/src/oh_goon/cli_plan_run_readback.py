@@ -25,6 +25,7 @@ from oh_goon.cli_timeline import (
     TERMINAL_RUN_EVENTS,
     TimelineWindow,
     build_run_timeline,
+    format_duration,
     render_run_timeline,
 )
 from oh_goon.cli_timeline_html import (
@@ -360,12 +361,35 @@ def _status(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         else:
             _print_json(result)
     else:
+        from datetime import UTC, datetime
+
         print(f"Fleet Run ID: {result['fleet_run_id']}")
         print(f"Plan ID: {result['plan_id'] or 'unknown'}")
         print(f"Status: {result['status']}")
         print(f"Outcome: {result['outcome']}")
         _print_run_lineage(detail.execution)
         print(f"Progress: {detail.run.progress.completed}/{detail.run.progress.total}")
+        tape = getattr(detail, "game_tape", None)
+        started_steps = (
+            [
+                step
+                for repo in tape.repositories
+                for step in repo.steps
+                if step.started_at is not None
+            ]
+            if tape is not None
+            else []
+        )
+        current = next(
+            (step for step in started_steps if step.status.value == "RUNNING"),
+            started_steps[-1] if started_steps else None,
+        )
+        if current is not None:
+            print(f"Current Step: {current.step_id} [{current.status.value}]")
+        run_started_at = getattr(detail.run, "started_at", None)
+        if run_started_at is not None:
+            end = getattr(detail.run, "finished_at", None) or datetime.now(UTC)
+            print(f"Elapsed: {format_duration((end - run_started_at).total_seconds())}")
         print_agent_review_results(detail)
     return 0
 
@@ -974,14 +998,32 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     if args.as_json:
         _print_json(result)
     else:
+        from datetime import UTC, datetime
+
+        now = datetime.now(UTC)
         print(f"Fleet Run ID: {tape.fleet_run_id}")
         for repo in tape.repositories:
             print(f"Repository: {repo.repository.name} ({repo.repository_execution_id})")
             for step in repo.steps:
-                print(
+                line = (
                     f"  {step.order}: {step.step_id} [{step.status.value}] "
                     f"({step.step_execution_id})"
                 )
+                if step.started_at is not None:
+                    end = step.finished_at or now
+                    elapsed = (end - step.started_at).total_seconds()
+                    line += f" elapsed {format_duration(elapsed)}"
+                    if step.timeout_seconds is not None:
+                        line += f" · limit {format_duration(step.timeout_seconds)}"
+                        if step.finished_at is None:
+                            remaining = step.timeout_seconds - elapsed
+                            if remaining > 0:
+                                line += f" · remaining {format_duration(remaining)}"
+                if step.exit_code is not None:
+                    line += f" rc={step.exit_code}"
+                if step.attempt_count:
+                    line += f" attempts={step.attempt_count}"
+                print(line)
         if tape.issue_focus:
             print("Original issue focus is available with --json or 'runs tape'.")
     return 0
