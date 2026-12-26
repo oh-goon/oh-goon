@@ -367,13 +367,13 @@ def test_setup_derives_inference_from_opencode_global_config(
     (home / ".opencode" / "opencode.json").write_text(
         json.dumps(
             {
-                "model": "blv-direct-calls/muse-glimmer-1-5",
+                "model": "test-provider/test-model-1",
                 "providers": {
-                    "blv-direct-calls": {
+                    "test-provider": {
                         "settings": {
                             "baseURL": "https://inference.example/v1",
                         },
-                        "models": {"muse-glimmer-1-5": {}},
+                        "models": {"test-model-1": {}},
                     }
                 },
             }
@@ -409,11 +409,11 @@ def test_setup_derives_inference_from_opencode_global_config(
         == 0
     )
     catalog = json.loads(config_path.read_text())
-    assert catalog["providers"]["blv-direct-calls"]["base_url"] == "https://inference.example/v1"
-    assert "api_key_env" not in catalog["providers"]["blv-direct-calls"]
-    assert catalog["models"]["blv-direct-calls-muse-glimmer-1-5"]["model"] == "muse-glimmer-1-5"
+    assert catalog["providers"]["test-provider"]["base_url"] == "https://inference.example/v1"
+    assert "api_key_env" not in catalog["providers"]["test-provider"]
+    assert catalog["models"]["test-provider-test-model-1"]["model"] == "test-model-1"
     assert catalog["native_profiles"]["opencode-managed"]["inference_profile"] == (
-        "blv-direct-calls-muse-glimmer-1-5"
+        "test-provider-test-model-1"
     )
 
 
@@ -427,11 +427,11 @@ def test_discover_opencode_default_parses_jsonc_without_corrupting_urls(
     (config_dir / "opencode.jsonc").write_text(
         '{\n'
         '  // default model\n'
-        '  "model": "blv-direct-calls/muse-glimmer-1-5", // trailing\n'
+        '  "model": "test-provider/test-model-1", // trailing\n'
         '  "providers": {\n'
-        '    "blv-direct-calls": {\n'
+        '    "test-provider": {\n'
         '      "settings": { "baseURL": "https://inference.example/v1" },\n'
-        '      "models": { "muse-glimmer-1-5": {} }\n'
+        '      "models": { "test-model-1": {} }\n'
         '    }\n'
         '  }\n'
         '}\n'
@@ -441,7 +441,7 @@ def test_discover_opencode_default_parses_jsonc_without_corrupting_urls(
     discovered = providers_cli._discover_opencode_default({})
     assert discovered is not None
     assert discovered["base_url"] == "https://inference.example/v1"
-    assert discovered["model"] == "muse-glimmer-1-5"
+    assert discovered["model"] == "test-model-1"
 
 
 def test_warmup_prefers_opencode_then_pi_then_codex() -> None:
@@ -521,18 +521,18 @@ def test_setup_refreshes_derived_model_when_harness_default_changes(
         config_file.write_text(
             json.dumps(
                 {
-                    "model": f"blv-direct-calls/{model}",
+                    "model": f"test-provider/{model}",
                     "providers": {
-                        "blv-direct-calls": {
+                        "test-provider": {
                             "settings": {"baseURL": "https://inference.example/v1"},
-                            "models": {"muse-glimmer-1-5": {}, "muse-glimmer-2-0": {}},
+                            "models": {"test-model-1": {}, "test-model-2": {}},
                         }
                     },
                 }
             )
         )
 
-    harness_config("muse-glimmer-1-5")
+    harness_config("test-model-1")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(
         providers_cli, "_bubblewrap_overlay_supported", lambda: ("/usr/bin/bwrap", False)
@@ -555,14 +555,14 @@ def test_setup_refreshes_derived_model_when_harness_default_changes(
         return main(argv)
 
     assert setup("opencode-first", with_executable=True) == 0
-    harness_config("muse-glimmer-2-0")
+    harness_config("test-model-2")
     assert setup("opencode-second", with_executable=False) == 0
     catalog = json.loads(config_path.read_text())
     assert catalog["native_profiles"]["opencode-second"]["inference_profile"] == (
-        "blv-direct-calls-muse-glimmer-2-0"
+        "test-provider-test-model-2"
     )
     # Pinned default from first derivation is not displaced.
-    assert catalog["default_model"] == "blv-direct-calls-muse-glimmer-1-5"
+    assert catalog["default_model"] == "test-provider-test-model-1"
 
 
 def test_setup_refuses_endpoint_drift_and_inline_key(
@@ -584,11 +584,11 @@ def test_setup_refuses_endpoint_drift_and_inline_key(
         config_file.write_text(
             json.dumps(
                 {
-                    "model": "blv-direct-calls/muse-glimmer-1-5",
+                    "model": "test-provider/test-model-1",
                     "providers": {
-                        "blv-direct-calls": {
+                        "test-provider": {
                             "settings": settings,
-                            "models": {"muse-glimmer-1-5": {}},
+                            "models": {"test-model-1": {}},
                         }
                     },
                 }

@@ -59,7 +59,7 @@ def test_warmup_lists_catalog_profiles_without_admitting(
                         "base_url": "https://models.example/v1",
                     }
                 },
-                "models": {"glimmer": {"provider": "direct", "model": "muse-glimmer-1-5"}},
+                "models": {"glimmer": {"provider": "direct", "model": "test-model-1"}},
                 "native_agents": {"opencode": {"executable": str(executable)}},
                 "native_profiles": {
                     "opencode-local": {
@@ -177,7 +177,7 @@ def test_warmup_ready_without_overlay_for_bubblewrap_profile(
                         "base_url": "https://models.example/v1",
                     }
                 },
-                "models": {"glimmer": {"provider": "direct", "model": "muse-glimmer-1-5"}},
+                "models": {"glimmer": {"provider": "direct", "model": "test-model-1"}},
                 "native_profiles": {
                     "opencode-local": {
                         "backend": "bubblewrap",
@@ -416,7 +416,7 @@ def test_warmup_decision_prefers_ready_profile_and_default(
                         "base_url": "https://models.example/v1",
                     }
                 },
-                "models": {"glimmer": {"provider": "direct", "model": "muse-glimmer-1-5"}},
+                "models": {"glimmer": {"provider": "direct", "model": "test-model-1"}},
                 "native_profiles": {
                     "opencode-local": {
                         "backend": "bubblewrap",
