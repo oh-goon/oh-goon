@@ -309,7 +309,10 @@ def agent_phase_output_contract(step: ResolvedAgentStep) -> str:
             "Do not wrap these fields in an identity object. "
             "Also include verdict (FINDING, CLEAN, LEAVE_ALONE, INSUFFICIENT_EVIDENCE), summary, reviewed_paths and findings array. "
             "For CLEAN or FINDING, explicitly assert complete review with reviewed_paths="
-            '{"complete_scope":"<exact scope_identity>"}, or list every supplied repo/ member exactly once. '
+            '{"complete_scope":"<scope_identity>"} where the value is the supplied '
+            "identity.scope_identity copied verbatim, equal to the record's own "
+            "top-level scope_identity field, or list every supplied repo/ member exactly once. "
+            "The compact form is valid only with verdict CLEAN or FINDING. "
             "Every reviewed_paths entry is exactly one supplied member path including its "
             "repo/ prefix; do not use bare repository-relative paths. "
             "This asserts that the entire captured scope was reviewed; bounded evidence does not reduce it. "
