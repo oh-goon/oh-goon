@@ -60,6 +60,7 @@ from oh_goon.core.models.agent_repair import (
     AgentRepairResult,
     AgentRepairStopReason,
 )
+from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.branch_advance import is_branch_round_run_id
 from oh_goon.core.models.fleet import OperationState
@@ -1152,6 +1153,7 @@ class Journal:
             termination_reason: str | None = None,
             output_count: int | None = None,
             cancellation: PlanStepCancellationEvidence | None = None,
+            review_record: AgentReviewRecord | None = None,
         ) -> None:
             self.record_execution_lifecycle(
                 fleet_run_id=fleet_run_id,
@@ -1169,6 +1171,7 @@ class Journal:
                 termination_reason=termination_reason,
                 output_count=output_count,
                 cancellation=cancellation,
+                review_record=review_record,
             )
 
         return observe
@@ -1192,6 +1195,7 @@ class Journal:
         termination_reason: str | None = None,
         output_count: int | None = None,
         cancellation: PlanStepCancellationEvidence | None = None,
+        review_record: AgentReviewRecord | None = None,
     ) -> None:
         """Append one live lifecycle fact inside a caller-owned write transaction."""
         view = self._facts.read_view(connection)
@@ -1216,6 +1220,7 @@ class Journal:
             output_count,
             cancellation,
             workspace_materialization_id,
+            review_record,
         )
         identity = _execution_lifecycle_identity(candidate)
         for existing in events:
@@ -1247,6 +1252,7 @@ class Journal:
         termination_reason: str | None = None,
         output_count: int | None = None,
         cancellation: PlanStepCancellationEvidence | None = None,
+        review_record: AgentReviewRecord | None = None,
     ) -> None:
         """Append one live execution transition to the canonical Fleet journal."""
         with self._database.transaction(write=True) as connection:
@@ -1267,6 +1273,7 @@ class Journal:
                 termination_reason=termination_reason,
                 output_count=output_count,
                 cancellation=cancellation,
+                review_record=review_record,
             )
 
     def reserve_pi_session_writer(

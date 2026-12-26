@@ -1,0 +1,13 @@
+inputs:
+  repo: {type: repository_reference}
+  skill: {type: skill_reference}
+  goal: {type: string, default: "Review only the working-tree diff in the working workspace (git diff against HEAD). Do not trace the whole repository. Emit FINDING with source-bound evidence for defects in changed files, else LEAVE_ALONE with reviewed_paths limited to changed files."}
+  acceptance: {type: acceptance_profile, default: agentic-review}
+steps:
+- uses: agent
+  harness: native
+  role: review
+  task: ${{ inputs.goal }}
+  requested_effects:
+    repository_access: read_only
+    recipients: [configured_model]

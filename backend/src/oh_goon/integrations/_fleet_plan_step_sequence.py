@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 
 from oh_goon.core.errors import FleetPlanInvalid
+from oh_goon.core.models.agent_review import AgentReviewRecord
+from oh_goon.core.models.fleet_observation import AgentReviewObservation
 from oh_goon.core.models.fleet_plan import ResolvedPlanStep, StepFailurePolicy
 from oh_goon.core.models.fleet_plan_evidence import (
     CompletedPlanStepExecution,
@@ -241,7 +243,22 @@ class FleetPlanStepSequence:
         execution = self._results[-1]
         step_order = len(self._results)
         if isinstance(execution, CompletedPlanStepExecution):
-            observer(step.step_id, step_order, "STEP_SUCCEEDED", returncode=execution.returncode)
+            review_record = next(
+                (
+                    item.record
+                    for item in execution.observations
+                    if isinstance(item, AgentReviewObservation)
+                    and isinstance(item.record, AgentReviewRecord)
+                ),
+                None,
+            )
+            observer(
+                step.step_id,
+                step_order,
+                "STEP_SUCCEEDED",
+                returncode=execution.returncode,
+                review_record=review_record,
+            )
         elif isinstance(execution, FailedPlanStepExecution):
             observer(step.step_id, step_order, "STEP_FAILED", returncode=execution.returncode)
         else:

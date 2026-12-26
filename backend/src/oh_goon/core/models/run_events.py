@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.capability import CapabilitySnapshot
 from oh_goon.core.models.fleet_plan_evidence import PlanStepCancellationEvidence
@@ -272,6 +273,9 @@ class _StepTerminalEventBase(_FleetRunEventBase):
 class StepSucceededEvent(_StepTerminalEventBase):
     event_type: Literal[FleetRunEventType.STEP_SUCCEEDED]
     returncode: int
+    # Accepted typed review record, journaled at Step completion so the
+    # verdict is durable before settlement. None for non-review Steps.
+    review: AgentReviewRecord | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class StepFailedEvent(_StepTerminalEventBase):

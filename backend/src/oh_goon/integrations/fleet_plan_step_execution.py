@@ -38,6 +38,7 @@ from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetPlanInvalid, OperationDeadlineExpired
 from oh_goon.core.models.agent_providers import ResolvedNativeAgent
 from oh_goon.core.models.agent_repair import AgentRepairContext
+from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.agent_source import FrozenAgentStepHandoff, FrozenSourceMember
 from oh_goon.core.models.execution_identity import ExecutionIdentity
 from oh_goon.core.models.execution_materialization import ExecutionMaterialization
@@ -253,6 +254,7 @@ class StepLifecycleObserver(Protocol):
         termination_reason: str | None = None,
         output_count: int | None = None,
         cancellation: PlanStepCancellationEvidence | None = None,
+        review_record: AgentReviewRecord | None = None,
     ) -> None: ...
 
 

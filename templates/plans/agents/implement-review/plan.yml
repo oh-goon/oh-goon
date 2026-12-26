@@ -3,5 +3,5 @@ goons:
   pass: [repo, skill, goal, acceptance]
 - import: agents/verification
   pass: [verification_command]
-- import: agents/native-review
-  pass: [repo, skill, goal]
+- import: agents/diff-review
+  pass: [repo, skill]
