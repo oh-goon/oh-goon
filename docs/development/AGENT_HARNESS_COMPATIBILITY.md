@@ -1081,6 +1081,10 @@ uv run --offline --frozen --no-sync pytest -o addopts="--strict-config --strict-
 
 ### Pi acceptance matrix
 
+The results here refer to the revision and scope above. The
+[matched comparison procedure](#matched-pi-session-comparison) covers
+the separate performance and regression questions in #334.
+
 Pi IDs here are separate from the earlier multi-harness census. Each result
 applies to the stated boundary only. PASS on a refusal requires the unsafe
 operation to stop. UNSUPPORTED marks an excluded capability, even where
@@ -1227,6 +1231,125 @@ changes during the turn and after abort, and retains independent save and
 cleanup evidence. Repeat the affected installed rows on any replacement.
 The [independent release review](https://github.com/oh-goon/oh-goon/issues/364)
 also needs the [fixed-host comparison](https://github.com/oh-goon/oh-goon/issues/334).
+
+### Matched Pi session comparison
+
+Use this procedure for [#334](https://github.com/oh-goon/oh-goon/issues/334)
+(FR-30, T41 and B-09). The matrix above records the [#337](https://github.com/oh-goon/oh-goon/issues/337)
+assessment. The earlier installed journeys used different tasks, tool
+calls and history lengths. Their durations cannot answer the matched comparison.
+This is a diagnostic procedure. Keep measurements, host details, transcripts
+and receipts outside the checkout and public review.
+
+#### Hold the work constant
+
+Use the [installed fixture][pis-F] and a single synthetic Chat Completions
+endpoint. Pin the Oh-Goon revision and lock, loaded Hashmarks identity,
+public Pi launcher and bundle, Node and Bubblewrap. Use one direct Git root
+on tmpfs with the fixture's `source.py`, Skill, task, provider catalog, RPC
+profile, typed review reply and independent Python verifier. Keep personal
+configuration and credentials out of the selected runtime. Use normal host
+caches throughout.
+
+Run each controller in a fresh process and scope with `OH_GOON_TEST_CPUS=2` through
+[`development_test_resources.sh`](../../scripts/development_test_resources.sh).
+Check the effective quota and membership. Keep the synthetic provider
+outside the measured scope. Resolve each selection with the review role.
+Use the same [Fleet service](../../backend/src/oh_goon/services/fleet_plans.py)
+and original claimed worker for all Runs, as in the [read-only test][pis-D].
+The public `ai --review` command requires a fresh session and cannot
+reproduce all three conditions.
+
+After a pilot, run 24 serial blocks. Start each with a fresh Journal,
+register the same repository and save one seed review with the task
+`Record the original synthetic review for the next turn.` Exclude pilot
+and seed Runs from the comparison. Use the fixture task for all three
+measured Runs per block. Repeat the six orders `ENR`, `NRE`, `REN`,
+`RNE`, `NER`, `ERN` four times.
+
+| Mode | Selection | Required observation |
+| --- | --- | --- |
+| E | `ephemeral` | One current user turn, no session writer or save. |
+| N | `new` | One current user turn and a synchronized save distinct from the seed. |
+| R | `continue` with that block's seed Run ID | The seed conversation and current turn, original slot, file and session ID, unchanged byte prefix and advanced leaf. |
+
+Require one request, the same source and Skill identities, current
+qualified evidence text, no tool execution, an accepted review and a
+passing verifier in every mode. Record the advertised tools separately. Reopen applies its
+current read-only tool policy. Its extra history and tool definitions both
+affect the request size. Reject an unmatched block or missing cleanup as
+incomplete and retain its cost separately. Never silently replace a slow
+observation.
+
+#### Measurement boundaries
+
+- Start the monotonic clock immediately before `run_native_agent`. Record
+  startup at the provider's first decoded request and elapsed time on return
+  from `wait_for_terminal`. Exclude controller setup and subsequent inspection.
+- Sample the scope's `cpu.stat` usage delta over that interval. Take
+  `memory.peak` and `pids.peak` through terminal readback, including controller
+  startup. These are whole-scope high-water marks. Tasks include threads.
+- Count distinct physical executions in the original Journal. Match each
+  start with exit and descendant quiescence. Measure the Agent attempt's
+  lifetime from `PROCESS_STARTED` through `DESCENDANTS_QUIESCENT` on its
+  physical execution ID. For startup within this interval use the provider's
+  request timestamp and the Journal's start timestamp on the same host clock.
+  Keep the verifier separate.
+- Encode the decoded messages, tool definitions and request independently
+  as compact UTF-8 JSON with sorted keys and literal Unicode. Count the
+  current Hashmarks packet's UTF-8 bytes separately. These sizes describe
+  content, excluding HTTP framing. Check retained file bytes against the
+  Journal digest and report the increment beyond the predecessor.
+- Reopen each Journal read-only and reconcile all four Run IDs, their
+  original attempts, settlement and saved bytes. Report each mode's median
+  and nearest-rank p95. Subtract within each block before summarizing paired
+  differences. Compare results by execution position since Journal state
+  grows within a block. A short single-host sample cannot set a cross-host
+  latency budget or qualify [long histories](https://github.com/oh-goon/oh-goon/issues/326).
+
+#### Regression controls
+
+Hold production code at [the merged #337 source](https://github.com/oh-goon/oh-goon/commit/612b2550a140e9f35ae9c6b9ffc28f38178018ed).
+In a disposable copy compare the [command input][pis-I], [RPC control][pis-R]
+and [installed duplex][pis-Q] tests from [before managed session intent](https://github.com/oh-goon/oh-goon/commit/4d1541d7abef8ab3e059c6c5131c83ab58843f2f)
+with the current cases. Include the current [storage][pis-S] and
+[writer][pis-W] tests for persistence. Use the same two-CPU runner and
+the existing one-worker pytest batches for portable membership. Run these
+commands from `backend/`. For the earlier comparison replace only the
+three shared test files and omit the storage and writer files from the
+batch. Use fresh resume state for each comparison and verify that no
+results were reused. The installed duplex case requires the
+[explicit Pi runtime selection](../../backend/tests/README.md#optional-native-qualification).
+
+```sh
+OH_GOON_TEST_CPUS=2 bash ../scripts/development_test_resources.sh \
+  uv run --offline --frozen --no-sync oh-goon-test-batches \
+  --qualified --pytest-config pyproject.toml --marker 'not certification' \
+  --granularity tests --workers 1 --batch-size 64 --batch-timeout 90 \
+  --suite-timeout 300 --resume --resume-key pi-session-controls \
+  tests/unit/integrations/test_agent_pi_rpc.py tests/unit/engine/test_command_input.py \
+  tests/unit/runtime/test_pi_session_storage.py tests/unit/runtime/test_pi_session_writer.py
+
+OH_GOON_TEST_CPUS=2 bash ../scripts/development_test_resources.sh \
+  uv run --offline --frozen --no-sync pytest -m certification \
+  tests/integration/services/test_native_pi_rpc.py -k ephemeral_rpc_duplex
+```
+
+First establish a passing baseline for each selector. Apply one change at
+a time to the disposable production source. Check the actual behavioral
+failure and restore the original bytes before the next change. Rerun the
+clean selectors at the end. Separate import failures, timeouts, skips and
+unavailable historical cases from detected changes.
+
+| Deliberate change | Existing observation |
+| --- | --- |
+| Drop one pending byte after a short stdin write | [Command input][pis-I] checks the child's payload digest. |
+| Request final state before prompt acceptance | [RPC control][pis-R] checks that delayed acceptance withholds the request. |
+| Drop the first byte of a queued RPC remainder | [Installed duplex][pis-Q] checks the full prompt across a chunk boundary. |
+| Use the session ID as the continuation cursor | [RPC control][pis-R] checks the prior leaf on both queries. |
+| Overcount the saved entries by one | [RPC control][pis-R] checks the final save observation. |
+| Omit the directory sync after file sync | [Storage][pis-S] observes both synchronization targets. |
+| Keep an offered save after cancellation wins | [Writer][pis-W] requires an unknown observation after original quiescence. |
 
 [pis-J]: ../../backend/tests/integration/services/test_native_pi_session_journey.py
 [pis-P]: ../../backend/tests/integration/services/test_native_pi_session_protocol.py
