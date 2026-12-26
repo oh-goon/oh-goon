@@ -82,6 +82,30 @@ def test_timeline_consumes_game_tape_steps_and_journal_spine() -> None:
     assert timeline["event_count"] == 5
 
 
+def test_timeline_freezes_duration_at_terminal_event_before_settlement() -> None:
+    steps = [
+        _step(
+            "fix.agent",
+            1,
+            "SUCCEEDED",
+            "2026-12-23T10:00:00.000000Z",
+            None,
+        )
+    ]
+    events = [
+        _event(1, "RUN_STARTED", "2026-12-23T10:00:00.000000Z"),
+        _event(
+            2,
+            "STEP_SUCCEEDED",
+            "2026-12-23T10:01:30.000000Z",
+            step_id="fix.agent",
+            returncode=0,
+        ),
+    ]
+    timeline = build_run_timeline(steps, events, run_status="RUNNING")
+    assert timeline["steps"][0]["duration_seconds"] == 90.0
+
+
 def test_timeline_detects_parallel_steps_from_game_tape_windows() -> None:
     steps = [
         _step(
