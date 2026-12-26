@@ -423,6 +423,48 @@ or a code defect. A missing result, uncertain cleanup, unsupported classificatio
 or lost acknowledgement stays unknown. Control availability describes existing
 product routes and required fresh admission; it never grants recovery permission.
 
+### Export execution evidence for an independent evaluation
+
+Obtain a frozen 64-digit lowercase hexadecimal trial ID from the evaluator
+before launch. Keep the approved prompt, write scope, resolved Step and
+profile limits, subject revision and the mapping to the admitted Run in
+the evaluator's private records. Inspect
+the original `journal_revision` in `runs handoff RUN_ID --json` in the same
+state root. Choose a new file in an existing private directory outside the
+repository and runtime state. The directory must belong to you and deny
+group and other access. The command leaves its permissions unchanged.
+
+```sh
+oh-goon runs export-evidence "$RUN_ID" --expected-revision "$JOURNAL_REVISION" \
+  --trial-id "$TRIAL_ID" --output "$PRIVATE_DIR/execution.json" --json
+```
+
+The command reads one revision of the existing Journal without starting a
+worker or recovering a campaign. Select one single-repository Agent Run or
+any admitted member of a repair campaign. The latter includes the entire
+ordered set of admitted Runs at that revision. Decisions retain the evidence
+available at the time. Unresolved Runs and selections that never started
+are recorded separately. If the revision has moved, inspect the newer cut
+and use a new destination. Keep earlier receipts.
+
+The result reports the file's SHA-256, byte count, revision and Run count.
+The `oh-goon.trial-evidence/v1` file is bounded to 1 MiB. It records
+execution and source references, timestamps, Step settlement, physical
+attempts, available model observations and campaign decisions. It omits
+prompt text, paths, command arguments, output bodies and control tokens.
+Keep references private. A digest can still identify a known input.
+
+The trial ID is a caller-supplied reference. Check it against the evaluator's
+original admission and preserve the file digest separately. A Step's
+`effective_timeout_seconds` is a configured ceiling. An absolute deadline
+can shorten the time left at launch. Missing observations stay unknown.
+Elapsed Run time, multiple linked Runs, controller recovery and the absence
+of recorded controls cannot establish a single uninterrupted session.
+The evaluator owns the frozen tasks, independent captures, intervention
+history, replay rules and verdicts.
+
+### Continue in a fresh session
+
 To seed a fresh session explicitly from one Run:
 
 ```sh
