@@ -17,7 +17,7 @@ from typing import Literal
 from pydantic import Field
 
 from oh_goon.core.models.base import ImmutableModel
-from oh_goon.core.models.liveness import LivenessRequest, ProcessLivenessProbe
+from oh_goon.core.models.liveness import LivenessRequest, LivenessVerdict, ProcessLivenessProbe
 from oh_goon.core.vocabulary import FleetRunEventType
 
 # Last-event types that carry no live Step process by design: the Run
@@ -86,13 +86,10 @@ def project_game_tape_liveness(
     verdict is never treated as proof of death.
     """
 
-    def _alive(pid: int, identity: str) -> bool:
-        return (
-            probe.observe(
-                LivenessRequest(execution_id=fleet_run_id, pid=pid, process_identity=identity)
-            ).verdict
-            == "alive"
-        )
+    def _verdict(pid: int, identity: str) -> LivenessVerdict:
+        return probe.observe(
+            LivenessRequest(execution_id=fleet_run_id, pid=pid, process_identity=identity)
+        ).verdict
 
     if terminal:
         return GameTapeLivenessObservation(
@@ -111,16 +108,25 @@ def project_game_tape_liveness(
     owner_pid = started.get("owner_pid") if started else None
     owner_identity = started.get("owner_process_identity") if started else None
     if isinstance(owner_pid, int) and isinstance(owner_identity, str):
-        active = _alive(owner_pid, owner_identity)
+        verdict = _verdict(owner_pid, owner_identity)
+        if verdict == "alive":
+            assessment: LivenessAssessment = "run_owner_active"
+            escalate = False
+        elif verdict == "dead":
+            assessment = "run_owner_lost"
+            escalate = True
+        else:
+            assessment = "unverifiable"
+            escalate = False
         return GameTapeLivenessObservation(
             fleet_run_id=fleet_run_id,
             lifecycle_state=lifecycle_state,
-            assessment="run_owner_active" if active else "run_owner_lost",
+            assessment=assessment,
             observed_at=observed_at,
             run_owner_identity_recorded=True,
             last_event_sequence=events[-1].get("sequence") if events else None,  # type: ignore[arg-type]
             last_event_type=str(events[-1]["event_type"]) if events else None,
-            escalate=not active,
+            escalate=escalate,
         )
     last = events[-1] if events else None
     event_type = last.get("event_type") if last else None
@@ -128,18 +134,27 @@ def project_game_tape_liveness(
     identity = last.get("process_identity") if last else None
     if event_type in (FleetRunEventType.PROCESS_STARTED, FleetRunEventType.TERMINATION_REQUESTED):
         if isinstance(pid, int) and isinstance(identity, str):
-            active = _alive(pid, identity)
+            verdict = _verdict(pid, identity)
+            if verdict == "alive":
+                assessment = "step_process_active"
+                escalate = False
+            elif verdict == "dead":
+                assessment = "step_owner_lost"
+                escalate = True
+            else:
+                assessment = "unverifiable"
+                escalate = False
             return GameTapeLivenessObservation(
                 fleet_run_id=fleet_run_id,
                 lifecycle_state=lifecycle_state,
-                assessment="step_process_active" if active else "step_owner_lost",
+                assessment=assessment,
                 observed_at=observed_at,
                 run_owner_identity_recorded=False,
                 last_event_sequence=last.get("sequence") if last else None,  # type: ignore[arg-type]
                 last_event_type=str(event_type),
-                escalate=not active,
+                escalate=escalate,
             )
-        assessment: LivenessAssessment = "unverifiable"
+        assessment = "unverifiable"
     elif event_type in _TRANSITION_EVENT_TYPES:
         assessment = "between_steps"
     else:

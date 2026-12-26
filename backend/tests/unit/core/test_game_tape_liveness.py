@@ -23,13 +23,13 @@ class _Probe:
         )
 
 
-def _project(events, *, terminal=False, alive=lambda pid, identity: False):
+def _project(events, *, terminal=False, verdict="dead"):
     return project_game_tape_liveness(
         events,
         fleet_run_id="fleet-1",
         lifecycle_state="COMPLETED" if terminal else "RUNNING",
         terminal=terminal,
-        probe=_Probe("alive" if alive(0, "") else "dead"),
+        probe=_Probe(verdict),
         observed_at=NOW,
     )
 
@@ -67,10 +67,28 @@ def test_alive_run_owner_is_active() -> None:
                 "owner_process_identity": "boot:1",
             }
         ],
-        alive=lambda pid, identity: True,
+        verdict="alive",
     )
     assert observation.assessment == "run_owner_active"
     assert not observation.escalate
+
+
+def test_unknown_run_owner_is_unverifiable_not_lost() -> None:
+    observation = _project(
+        [
+            {
+                "sequence": 1,
+                "event_type": "RUN_STARTED",
+                "owner_pid": 42,
+                "owner_process_identity": "boot:1",
+            },
+            {"sequence": 2, "event_type": "STEP_SUCCEEDED"},
+        ],
+        verdict="unknown",
+    )
+    assert observation.assessment == "unverifiable"
+    assert not observation.escalate
+    assert observation.run_owner_identity_recorded
 
 
 def test_completed_step_between_steps_is_not_abandonment() -> None:
@@ -85,6 +103,40 @@ def test_dead_step_process_on_started_event_escalates() -> None:
     )
     assert observation.assessment == "step_owner_lost"
     assert observation.escalate
+
+
+def test_alive_step_process_on_started_event_is_active() -> None:
+    observation = _project(
+        [{"sequence": 2, "event_type": "PROCESS_STARTED", "pid": 7, "process_identity": "boot:2"}],
+        verdict="alive",
+    )
+    assert observation.assessment == "step_process_active"
+    assert not observation.escalate
+
+
+def test_unknown_step_process_on_started_event_is_unverifiable_not_lost() -> None:
+    observation = _project(
+        [{"sequence": 2, "event_type": "PROCESS_STARTED", "pid": 7, "process_identity": "boot:2"}],
+        verdict="unknown",
+    )
+    assert observation.assessment == "unverifiable"
+    assert not observation.escalate
+
+
+def test_unknown_termination_requested_process_is_unverifiable_not_lost() -> None:
+    observation = _project(
+        [
+            {
+                "sequence": 2,
+                "event_type": "TERMINATION_REQUESTED",
+                "pid": 7,
+                "process_identity": "boot:2",
+            }
+        ],
+        verdict="unknown",
+    )
+    assert observation.assessment == "unverifiable"
+    assert not observation.escalate
 
 
 def test_no_identity_is_unverifiable_never_healthy() -> None:
