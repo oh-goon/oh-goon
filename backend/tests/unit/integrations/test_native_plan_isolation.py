@@ -1060,7 +1060,7 @@ def test_native_runner_cannot_receive_file_credentials_or_host_network(
 @pytest.mark.parametrize("harness", ("opencode", "pi"))
 def test_native_catalog_egress_requires_the_exact_isolated_submission(
     tmp_path: Path,
-    harness: str,
+    harness: Literal["opencode", "pi"],
 ) -> None:
     from oh_goon.integrations.agent_native_execution import native_catalog_command
     from oh_goon.integrations.fleet_plan_process_isolation import native_catalog_mount

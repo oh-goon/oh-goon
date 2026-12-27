@@ -449,7 +449,7 @@ def test_unverified_cleanup_and_unbound_attempts_cannot_gain_provider_authority(
         _detail(provider_failure=observation)
 
 
-def test_native_free_limit_explains_only_a_bound_failed_step_and_never_grants_retry():
+def test_native_free_limit_explains_only_a_bound_failed_step_and_never_grants_retry() -> None:
     from oh_goon.core.projections.run_timeline import project_run_timeline
 
     detail = _detail(failure_kind="native_free_limit_reported", failed_exit=1)

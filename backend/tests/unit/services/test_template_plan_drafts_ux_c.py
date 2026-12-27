@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 
@@ -12,7 +12,7 @@ from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.integrations.fleet_plan_compilation import parse_plan_template
 from oh_goon.runtime.plan_templates import PlanTemplateStore
 from oh_goon.services.run_configuration import load_run_configuration
-from oh_goon.services.template_plan_drafts import propose_plan
+from oh_goon.services.template_plan_drafts import InitializedRunConfiguration, propose_plan
 
 
 @pytest.fixture
@@ -261,7 +261,7 @@ def test_all_shipped_plans_generate_canonical_readonly_proposals(key):
     assert parse_plan_template(proposal.plan_yaml).steps == source.compiled.steps
 
 
-def initialize_draft(key, output, **kwargs):
+def initialize_draft(key: str, output: Path, **kwargs: Any) -> InitializedRunConfiguration:
     from oh_goon.services.template_plan_drafts import initialize_run_configuration
 
     return initialize_run_configuration(key, output, draft=True, **kwargs)
@@ -696,8 +696,8 @@ def test_implementation_draft_requires_authorized_scope_for_the_single_writer(tm
 
 
 def test_review_draft_keeps_the_operator_selected_native_harness_without_account_discovery(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import json
 
     import yaml

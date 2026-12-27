@@ -17,6 +17,7 @@ from oh_goon.core.models.agent_providers import (
     AgentReply,
     AgentResponseTruncated,
     ResolvedAgentModel,
+    ResolvedNativeAgent,
 )
 
 CONFIG = """version = 1
@@ -1222,7 +1223,7 @@ def test_setup_uses_the_harness_default_without_republishing_or_freezing_an_acco
     frozen = load_agent_providers(catalog)
     assert not frozen.models and not frozen.providers
 
-    def resolve():
+    def resolve() -> ResolvedNativeAgent:
         return resolve_native_agent(
             frozen, None, None, workspace=root, environment={"HOME": str(home)}
         )

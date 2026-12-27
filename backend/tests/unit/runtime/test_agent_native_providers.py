@@ -838,8 +838,8 @@ def test_codex_service_native_directory_overlap_rejects_before_any_executable_re
     ],
 )
 def test_approved_native_review_keeps_the_builtin_provider_and_actual_model_ids(
-    tmp_path: Path, override: dict
-):
+    tmp_path: Path, override: dict[str, dict[str, object]]
+) -> None:
     import json
 
     from oh_goon.runtime.agent_providers import require_native_review_catalog

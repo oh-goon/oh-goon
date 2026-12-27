@@ -1376,7 +1376,7 @@ def test_service_recipe_accepts_printable_bounded_paths_without_resolving() -> N
     assert recipe["connect_argv"] == [str(program), "app-server", "proxy", "--sock", str(socket)]
 
 
-def test_native_free_limit_is_observable_without_disclosing_error_body():
+def test_native_free_limit_is_observable_without_disclosing_error_body() -> None:
     parser = NativeAgentEventParser("opencode")
     parser.feed(
         json.dumps(
@@ -1410,10 +1410,12 @@ def test_native_free_limit_is_observable_without_disclosing_error_body():
         (["error"], False),
     ],
 )
-def test_native_limit_is_only_retryable_before_other_native_activity(events, eligible):
+def test_native_limit_is_only_retryable_before_other_native_activity(
+    events: list[str], eligible: bool
+) -> None:
     parser = NativeAgentEventParser("opencode")
     for event in events:
-        record = {"type": event}
+        record: dict[str, object] = {"type": event}
         if event == "limit":
             record = {
                 "type": "error",
@@ -1438,7 +1440,7 @@ def test_native_limit_is_only_retryable_before_other_native_activity(events, eli
 
 
 @pytest.mark.parametrize("delay", [-1, True, 1.5, "12", 99999999999])
-def test_invalid_native_backoff_never_falls_through_to_an_immediate_retry(delay):
+def test_invalid_native_backoff_never_falls_through_to_an_immediate_retry(delay: object) -> None:
     parser = NativeAgentEventParser("opencode")
     parser.feed(
         json.dumps(
