@@ -695,6 +695,15 @@ def test_complete_tooling_make_uses_qualified_native_case_scheduling(
 ) -> None:
     from oh_goon.repository_tooling.pytest_batch_cli import parse_batch_args
 
+    # This observation concerns Make defaults. An enclosing owner's
+    # command-line marker is inherited via MAKEFLAGS by recursive Make.
+    for name in (
+        "MAKEFLAGS",
+        "MAKEOVERRIDES",
+        "MFLAGS",
+        "TOOLING_COMPLETE_TEST_MARKER",
+    ):
+        monkeypatch.delenv(name, raising=False)
     result = subprocess.run(
         ["make", "--no-print-directory", "-n", "test-tooling-complete"],
         cwd=ROOT,

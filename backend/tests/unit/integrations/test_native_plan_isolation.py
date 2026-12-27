@@ -432,8 +432,9 @@ def test_gitdir_only_mount_cannot_run_git_but_shared_commondir_mount_can(tmp_pat
         )
 
     gitdir_only = run_git(["--ro-bind", str(git_dir), str(git_dir)])
-    assert gitdir_only.returncode != 0
-    assert "not a git repository" in gitdir_only.stderr
+    # Git's diagnostic varies by release and locale. A failed mount or
+    # sandbox launcher must not be mistaken for Git's own fatal status.
+    assert gitdir_only.returncode == 128 and not gitdir_only.stdout, gitdir_only.stderr
     with_common = run_git(
         [
             "--ro-bind",
@@ -445,6 +446,10 @@ def test_gitdir_only_mount_cannot_run_git_but_shared_commondir_mount_can(tmp_pat
         ]
     )
     assert with_common.returncode == 0, with_common.stderr
+    expected = subprocess.check_output(
+        [git_executable, "status", "--porcelain=v2", "--branch"], cwd=linked, text=True
+    )
+    assert with_common.stdout == expected and "# branch.oid " in expected
 
 
 def test_cancelled_followup_does_not_enter_workspace_or_backend(tmp_path: Path) -> None:
