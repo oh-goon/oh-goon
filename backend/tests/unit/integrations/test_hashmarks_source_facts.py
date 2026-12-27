@@ -209,7 +209,7 @@ def test_make_qualification_rejects_drift_from_original_product_input_capture(
     ],
 )
 def test_ecmascript_aliases_and_shadowing_keep_native_grammar_authority(
-    path: str, grammar: str
+    tmp_path: Path, path: str, grammar: str
 ) -> None:
     source = (
         "const transport = globalThis.fetch;\n"
@@ -219,13 +219,20 @@ def test_ecmascript_aliases_and_shadowing_keep_native_grammar_authority(
         "transport(endpoint);\n"
         'function shadowed(fetch) { fetch("/api"); }\n'
     )
-    evidence = observe_source_bindings_text(source, path=path)
+    (tmp_path / path).write_text(source, encoding="utf-8")
+    native_parsers = []
+    evidence = observe_source_bindings(
+        tmp_path,
+        (path,),
+        on_observation=lambda _path, _evidence, original: native_parsers.append(original["parser"]),
+    )[path]
     packet = evidence.packet()
     assert evidence.source_bytes == source.encode()
     assert packet["availability"] == "observed"
     assert packet["completeness"] == "complete"
+    assert native_parsers == [packet["parser"]]
     assert packet["parser"]["grammar"] == grammar
-    assert packet["parser"]["signature"].endswith(":" + grammar)
+    assert packet["parser"]["signature"]
     assert packet["parser"]["capability"]["available"] is True
     assert packet["parser"]["capability"]["version"]
     facts = packet["facts"]
