@@ -493,6 +493,10 @@ class FleetPlanService:
         content/Run owners; this convenience owns no process or workflow loop.
         """
         read_only_agent = role != "report" or selected.continues_pi_session
+        if not read_only_agent and selected.profile.native_model is not None:
+            raise FleetPlanInvalid(
+                "Use agents/implement-review with repair.write_roots and --authorize-repair for native edits"
+            )
         if type(candidate) is not bool:
             raise FleetPlanInvalid("Candidate selection requires an explicit boolean")
         require_native_task(task)
@@ -1081,6 +1085,7 @@ class FleetPlanService:
                 config,
                 selection.implementation,
                 selection.profile,
+                native_model=selection.native_model,
                 workspace=repository,
                 environment=os.environ,
                 session=session,

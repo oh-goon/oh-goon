@@ -374,10 +374,20 @@ def exercise_regression_recovery(
                         assert isolation is not None
                         assert isolation.workspace_read_only
                         assert isolation.filesystem_cleanup == "verified"
-                        assert isolation.credential_visibility == "none"
-                        assert isolation.host_and_external_ip_networking == "denied"
                         is_agent = step.kind == "agent"
-                        assert isolation.broker_socket_mounted is is_agent
+                        if is_agent and native_agent.profile.native_model is not None:
+                            expected = (
+                                "pi_native_auth_read_only"
+                                if native_agent.agent == "pi"
+                                else "opencode_native_data_read_write"
+                            )
+                            assert isolation.credential_visibility == expected
+                            assert isolation.host_and_external_ip_networking == "host_unrestricted"
+                            assert not isolation.broker_socket_mounted
+                        else:
+                            assert isolation.credential_visibility == "none"
+                            assert isolation.host_and_external_ip_networking == "denied"
+                            assert isolation.broker_socket_mounted is is_agent
                         assert isolation.scoped_write_roots == (
                             ("src", "tests") if context.phase == "repair" and not is_agent else ()
                         )

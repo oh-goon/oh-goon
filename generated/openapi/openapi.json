@@ -21841,7 +21841,7 @@
           "native_model": {
             "anyOf": [
               {
-                "pattern": "^(default|opencode/[a-z0-9][a-z0-9.-]{0,100}-free)$",
+                "pattern": "^(default|[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._:+/-]{0,190})$",
                 "type": "string"
               },
               {
@@ -21885,6 +21885,54 @@
           }
         },
         "title": "NativeAgentProfile",
+        "type": "object"
+      },
+      "NativeCLIState": {
+        "additionalProperties": false,
+        "description": "Native file references frozen at resolution. No account data is serialized.",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "configuration": {
+            "default": [],
+            "items": {
+              "maxItems": 5,
+              "minItems": 5,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 3,
+            "title": "Configuration",
+            "type": "array"
+          }
+        },
+        "title": "NativeCLIState",
         "type": "object"
       },
       "NativeFinalAdvisory": {
@@ -26538,7 +26586,9 @@
             "default": "none",
             "enum": [
               "none",
-              "codex_auth_file_read_write"
+              "codex_auth_file_read_write",
+              "pi_native_auth_read_only",
+              "opencode_native_data_read_write"
             ],
             "title": "Credential Visibility",
             "type": "string"
@@ -32198,6 +32248,16 @@
             ],
             "title": "Backend Configuration Id"
           },
+          "cli_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NativeCLIState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "connection": {
             "anyOf": [
               {
@@ -33444,6 +33504,19 @@
               }
             ],
             "title": "Model Profile"
+          },
+          "native_model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Native Model"
           },
           "profile": {
             "anyOf": [

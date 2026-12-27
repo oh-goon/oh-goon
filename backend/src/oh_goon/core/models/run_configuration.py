@@ -112,6 +112,9 @@ class RunAgentSelection(_SelectionModel):
     implementation: Literal["pi", "opencode", "codex"] | None = None
     profile: str | None = Field(default=None, min_length=1, max_length=64)
     model_profile: str | None = Field(default=None, min_length=1, max_length=64)
+    native_model: str | None = Field(
+        default=None, min_length=1, max_length=256, exclude_if=lambda value: value is None
+    )
     acceptance: str = Field(min_length=1, max_length=64)
     repository_root: str = Field(min_length=1, max_length=4096)
     skill_root: str = Field(min_length=1, max_length=4096)
@@ -120,6 +123,8 @@ class RunAgentSelection(_SelectionModel):
     def validate_connection_selection(self) -> RunAgentSelection:
         if (self.implementation is None) != (self.profile is None):
             raise ValueError("native agent selection requires implementation and profile together")
+        if self.native_model is not None and self.implementation not in ("opencode", "pi"):
+            raise ValueError("agent.native_model requires OpenCode or Pi")
         if self.implementation is not None and self.model_profile is not None:
             raise ValueError("native agents own model settings; model_profile is incompatible")
         return self

@@ -5,7 +5,7 @@ Run submission is owned by `RunExecutionSupervisor`; individual native commands
 and repository qualification batches use the existing command owner. A test
 batch's process supervision is not another product FleetRun admission route.
 
-## Native CLI review submissions
+## Native CLI campaign submissions
 
 The same Run worker and Step command owner supervise OpenCode and Pi
 catalog submissions. The runtime probe runs the selected executable with
@@ -13,9 +13,18 @@ catalog submissions. The runtime probe runs the selected executable with
 the admitted headless submission receives host networking
 (`host_unrestricted`). This does not restrict traffic to a destination
 allowlist. The process receives a disposable home, the public runtime,
-a fixed tool policy and the captured input over stdin. No checkout,
-personal configuration or authentication store is mounted. Apply and
-verification retain their own existing network and workspace boundaries.
+a fixed tool policy and the captured input over stdin. Only this process
+receives the selected CLI's own global settings and native account access.
+The recorded isolation evidence distinguishes Pi's read-only login file,
+OpenCode's writable native data directory and absence of either.
+A changed configuration requires a fresh selection.
+
+A headless implementation requires the matching candidate, scope and
+admitted implementation directories. Only those directories are bound
+under `/workspace`. Shell tools, arbitrary external paths and additional
+tool servers are excluded. Review, adjudication and proposal keep an empty
+workspace and deny tools. Apply, Git, Hashmarks and verification keep their
+own isolated filesystem and network policies without account access.
 A model response cannot settle the Step without exit and cleanup evidence.
 
 ## Detached Runs and native observation

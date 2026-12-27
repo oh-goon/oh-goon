@@ -358,6 +358,7 @@ class BubblewrapProcessIsolation:
         sources = (
             request.workspace,
             *(mount.source for mount in request.read_only_mounts),
+            *request.native_state_paths,
             *(Path(root).resolve() for root in _STANDARD_RUNTIME_DIRECTORIES),
             *(
                 (request.private_configuration_directory,)
@@ -569,6 +570,55 @@ class BubblewrapProcessIsolation:
             _require_standard_git_layout(request.workspace)
         private_file_identities = self._private_application_file_identities()
         private_file_identities |= session_identities
+        if request.catalog_agent is not None and request.catalog_agent.cli_state is not None:
+            state = request.catalog_agent.cli_state
+            pi = request.catalog_agent.agent == "pi"
+            permitted = (
+                {"models.json", "settings.json"} if pi else {"opencode.json", "opencode.jsonc"}
+            )
+            if len({Path(p).name for p, *_ in state.configuration}) != len(state.configuration):
+                raise FleetPlanInvalid("Native configuration repeats a selection")
+            for name, dev, ino, size, modified in state.configuration:
+                path = Path(name)
+                metadata = path.lstat()
+                if (
+                    path.name not in permitted
+                    or not stat.S_ISREG(metadata.st_mode)
+                    or metadata.st_nlink != 1
+                    or (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns)
+                    != (dev, ino, size, modified)
+                ):
+                    raise FleetPlanInvalid("Native model configuration changed after admission")
+            if state.account:
+                account = Path(state.account)
+                if pi:
+                    if (
+                        account.name != "auth.json"
+                        or not account.is_file()
+                        or account.stat().st_nlink != 1
+                    ):
+                        raise FleetPlanInvalid("Pi authentication file is not independent")
+                elif account.name != "opencode" or not account.is_dir():
+                    raise FleetPlanInvalid("OpenCode requires its dedicated native data directory")
+            for source in request.native_state_paths:
+                if (
+                    not source.is_absolute()
+                    or source.resolve(strict=True) != source
+                    or source.is_relative_to(request.workspace)
+                    or request.workspace.is_relative_to(source)
+                    or any(
+                        source.is_relative_to(m.source) or m.source.is_relative_to(source)
+                        for m in request.read_only_mounts
+                    )
+                ):
+                    raise FleetPlanInvalid(
+                        "Native account or configuration overlaps execution inputs"
+                    )
+                _require_standard_bind_structure(
+                    source,
+                    private_file_identities=private_file_identities,
+                    writable=source.is_dir(),
+                )
         unsafe_environment = sorted(
             name
             for name in request.env
@@ -1031,12 +1081,31 @@ class BubblewrapProcessIsolation:
                     (paths.config, "/config"),
                 ):
                     args.extend(("--bind", str(source), target))
+                if request.catalog_agent is not None and not _preflight:
+                    # No login is copied, parsed by the controller, or inherited by
+                    # Hashmarks, Git, apply or verification. Native settings are inputs.
+                    state = request.catalog_agent.cli_state
+                    if state is not None:
+                        harness = request.catalog_agent.agent
+                        args.extend(("--dir", f"/config/{harness}"))
+                        for name, *_ in state.configuration:
+                            args.extend(("--ro-bind", name, f"/config/{harness}/{Path(name).name}"))
+                        if state.account is not None:
+                            if harness == "pi":
+                                args.extend(("--ro-bind", state.account, "/config/pi/auth.json"))
+                            else:
+                                # Keep the native SQLite database and its coordination
+                                # files together. Never copy or independently open them.
+                                args.extend(
+                                    ("--bind", state.account, "/home/fleet/.local/share/opencode")
+                                )
                 if not catalog and str(request.workspace) != "/workspace":
                     bind_workspace(str(request.workspace))
                 for root in request.allowed_write_roots:
                     relative = root.relative_to(request.workspace)
+                    targets = (PurePosixPath("/workspace") / relative,)
                     for island_target in dict.fromkeys(
-                        (PurePosixPath("/workspace") / relative, PurePosixPath(root))
+                        targets if catalog else (*targets, PurePosixPath(root))
                     ):
                         args.extend(("--bind", str(root), str(island_target)))
                 if not catalog and request.read_only_workspace:
@@ -1965,6 +2034,9 @@ def _standard_isolation_evidence(
             remote_execution=False,
             experimental=False,
         ),
+        credential_visibility=request.catalog_agent.native_account_access
+        if request.catalog_agent is not None
+        else "none",
         host_and_external_ip_networking="host_unrestricted" if request.host_network else "denied",
         workspace_read_only=request.read_only_workspace,
         scoped_write_roots=tuple(

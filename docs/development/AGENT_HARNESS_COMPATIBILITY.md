@@ -27,20 +27,27 @@ SQLite claim; HUG-181/HUG-183 retain broader qualification.
 The historical installed observations below do not qualify the worker cutover
 or create a CLI/service compatibility route around its required atomic claim.
 
-## Native catalog review · 2026-12-27
+## Native CLI campaigns · 2026-12-27
 
-**Retain** CLI selection, structured terminal parsing, physical exit checks
-and Step supervision. OpenCode 2.1.2 and 2.6.7 accepted the standalone CLI
-invocation with denied tools and reported a free-limit refusal. Pi 1.4.0
-requires its complete public release for the isolated bundled entrypoint.
-Its version probe succeeded and its submission exited without an accepted
-result. These observations qualify neither successful model delivery nor
-authentication, ongoing sessions, a new build or a different environment.
+**Retain** CLI selection, structured terminal parsing, physical exit
+checks and Step supervision. OpenCode 2.6.7 and Pi 1.12.0 completed
+`agents/implement-review` with native settings, synthetic authentication and
+a loopback provider. The [installed process cases](../../backend/tests/integration/services/test_native_agent_regression_recovery.py)
+check directory-scoped writes, separate verification, fresh candidate
+review and isolation evidence. Both clients also completed the ten-Run
+recovery case using a controlled model response sequence. The first
+proposal introduced a regression. The second corrected it, then fresh
+review and independent verification passed. A public free-model trial on OpenCode 2.6.7
+passed implementation and verification before the independent review hit
+the free limit. These observations do not qualify live account refresh,
+other versions, authenticated external providers or model quality.
+OpenCode 2.1.2 and Pi 1.4.0 retain only the earlier scoped CLI observations.
 
-**Simplify** setup by leaving the provider protocol to each selected CLI
-for [native structured review](../AGENT_PROVIDERS.md#opencode-and-pi-review-defaults).
-**Retain** the managed broker for explicit managed connections. A refusal
-cannot switch between these modes. The [isolation tests](../../backend/tests/unit/integrations/test_native_plan_isolation.py)
+**Simplify** selection by leaving provider protocol and login with each
+[installed CLI](../AGENT_PROVIDERS.md#opencode-and-pi-campaign-defaults).
+**Remove** the free-model naming restriction. **Retain** the managed
+broker for explicit managed connections. A refusal never changes modes.
+The [isolation tests](../../backend/tests/unit/integrations/test_native_plan_isolation.py)
 cover the exact command, mounts and environment required for submission.
 
 ## Supervised rollout · HUG-217 package 08

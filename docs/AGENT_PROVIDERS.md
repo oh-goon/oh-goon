@@ -5,7 +5,7 @@ the preference is OpenCode, Pi, then Codex. An explicit selection or a profile
 limited to one harness takes precedence. Selection happens once before execution.
 Changing a harness requires a fresh admission.
 
-OpenCode and Pi setup default to their own CLI for structured review and repair.
+OpenCode and Pi setup default to their own CLI for implementation and review campaigns.
 The CLI selects the provider from its built-in catalog and handles the request.
 A native executable, its login and an HTTP provider are separate choices.
 A managed profile uses the connection selected in the provider catalog. A
@@ -41,7 +41,7 @@ One catalog holds separate selections:
 | `ai --profile NAME` or `agent setup --profile NAME` | A native execution policy in `native_profiles`; setup creates that entry. |
 | A native profile's `inference_profile` or setup's `--inference-profile NAME` | A managed HTTP connection in `models`, whose `provider` names an entry in `providers`. |
 | `agent providers request --model NAME` | An existing `models` entry. |
-| Setup's `--model MODEL_ID` | An explicit free OpenCode model ID for native OpenCode or Pi, a Codex model ID for login/service setup, or the provider model ID for `agent providers setup`. |
+| Setup's `--model MODEL_ID` | An explicit `provider/model` for native OpenCode or Pi, a Codex model ID for login/service setup, or the provider model ID for `agent providers setup`. |
 
 `default_native_profile` selects only native execution; `default_model` selects
 only a managed model connection. A model profile name is not automatically a
@@ -119,9 +119,10 @@ its qualified service version and grants when a Run is admitted. Setup retains
 the current native model/configuration contract; it does not read settings to
 guess these protected connection choices.
 
-### OpenCode and Pi review defaults
+### OpenCode and Pi campaign defaults
 
-Use the installed CLI for `agents/agentic-review-repair-loop`. Choose one
+Use the installed CLI for `agents/implement-review` or
+`agents/agentic-review-repair-loop`. Choose one
 profile as the default for new drafts. Run these examples independently.
 
 ```sh
@@ -146,23 +147,53 @@ file. Pi uses `defaultProvider` and `defaultModel` in its user `settings.json`.
 Use `oh-goon agent providers list` to see the saved mode and selection
 without reading the harness account. Use `oh-goon agent warmup` to see
 which model the default currently selects. An ambiguous or unsupported
-default stops selection. To pin a free model
-instead, pass `--model opencode/<model-id-ending-in-free>` with the exact ID
-from the harness. Only the built-in `opencode/` namespace and IDs ending in
-`-free` are admitted. A model name alone cannot establish availability,
-quota or billing. Reprepare a changed workflow before a new admission.
+default stops selection. Configure a default in the harness or pin the
+exact `provider/model` with `agent setup --model`.
 
-This mode reuses the model selection only. The CLI runs with an empty
-home and no tools, extensions supplied by the user, personal login or API
-key. A provider requiring a credential may refuse the request. Warmup can
-report the owner and selection offline. Authentication and availability stay
-unverified. Neither a refusal nor an empty quota selects another model.
+For one invocation, `agent.native_model` in the workflow or `ai --model`
+overrides the profile’s model without changing either saved default.
+Choose an exact chat ID from the native catalog. Paid, subscription, local
+and free selections follow the same execution policy. The operator owns the
+cost decision. Reprepare a changed selection before new work. A refusal
+never switches the model, provider or harness.
 
-The CLI receives the captured phase scope, Skill and qualified Hashmarks
-evidence over stdin. The submission process has host networking and no
-checkout mount. Review, adjudication and proposal are read-only. Oh-Goon
-controls apply, verification, recovery and acceptance. Use a compatible
-separate profile for interactive work, general `ai` tasks or Pi RPC.
+For free-only dogfooding, use `opencode models --standalone` or
+`pi --offline --list-models opencode` to check availability. Confirm price
+and quota with the provider. A workflow can select one model explicitly.
+
+```yaml
+agent:
+  implementation: opencode
+  profile: local-review
+  native_model: opencode/deepseek-v4.1-flash-free
+  acceptance: native-coding
+  repository_root: /approved/repositories
+  skill_root: .
+```
+
+OpenCode loads its own global JSON or JSONC and uses its dedicated data
+directory, including its writable native account and session database.
+Pi loads its user-level `settings.json`, `models.json` and `auth.json`
+from its configured agent directory. These Pi files are read-only during
+a Step. Use Pi to sign in or refresh credentials before submitting work
+that needs them. On versions supporting it, `pi auth check --model
+PROVIDER/MODEL --no-refresh` checks native readiness without printing a
+credential. A catalog entry alone does not grant access. Personal shell
+environment variables, project plugins and arbitrary home files are outside
+this isolated mode. The controller records file references and the public
+model choice. It never imports credentials into its provider catalog.
+
+For implementation, use `agents/implement-review`, authorize the repair and
+name existing writable directories in `repair.write_roots`. Only these
+directories are mounted under the isolated workspace. OpenCode can read and
+edit inside it. Pi receives the captured source and its native write tool.
+The verifier runs independently and a fresh review sees the resulting
+candidate. The review-repair Plan uses read-only review, adjudication and
+proposal Steps followed by a separate scoped apply. Oh-Goon owns every
+transition, retry, verification, review decision and acceptance.
+The [supervisor](development/EXECUTION_SUPERVISOR.md#native-cli-campaign-submissions)
+describes the network and account boundary. General interactive work and
+persistent Pi RPC use separate compatible profiles.
 
 ### Managed OpenCode model selection
 

@@ -104,6 +104,7 @@ class StandardIsolatedProcessRequest:
     allowed_write_roots: tuple[Path, ...] = ()
     host_network: bool = False
     catalog_agent: ResolvedNativeAgent | None = None
+    catalog_write: AgentRepairContext | None = None
     protected_execution: bool = False
     retain_output_tail: bool = False
     preserve_stdout_whitespace: bool = False
@@ -115,11 +116,28 @@ class StandardIsolatedProcessRequest:
     pi_session_directory: PiSessionDirectoryPin | None = field(default=None, repr=False)
     read_only_mount_cwd: PurePosixPath | None = None
 
+    @property
+    def native_state_paths(self) -> tuple[Path, ...]:
+        """Only the selected networked CLI has access to its own state."""
+        state = self.catalog_agent.cli_state if self.catalog_agent is not None else None
+        if state is None:
+            return ()
+        inputs = tuple(Path(file[0]) for file in state.configuration)
+        return (*inputs, Path(state.account)) if state.account else inputs
+
     def require_catalog_submission(self) -> None:
         """A networked CLI submission is never a general-purpose command grant."""
         from oh_goon.integrations.agent_native_execution import native_catalog_command
 
         selected = self.catalog_agent
+        authority = self.catalog_write
+        if authority is not None and (
+            authority.phase != "implementation"
+            or not authority.write_roots
+            or self.allowed_write_roots
+            != tuple(self.workspace / root for root in authority.write_roots)
+        ):
+            raise FleetPlanInvalid("Native writer differs from the authorized implementation scope")
         if (
             selected is None
             or not self.host_network
@@ -129,7 +147,7 @@ class StandardIsolatedProcessRequest:
             or self.backend_configuration_id != selected.backend_configuration_id
             or self.read_only_mounts != (native_catalog_mount(selected),)
             or self.broker_directory is not None
-            or self.allowed_write_roots
+            or (self.allowed_write_roots and authority is None)
             or self.terminal is not None
             or self.private_configuration_directory is not None
             or self.pi_session_directory is not None
@@ -140,7 +158,7 @@ class StandardIsolatedProcessRequest:
             raise FleetPlanInvalid(
                 "Native catalog execution requires isolated stdin without workspace or mounts"
             )
-        command = native_catalog_command(selected)
+        command = native_catalog_command(selected, write=authority is not None)
         if self.argv != command.argv or dict(self.env) != dict(command.environment):
             raise FleetPlanInvalid("Native catalog command differs from its admitted selection")
 
@@ -201,7 +219,7 @@ class StandardIsolatedProcessRequest:
             raise FleetPlanInvalid("Standard sandbox environment requires resolved strings")
         if self.catalog_agent is not None:
             self.require_catalog_submission()
-        elif self.host_network:
+        elif self.host_network or self.catalog_write is not None:
             raise FleetPlanInvalid(
                 "Native host networking requires a supported admitted service transport"
             )
@@ -473,6 +491,7 @@ class NativeProfileCommandRunner:
                 backend_configuration_id=native_agent.backend_configuration_id or "",
                 require_workspace_current=require_bound_current,
                 catalog_agent=native_agent if host_network else None,
+                catalog_write=self.repair_context if host_network and allowed_write_roots else None,
                 read_only_mounts=(native_catalog_mount(native_agent), *read_only_mounts)
                 if host_network
                 else _combine_native_mounts(common_mounts, read_only_mounts),

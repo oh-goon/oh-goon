@@ -586,3 +586,305 @@ print(json.dumps(dict(type="turn.completed")))
     assert (
         main(["campaign", "plan", "validate", str(milestone), "--require-accepted", *select]) != 0
     )
+
+
+@pytest.mark.certification
+@pytest.mark.parametrize(
+    ("agent", "recovery"),
+    [
+        pytest.param("pi", False, id="pi"),
+        pytest.param("opencode", False, id="opencode"),
+        pytest.param("pi", True, id="pi-recovery"),
+        pytest.param("opencode", True, id="opencode-recovery"),
+    ],
+)
+def test_native_account_implementation_uses_the_installed_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    agent: str,
+    recovery: bool,
+) -> None:
+    """A local model fixture drives actual CLI writes, independent verification and recapture."""
+    import yaml
+
+    from oh_goon.cli import main
+
+    executable = os.getenv("OH_GOON_NATIVE_" + agent.upper())
+    if not executable:
+        pytest.skip("Select the installed native CLI for this qualification")
+    observed: list[str] = []
+    account = "synthetic-native-fixture"
+
+    class Provider(NativeCompactionEndpoint):
+        def do_POST(self) -> None:
+            size = int(self.headers["Content-Length"])
+            assert 0 < size < 2_000_000
+            body = json.loads(self.rfile.read(size))
+            assert self.headers["Authorization"] == f"Bearer {account}"
+            assert body["model"] == "standard"
+            messages = body["messages"]
+            assert account not in json.dumps(messages)
+            for message in messages:
+                for text in texts(message):
+                    start = text.find('{"repository_evidence":')
+                    if start != -1:
+                        payload, _ = json.JSONDecoder().raw_decode(text[start:])
+                        break
+                else:
+                    continue
+                break
+            else:
+                self.reply("Fixture title")
+                return
+            assert "Hashmarks" in payload["repository_evidence"]
+            members = {m["path"]: m for m in payload["repository"]}
+            if recovery:
+                stage = members["repo/src/code.txt"]["content"].strip()
+                payload["output_contract"] = text[:start]
+                record = native_recovery.recovery_record(payload, stage, members)
+                self.reply(json.dumps(record))
+                return
+            paths = {path: member["content"] for path, member in members.items()}
+            if paths["repo/src/result.txt"] == "before":
+                tools = {
+                    t["function"]["name"]: t["function"]["parameters"]
+                    for t in body.get("tools", [])
+                }
+                if "write" not in tools:
+                    self.reply("Fixture title")
+                    return
+                replies = [m for m in messages if m["role"] == "tool"]
+                if not replies and "read" in tools:
+                    self.reply_tool("read", {"path": "src/result.txt"})
+                    return
+                if len(replies) == int("read" in tools):
+                    observed.append("write:" + ",".join(tools["write"]["properties"]))
+                    self.reply_tool(
+                        "write",
+                        {
+                            "path": "src/result.txt",
+                            "content": "after",
+                        },
+                    )
+                    return
+                observed.append(str(replies[-1]["content"])[:140])
+                self.reply("Implementation submitted")
+                return
+            assert paths["repo/src/result.txt"] == "after"
+            observed.append("review")
+            identity = payload["identity"]
+            self.reply(
+                json.dumps(
+                    {
+                        "schema": "oh-goon.agent-review/v1",
+                        **identity,
+                        "verdict": "CLEAN",
+                        "summary": "Reviewed the recaptured candidate",
+                        "findings": [],
+                        "reviewed_paths": {"complete_scope": identity["scope_identity"]},
+                    }
+                )
+            )
+
+    repo = tmp_path / "targets/repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src/result.txt").write_text("before")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "verify").write_text(
+        "#!/bin/sh\nset -eu\ntest ! -e /config/pi/auth.json\ntest ! -e /config/opencode/opencode.json\ngrep -qx after src/result.txt\n"
+    )
+    (repo / "verify").chmod(0o755)
+    skill = tmp_path / "skills/task"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# Task\nInspect the supplied files.")
+    home = tmp_path / "operator"
+    pi = home / ".pi/agent"
+    oc = home / ".config/opencode"
+    pi.mkdir(parents=True)
+    oc.mkdir(parents=True)
+    (home / ".local/share/opencode").mkdir(parents=True)
+    for name in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, path in {
+        "HOME": home,
+        "PI_CODING_AGENT_DIR": pi,
+        "OH_GOON_DB": tmp_path / "control/runtime.db",
+        "OH_GOON_LEAGUE_FILE": tmp_path / "control/league.yml",
+        "OH_GOON_PROVIDERS_FILE": tmp_path / "control/providers.json",
+        "XDG_DATA_HOME": home / ".local/share",
+        "XDG_CONFIG_HOME": home / ".config",
+        "XDG_CACHE_HOME": home / ".cache",
+        "XDG_STATE_HOME": home / ".local/state",
+    }.items():
+        monkeypatch.setenv(name, str(path))
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/v1"
+            args = [
+                "agent",
+                "setup",
+                agent,
+                "--workspace-root",
+                str(repo.parent),
+                "--profile",
+                "native",
+                "--executable",
+                executable,
+                "--no-input",
+                "--make-default",
+                "--json",
+            ]
+            if agent == "pi":
+                args.extend(["--runtime-root", os.environ["OH_GOON_NATIVE_PI_RUNTIME_ROOT"]])
+                (pi / "auth.json").write_text(
+                    json.dumps({"fixture": {"type": "api_key", "key": account}})
+                )
+                (pi / "settings.json").write_text(
+                    json.dumps({"defaultProvider": "fixture", "defaultModel": "standard"})
+                )
+                (pi / "models.json").write_text(
+                    json.dumps(
+                        {
+                            "providers": {
+                                "fixture": {
+                                    "api": "openai-completions",
+                                    "baseUrl": url,
+                                    "models": [{"id": "standard", "name": "Standard"}],
+                                }
+                            }
+                        }
+                    )
+                )
+            else:
+                (oc / "opencode.json").write_text(
+                    json.dumps(
+                        {
+                            "model": "fixture/standard",
+                            "providers": {
+                                "fixture": {
+                                    "name": "Fixture",
+                                    "package": "@opencode/ai/providers/openai-compatible",
+                                    "settings": {
+                                        "apiKey": account,
+                                        "baseURL": url,
+                                        "transport": "http",
+                                    },
+                                    "models": {"standard": {"name": "Standard"}},
+                                }
+                            },
+                        }
+                    )
+                )
+            assert main(args) == 0
+            assert json.loads(capsys.readouterr().out)["model"] == "fixture/standard"
+            assert account not in (tmp_path / "control/providers.json").read_text()
+            if recovery:
+                from dataclasses import replace
+
+                from oh_goon.runtime.agent_providers import (
+                    load_agent_providers,
+                    resolve_native_agent,
+                )
+
+                backend = BubblewrapProcessIsolation(shutil.which("bwrap") or "")
+                chosen = resolve_native_agent(
+                    load_agent_providers(tmp_path / "control/providers.json"),
+                    None,
+                    None,
+                    workspace=repo.parent,
+                    environment=os.environ,
+                )
+                report = exercise_regression_recovery(
+                    repo.parent / "recovery",
+                    monkeypatch,
+                    native_agent=replace(
+                        chosen, backend_configuration_id=backend.configuration_identity()
+                    ),
+                    process_isolation=backend,
+                    native_campaign_seconds=360,
+                )
+                _assert_recovery(report, milestones=False)
+                return
+            workflow = tmp_path / "run.yml"
+            workflow.write_text(
+                yaml.safe_dump(
+                    {
+                        "version": 2,
+                        "source": {"kind": "catalog-plan", "name": "agents/implement-review"},
+                        "target": {"repository": str(repo)},
+                        "inputs": {
+                            "repo": "local:repo",
+                            "skill": "local:skills/task",
+                            "verification_command": "verify",
+                            "goal": "Write after into src/result.txt",
+                        },
+                        "agent": {
+                            "implementation": agent,
+                            "profile": "native",
+                            "acceptance": "native-coding",
+                            "repository_root": str(repo.parent),
+                            "skill_root": ".",
+                        },
+                        "repair": {
+                            "review_passes": 1,
+                            "write_roots": ["src"],
+                            "timeout_seconds": 180,
+                            "step_timeout_seconds": 60,
+                        },
+                    }
+                )
+            )
+            assert (
+                main(["workflow", "prepare", str(workflow), "--register-target", "--no-input"]) == 0
+            )
+            capsys.readouterr()
+            code = main(
+                [
+                    "run",
+                    str(workflow),
+                    "--authorize-repair",
+                    "--supervise-repair",
+                    "native-writer",
+                    "--json",
+                ]
+            )
+            output = capsys.readouterr()
+            assert account not in output.out + output.err
+            result = json.loads(output.out)
+            assert code == 0, (
+                result.get("code"),
+                result.get("stop_reason"),
+                observed,
+                output.err[-240:],
+            )
+            assert result["campaign"]["result"] == "converged"
+            phases = result["campaign"]["runs"]
+            assert [phase["phase"] for phase in phases] == [
+                "implementation",
+                "verification",
+                "review",
+            ]
+            assert (
+                phases[0]["candidate_identity"]
+                != phases[1]["candidate_identity"]
+                == phases[2]["candidate_identity"]
+            )
+            assert (repo / "src/result.txt").read_text() == "after"
+            assert observed[-1] == "review"
+            assert main(["runs", "tape", result["admitted_run_ids"][0], "--json"]) == 0
+            tape = capsys.readouterr().out
+            assert account not in tape
+            isolation = json.loads(tape)["repositories"][0]["steps"][0]["attempts"][0][
+                "standard_isolation"
+            ]
+            assert isolation["scoped_write_roots"] == ["src"]
+            assert not isolation["broker_socket_mounted"]
+            assert isolation["credential_visibility"] == (
+                "pi_native_auth_read_only" if agent == "pi" else "opencode_native_data_read_write"
+            )
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)

@@ -60,7 +60,7 @@ class UnsupportedNativeSetupCatalog(AgentProviderError):
 
 def _provider_error_message(error: Exception) -> str:
     messages = {
-        "NATIVE_MODEL_SELECTION_REQUIRED": "No supported native free model could be selected",
+        "NATIVE_MODEL_SELECTION_REQUIRED": "No unambiguous native model could be selected",
         "OPENCODE_SELECTION_REQUIRED": "No unambiguous managed OpenCode connection was selected",
         "UNSUPPORTED_CATALOG_FORMAT": (
             "Guided setup writes JSON catalogs; select a .json path or author TOML manually"
@@ -89,7 +89,7 @@ def _print_provider_refusal(args: argparse.Namespace, error: Exception, *, nativ
         action = "Use --config with a .json path, or manually author the existing TOML catalog."
     elif isinstance(error, agent_providers.NativeModelSelectionError):
         action = (
-            "Check your harness default or use --model opencode/<free-model-id>. "
+            "Check your harness default or use --model <provider>/<model-id>. "
             "Use --mode managed only for a separately selected inference profile."
         )
     elif isinstance(error, OpenCodeSelectionError):
@@ -163,7 +163,7 @@ def add_native_setup_command[_Parser: argparse.ArgumentParser](
     setup.add_argument(
         "--mode",
         choices=("native", "managed", "codex-login", "codex-service"),
-        help="OpenCode and Pi use their native CLI for structured reviews by default. Choose managed for an explicit broker connection.",
+        help="OpenCode and Pi use their native CLI for campaign phases by default. Choose managed for an explicit broker connection.",
     )
     setup.add_argument(
         "--workspace-root", type=Path, action="append", default=[], help="Allowed workspace root"
@@ -188,7 +188,7 @@ def add_native_setup_command[_Parser: argparse.ArgumentParser](
     setup.add_argument(
         "--home", type=Path, help="Explicit existing native Codex authentication home"
     )
-    setup.add_argument("--model", help="Native OpenCode/Pi free model ID or explicit Codex model")
+    setup.add_argument("--model", help="Native OpenCode/Pi provider/model or explicit Codex model")
     setup.add_argument("--reasoning-effort", help="Explicit native Codex reasoning selection")
     setup.add_argument("--make-default", action="store_true", help="Select this native default")
     setup.add_argument("--no-input", action="store_true", help="Refuse missing policy choices")
@@ -285,7 +285,8 @@ def _warmup_home_auth(home: str | None) -> dict[str, Any]:
 def _warmup_profile_auth(catalog: Any, profile: Any) -> dict[str, Any]:
     if profile.native_model is not None:
         try:
-            resolved = agent_providers.bind_native_model(profile, os.environ).native_model
+            bound, _state = agent_providers.bind_native_profile(profile, os.environ)
+            resolved = bound.native_model
         except AgentProviderError:
             resolved = None
         return {
@@ -349,7 +350,7 @@ def _warmup_blockers(
     for name, _profile, auth in own_profiles:
         if _profile.native_model is not None:
             if auth["model"] is None:
-                blockers.append(f"profile {name} has no supported free native model selected")
+                blockers.append(f"profile {name} has no supported native model selected")
             if not entry["catalog_version_supported"]:
                 blockers.append(f"profile {name} requires a supported native CLI version")
             if not entry["bubblewrap_present"]:
@@ -982,7 +983,7 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                 f"Model: {selected.profile.native_model} ({selection.replace('_', ' ')}). {harness} handles provider requests."
             )
             print(
-                "Read-only review phases use host networking without personal credentials. Availability is unverified."
+                "The CLI uses its own settings and login. Only authorized implementation roots are writable. Availability is unverified."
             )
         print(f"Observed native version {version}. Execution remains NOT_QUALIFIED.")
     return 0

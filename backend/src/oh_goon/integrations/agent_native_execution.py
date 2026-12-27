@@ -20,7 +20,7 @@ from typing import Any, Literal
 from oh_goon.core.agent_harness_contract import AgentHarnessObservation
 from oh_goon.core.errors import PiSessionRefusalCode
 from oh_goon.core.models.agent_providers import (
-    NATIVE_FREE_MODEL,
+    NATIVE_MODEL,
     AgentProviderError,
     ProviderApi,
     ResolvedNativeAgent,
@@ -313,24 +313,28 @@ def native_cli_version(harness: str, output: str) -> str | None:
 
 def native_catalog_version_supported(harness: str, version: str | None) -> bool:
     """CLI invocation compatibility is independent of model and service qualification."""
-    return version in {"opencode": ("2.1.2", "2.6.7"), "pi": ("1.4.0",)}.get(harness, ())
+    return version in {"opencode": ("2.1.2", "2.6.7"), "pi": ("1.4.0", "1.12.0")}.get(harness, ())
 
 
-def native_catalog_command(selected: ResolvedNativeAgent) -> NativeAgentCommand:
+def native_catalog_command(
+    selected: ResolvedNativeAgent, *, write: bool = False
+) -> NativeAgentCommand:
     """One native catalog selection. The CLI owns its model, wire protocol and quota."""
     model = selected.profile.native_model
     executable = selected.definition.executable
     if (
         selected.agent not in {"opencode", "pi"}
         or model is None
-        or not NATIVE_FREE_MODEL.fullmatch(model)
+        or not NATIVE_MODEL.fullmatch(model)
         or not executable
         or not Path(executable).is_absolute()
         or selected.profile.backend != "bubblewrap"
         or selected.profile.sandbox_owner != "harness"
         or selected.profile.allowed_agents != (selected.agent,)
         or selected.interactive
-        or selected.session is not None
+        or (
+            selected.session is not None and (selected.agent != "pi" or selected.session.persistent)
+        )
         or selected.connection is not None
         or selected.profile.inference_profile is not None
         or selected.definition.arguments
@@ -346,7 +350,7 @@ def native_catalog_command(selected: ResolvedNativeAgent) -> NativeAgentCommand:
         )
     ):
         raise AgentProviderError(
-            "Native catalog execution requires one headless, configuration-free catalog selection"
+            "Native catalog execution requires one headless native selection without broker or argument overrides"
         )
     if selected.agent == "pi":
         return NativeAgentCommand(
@@ -357,7 +361,9 @@ def native_catalog_command(selected: ResolvedNativeAgent) -> NativeAgentCommand:
                 "--print",
                 "--no-session",
                 "--offline",
-                "--no-tools",
+                "--no-approve",
+                "--no-mcp",
+                *(("--tools", "write") if write else ("--no-tools",)),
                 "--no-extensions",
                 "--no-skills",
                 "--no-prompt-templates",
@@ -367,15 +373,30 @@ def native_catalog_command(selected: ResolvedNativeAgent) -> NativeAgentCommand:
                 model,
             ),
             input_file=None,
+            environment=(("PI_CODING_AGENT_DIR", "/config/pi"),),
         )
     deny = [{"action": "*", "resource": "*", "effect": "deny"}]
+    agent = "implementer" if write else "reviewer"
+    permissions = list(deny)
+    if write:
+        # Only the admitted source directories are mounted in the Location.
+        # External paths (including all native state) remain denied.
+        permissions.extend(
+            [
+                {"action": "read", "resource": "*", "effect": "allow"},
+                {"action": "edit", "resource": "*", "effect": "allow"},
+                {"action": "external_directory", "resource": "*", "effect": "deny"},
+                {"action": "read", "resource": "/*", "effect": "deny"},
+                {"action": "edit", "resource": "/*", "effect": "deny"},
+            ]
+        )
     config = {
         "permissions": deny,
         "agents": {
-            "reviewer": {
-                "description": "Evaluate only the supplied evidence. Return the requested JSON without using tools.",
+            agent: {
+                "description": "Work only within the supplied scope and honor the requested output contract.",
                 "mode": "primary",
-                "permissions": deny,
+                "permissions": permissions,
             }
         },
     }
@@ -387,7 +408,7 @@ def native_catalog_command(selected: ResolvedNativeAgent) -> NativeAgentCommand:
             "--format",
             "json",
             "--agent",
-            "reviewer",
+            agent,
             "--model",
             model,
         ),
@@ -401,6 +422,7 @@ def native_agent_command(
     *,
     prompt_file: Path | None,
     workspace: Path,
+    write: bool = False,
     interactive: bool,
     rpc: bool = False,
     pi_session_directory: PiSessionDirectoryPin | None = None,
@@ -466,7 +488,7 @@ def native_agent_command(
     if selected.profile.native_model is not None:
         if interactive or rpc:
             raise AgentProviderError("Native catalog phases require headless structured output")
-        return native_catalog_command(selected)
+        return native_catalog_command(selected, write=write)
     if prompt_file is None or not prompt_file.is_absolute() or not prompt_file.is_file():
         raise AgentProviderError("Native command requires its prepared prompt file")
     if selected.agent == "opencode":

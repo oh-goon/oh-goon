@@ -321,7 +321,12 @@ class PlanStandardIsolationEvidence(ImmutableModel):
     workspace_read_only: bool
     scoped_write_roots: tuple[str, ...] = Field(default=(), max_length=32)
     protected_paths: tuple[str, ...] = Field(default=(), max_length=32)
-    credential_visibility: Literal["none", "codex_auth_file_read_write"] = "none"
+    credential_visibility: Literal[
+        "none",
+        "codex_auth_file_read_write",
+        "pi_native_auth_read_only",
+        "opencode_native_data_read_write",
+    ] = "none"
     preflight: Literal["verified", "not_recorded"] = "not_recorded"
     filesystem_cleanup: Literal["verified", "unverified", "not_recorded"] = "not_recorded"
     broker_socket_mounted: bool

@@ -21,7 +21,7 @@ from oh_goon.core.models.agent_providers import (
     DEFAULT_NATIVE_AGENT,
     DEFAULT_NATIVE_AGENT_PROFILE,
     NATIVE_AGENT_PREFERENCE,
-    NATIVE_FREE_MODEL,
+    NATIVE_MODEL,
     AgentConnection,
     AgentModel,
     AgentProvider,
@@ -30,6 +30,7 @@ from oh_goon.core.models.agent_providers import (
     NativeAgentDefinition,
     NativeAgentName,
     NativeAgentProfile,
+    NativeCLIState,
     PiSessionIntent,
     ResolvedNativeAgent,
     require_pi_session_execution,
@@ -152,8 +153,8 @@ class OpenCodeSelectionError(AgentProviderError):
     code = "OPENCODE_SELECTION_REQUIRED"
 
 
-def _opencode_config(environment: Mapping[str, str]) -> dict[str, Any]:
-    """Read the unique supported native source, never the authentication store."""
+def _opencode_source(environment: Mapping[str, str]) -> Path | None:
+    """Identify a single supported native config, never the login store."""
     if any(
         environment.get(key)
         for key in ("OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR")
@@ -162,9 +163,12 @@ def _opencode_config(environment: Mapping[str, str]) -> dict[str, Any]:
             "Select an explicit profile for OpenCode configuration overrides"
         )
     sources = [p for p in _opencode_global_config_paths(environment) if p.is_file()]
-    if len(sources) != 1:
+    if len(sources) > 1:
         raise OpenCodeSelectionError("One unambiguous OpenCode source is required")
-    path = sources[0]
+    return sources[0] if sources else None
+
+
+def _read_model_settings(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as stream:
             raw = stream.read(_MAX_CONFIG_BYTES + 1)
@@ -179,7 +183,7 @@ def _opencode_config(environment: Mapping[str, str]) -> dict[str, Any]:
             raise ValueError("invalid native configuration")
         return data
     except (OSError, ValueError, TypeError, RecursionError):
-        raise OpenCodeSelectionError("Cannot read the native OpenCode configuration") from None
+        raise NativeModelSelectionError("Cannot read the selected native settings") from None
 
 
 class NativeModelSelectionError(AgentProviderError):
@@ -199,55 +203,91 @@ def native_draft_selection(environment: Mapping[str, str]) -> tuple[NativeAgentN
     raise AgentProviderError("The configured native default allows no harness")
 
 
-def native_default_model(harness: NativeAgentName, environment: Mapping[str, str]) -> str:
-    """Resolve the operator's public selection for a fresh admission. Do not copy native configuration."""
-    if harness == "opencode":
-        try:
-            data = _opencode_config(environment)
-        except OpenCodeSelectionError:
-            raise NativeModelSelectionError("No unambiguous native default") from None
-        providers = data.get("providers", {})
-        if not isinstance(providers, dict) or "opencode" in providers:
-            raise NativeModelSelectionError(
-                "Custom OpenCode provider settings require an explicit managed profile"
-            )
-        model = data.get("model")
-    elif harness == "pi":
-        home = environment.get("PI_CODING_AGENT_DIR")
-        directory = (
-            Path(home) if home else Path(environment.get("HOME") or Path.home()) / ".pi/agent"
-        )
-        try:
-            with (directory / "settings.json").open("rb") as stream:
-                raw = stream.read(_MAX_CONFIG_BYTES + 1)
-            if len(raw) > _MAX_CONFIG_BYTES:
-                raise ValueError("oversized settings")
-            settings = json.loads(raw, object_pairs_hook=_json_fields)
-            provider, name = settings["defaultProvider"], settings["defaultModel"]
-            if not isinstance(provider, str) or not isinstance(name, str):
-                raise ValueError("missing model")
-            model = f"{provider}/{name}"
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
-            raise NativeModelSelectionError(
-                "Select a model in Pi or pass an explicit --model"
-            ) from None
+def _pi_agent_directory(environment: Mapping[str, str]) -> Path:
+    return Path(
+        environment.get("PI_CODING_AGENT_DIR")
+        or Path(environment.get("HOME") or Path.home()) / ".pi/agent"
+    )
+
+
+def _native_cli_state(
+    harness: NativeAgentName, environment: Mapping[str, str], workspace: Path | None
+) -> NativeCLIState:
+    """Bind the harness's supported global sources. Only the CLI opens its account."""
+    if harness == "pi":
+        directory = _pi_agent_directory(environment)
+        settings = [directory / name for name in ("settings.json", "models.json")]
+        account = directory / "auth.json"
     else:
+        try:
+            source = _opencode_source(environment)
+        except OpenCodeSelectionError:
+            raise NativeModelSelectionError(
+                "Select one user-level OpenCode configuration"
+            ) from None
+        settings = [source] if source is not None else []
+        home = Path(environment.get("HOME") or Path.home())
+        account = Path(environment.get("XDG_DATA_HOME") or home / ".local/share") / "opencode"
+    files = []
+    for path in (*settings, account):
+        if not path.is_absolute() or path.is_symlink() or path.resolve() != path:
+            raise AgentProviderError(
+                "Native settings and account locations require direct absolute paths"
+            )
+        if workspace is not None and (
+            path.is_relative_to(workspace) or workspace.is_relative_to(path)
+        ):
+            raise AgentProviderError("Native state must be outside the selected workspace")
+        if not path.exists():
+            continue
+        if path == account and harness == "opencode":
+            if not path.is_dir():
+                raise AgentProviderError("OpenCode data directory is unavailable")
+            continue
+        metadata = path.stat()
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+            raise AgentProviderError("Native state requires regular, independent files")
+        if path != account:
+            files.append(
+                (
+                    str(path),
+                    metadata.st_dev,
+                    metadata.st_ino,
+                    metadata.st_size,
+                    metadata.st_mtime_ns,
+                )
+            )
+    return NativeCLIState(
+        configuration=tuple(files), account=str(account) if account.exists() else None
+    )
+
+
+def bind_native_profile(
+    profile: NativeAgentProfile,
+    environment: Mapping[str, str],
+    *,
+    workspace: Path | None = None,
+) -> tuple[NativeAgentProfile, NativeCLIState]:
+    """Observe supported global sources once and pin the effective model for this admission."""
+    harness = profile.allowed_agents[0]
+    if harness not in {"opencode", "pi"} or profile.native_model is None:
         raise NativeModelSelectionError("Native catalog selection requires OpenCode or Pi")
-    if not isinstance(model, str) or not model:
-        raise NativeModelSelectionError("Set the native default or supply --model")
-    return model
-
-
-def bind_native_model(
-    profile: NativeAgentProfile, environment: Mapping[str, str]
-) -> NativeAgentProfile:
-    """Freeze a native default for this admission without storing a second model setting."""
+    state = _native_cli_state(harness, environment, workspace)
     if profile.native_model != "default":
-        return profile
-    model = native_default_model(profile.allowed_agents[0], environment)
-    if not NATIVE_FREE_MODEL.fullmatch(model):
-        raise NativeModelSelectionError("Select an explicit free OpenCode model for native review")
-    return profile.model_copy(update={"native_model": model})
+        return profile, state
+    source = next((Path(p) for p, *_ in state.configuration if Path(p).name != "models.json"), None)
+    if source is None:
+        raise NativeModelSelectionError("Set the native default or supply --model")
+    data = _read_model_settings(source)
+    model = data.get("model")
+    if harness == "pi":
+        provider, name = data.get("defaultProvider"), data.get("defaultModel")
+        if not isinstance(provider, str) or not isinstance(name, str):
+            raise NativeModelSelectionError("Select a model in Pi or pass an explicit --model")
+        model = f"{provider}/{name}"
+    if not isinstance(model, str) or not NATIVE_MODEL.fullmatch(model):
+        raise NativeModelSelectionError("Select an exact native provider/model for disclosure")
+    return profile.model_copy(update={"native_model": model}), state
 
 
 def derive_opencode_inference(
@@ -258,7 +298,13 @@ def derive_opencode_inference(
     The native session store and inline values are never imported. A managed
     profile can transport a named credential reference to the original broker.
     """
-    data = _opencode_config(environment)
+    source = _opencode_source(environment)
+    if source is None:
+        raise OpenCodeSelectionError("One unambiguous OpenCode source is required")
+    try:
+        data = _read_model_settings(source)
+    except NativeModelSelectionError:
+        raise OpenCodeSelectionError("Cannot read the native OpenCode configuration") from None
     try:
         provider_name, alias = data["model"].split("/", 1)
         entry = data["providers"][provider_name]
@@ -534,6 +580,7 @@ def resolve_native_agent(
     workspace: Path,
     environment: Mapping[str, str],
     session: PiSessionIntent | None = None,
+    native_model: str | None = None,
 ) -> ResolvedNativeAgent:
     """Resolve one native program through OS lookup and explicit caller policy.
 
@@ -558,7 +605,12 @@ def resolve_native_agent(
             )
         else:
             raise AgentProviderError("Select a configured native execution profile")
-    profile = bind_native_model(profile, environment)
+    if native_model is not None:
+        if profile.native_model is None or not NATIVE_MODEL.fullmatch(native_model):
+            raise NativeModelSelectionError(
+                "A model override requires a native profile and an exact provider/model"
+            )
+        profile = profile.model_copy(update={"native_model": native_model})
     # Resolve before admission. A missing executable can affect discovery,
     # but a failed invocation never changes the selected harness.
     if agent is None and session is not None:
@@ -593,6 +645,9 @@ def resolve_native_agent(
             break
     else:
         raise AgentProviderError("Selected native agent is not installed on the supplied PATH")
+    cli_state = None
+    if profile.native_model is not None:
+        profile, cli_state = bind_native_profile(profile, environment, workspace=selected_workspace)
     service = profile.codex_service
     service_home = None
     if service is not None:
@@ -660,6 +715,7 @@ def resolve_native_agent(
         definition=frozen_definition,
         profile=frozen_profile,
         executable_sha256=digest,
+        cli_state=cli_state,
         connection=connection,
         session=session,
     )

@@ -266,7 +266,7 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             destination = sys.stderr if as_json else sys.stdout
             for repository in args._run_configuration.repositories:
                 print(f"Selected target: {repository.path}", file=destination)
-            for line in captured_workflow_summary(args._source_graph):
+            for line in captured_workflow_summary(args._source_graph, native=native):
                 print(line, file=destination)
             destination.flush()
         if repair_budget is not None:

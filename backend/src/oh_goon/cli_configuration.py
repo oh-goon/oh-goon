@@ -178,6 +178,7 @@ def prepare_configuration(
         "agent_providers_file": None,
         "native_agent": agent.implementation if agent is not None else None,
         "native_profile": agent.profile if agent is not None else None,
+        "native_model": agent.native_model if agent is not None else None,
         "native_workspace": selected.repository.path
         if agent is not None and agent.implementation
         else None,

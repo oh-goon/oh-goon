@@ -469,7 +469,16 @@ class CodexServiceConnection(ImmutableModel):
         return value
 
 
-NATIVE_FREE_MODEL = re.compile(r"opencode/[a-z0-9][a-z0-9.-]{0,100}-free")
+# Provider identity is required for disclosure. Catalog membership, prices
+# and credentials are owned by the selected native program.
+NATIVE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._:+/-]{0,190}")
+
+
+class NativeCLIState(ImmutableModel):
+    """Native file references frozen at resolution. No account data is serialized."""
+
+    configuration: tuple[tuple[str, int, int, int, int], ...] = Field(default=(), max_length=3)
+    account: str | None = Field(default=None, max_length=4096)
 
 
 class NativeAgentProfile(ImmutableModel):
@@ -486,7 +495,7 @@ class NativeAgentProfile(ImmutableModel):
     inference_profile: str | None = None
     native_model: str | None = Field(
         default=None,
-        pattern=rf"^(default|{NATIVE_FREE_MODEL.pattern})$",
+        pattern=rf"^(default|{NATIVE_MODEL.pattern})$",
         exclude_if=lambda value: value is None,
     )
     pi_rpc: bool = Field(default=False, exclude_if=lambda value: value is False)
@@ -745,6 +754,10 @@ class ResolvedNativeAgent:
     backend_configuration_id: str | None = None
     session: Annotated[PiSessionIntent | None, Field(exclude_if=lambda value: value is None)] = None
 
+    cli_state: Annotated[NativeCLIState | None, Field(exclude_if=lambda value: value is None)] = (
+        None
+    )
+
     @property
     def uses_persistent_pi_session(self) -> bool:
         return self.session is not None and self.session.persistent
@@ -752,6 +765,16 @@ class ResolvedNativeAgent:
     @property
     def continues_pi_session(self) -> bool:
         return self.session is not None and self.session.mode == "continue"
+
+    @property
+    def native_account_access(
+        self,
+    ) -> Literal["none", "pi_native_auth_read_only", "opencode_native_data_read_write"]:
+        if self.cli_state is None or self.cli_state.account is None:
+            return "none"
+        return (
+            "pi_native_auth_read_only" if self.agent == "pi" else "opencode_native_data_read_write"
+        )
 
     @property
     def disclosure_recipients(self) -> tuple[str, ...]:

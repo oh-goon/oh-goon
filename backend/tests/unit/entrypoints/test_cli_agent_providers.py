@@ -1233,7 +1233,20 @@ def test_setup_uses_the_harness_default_without_republishing_or_freezing_an_acco
     select("second-free")
     assert resolve().profile.native_model == "opencode/second-free"
     assert first.profile.native_model == "opencode/first-free"
-    select("not-paid-by-default")
+    select("standard-model")
+    assert resolve().profile.native_model == "opencode/standard-model"
+    explicitly_selected = resolve_native_agent(
+        frozen,
+        None,
+        None,
+        workspace=root,
+        environment={"HOME": str(home)},
+        native_model="another-provider/team/standard-v2",
+    )
+    assert explicitly_selected.disclosure_recipients == ("another-provider",)
+    assert explicitly_selected.profile.native_model == "another-provider/team/standard-v2"
+    assert resolve().profile.native_model == "opencode/standard-model"
+    select("*")
     with pytest.raises(AgentProviderError):
         resolve()
     assert main(["agent", "providers", "list", "--config", str(catalog), "--json"]) == 0
