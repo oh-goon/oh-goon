@@ -975,6 +975,10 @@ def _print_campaign_operator(operator: dict[str, Any]) -> None:
         print(f"Provider: {operator['current_provider']}")
     if operator["switch_reason"]:
         print(f"Switch reason: {json.dumps(operator['switch_reason'])}")
+    if successor := operator.get("review_successor_id"):
+        print(f"Review continuation: oh-goon runs campaign {successor} --json")
+    if retry_at := operator.get("retry_not_before"):
+        print(f"Earliest retry: {retry_at}")
     if operator["final_candidate"]:
         print(f"Final candidate: {operator['final_candidate']}")
     if operator["allowed_actions"]:
@@ -1009,6 +1013,10 @@ def _campaign(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     else:
         print(f"Campaign: {result['campaign_id']}")
         print(f"Result: {result['result']}")
+        if reuse := result.get("review_reuse"):
+            print(f"Resumed review from campaign {reuse['campaign_id']}")
+            for phase in ("implementation", "verification"):
+                print(f"Reused {phase} Run {reuse[phase]['fleet_run_id']}")
         if operator := result.get("operator"):
             _print_campaign_operator(operator)
         if controller["stop_reason"]:

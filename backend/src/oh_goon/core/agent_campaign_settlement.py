@@ -5,19 +5,27 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any, Literal
 
 from oh_goon.core.agent_campaign_attempts import plan_steps, settled_attempt
 from oh_goon.core.agent_goal_settlement import goal_history_error
-from oh_goon.core.agent_provider_failover import superseded_provider_failures
+from oh_goon.core.agent_provider_failover import (
+    native_review_digest,
+    native_review_refusal,
+    superseded_provider_failures,
+)
 from oh_goon.core.agent_review_plan import campaign_order
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
     AgentCampaignIntent,
     AgentCampaignReadback,
+    AgentProviderSwitch,
     AgentRegressionFeedbackReference,
     AgentRegressionRecovery,
+    AgentRepairStopReason,
+    AgentReviewReuse,
 )
 from oh_goon.core.models.agent_review import AgentAdjudicationRecord, AgentReviewRecord
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
@@ -33,8 +41,9 @@ from oh_goon.core.models.fleet_plan_evidence import (
 )
 from oh_goon.core.models.fleet_plan_step_primitives import PlanStreamOutput
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
-from oh_goon.core.models.run import FleetRunDetail
+from oh_goon.core.models.run import CompletedFleetRun, FleetRunDetail
 from oh_goon.core.models.target import FleetPlanTarget
+from oh_goon.core.product_identity import stable_id
 
 
 def review_transition(
@@ -347,7 +356,7 @@ def require_campaign_advancement(
         else ()
     )
     expected = campaign_successor(
-        context.phase, implement_first=intent.initial_phase == "implementation", reviews=reviews
+        context.phase, implement_first=intent.implement_first, reviews=reviews
     )
     if expected != decision.next_phase:
         raise FleetPlanInvalid("Proposed successor conflicts with the settled campaign phase")
@@ -371,6 +380,137 @@ def missing_verification_outputs(
     return set(names).difference(observed)
 
 
+def review_continuation_id(parent: AgentCampaignReadback) -> str:
+    """One successor identity per immutable stop, independent of delivery or model choice."""
+    terminal = parent.terminal_decision
+    if terminal is None or terminal.stop_reason != AgentRepairStopReason.REVIEW_INCOMPLETE:
+        raise FleetPlanInvalid("Review resumption requires a committed incomplete review")
+    return stable_id("review", {"parent": parent.campaign_id, "decision": terminal.decision_id})
+
+
+def review_reuse_for(
+    parent: AgentCampaignReadback, details: Sequence[FleetRunDetail], destination: str
+) -> AgentReviewReuse:
+    """Check the closed implementation, verifier and failed review before a fresh grant."""
+    successor_id = review_continuation_id(parent)
+    intent, terminal = parent.intent, parent.terminal_decision
+    phases = parent.phases
+    if (
+        intent is None
+        or terminal is None
+        or not parent.complete
+        or not parent.controller_revision
+        or parent.supervision_stop_revision is not None
+        or (parent.controls and parent.controls[-1].action != "resume")
+        or not intent.implement_first
+        or intent.goal
+        or intent.milestone
+        or terminal.unresolved_run_ids
+        or terminal.unstarted_selection
+        or not details
+        or len(details) != len(phases)
+        or len(terminal.consumed_runs) != len(details)
+        or len(parent.records) != 1 + 2 * len(details)
+    ):
+        raise FleetPlanInvalid(
+            "Only an exact settled implementation and verification can be reused"
+        )
+    prefix = () if intent.review_reuse else ("implementation", "verification")
+    count = len(prefix)
+    if len(phases) <= count or tuple(p.context.phase for p in phases) != (
+        *prefix,
+        *(("review",) * (len(phases) - count)),
+    ):
+        raise FleetPlanInvalid("Review resumption cannot reuse unrelated phases")
+    if superseded_provider_failures(parent, details) != frozenset(range(count, len(details) - 1)):
+        raise FleetPlanInvalid("The original review sequence includes an unaccounted failure")
+    last = details[-1]
+    failed = last.run.target
+    if not isinstance(last.run, CompletedFleetRun) or not isinstance(failed, FleetPlanTarget):
+        raise FleetPlanInvalid("Review is not a settled Plan Run")
+    refusal = native_review_refusal(last)
+    if refusal is None or refusal["from_digest"] == destination:
+        raise FleetPlanInvalid("Failed review has no eligible native free-limit evidence")
+    refusal["to_digest"] = destination
+    backoff = last.run.finished_at + timedelta(seconds=1)
+    refusal["not_before"] = max(backoff, refusal["not_before"] or backoff)
+    first_target = details[0].run.target
+    if not isinstance(first_target, FleetPlanTarget):
+        raise FleetPlanInvalid("Missing original campaign Plan")
+    candidate, scope = intent.candidate_identity, intent.scope_identity
+    for ordinal, (phase, detail, receipt) in enumerate(
+        zip(phases, details, terminal.consumed_runs, strict=True), 1
+    ):
+        target = detail.run.target
+        context = phase.context
+        decision = parent.records[ordinal * 2].fact
+        if (
+            not isinstance(target, FleetPlanTarget)
+            or target.agent_repair != context
+            or not isinstance(decision, AgentCampaignDecision)
+            or parent.records[ordinal * 2 - 1].fact != phase
+            or decision.expected_revision != parent.records[ordinal * 2 - 1].revision
+            or phase.execution_digest != target.execution_digest
+            or context.original_execution_digest != intent.original_execution_digest
+            or context.repair_id != parent.campaign_id
+            or context.attempt != ordinal
+            or context.previous_run_id
+            != (phases[ordinal - 2].fleet_run_id if ordinal > 1 else None)
+            or context.candidate_identity != candidate
+            or context.scope_identity != scope
+            or context.write_roots != intent.write_roots
+            or context.review_pass != 1
+            or context.max_attempts != intent.maximum_runs
+            or context.limits.deadline_at != intent.deadline_at
+            or phase.selected_step_ids != tuple(s.step_id for s in target.plan.steps)
+            or decision.phase_ordinal != ordinal
+            or decision.consumed_runs != terminal.consumed_runs[:ordinal]
+            or decision.unresolved_run_ids
+            or decision.regression_recovery
+            or detail.run.fleet_run_id != phase.fleet_run_id
+            or receipt.fleet_run_id != phase.fleet_run_id
+            or detail.run.targets != last.run.targets
+            or detail.run.targets[0].repository_id != intent.repository_id
+            or (ordinal <= count and target.plan.native_agent != first_target.plan.native_agent)
+            or len(detail.operations) != 1
+            or detail.operations[0].target != target
+            or detail.operations[0].repository != detail.run.targets[0]
+            or detail.operations[0].provenance.fleet_run_id != phase.fleet_run_id
+            or receipt.operation_ids != (detail.operations[0].provenance.operation_id,)
+            or detail.operations[0].resource_settlement != "SETTLED"
+        ):
+            raise FleetPlanInvalid(
+                "Review reuse lost exact Run, decision, source or operation lineage"
+            )
+        if ordinal <= count:
+            require_campaign_advancement(intent, detail, decision)
+            if decision.next_step_ids != phases[ordinal].selected_step_ids:
+                raise FleetPlanInvalid("Review reuse lost the original Step selection")
+            if not all(
+                settled_attempt(step) for step in completed_phase_steps(detail, target.plan)
+            ):
+                raise FleetPlanInvalid("Original implementation or verification was not settled")
+        candidate, scope = decision.candidate_identity, decision.scope_identity
+    if (candidate, scope) != (
+        phases[-1].context.candidate_identity,
+        phases[-1].context.scope_identity,
+    ):
+        raise FleetPlanInvalid("Review does not cover the verified candidate")
+    return AgentReviewReuse(
+        campaign_id=parent.campaign_id,
+        decision_id=terminal.decision_id,
+        implementation=intent.review_reuse.implementation
+        if intent.review_reuse
+        else terminal.consumed_runs[0],
+        verification=intent.review_reuse.verification
+        if intent.review_reuse
+        else terminal.consumed_runs[1],
+        refused_review=terminal.consumed_runs[-1],
+        review_digest=native_review_digest(failed),
+        switch=AgentProviderSwitch(successor_run_id=successor_id, **refusal),
+    )
+
+
 def campaign_convergence_error(
     campaign: AgentCampaignReadback,
     details: Sequence[FleetRunDetail],
@@ -392,7 +532,7 @@ def campaign_convergence_error(
         or phases[0].context.scope_identity != intent.scope_identity
     ):
         return "Campaign lacks its original starting phase"
-    implement_first = intent.initial_phase == "implementation"
+    implement_first = intent.implement_first
     if intent.initial_phase not in {"review", "implementation", "regression"}:
         return "Campaign lacks its initial review, implementation or regression"
     if intent.milestone is not None and decision.verified_execution_digest is None:

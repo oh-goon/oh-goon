@@ -14,9 +14,14 @@ from typing import TYPE_CHECKING, TypedDict
 
 import yaml
 
+from oh_goon.core.agent_campaign_settlement import review_continuation_id, review_reuse_for
 from oh_goon.core.agent_goal_progress import goal_stalled
 from oh_goon.core.agent_provider_failover import minimum_phase_runs, provider_switch_for
-from oh_goon.core.agent_provider_routes import validate_failover_connections
+from oh_goon.core.agent_provider_routes import (
+    native_review_routes,
+    native_route_digest,
+    validate_failover_connections,
+)
 from oh_goon.core.agent_review_plan import agent_phase_role
 from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import (
@@ -493,6 +498,10 @@ class FleetPlanService:
         content/Run owners; this convenience owns no process or workflow loop.
         """
         read_only_agent = role != "report" or selected.continues_pi_session
+        if not read_only_agent and selected.profile.native_model is not None:
+            raise FleetPlanInvalid(
+                "Use agents/implement-review with repair.write_roots and --authorize-repair for native edits"
+            )
         if type(candidate) is not bool:
             raise FleetPlanInvalid("Candidate selection requires an explicit boolean")
         require_native_task(task)
@@ -873,6 +882,7 @@ class FleetPlanService:
         from oh_goon.integrations.fleet_plan_process_isolation import (
             NativeProfileCommandRunner,
             StandardIsolatedProcessRequest,
+            native_catalog_mounts,
             native_runtime_read_only_mounts,
         )
         from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
@@ -987,6 +997,24 @@ class FleetPlanService:
                 )
                 try:
                     backend.require_standard_available(request)
+                    if selected.profile.native_model is not None:
+                        from oh_goon.integrations.agent_native_execution import (
+                            native_catalog_command,
+                        )
+
+                        command = native_catalog_command(selected)
+                        backend.require_standard_available(
+                            replace(
+                                request,
+                                catalog_agent=selected,
+                                argv=command.argv,
+                                env=dict(command.environment),
+                                host_network=True,
+                                read_only_workspace=True,
+                                protected_execution=True,
+                                read_only_mounts=native_catalog_mounts(selected),
+                            )
+                        )
                 except BubblewrapMountPreflightUnavailable as exc:
                     if not selected.uses_persistent_pi_session:
                         raise
@@ -1062,6 +1090,7 @@ class FleetPlanService:
                 config,
                 selection.implementation,
                 selection.profile,
+                native_model=selection.native_model,
                 workspace=repository,
                 environment=os.environ,
                 session=session,
@@ -1792,6 +1821,8 @@ class FleetPlanService:
         budget: AgentRepairBudget,
         automatic_recovery: bool = False,
         failover_connections: tuple[AgentConnection, ...] = (),
+        failover_models: tuple[str, ...] = (),
+        resume_review: bool = False,
         milestones: AgentGoalPolicy | None = None,
         milestone: MilestoneSelection | None = None,
         repository_id: str,
@@ -1838,6 +1869,40 @@ class FleetPlanService:
             raise FleetPlanInvalid(
                 "Automatic recovery requires an explicitly named local review–repair campaign"
             )
+        native_routes: tuple[ResolvedNativeAgent, ...] = ()
+        reuse = None
+        parent_approval = None
+        if resume_review or failover_models:
+            if (
+                not automatic_recovery
+                or not failover_models
+                or failover_connections
+                or milestones
+                or milestone
+                or native_agent is None
+                or agent_connection is not None
+                or type(resume_review) is not bool
+            ):
+                raise FleetPlanInvalid(
+                    "Native review alternatives require supervised native repair with explicit free models"
+                )
+            if resume_review:
+                parent, original_runs, parent_approval = self._runs.repair_recovery_evidence(
+                    repair_id
+                )
+                if (
+                    parent.intent is None
+                    or not parent_approval
+                    or (
+                        parent.intent.budget != budget
+                        or parent.intent.write_roots != review_write_roots
+                        or parent.intent.repository_id != repository_id
+                    )
+                ):
+                    raise FleetPlanInvalid(
+                        "Original review authority, budget or repository changed"
+                    )
+                repair_id = review_continuation_id(parent)
         routes: tuple[AgentConnection, ...] = ()
         if milestones is not None:
             if not automatic_recovery or type(milestones) is not AgentGoalPolicy:
@@ -2241,6 +2306,16 @@ class FleetPlanService:
                     native_agent, native_workspace, read_only_workspace=True
                 )
                 capture_options["native_agent"] = native_agent
+                if failover_models:
+                    from oh_goon.runtime.agent_providers import require_native_review_catalog
+
+                    native_routes = native_review_routes(native_agent, failover_models)
+                    require_native_review_catalog(native_agent, failover_models)
+                    if resume_review:
+                        native_routes = native_routes[1:]
+                        reuse = review_reuse_for(
+                            parent, original_runs, native_route_digest(native_routes[0])
+                        )
             if review_write_roots is not None:
                 plan, handoffs, source_sha = (
                     (
@@ -2261,6 +2336,8 @@ class FleetPlanService:
                     write_roots=review_write_roots,
                     lock_artifacts=lock.external,
                     provider_connections=routes,
+                    native_routes=native_routes,
+                    review_only=resume_review,
                 )
                 target_handoff = handoffs
             else:
@@ -2297,7 +2374,7 @@ class FleetPlanService:
             raise FleetPlanInvalid("repair capture differs from selected Fleet repository")
         steps = validate_agent_repair_plan(plan, single_handoff) if campaign is None else None
         original_lock = build_execution_lock(plan, external_artifacts=external_artifacts)
-        if prior is None:
+        if prior is None and not resume_review:
             verify_execution_lock(original_lock, lock)
         elif original_lock.external != lock.external:
             raise FleetPlanInvalid("Recovery changed the approved external inputs")
@@ -2310,6 +2387,37 @@ class FleetPlanService:
                     "Implementation phases cannot select goal repair or provider switching"
                 )
             maximum_runs = len(campaign.phases)
+        if native_routes:
+            maximum_runs = (
+                len(native_routes) if resume_review else maximum_runs + len(native_routes) - 1
+            )
+            if maximum_runs > 160:
+                raise FleetPlanInvalid("Native review alternatives exceed the campaign Run limit")
+            if reuse is not None:
+                assert (
+                    campaign is not None and parent.intent is not None and native_agent is not None
+                )
+                failed_context = parent.phases[-1].context
+                if (
+                    (campaign.candidate_identity, campaign.scope_identity)
+                    != (failed_context.candidate_identity, failed_context.scope_identity)
+                    or parent.intent.original_execution_digest != lock.digest
+                    or bool(
+                        set(parent.intent.provider_routes).intersection(campaign.provider_routes)
+                    )
+                    or (
+                        not parent.intent.provider_routes
+                        and native_route_digest(native_agent) != reuse.switch.from_digest
+                    )
+                ):
+                    raise FleetPlanInvalid(
+                        "Review continuation requires the original verified source, scope, model and lock"
+                    )
+                if reuse.switch.not_before >= deadline_at and prior is None:
+                    raise FleetPlanInvalid(
+                        "The native review retry delay exceeds this fresh authorization window"
+                    )
+                campaign.original_digest = lock.digest
         if milestones is not None:
             assert campaign is not None
             objective = selected_inputs.get("goal")
@@ -2406,7 +2514,7 @@ class FleetPlanService:
                 require_same_subject()
                 if campaign.goal is not None:
                     require_goal_files(campaign.goal, repository)
-                if routes and detail.outcome.value == "ATTENTION_REQUIRED":
+                if campaign.provider_routes and detail.outcome.value == "ATTENTION_REQUIRED":
                     switch = provider_switch_for(
                         self._runs.campaign_journal(repair_id),
                         detail,
@@ -2437,9 +2545,9 @@ class FleetPlanService:
                 return result(decision, campaign.message)
             if automatic_recovery and (stop := stop_requested()) is not None:
                 return result(stop)
-            if (routes or campaign.goal) and maximum_runs - len(attempts) < minimum_phase_runs(
-                campaign.phase
-            ):
+            if (campaign.provider_routes or campaign.goal) and maximum_runs - len(
+                attempts
+            ) < minimum_phase_runs(campaign.phase, implement_first=campaign.implement_first):
                 return result(RepairStop.ATTEMPTS_EXHAUSTED)
             try:
                 commit_policy(None, next_phase=campaign.phase)
@@ -2457,6 +2565,20 @@ class FleetPlanService:
             binding = None
             if automatic_recovery:
                 assert campaign is not None
+                if reuse is not None:
+                    assert parent.intent is not None
+                    if parent_approval != recovery_digest(
+                        campaign,
+                        repository=repository,
+                        lock=lock,
+                        caller=caller_input_file,
+                        priority=requested_priority,
+                        repository_goon=repository_goon,
+                        approved_routes=parent.intent.provider_routes,
+                    ):
+                        raise FleetPlanInvalid(
+                            "Review continuation changed the original execution configuration"
+                        )
                 binding = recovery_digest(
                     campaign,
                     repository=repository,
@@ -2518,6 +2640,7 @@ class FleetPlanService:
                     deadline_at=deadline_at,
                     milestone=binding_for_phase,
                     initial_phase=campaign.phase if campaign is not None else "repair",
+                    review_reuse=reuse,
                     initial_step_ids=tuple(step.step_id for step in plan.steps),
                     goal_summary=goal_summary,
                     goal_sha256=goal_sha,
@@ -2544,6 +2667,8 @@ class FleetPlanService:
                 verification_reserve_seconds=budget.verification_reserve_seconds,
                 settlement_reserve_seconds=budget.settlement_reserve_seconds,
             )
+            if reuse is not None and not attempts:
+                pending_switch = reuse.switch
             validated_control: int | None = None
             while len(attempts) < maximum_runs:
                 ordinal = len(attempts) + 1

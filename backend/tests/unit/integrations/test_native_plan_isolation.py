@@ -834,7 +834,7 @@ def test_real_scoped_git_fingerprints_do_not_read_outside_workspace_links(tmp_pa
 
 
 def _phase_context(
-    phase: Literal["review", "repair", "regression", "verification"],
+    phase: Literal["implementation", "review", "repair", "regression", "verification"],
     *,
     write_roots: tuple[str, ...] = ("allowed",),
 ) -> AgentRepairContext:
@@ -1055,3 +1055,212 @@ def test_native_runner_cannot_receive_file_credentials_or_host_network(
     else:
         with pytest.raises(FleetPlanInvalid, match="supported admitted service transport"):
             runner("/usr/bin/true", host_network=True)
+
+
+@pytest.mark.parametrize("harness", ("opencode", "pi"))
+def test_native_catalog_egress_requires_the_exact_isolated_submission(
+    tmp_path: Path,
+    harness: Literal["opencode", "pi"],
+) -> None:
+    from oh_goon.integrations.agent_native_execution import native_catalog_command
+    from oh_goon.integrations.fleet_plan_process_isolation import native_catalog_mounts
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    executable = tmp_path / harness
+    executable.touch()
+    selected = ResolvedNativeAgent(
+        agent=harness,
+        profile_name="native",
+        profile=NativeAgentProfile(
+            backend="bubblewrap", allowed_agents=(harness,), native_model="opencode/fixture-free"
+        ),
+        definition=NativeAgentDefinition(executable=str(executable)),
+        executable_sha256="a" * 64,
+        backend_configuration_id="frozen",
+    )
+    command = native_catalog_command(selected)
+    request = StandardIsolatedProcessRequest(
+        workspace=repo,
+        cwd=repo,
+        argv=command.argv,
+        env=dict(command.environment),
+        require_workspace_current=lambda: None,
+        read_only_workspace=True,
+        protected_execution=True,
+        backend_configuration_id="frozen",
+        input_data=b"captured public input",
+        host_network=True,
+        catalog_agent=selected,
+        read_only_mounts=native_catalog_mounts(selected),
+    )
+    assert request.argv[request.argv.index("--model") + 1] == "opencode/fixture-free"
+    if harness == "opencode":
+        assert "--standalone" in request.argv
+        config = json.loads(request.env["OPENCODE_CONFIG_CONTENT"])
+        assert "providers" not in config
+        assert config["agents"]["reviewer"]["permissions"] == [
+            {"action": "*", "resource": "*", "effect": "deny"}
+        ]
+    else:
+        assert {"--no-tools", "--no-extensions", "--no-session", "--offline"} <= set(request.argv)
+    for attack in (
+        {"catalog_agent": None},
+        {"host_network": False},
+        {"protected_execution": False},
+        {"read_only_workspace": False},
+        {"argv": command.argv + ("--auto",)},
+        {"env": {**request.env, "SECRET": "must stay out"}},
+        {
+            "read_only_mounts": request.read_only_mounts
+            + (StandardReadOnlyMount(repo, PurePosixPath("/other")),)
+        },
+        {"allowed_write_roots": (repo / "src",)},
+        {"broker_directory": tmp_path},
+        {"private_configuration_directory": tmp_path},
+    ):
+        with pytest.raises(FleetPlanInvalid):
+            replace(request, **attack)
+    writer = native_catalog_command(selected, write=True)
+    if harness == "pi":
+        assert writer.argv[writer.argv.index("--tools") + 1] == "write"
+        assert "--no-mcp" in writer.argv
+    else:
+        permissions = json.loads(dict(writer.environment)["OPENCODE_CONFIG_CONTENT"])["agents"][
+            "implementer"
+        ]["permissions"]
+        assert {rule["action"] for rule in permissions if rule["effect"] == "allow"} == {
+            "edit",
+            "read",
+        }
+        assert any(
+            rule["action"] == "external_directory" and rule["effect"] == "deny"
+            for rule in permissions
+        )
+    with pytest.raises(FleetPlanInvalid):
+        replace(
+            request,
+            argv=writer.argv,
+            env=dict(writer.environment),
+            allowed_write_roots=(repo / "src",),
+        )
+    roots = (repo / "src",)
+    authorized = replace(
+        request,
+        argv=writer.argv,
+        env=dict(writer.environment),
+        allowed_write_roots=roots,
+        catalog_write=_phase_context("implementation", write_roots=("src",)),
+    )
+    for change in (
+        {"catalog_write": _phase_context("review", write_roots=("src",))},
+        {"catalog_write": _phase_context("repair", write_roots=("src",))},
+        {"allowed_write_roots": (repo / "other",)},
+        {"allowed_write_roots": ()},
+    ):
+        with pytest.raises(FleetPlanInvalid):
+            replace(authorized, **change)
+    for invalid in (
+        "default",
+        "model-without-provider",
+        "provider/*",
+        "provider/--flag value",
+        "https://other.invalid",
+    ):
+        bad = replace(
+            selected, profile=selected.profile.model_copy(update={"native_model": invalid})
+        )
+        with pytest.raises(AgentProviderError):
+            native_catalog_command(bad)
+
+
+def test_native_pi_mount_rejects_an_ancestor_of_its_public_release(tmp_path: Path) -> None:
+    from oh_goon.integrations.agent_native_execution import native_catalog_command
+
+    release = tmp_path / "public"
+    executable = release / "dist/bundle/cli.js"
+    selected = ResolvedNativeAgent(
+        agent="pi",
+        profile_name="native",
+        profile=NativeAgentProfile(
+            backend="bubblewrap", allowed_agents=("pi",), native_model="opencode/fixture-free"
+        ),
+        definition=NativeAgentDefinition(executable=str(executable), runtime_roots=(str(release),)),
+        executable_sha256="a" * 64,
+    )
+    assert native_catalog_command(selected).argv[0] == str(executable)
+    for root in (tmp_path, release / "dist"):
+        unsafe = selected.definition.model_copy(update={"runtime_roots": (str(root),)})
+        with pytest.raises(AgentProviderError):
+            native_catalog_command(replace(selected, definition=unsafe))
+
+
+@pytest.mark.parametrize("agent", ["opencode", "pi"])
+def test_account_isolation_rejects_workspace_overlap_and_changed_configuration_before_launch(
+    tmp_path: Path,
+    agent: Literal["opencode", "pi"],
+) -> None:
+    from oh_goon.integrations.agent_native_execution import native_catalog_command
+    from oh_goon.integrations.fleet_plan_process_isolation import native_catalog_mounts
+    from oh_goon.runtime.agent_providers import resolve_native_agent
+
+    home = tmp_path / "home"
+    folder = home / (".pi/agent" if agent == "pi" else ".config/opencode")
+    folder.mkdir(parents=True)
+    file = folder / ("settings.json" if agent == "pi" else "opencode.json")
+    file.write_text(
+        json.dumps(
+            {"defaultProvider": "custom", "defaultModel": "model"}
+            if agent == "pi"
+            else {"model": "custom/model"}
+        )
+    )
+    if agent == "pi":
+        (folder / "auth.json").write_text("private-opaque-login")
+    else:
+        account = home / ".local/share/opencode"
+        account.mkdir(parents=True)
+        (account / "opencode.db").write_text("private-opaque-login")
+    executable = tmp_path / "fixture"
+    executable.write_text("#!/bin/sh\nexit 1\n")
+    executable.chmod(0o755)
+    catalog = AgentProvidersConfig(
+        native_agents={agent: NativeAgentDefinition(executable=str(executable))},
+        native_profiles={
+            "selected": NativeAgentProfile(
+                backend="bubblewrap", allowed_agents=(agent,), native_model="default"
+            )
+        },
+    )
+
+    def resolve(root: Path) -> ResolvedNativeAgent:
+        return resolve_native_agent(
+            catalog, agent, "selected", workspace=root, environment={"HOME": str(home)}
+        )
+
+    with pytest.raises(AgentProviderError, match="outside"):
+        resolve(home)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    backend = _fake_backend(tmp_path)
+    selected = replace(resolve(repo), backend_configuration_id=backend.configuration_identity())
+    assert selected.cli_state is not None
+    assert "private-opaque-login" not in selected.cli_state.model_dump_json()
+    assert selected.profile.native_model == "custom/model"
+    command = native_catalog_command(selected)
+    request = StandardIsolatedProcessRequest(
+        workspace=repo,
+        cwd=repo,
+        argv=command.argv,
+        env=dict(command.environment),
+        require_workspace_current=lambda: None,
+        read_only_workspace=True,
+        protected_execution=True,
+        backend_configuration_id=backend.configuration_identity(),
+        host_network=True,
+        catalog_agent=selected,
+        read_only_mounts=native_catalog_mounts(selected),
+    )
+    file.write_text('{"model":"other/replacement"}')
+    with pytest.raises(FleetPlanInvalid, match="configuration changed"):
+        backend.require_standard_available(request)

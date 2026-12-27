@@ -568,7 +568,16 @@ class _BrokerHandler(BaseHTTPRequestHandler):
                             api=selected.provider.api,
                             via_proxy=via_proxy,
                         )
-                        self._error(502, "The selected provider refused the inference request")
+                        # Keep a direct client refusal distinct from a gateway outage.
+                        # No provider body, challenge, or tracking header is forwarded.
+                        public_status = (
+                            status
+                            if not via_proxy and status in {400, 401, 403, 404, 422, 429}
+                            else 502
+                        )
+                        self._error(
+                            public_status, "The selected provider refused the inference request"
+                        )
                         return
                     refusal = None
                     declared = response.headers.get("content-length", "")

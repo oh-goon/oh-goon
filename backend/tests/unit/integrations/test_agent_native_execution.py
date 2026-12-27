@@ -1374,3 +1374,81 @@ def test_service_recipe_accepts_printable_bounded_paths_without_resolving() -> N
     socket = Path("/operator/printed æ socket")
     recipe = prepare_native_service_setup("codex", executable=program, socket_path=socket)
     assert recipe["connect_argv"] == [str(program), "app-server", "proxy", "--sock", str(socket)]
+
+
+def test_native_free_limit_is_observable_without_disclosing_error_body() -> None:
+    parser = NativeAgentEventParser("opencode")
+    parser.feed(
+        json.dumps(
+            {
+                "type": "error",
+                "error": {
+                    "type": "provider.free-limit",
+                    "status": 429,
+                    "message": "private-canary",
+                    "response": {"body": "private-canary"},
+                },
+            }
+        )
+        + "\n"
+    )
+    result = parser.finish(returncode=1)
+    assert result.failed and not result.settled and not result.final_text
+    assert "provider.free-limit" in result.observations[0].summary
+    assert "private-canary" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    ("events", "eligible"),
+    [
+        (["step_start", "limit"], True),
+        (["limit"], True),
+        (["step_start", "text", "limit"], False),
+        (["tool_use", "limit"], False),
+        (["limit", "step_finish"], False),
+        (["limit", "limit"], False),
+        (["error"], False),
+    ],
+)
+def test_native_limit_is_only_retryable_before_other_native_activity(
+    events: list[str], eligible: bool
+) -> None:
+    parser = NativeAgentEventParser("opencode")
+    for event in events:
+        record: dict[str, object] = {"type": event}
+        if event == "limit":
+            record = {
+                "type": "error",
+                "error": {
+                    "type": "provider.free-limit",
+                    "status": 429,
+                    "retryAfterMs": 3886000,
+                    "message": "secret text",
+                },
+            }
+        elif event == "error":
+            record["error"] = {
+                "type": "provider.other",
+                "status": 429,
+                "message": "provider.free-limit",
+            }
+        parser.feed(json.dumps(record) + "\n")
+    result = parser.finish(returncode=1)
+    assert parser.reported_free_limit is eligible
+    assert parser.retry_after_ms == (3886000 if eligible else None)
+    assert "secret text" not in repr(result)
+
+
+@pytest.mark.parametrize("delay", [-1, True, 1.5, "12", 99999999999])
+def test_invalid_native_backoff_never_falls_through_to_an_immediate_retry(delay: object) -> None:
+    parser = NativeAgentEventParser("opencode")
+    parser.feed(
+        json.dumps(
+            {
+                "type": "error",
+                "error": {"type": "provider.free-limit", "status": 429, "retryAfterMs": delay},
+            }
+        )
+    )
+    parser.finish(returncode=1)
+    assert not parser.reported_free_limit and parser.retry_after_ms is None

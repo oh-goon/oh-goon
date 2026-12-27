@@ -908,7 +908,7 @@ def test_authorized_history_does_not_override_a_provider_scope_refusal(
     response = _fresh_history_request(
         directory, selected, label="Run B", causal=_history_reference(shape, handle)
     )
-    assert response.status_code == 502
+    assert response.status_code == 403
     assert all(
         private not in response.text
         for private in (history[handle][1], "PRIVATE_PROVIDER_HISTORY_REFUSAL", "host-only-secret")
@@ -1207,7 +1207,10 @@ def _step_broker(
     ("status", "kind", "code"),
     [
         (429, "transient_refusal", "rate_limit_exceeded"),
+        (400, "unknown", None),
         (401, "authentication", None),
+        (404, "unknown", None),
+        (422, "unknown", None),
         (403, "policy", None),
         (503, "unknown", None),
     ],
@@ -1221,7 +1224,7 @@ def test_rejection_uses_upstream_origin_and_machine_fields_without_leaking_detai
     with _step_broker(directory, _selected(provider)) as broker:
         with _client(broker.socket_path) as client:
             response = client.post("/v1/chat/completions", json=_body())
-            assert response.status_code == 502
+            assert response.status_code == (502 if status == 503 else status)
             assert broker.failure is None  # The Step may submit again until closure.
     failure = broker.failure
     assert failure is not None
@@ -1289,7 +1292,8 @@ def test_only_complete_bounded_direct_error_proves_provider_rejection(
         )
     with _step_broker(directory, selected) as broker:
         with _client(broker.socket_path) as client:
-            assert client.post("/v1/chat/completions", json=_body()).status_code == 502
+            response = client.post("/v1/chat/completions", json=_body())
+            assert response.status_code == (502 if fault in {"short", "stalled", "proxy"} else 429)
     failure = broker.failure
     assert failure is not None and len(provider.requests) == 1
     if fault == "exact":
@@ -1320,7 +1324,7 @@ def test_refused_notes_operation_does_not_count_as_an_inference_request(
             if also_infer:
                 ready = client.post(PI_NOTES_ROUTE, headers=headers, json={"operation": "ready"})
                 assert ready.status_code == 200
-                assert client.post("/v1/chat/completions", json=_body()).status_code == 502
+                assert client.post("/v1/chat/completions", json=_body()).status_code == 429
     if also_infer:
         assert len(provider.requests) == 1
         assert broker.failure is not None and not broker.failure.multiple_requests
@@ -1352,7 +1356,7 @@ def test_one_native_step_cannot_infer_single_refusal_after_several_requests(
                 provider.status = status
                 provider.chunks = (_RATE_REFUSAL,) if status == 429 else (STREAM,)
                 result = client.post("/v1/chat/completions", json=_body())
-                assert result.status_code == (502 if status == 429 else 200)
+                assert result.status_code == status
     failure = broker.failure
     assert failure is not None and failure.multiple_requests and len(provider.requests) == 2
     assert failure.kind == failure.acceptance == "unknown"
@@ -1375,7 +1379,7 @@ def test_concurrent_native_request_invalidates_apparent_single_rejection(
             try:
                 assert provider.started.wait(2)
                 refusal = client.post("/v1/chat/completions", json={**_body(), "stream": False})
-                assert refusal.status_code == 502
+                assert refusal.status_code == 429
                 assert broker.failure is None and not pending.done()
             finally:
                 provider.release.set()

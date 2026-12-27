@@ -5,6 +5,8 @@ the preference is OpenCode, Pi, then Codex. An explicit selection or a profile
 limited to one harness takes precedence. Selection happens once before execution.
 Changing a harness requires a fresh admission.
 
+OpenCode and Pi setup default to their own CLI for implementation and review campaigns.
+The CLI selects the provider from its built-in catalog and handles the request.
 A native executable, its login and an HTTP provider are separate choices.
 A managed profile uses the connection selected in the provider catalog. A
 [Codex sign-in profile](#use-an-existing-codex-sign-in) uses Codex-owned
@@ -39,7 +41,7 @@ One catalog holds separate selections:
 | `ai --profile NAME` or `agent setup --profile NAME` | A native execution policy in `native_profiles`; setup creates that entry. |
 | A native profile's `inference_profile` or setup's `--inference-profile NAME` | A managed HTTP connection in `models`, whose `provider` names an entry in `providers`. |
 | `agent providers request --model NAME` | An existing `models` entry. |
-| Setup's `--model MODEL_ID` | The actual native Codex model ID for login/service setup, or the provider model ID for `agent providers setup`. |
+| Setup's `--model MODEL_ID` | An explicit `provider/model` for native OpenCode or Pi, a Codex model ID for login/service setup, or the provider model ID for `agent providers setup`. |
 
 `default_native_profile` selects only native execution; `default_model` selects
 only a managed model connection. A model profile name is not automatically a
@@ -57,7 +59,7 @@ oh-goon agent warmup --json
 It reports, for each of `codex`, `pi` and `opencode`: the executable
 (catalog definition first, then `PATH`), a bounded `--version`
 observation, configured profiles, and whether `bwrap` supports
-`--overlay-src` (required for every sandboxed native run). It also
+`--overlay-src` (overlay capability only). It also
 reports the configured defaults (`default_model` resolved to its
 provider and base URL, `default_native_profile`), per-profile auth
 *presence* — credential references (env var set, key file exists)
@@ -117,10 +119,90 @@ its qualified service version and grants when a Run is admitted. Setup retains
 the current native model/configuration contract; it does not read settings to
 guess these protected connection choices.
 
-### OpenCode model selection
+### OpenCode and Pi campaign defaults
 
-For a supported OpenCode global configuration, use the installed executable
-and the existing managed broker.
+Use the installed CLI for `agents/implement-review` or
+`agents/agentic-review-repair-loop`. Choose one
+profile as the default for new drafts. Run these examples independently.
+
+```sh
+oh-goon agent setup opencode --profile local-review --make-default \
+  --workspace-root /approved/repositories --no-input
+```
+
+For Pi, select the public package containing the CLI and its runtime
+resources. Keep personal configuration and session directories outside it.
+The resolver binds Node from the caller’s `PATH` at admission. The worker
+verifies the selected executable and mounts it at the CLI’s interpreter
+path. A Node installation under the target workspace is ineligible.
+
+```sh
+oh-goon agent setup pi --profile pi-review --make-default \
+  --executable /public/pi-coding-agent/dist/bundle/cli.js \
+  --runtime-root /public/pi-coding-agent \
+  --workspace-root /approved/repositories --no-input
+```
+
+Omit `--model` to follow a supported harness default. The profile stores
+`native_model: default`. Setup checks the choice and each fresh admission
+freezes its own selection. OpenCode uses the `model` in one global configuration
+file. Pi uses `defaultProvider` and `defaultModel` in its user `settings.json`.
+Use `oh-goon agent providers list` to see the saved mode and selection
+without reading the harness account. Use `oh-goon agent warmup` to see
+which model the default currently selects. An ambiguous or unsupported
+default stops selection. Configure a default in the harness or pin the
+exact `provider/model` with `agent setup --model`.
+
+For one invocation, `agent.native_model` in the workflow or `ai --model`
+overrides the profile’s model without changing either saved default.
+Choose an exact chat ID from the native catalog. Paid, subscription, local
+and free selections follow the same execution policy. The operator owns the
+cost decision. Reprepare a changed selection before new work. A refusal
+never switches the model, provider or harness.
+
+For free-only dogfooding, use `opencode models --standalone` or
+`pi --offline --list-models opencode` to check availability. Confirm price
+and quota with the provider. A workflow can select one model explicitly.
+
+```yaml
+agent:
+  implementation: opencode
+  profile: local-review
+  native_model: opencode/deepseek-v4.1-flash-free
+  acceptance: native-coding
+  repository_root: /approved/repositories
+  skill_root: .
+```
+
+OpenCode loads its own global JSON or JSONC and uses its dedicated data
+directory, including its writable native account and session database.
+Pi loads its user-level `settings.json`, `models.json` and `auth.json`
+from its configured agent directory. These Pi files are read-only during
+a Step. Use Pi to sign in or refresh credentials before submitting work
+that needs them. On versions supporting it, `pi auth check --model
+PROVIDER/MODEL --no-refresh` checks native readiness without printing a
+credential. A catalog entry alone does not grant access. Personal shell
+environment variables, project plugins and arbitrary home files are outside
+this isolated mode. The controller records file references and the public
+model choice. It never imports credentials into its provider catalog.
+
+For implementation, use `agents/implement-review`, authorize the repair and
+name existing writable directories in `repair.write_roots`. Only these
+directories are mounted under the isolated workspace. OpenCode can read and
+edit inside it. Pi receives the captured source and its native write tool.
+The verifier runs independently and a fresh review sees the resulting
+candidate. The review-repair Plan uses read-only review, adjudication and
+proposal Steps followed by a separate scoped apply. Oh-Goon owns every
+transition, retry, verification, review decision and acceptance.
+The [supervisor](development/EXECUTION_SUPERVISOR.md#native-cli-campaign-submissions)
+describes the network and account boundary. General interactive work and
+persistent Pi RPC use separate compatible profiles.
+
+### Managed OpenCode model selection
+
+Select `--mode managed` to use the broker. The connection options
+`--inference-profile`, `--api-key-env` and `--pi-rpc` also select managed
+setup when the mode is omitted. They cannot be combined with `--mode native`.
 
 ```sh
 oh-goon agent setup opencode --profile review --mode managed \
@@ -158,9 +240,8 @@ oh-goon agent setup pi --config managed-providers.json --profile company-pi \
 ```
 
 Managed setup uses the existing Bubblewrap profile and supported provider wire
-protocols, and preflights Bubblewrap `--overlay-src` support before writing
-the catalog — an old bubblewrap (e.g. 0.9.0) is refused here instead of
-failing at Run time. `codex-service` setup likewise refuses any build
+protocols. Setup checks for Bubblewrap. Execution admission tests the actual
+mounts and runtime. `codex-service` setup likewise refuses any build
 other than the qualified `codex-cli 0.164.0`. `--runtime-root` explicitly selects public runtime dependencies when
 needed. Omit `--executable` to reuse the catalog's selection or native PATH lookup.
 Existing native definitions are reused without replacement; select a new profile
@@ -191,8 +272,7 @@ text or imply qualification from an installed executable.
 
 Compatibility disposition: retain `NATIVE-CLI-SELECTION` and
 `CODEX-SERVICE-PROTOCOL` from the [harness inventory](development/AGENT_HARNESS_COMPATIBILITY.md).
-Setup delegates selection to those owners; native argument, session, tool,
-terminal and settlement mappings are unchanged. Their installed qualifications
+The inventory distinguishes CLI review from managed inference and service transports. Their installed qualifications
 do not transfer to a newly authored profile.
 
 ## Run a native coding agent
@@ -213,7 +293,8 @@ oh-goon ai --agent pi --config managed-providers.json --profile company-pi --pro
 the built-in `isolated-managed` profile uses the catalog's default managed
 model. An explicit `--agent` must be allowed by the selected profile.
 Pi session and candidate operations require Pi. New native workflow drafts
-select OpenCode with `isolated-managed`. Existing workflows keep their
+use the saved default profile and its preferred allowed harness. With no
+saved selection, drafts show OpenCode and `isolated-managed`. Existing workflows keep their
 explicit choices. A failed request never selects a different recipient.
 
 For a read-only review, use an explicitly configured managed review profile and
@@ -709,6 +790,7 @@ manual work remains the default.
 | Configuration | Scope of support |
 | --- | --- |
 | Serial supervised native repair | The [installed Pi rehearsal](development/AGENT_HARNESS_COMPATIBILITY.md#supervised-rollout--hug-217-package-08) covers headless managed Pi 1.3.0 on Linux with Bubblewrap, a long synthetic history and loopback inference. Start with that configuration. Only the apply command can receive the approved writable roots. |
+| Native OpenCode review failover | [Explicit free review alternatives](#retry-a-rate-limited-native-review) apply to a single tool-free review. They keep the same account, harness and recipient. |
 | Direct provider failover | The separate [ordered recipient policy](#approve-alternate-providers-for-a-supervised-repair) applies to approved direct Steps only. Protocol tests use loopback providers. |
 | Installed Codex, OpenCode, other Pi modes or hosts | Their earlier individual checks remain scoped. The combined recovery and compaction rehearsal does not qualify those combinations. No cross-harness fallback, session transfer or automatic credential discovery is supported. |
 | [Scheduled writable Pi](AUTOMATION_MODEL.md#scheduled-writable-rounds) | Existing scheduled approvals, paused state, published seed and branch reservation remain independent. A repair campaign grants no scheduled task or publication permission. |
@@ -839,6 +921,65 @@ The no-gain clock starts with baseline admission and includes downtime.
 The original deadline and review limit still apply. Three review passes
 allow up to eleven linked Runs including the baseline. A provider switch
 uses the same budget.
+
+### Retry a rate-limited native review
+
+To approve other free OpenCode models for review, name them in order at
+the original supervised launch. The operator decides which models may
+receive the captured review material. Check the current model catalog,
+price and availability first. No model is added automatically.
+
+```sh
+oh-goon run run.yml --authorize-repair --supervise-repair cleanup-42 \
+  --failover-model opencode/muse-ember-1.1-free \
+  --failover-model opencode/hy4-flash-free
+```
+
+The primary and the one to three alternatives must be distinct exact
+`opencode/*-free` IDs. The name identifies a catalog choice. It cannot
+establish price, quota or a successful connection. A provider remapping,
+custom model alias or disabled model blocks the selection. Only a
+single-Step native review can switch. Implementation, adjudication,
+proposals and commands retain their original selection and authority.
+
+The controller requires a structured OpenCode `provider.free-limit` event
+with HTTP 429 before any output or tool use, an actual failed process
+exit, verified cleanup and unchanged source. An ordinary HTTP error,
+a model mentioning 429, partial output, a previous successful reviewer,
+missing custody or a changed candidate cannot start a replacement.
+Each replacement consumes a new Run and uses the original deadline.
+A provider retry delay is a lower bound, including across models on
+the same provider. If it does not fit, the campaign stops. Inspect
+`oh-goon runs campaign cleanup-42 --operator-only --json` for the
+recorded `retry_not_before`. That timestamp is not a reservation.
+
+For a closed `agents/implement-review` campaign that already passed
+implementation and verification but stopped on that review refusal,
+use the **unchanged original workflow and lock**. Name the stopped
+campaign and explicitly authorize fresh review choices.
+
+```sh
+oh-goon run run.yml --authorize-repair --supervise-repair cleanup-42 \
+  --resume-review --failover-model opencode/nemotron-3.5-lightning-free
+```
+
+A linked campaign gets one review Run per approved alternative and a
+fresh time window from the original budget. Its `review_reuse` receipt
+references the original implementation, verification, failed review and
+terminal decision. The controller checks the exact repository, candidate,
+scope, workflow, Skill, verifier, native configuration, release of effects
+and retained evidence before admitting another review. The previous
+decision and every failed attempt remain intact. Only a newly accepted
+CLEAN review can complete the linked campaign.
+
+Inspect the original campaign to find its committed `review_successor_id`.
+Repeat the exact invocation after interruption. A completed invocation
+returns its original receipt. Changing the list cannot fork that decision.
+If the new review exhausts its choices, wait for the reported delay and
+use its returned campaign ID for a separately authorized continuation.
+A later independent edit requires a fresh campaign. A fee-bearing model,
+a different account or harness, and a new implementation pass are never
+implicit recovery options.
 
 ### Approve alternate providers for a supervised repair
 

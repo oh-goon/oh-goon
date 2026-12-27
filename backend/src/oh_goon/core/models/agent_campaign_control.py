@@ -46,6 +46,10 @@ class AgentCampaignOperator(ImmutableModel):
     remaining_seconds: _Seconds
     current_provider: str | None
     switch_reason: str | None
+    review_successor_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    retry_not_before: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     final_candidate: str | None
     elapsed_seconds: _Seconds | None
     active_seconds: _Seconds | None

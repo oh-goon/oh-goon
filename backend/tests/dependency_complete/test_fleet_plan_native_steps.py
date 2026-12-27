@@ -185,10 +185,41 @@ assert sys.stdin.read() == ''
 """
 
 
+_CATALOG_REVIEW = r"""#!/usr/bin/node
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const emit = event => console.log(JSON.stringify(event));
+if (process.argv.includes("--version")) {
+  console.log("1.4.0");
+  process.exit(0);
+}
+assert.equal(process.cwd(), "/workspace");
+assert.deepEqual(fs.readdirSync("."), []);
+assert.equal(process.env.PRIVATE_NATIVE_KEY, undefined);
+assert.equal(process.env.HOME, "/home/fleet");
+assert.equal(process.argv[process.argv.indexOf("--model") + 1], "opencode/fixture-free");
+assert.ok(process.argv.includes("--no-tools"));
+const input = fs.readFileSync(0, "utf8");
+const prompt = JSON.parse(input.slice(input.indexOf("\n") + 1));
+assert.equal(prompt.task, "Inspect the captured source");
+assert.ok(prompt.repository_evidence.includes("Hashmarks"));
+assert.ok(prompt.skill.find(m => m.path === "skill/SKILL.md").content.includes("Native fixture"));
+assert.ok(prompt.repository.find(m => m.path === "repo/main.py").content.includes("return 42"));
+const result = {schema: "oh-goon.agent-review/v1", ...prompt.identity, verdict: "CLEAN",
+  summary: "Reviewed captured source", reviewed_paths: prompt.repository.map(m => m.path), findings: []};
+emit({type: "agent_start"});
+if (prompt.repository.some(m => m.path === "repo/tool.txt")) emit({type: "tool_execution_start"});
+emit({type: "message_end", message: {role: "assistant", content: JSON.stringify(result), stopReason: "stop"}});
+emit({type: "agent_end"});
+emit({type: "agent_settled", aborted: false});
+"""
+
+
 def _case(
     tmp_path: Path,
     *,
     mode: str = "report",
+    catalog: bool = False,
     sandboxed: bool = True,
     repository_files: dict[str, str] | None = None,
     skill_instructions: str = "# Native fixture\nInspect complete captured source.\n",
@@ -230,8 +261,9 @@ steps:
     repository_access: """
         + ("read_only" if read_only else "write")
         + """
-    recipients: [company]
-"""
+    recipients: """
+        + ("[opencode]" if catalog else "[company]")
+        + "\n"
     )
     plan = tmp_path / "plan.yml"
     plan.write_text("inputs: [repo, skill, acceptance]\ngoons: [agents/native]\n")
@@ -250,7 +282,9 @@ steps:
         expected_source_sha256=source,
     )
     executable = tmp_path / "native-fixture"
-    executable.write_text(_PI_TYPED_STUB if pi_role is not None else _STUB)
+    executable.write_text(
+        _CATALOG_REVIEW if catalog else _PI_TYPED_STUB if pi_role is not None else _STUB
+    )
     executable.chmod(0o755)
     connection = AgentConnection.select(
         AgentProvidersConfig(
@@ -272,14 +306,21 @@ steps:
             pytest.skip("native Bubblewrap is unavailable")
         backend = BubblewrapProcessIsolation(binary)
     selected = ResolvedNativeAgent(
-        agent="pi" if pi_role is not None else "opencode",
+        agent="pi" if catalog or pi_role is not None else "opencode",
         profile_name="test",
         definition=NativeAgentDefinition(
             executable=str(executable),
-            arguments=() if pi_role is not None else ("--fixture-mode", mode),
+            arguments=() if catalog or pi_role is not None else ("--fixture-mode", mode),
         ),
         profile=(
             NativeAgentProfile(
+                backend="bubblewrap",
+                allowed_agents=("pi",),
+                native_model="opencode/fixture-free",
+                timeout_seconds=timeout_seconds,
+            )
+            if catalog
+            else NativeAgentProfile(
                 backend="bubblewrap",
                 allowed_agents=("pi",),
                 inference_profile=connection.profile,
@@ -292,9 +333,34 @@ steps:
             )
         ),
         executable_sha256=hashlib.sha256(executable.read_bytes()).hexdigest(),
-        connection=connection,
+        connection=None if catalog else connection,
         backend_configuration_id=backend.configuration_identity() if backend is not None else None,
     )
+    if catalog:
+        from oh_goon.runtime.agent_providers import resolve_native_agent
+
+        # Use the same selection as the worker even when Node is installed
+        # only in a toolchain directory on PATH.
+        node = shutil.which("node")
+        assert node, "Pi's native process proof requires Node on PATH"
+        toolchain = tmp_path / "toolchain"
+        toolchain.mkdir()
+        (toolchain / "node").symlink_to(Path(node).resolve())
+        selected = replace(
+            resolve_native_agent(
+                AgentProvidersConfig(
+                    native_agents={"pi": selected.definition},
+                    native_profiles={"test": selected.profile},
+                ),
+                "pi",
+                "test",
+                workspace=repository,
+                environment={"HOME": str(tmp_path / "operator"), "PATH": str(toolchain)},
+            ),
+            backend_configuration_id=selected.backend_configuration_id,
+        )
+        assert selected.cli_state is not None and selected.cli_state.node_runtime is not None
+        assert selected.cli_state.node_runtime[0] == str(Path(node).resolve())
     role: AgentResultRole = pi_role or ("review" if read_only else "report")
     step = resolve_delivered_agent_step(handoff, native_agent=selected, role=role)
     packet = handoff.encode_prework_delivery()
@@ -459,6 +525,42 @@ def test_native_read_only_phase_reuses_the_original_typed_acceptor(
     else:
         assert outcome.returncode != 0
     assert not (repository / "native-write.txt").exists()
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("tool_activity", [False, True])
+def test_native_catalog_uses_only_captured_stdin_and_requires_a_tool_free_review(
+    tmp_path: Path,
+    model_transport: list[dict[str, Any]],
+    tool_activity: bool,
+) -> None:
+    repository, _, step, runtime = _case(
+        tmp_path,
+        mode="review",
+        catalog=True,
+        repository_files={"tool.txt": "fixture"} if tool_activity else None,
+        timeout_seconds=30,
+    )
+    outcome = execute_direct_step(repository, step, runtime, step_order=1)
+    assert model_transport == []
+    isolation = outcome.standard_isolation
+    assert isolation is not None and not isolation.broker_socket_mounted
+    assert isolation.host_and_external_ip_networking == "host_unrestricted"
+    assert isolation.workspace_read_only and not isolation.scoped_write_roots
+    assert outcome.supervisor is not None and outcome.supervisor.final_process_group_quiescent
+    reviews = [item for item in outcome.observations if isinstance(item, AgentReviewObservation)]
+    if tool_activity:
+        assert outcome.returncode != 0 and not reviews
+        assert not outcome.stdout and "Reviewed captured source" not in outcome.stderr
+        assert any(
+            "NATIVE_PROTOCOL_SUBMISSION_REJECTED" in event.summary
+            for item in outcome.observations
+            if isinstance(item, NativeAgentObservation)
+            for event in item.events
+        )
+    else:
+        assert outcome.returncode == 0, outcome.stderr
+        assert len(reviews) == 1 and json.loads(outcome.stdout)["verdict"] == "CLEAN"
 
 
 @pytest.mark.process

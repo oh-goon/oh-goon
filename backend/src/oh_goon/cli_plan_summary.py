@@ -7,6 +7,7 @@ from oh_goon.core.fleet_plan_tool_requirements import (
     step_execution_tool,
     step_execution_tool_names,
 )
+from oh_goon.core.models.agent_providers import ResolvedNativeAgent
 from oh_goon.core.models.fleet_plan import (
     AgentPlanStep,
     CompiledGoonImportStep,
@@ -46,7 +47,9 @@ from oh_goon.integrations.fleet_plan_containerfile_policy import oci_build_repos
 from oh_goon.services.fleet_plan_source_graph import FleetPlanSourceGraph, FleetPlanSourceNode
 
 
-def captured_workflow_summary(graph: FleetPlanSourceGraph) -> tuple[str, ...]:
+def captured_workflow_summary(
+    graph: FleetPlanSourceGraph, *, native: ResolvedNativeAgent | None = None
+) -> tuple[str, ...]:
     """Show bounded authored effects from the already captured graph; grant no authority."""
     execution = graph.root.compiled.execution
     lines = [
@@ -55,6 +58,12 @@ def captured_workflow_summary(graph: FleetPlanSourceGraph) -> tuple[str, ...]:
         + (execution.purpose.value if execution is not None else "selected execution default"),
         "Declared effects (original admission still applies):",
     ]
+
+    if native is not None and native.profile.native_model is not None:
+        lines.append(
+            f"  Native provider requests: {native.agent} / {native.profile.native_model}"
+            f" (host networking, account access={native.native_account_access})"
+        )
 
     def steps(node: FleetPlanSourceNode) -> Iterable[str]:
         for step in node.compiled.steps:
@@ -78,7 +87,8 @@ def captured_workflow_summary(graph: FleetPlanSourceGraph) -> tuple[str, ...]:
                     else "execution workspace"
                 )
             )
-            yield f"  {step.step_id}: {step.kind}; network={network}; repository={repository}"
+            network_label = "tool_network" if effects is not None else "network"
+            yield f"  {step.step_id}: {step.kind}; {network_label}={network}; repository={repository}"
 
     declared = iter(steps(graph.root))
     lines.extend(islice(declared, 16))

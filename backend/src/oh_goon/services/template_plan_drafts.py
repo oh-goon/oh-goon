@@ -112,16 +112,13 @@ def initialize_run_configuration(
     """Stage one authored workflow, then atomically publish its selected intent."""
     import os
 
-    from oh_goon.core.models.agent_providers import (
-        DEFAULT_NATIVE_AGENT,
-        DEFAULT_NATIVE_AGENT_PROFILE,
-    )
     from oh_goon.core.models.fleet_plan import AgentPlanStep
     from oh_goon.core.template_identity import TemplateClassification
     from oh_goon.integrations.exact_file_write import (
         prepared_sibling_directory,
         publish_prepared_directory,
     )
+    from oh_goon.runtime.agent_providers import native_draft_selection
     from oh_goon.services.run_configuration import require_no_symlink_target_path
 
     if kind not in {"plan", "goon"}:
@@ -240,11 +237,10 @@ def initialize_run_configuration(
                     None,
                 ),
             )
-            selection = (
-                {"implementation": DEFAULT_NATIVE_AGENT, "profile": DEFAULT_NATIVE_AGENT_PROFILE}
-                if any(step.harness in {"native", "selected"} for step in agent_steps)
-                else {}
-            )
+            selection: dict[str, PlanInputValue] = {}
+            if any(step.harness in {"native", "selected"} for step in agent_steps):
+                implementation, profile = native_draft_selection(os.environ)
+                selection = {"implementation": implementation, "profile": profile}
             agent: dict[str, PlanInputValue] = {
                 **selection,
                 "skill_root": ".",

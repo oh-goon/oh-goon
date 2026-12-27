@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any, Literal
 from oh_goon.core.agent_harness_contract import AgentHarnessObservation
 from oh_goon.core.errors import PiSessionRefusalCode
 from oh_goon.core.models.agent_providers import (
+    NATIVE_MODEL,
     AgentProviderError,
     ProviderApi,
     ResolvedNativeAgent,
@@ -294,17 +296,137 @@ def verify_native_agent_executable(selected: ResolvedNativeAgent) -> None:
         digest = native_executable_sha256(Path(selected.definition.executable))
         if digest != selected.executable_sha256:
             raise OSError("native executable changed")
+        if selected.cli_state is not None and selected.cli_state.node_runtime is not None:
+            node, expected = selected.cli_state.node_runtime
+            if selected.agent != "pi" or native_executable_sha256(Path(node)) != expected:
+                raise OSError("Pi's selected Node runtime changed")
     except OSError:
         raise AgentProviderError(
             "Selected native executable no longer matches its resolved identity"
         ) from None
 
 
+def native_cli_version(harness: str, output: str) -> str | None:
+    """Parse the same bounded version response at setup and inside isolation."""
+    prefix = {"codex": r"(?:codex-cli )?", "pi": r"(?:pi )?", "opencode": r"(?:opencode )?"}
+    version = re.fullmatch(
+        prefix[harness] + r"v?(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)", output.strip()
+    )
+    return version.group(1) if version is not None else None
+
+
+def native_catalog_version_supported(harness: str, version: str | None) -> bool:
+    """CLI invocation compatibility is independent of model and service qualification."""
+    return version in {"opencode": ("2.1.2", "2.6.7"), "pi": ("1.4.0", "1.12.0")}.get(harness, ())
+
+
+def native_catalog_command(
+    selected: ResolvedNativeAgent, *, write: bool = False
+) -> NativeAgentCommand:
+    """One native catalog selection. The CLI owns its model, wire protocol and quota."""
+    model = selected.profile.native_model
+    executable = selected.definition.executable
+    if (
+        selected.agent not in {"opencode", "pi"}
+        or model is None
+        or not NATIVE_MODEL.fullmatch(model)
+        or not executable
+        or not Path(executable).is_absolute()
+        or selected.profile.backend != "bubblewrap"
+        or selected.profile.sandbox_owner != "harness"
+        or selected.profile.allowed_agents != (selected.agent,)
+        or selected.interactive
+        or (
+            selected.session is not None and (selected.agent != "pi" or selected.session.persistent)
+        )
+        or selected.connection is not None
+        or selected.profile.inference_profile is not None
+        or selected.definition.arguments
+        or selected.definition.configuration_directory is not None
+        or (
+            selected.definition.runtime_roots
+            and (
+                selected.agent != "pi"
+                or len(selected.definition.runtime_roots) != 1
+                or Path(executable)
+                != Path(selected.definition.runtime_roots[0]) / "dist/bundle/cli.js"
+            )
+        )
+    ):
+        raise AgentProviderError(
+            "Native catalog execution requires one headless native selection without broker or argument overrides"
+        )
+    if selected.agent == "pi":
+        return NativeAgentCommand(
+            argv=(
+                executable,
+                "--mode",
+                "json",
+                "--print",
+                "--no-session",
+                "--offline",
+                "--no-approve",
+                "--no-mcp",
+                *(("--tools", "write") if write else ("--no-tools",)),
+                "--no-extensions",
+                "--no-skills",
+                "--no-prompt-templates",
+                "--no-themes",
+                "--no-context-files",
+                "--model",
+                model,
+            ),
+            input_file=None,
+            environment=(("PI_CODING_AGENT_DIR", "/config/pi"),),
+        )
+    deny = [{"action": "*", "resource": "*", "effect": "deny"}]
+    agent = "implementer" if write else "reviewer"
+    permissions = list(deny)
+    if write:
+        # Only the admitted source directories are mounted in the Location.
+        # External paths (including all native state) remain denied.
+        permissions.extend(
+            [
+                {"action": "read", "resource": "*", "effect": "allow"},
+                {"action": "edit", "resource": "*", "effect": "allow"},
+                {"action": "external_directory", "resource": "*", "effect": "deny"},
+                {"action": "read", "resource": "/*", "effect": "deny"},
+                {"action": "edit", "resource": "/*", "effect": "deny"},
+            ]
+        )
+    config = {
+        "permissions": deny,
+        "agents": {
+            agent: {
+                "description": "Work only within the supplied scope and honor the requested output contract.",
+                "mode": "primary",
+                "permissions": permissions,
+            }
+        },
+    }
+    return NativeAgentCommand(
+        argv=(
+            executable,
+            "run",
+            "--standalone",
+            "--format",
+            "json",
+            "--agent",
+            agent,
+            "--model",
+            model,
+        ),
+        input_file=None,
+        environment=(("OPENCODE_CONFIG_CONTENT", json.dumps(config, separators=(",", ":"))),),
+    )
+
+
 def native_agent_command(
     selected: ResolvedNativeAgent,
     *,
-    prompt_file: Path,
+    prompt_file: Path | None,
     workspace: Path,
+    write: bool = False,
     interactive: bool,
     rpc: bool = False,
     pi_session_directory: PiSessionDirectoryPin | None = None,
@@ -341,8 +463,6 @@ def native_agent_command(
     executable = selected.definition.executable
     if executable is None or not Path(executable).is_absolute():
         raise AgentProviderError("Native command requires an already resolved executable")
-    if not prompt_file.is_absolute() or not prompt_file.is_file():
-        raise AgentProviderError("Native command requires its prepared prompt file")
     if not workspace.is_absolute():
         raise AgentProviderError("Native command requires an absolute workspace")
     persistent_pi = selected.uses_persistent_pi_session
@@ -369,6 +489,12 @@ def native_agent_command(
         raise AgentProviderError("Interactive Codex requires managed producer context delivery")
     configuration = selected.definition.configuration_directory
     environment: dict[str, str] = {}
+    if selected.profile.native_model is not None:
+        if interactive or rpc:
+            raise AgentProviderError("Native catalog phases require headless structured output")
+        return native_catalog_command(selected, write=write)
+    if prompt_file is None or not prompt_file.is_absolute() or not prompt_file.is_file():
+        raise AgentProviderError("Native command requires its prepared prompt file")
     if selected.agent == "opencode":
         if interactive:
             # Native configuration owns how this additional instruction source
@@ -690,6 +816,8 @@ class NativeAgentEventParser:
         self._pending_bytes = 0
         self._observations: list[AgentHarnessObservation] = []
         self.reported_tool_activity = False
+        self.reported_free_limit = False
+        self.retry_after_ms: int | None = None
         self._omitted = 0
         self._final_text = ""
         self._final_text_bytes = 0
@@ -858,6 +986,11 @@ class NativeAgentEventParser:
             except ValueError:
                 raise AgentProviderError("Invalid native Pi relay refusal") from None
             return
+        initial_error = self._event_count == 0 or (
+            self._event_count == 1 and self._last_kind == "step_start"
+        )
+        self.reported_free_limit = False
+        self.retry_after_ms = None
         self._event_count += 1
         self._last_kind = str(event_type)
         if self._agent == "opencode":
@@ -903,7 +1036,21 @@ class NativeAgentEventParser:
                 ) not in ("completed", "error")
             elif event_type == "error":
                 self._failed = True
-                self._observe("agent", "error")
+                error = record.get("error")
+                quota = (
+                    isinstance(error, dict)
+                    and error.get("type") == "provider.free-limit"
+                    and type(error.get("status")) is int
+                    and error.get("status") == 429
+                )
+                # Only a single, complete refusal before model output can select
+                # an alternate. Never shorten an invalid or excessive retry hint.
+                if quota and initial_error and isinstance(error, dict):
+                    delay = error.get("retryAfterMs")
+                    if delay is None or (type(delay) is int and 0 <= delay <= 604800000):
+                        self.reported_free_limit = True
+                        self.retry_after_ms = delay
+                self._observe("agent", "provider.free-limit (HTTP 429)" if quota else "error")
         elif self._agent == "pi":
             message = record.get("message")
             tool_activity = event_type in (

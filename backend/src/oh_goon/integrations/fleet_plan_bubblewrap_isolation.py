@@ -358,6 +358,7 @@ class BubblewrapProcessIsolation:
         sources = (
             request.workspace,
             *(mount.source for mount in request.read_only_mounts),
+            *request.native_state_paths,
             *(Path(root).resolve() for root in _STANDARD_RUNTIME_DIRECTORIES),
             *(
                 (request.private_configuration_directory,)
@@ -381,6 +382,37 @@ class BubblewrapProcessIsolation:
         """Prove the requested ordinary namespace capability before workload effects."""
         private_file_identities, _resource_scope = self._validate_standard_request(request)
         self._require_standard_system_bindings(private_file_identities)
+        if request.catalog_agent is not None:
+            # Exercise the actual minimal runtime without input or network.
+            # The normal workspace probe would test a different mount set.
+            from oh_goon.integrations.agent_native_execution import (
+                native_catalog_version_supported,
+                native_cli_version,
+            )
+
+            version = self._execute_standard(
+                request,
+                timeout=10.0,
+                cancel_requested=None,
+                stream_output=None,
+                process_observer=None,
+                runtime_supervision=None,
+                _preflight=True,
+            )
+            if (
+                version.returncode != 0
+                or version.supervisor is None
+                or not version.supervisor.final_process_group_quiescent
+                or version.stdout_truncated
+                or not native_catalog_version_supported(
+                    request.catalog_agent.agent,
+                    native_cli_version(request.catalog_agent.agent, version.stdout),
+                )
+            ):
+                raise BubblewrapMountPreflightUnavailable(
+                    "Native catalog CLI version or isolation unavailable"
+                )
+            return
         configuration = stable_id(
             "standard-bubblewrap-capability",
             {
@@ -512,7 +544,19 @@ class BubblewrapProcessIsolation:
     ) -> tuple[frozenset[tuple[int, int]], tuple[str, ...]]:
         if os.name != "posix" or not Path(self.executable).is_file():
             raise FleetPlanInvalid("Standard isolated execution requires native Bubblewrap")
-        if request.host_network:
+        if request.catalog_agent is not None:
+            from oh_goon.integrations.agent_native_execution import verify_native_agent_executable
+
+            request.require_catalog_submission()
+            verify_native_agent_executable(request.catalog_agent)
+            installation = request.read_only_mounts[0].source
+            if any(
+                m.source.is_relative_to(request.workspace)
+                or request.workspace.is_relative_to(m.source)
+                for m in request.read_only_mounts
+            ) or not Path(request.argv[0]).resolve(strict=True).is_relative_to(installation):
+                raise FleetPlanInvalid("The native executable must be outside the repository")
+        elif request.host_network:
             raise FleetPlanInvalid(
                 "Native host networking requires a supported admitted service transport"
             )
@@ -526,6 +570,55 @@ class BubblewrapProcessIsolation:
             _require_standard_git_layout(request.workspace)
         private_file_identities = self._private_application_file_identities()
         private_file_identities |= session_identities
+        if request.catalog_agent is not None and request.catalog_agent.cli_state is not None:
+            state = request.catalog_agent.cli_state
+            pi = request.catalog_agent.agent == "pi"
+            permitted = (
+                {"models.json", "settings.json"} if pi else {"opencode.json", "opencode.jsonc"}
+            )
+            if len({Path(p).name for p, *_ in state.configuration}) != len(state.configuration):
+                raise FleetPlanInvalid("Native configuration repeats a selection")
+            for name, dev, ino, size, modified in state.configuration:
+                path = Path(name)
+                metadata = path.lstat()
+                if (
+                    path.name not in permitted
+                    or not stat.S_ISREG(metadata.st_mode)
+                    or metadata.st_nlink != 1
+                    or (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns)
+                    != (dev, ino, size, modified)
+                ):
+                    raise FleetPlanInvalid("Native model configuration changed after admission")
+            if state.account:
+                account = Path(state.account)
+                if pi:
+                    if (
+                        account.name != "auth.json"
+                        or not account.is_file()
+                        or account.stat().st_nlink != 1
+                    ):
+                        raise FleetPlanInvalid("Pi authentication file is not independent")
+                elif account.name != "opencode" or not account.is_dir():
+                    raise FleetPlanInvalid("OpenCode requires its dedicated native data directory")
+            for source in request.native_state_paths:
+                if (
+                    not source.is_absolute()
+                    or source.resolve(strict=True) != source
+                    or source.is_relative_to(request.workspace)
+                    or request.workspace.is_relative_to(source)
+                    or any(
+                        source.is_relative_to(m.source) or m.source.is_relative_to(source)
+                        for m in request.read_only_mounts
+                    )
+                ):
+                    raise FleetPlanInvalid(
+                        "Native account or configuration overlaps execution inputs"
+                    )
+                _require_standard_bind_structure(
+                    source,
+                    private_file_identities=private_file_identities,
+                    writable=source.is_dir(),
+                )
         unsafe_environment = sorted(
             name
             for name in request.env
@@ -838,6 +931,8 @@ class BubblewrapProcessIsolation:
             from oh_goon.engine.errors import OperationCancelledError
 
             raise OperationCancelledError("Standard sandbox cancelled before preparation")
+        if not _preflight and request.catalog_agent is not None and not request.input_data:
+            raise FleetPlanInvalid("A native catalog submission requires the admitted prompt")
         if not _preflight and request.workspace_materialization is None:
             self.require_standard_available(request)
         elif not _preflight:
@@ -894,7 +989,9 @@ class BubblewrapProcessIsolation:
                 _write_minimal_etc(paths.etc)
                 args = _bubblewrap_prefix(
                     self.executable,
-                    egress_mode="host_unrestricted" if request.host_network else "none",
+                    egress_mode="host_unrestricted"
+                    if request.host_network and not _preflight
+                    else "none",
                 )
                 args.insert(1, "--unshare-user")
                 writer_namespace = None
@@ -917,7 +1014,32 @@ class BubblewrapProcessIsolation:
                     args.remove("--new-session")
                 for name in self._standard_resource_environment:
                     args.extend(("--unsetenv", name))
-                args.extend(_standard_system_binds())
+                catalog = request.catalog_agent is not None
+                if request.catalog_agent is not None:
+                    # The native program receives stdin, not a mounted checkout,
+                    # configuration directory, credential store or inference proxy.
+                    installation = request.read_only_mounts[0]
+                    program = str(
+                        installation.target / Path(request.argv[0]).relative_to(installation.source)
+                    )
+                    args.extend(("--clearenv", "--dir", "/workspace"))
+                    if request.catalog_agent.agent == "pi":
+                        if Path("/usr/share/nodejs").is_dir():
+                            args.extend(("--ro-bind", "/usr/share/nodejs", "/usr/share/nodejs"))
+                        args.extend(("--ro-bind", "/usr/bin/env", "/usr/bin/env"))
+                    for runtime_path in (
+                        "/usr/lib",
+                        "/lib",
+                        "/lib64",
+                        "/etc/ssl/certs",
+                        "/etc/resolv.conf",
+                    ):
+                        if Path(runtime_path).exists():
+                            args.extend(
+                                ("--ro-bind", str(Path(runtime_path).resolve()), runtime_path)
+                            )
+                else:
+                    args.extend(_standard_system_binds())
                 args.extend(("--proc", "/proc", "--dev", "/dev"))
                 for name in ("passwd", "group", "nsswitch.conf", "hosts"):
                     args.extend(("--ro-bind", str(paths.etc / name), "/etc/" + name))
@@ -947,7 +1069,8 @@ class BubblewrapProcessIsolation:
                     else:
                         args.extend((workspace_mode, str(request.workspace), target))
 
-                bind_workspace("/workspace")
+                if not catalog:
+                    bind_workspace("/workspace")
                 for source, target in (
                     (paths.home, "/home/fleet"),
                     (paths.tmp, "/tmp"),
@@ -955,15 +1078,34 @@ class BubblewrapProcessIsolation:
                     (paths.config, "/config"),
                 ):
                     args.extend(("--bind", str(source), target))
-                if str(request.workspace) != "/workspace":
+                if request.catalog_agent is not None and not _preflight:
+                    # No login is copied, parsed by the controller, or inherited by
+                    # Hashmarks, Git, apply or verification. Native settings are inputs.
+                    state = request.catalog_agent.cli_state
+                    if state is not None:
+                        harness = request.catalog_agent.agent
+                        args.extend(("--dir", f"/config/{harness}"))
+                        for name, *_ in state.configuration:
+                            args.extend(("--ro-bind", name, f"/config/{harness}/{Path(name).name}"))
+                        if state.account is not None:
+                            if harness == "pi":
+                                args.extend(("--ro-bind", state.account, "/config/pi/auth.json"))
+                            else:
+                                # Keep the native SQLite database and its coordination
+                                # files together. Never copy or independently open them.
+                                args.extend(
+                                    ("--bind", state.account, "/home/fleet/.local/share/opencode")
+                                )
+                if not catalog and str(request.workspace) != "/workspace":
                     bind_workspace(str(request.workspace))
                 for root in request.allowed_write_roots:
                     relative = root.relative_to(request.workspace)
+                    targets = (PurePosixPath("/workspace") / relative,)
                     for island_target in dict.fromkeys(
-                        (PurePosixPath("/workspace") / relative, PurePosixPath(root))
+                        targets if catalog else (*targets, PurePosixPath(root))
                     ):
                         args.extend(("--bind", str(root), str(island_target)))
-                if request.read_only_workspace:
+                if not catalog and request.read_only_workspace:
                     for protected_relative in sorted(LIVE_CHECKOUT_PROTECTED_PATHS):
                         protected_source = request.workspace / protected_relative
                         protected_targets = dict.fromkeys(
@@ -1102,10 +1244,17 @@ class BubblewrapProcessIsolation:
                         "XDG_STATE_HOME": "/home/fleet/.local/state",
                     }
                 )
+                if catalog:
+                    environment.update(PATH="/usr/bin:/bin", LANG="C.UTF-8")
+                    for name, value in environment.items():
+                        args.extend(("--setenv", name, value))
+                    argv = (program, "--version") if _preflight else (program, *request.argv[1:])
                 args.extend(
                     (
                         "--chdir",
-                        str(request.read_only_mount_cwd or request.cwd),
+                        "/workspace"
+                        if catalog
+                        else str(request.read_only_mount_cwd or request.cwd),
                         "--",
                         *argv,
                     )
@@ -1158,8 +1307,8 @@ class BubblewrapProcessIsolation:
                         process_observer=native_observer,
                         runtime_supervision=runtime_supervision,
                         terminal=request.terminal,
-                        require_process_group_quiescence=session is not None,
-                        input_data=request.input_data,
+                        require_process_group_quiescence=catalog or session is not None,
+                        input_data=None if _preflight else request.input_data,
                         input_source=request.input_source,
                         pass_fds=(
                             status.fileno(),
@@ -1882,13 +2031,16 @@ def _standard_isolation_evidence(
             remote_execution=False,
             experimental=False,
         ),
+        credential_visibility=request.catalog_agent.native_account_access
+        if request.catalog_agent is not None
+        else "none",
         host_and_external_ip_networking="host_unrestricted" if request.host_network else "denied",
         workspace_read_only=request.read_only_workspace,
         scoped_write_roots=tuple(
             root.relative_to(request.workspace).as_posix() for root in request.allowed_write_roots
         ),
         protected_paths=tuple(path.as_posix() for path in sorted(LIVE_CHECKOUT_PROTECTED_PATHS))
-        if request.read_only_workspace
+        if request.read_only_workspace and request.catalog_agent is None
         else (),
         preflight=preflight,
         filesystem_cleanup=filesystem_cleanup,

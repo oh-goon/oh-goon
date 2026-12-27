@@ -87,3 +87,24 @@ def test_each_transition_preserves_local_disclosure_even_after_a_switch() -> Non
     last = _route("last", "https://three.example/v1")
     with pytest.raises(FleetPlanInvalid):
         validate_failover_connections(primary, (local, last))
+
+
+@pytest.mark.parametrize(
+    "alternates",
+    [
+        (),
+        ("opencode/first-free",),
+        ("opencode/paid",),
+        ("other/different-free",),
+        ("opencode/next-free", "opencode/next-free"),
+        ("opencode/next-free#extra",),
+        tuple(f"opencode/choice-{i}-free" for i in range(4)),
+    ],
+)
+def test_review_approval_excludes_paid_other_recipient_repeated_or_unbounded_routes(
+    alternates: tuple[str, ...],
+) -> None:
+    from oh_goon.core.agent_provider_routes import validate_native_review_models
+
+    with pytest.raises(FleetPlanInvalid):
+        validate_native_review_models(alternates, "opencode/first-free")

@@ -95,6 +95,7 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
         action="append",
         help="Preview local supervision for this ID without authorizing or recovering work",
     )
+    _review_options(preview)
     preview.add_argument(
         "--failover-provider",
         metavar="PROVIDER:PROFILE",
@@ -170,6 +171,7 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
         action="store_true",
         help="Authorize this bounded repair Run using the selected explicit scope",
     )
+    _review_options(run)
     run.add_argument(
         "--failover-provider",
         metavar="PROVIDER:PROFILE",
@@ -615,3 +617,17 @@ def _add_run_selector(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--repository-id", help="Exact recorded repository identity for --last")
     parser.add_argument("--plan-id", help="Exact recorded Plan identity for --last")
+
+
+def _review_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--failover-model",
+        action="append",
+        metavar="OPENCODE_MODEL",
+        help="Approve one alternate free native OpenCode model for tool-free review. Repeat in order up to three times.",
+    )
+    parser.add_argument(
+        "--resume-review",
+        action="store_true",
+        help="Authorize a fresh review of the unchanged verified candidate from the named stopped implementation campaign.",
+    )

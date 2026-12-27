@@ -15,7 +15,12 @@ from oh_goon.core.models.agent_providers import (
     PiSessionCleanupUnverified,
     PiSessionHistoryUnqualified,
 )
-from oh_goon.core.models.agent_repair import AgentCampaignDecision, AgentCampaignReadback
+from oh_goon.core.models.agent_repair import (
+    AgentCampaignDecision,
+    AgentCampaignIntent,
+    AgentCampaignReadback,
+    AgentRepairStopReason,
+)
 from oh_goon.core.models.execution_observability import ExecutionTimeBucket, FleetExecutionTimeline
 from oh_goon.core.models.fleet import OperationState
 from oh_goon.core.models.fleet_failures import (
@@ -188,7 +193,7 @@ class JournalReadView:
 
     def campaign(self, campaign_id: str) -> AgentCampaignReadback:
         owner = self.campaign_controller(campaign_id)
-        return AgentCampaignReadback(
+        cut = AgentCampaignReadback(
             campaign_id=campaign_id,
             journal_revision=self.revision,
             records=self._index.campaigns.get(campaign_id, ()),
@@ -196,6 +201,21 @@ class JournalReadView:
             supervision_stop_revision=self.supervision_stop(campaign_id),
             controls=self._index.campaign_controls.get(campaign_id, ()),
         ).model_copy(deep=True)
+        terminal = cut.terminal_decision
+        if terminal and terminal.stop_reason == AgentRepairStopReason.REVIEW_INCOMPLETE:
+            from oh_goon.core.agent_campaign_settlement import review_continuation_id
+
+            next_id = review_continuation_id(cut)
+            records = self._index.campaigns.get(next_id, ())
+            if records and isinstance(records[0].fact, AgentCampaignIntent):
+                link = records[0].fact.review_reuse
+                if (
+                    link
+                    and link.campaign_id == campaign_id
+                    and link.decision_id == terminal.decision_id
+                ):
+                    return cut.model_copy(update={"review_successor_id": next_id})
+        return cut
 
     def operation(self, operation_id: str) -> OperationReport | None:
         report = self._index.operations_by_id.get(operation_id)

@@ -121,6 +121,9 @@ def add_ai_command[_Parser: argparse.ArgumentParser](
     parser.add_argument(
         "--profile", help="Native execution profile; otherwise use the catalog default"
     )
+    parser.add_argument(
+        "--model", dest="native_model", help="Native provider/model for this Run only"
+    )
     parser.add_argument("--workspace", type=Path, default=Path(), help="Git repository root")
     parser.add_argument("--skill", type=Path, help="Caller-selected Skill source")
     behavior = parser.add_mutually_exclusive_group()
@@ -247,6 +250,7 @@ def resolve_native_cli_selection(
     interactive: bool | None = False,
     session: PiSessionIntent | None = None,
     role: str = "report",
+    native_model: str | None = None,
 ) -> tuple[ResolvedNativeAgent, ProcessIsolationBackend | None, GitService]:
     """Resolve a single catalog and native workload before application mutation."""
     from oh_goon.engine.git import GitService
@@ -264,7 +268,13 @@ def resolve_native_cli_selection(
         else AgentProvidersConfig()
     )
     selected = resolve_native_agent(
-        config, agent, profile, workspace=workspace, environment=os.environ, session=session
+        config,
+        agent,
+        profile,
+        workspace=workspace,
+        environment=os.environ,
+        session=session,
+        native_model=native_model,
     )
     if interactive is None:
         interactive = (
@@ -312,6 +322,7 @@ def native_plan_selection(
     return resolve_native_cli_selection(
         agent=args.native_agent,
         profile=args.native_profile,
+        native_model=getattr(args, "native_model", None),
         workspace=workspace,
         config_file=args.agent_providers_file,
         session=getattr(args, "_pi_session", None),
@@ -365,6 +376,7 @@ def run_ai_command(args: argparse.Namespace) -> int:
         selected, isolation, git = resolve_native_cli_selection(
             agent=args.agent,
             profile=args.profile,
+            native_model=args.native_model,
             workspace=workspace,
             config_file=args.config,
             interactive=interactive,

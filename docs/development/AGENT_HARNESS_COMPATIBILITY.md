@@ -27,6 +27,43 @@ SQLite claim; HUG-181/HUG-183 retain broader qualification.
 The historical installed observations below do not qualify the worker cutover
 or create a CLI/service compatibility route around its required atomic claim.
 
+## Native CLI campaigns · 2026-12-27
+
+**Retain** CLI selection, structured terminal parsing, physical exit
+checks and Step supervision. OpenCode 2.6.7 and Pi 1.12.0 completed
+`agents/implement-review` with native settings, synthetic authentication and
+a loopback provider. The [installed process cases](../../backend/tests/integration/services/test_native_agent_regression_recovery.py)
+check directory-scoped writes, separate verification, fresh candidate
+review and isolation evidence. Both clients also completed the ten-Run
+recovery case using a controlled model response sequence. The first
+proposal introduced a regression. The second corrected it, then fresh
+review and independent verification passed. A public free-model trial on OpenCode 2.6.7
+passed implementation and verification before the independent review hit
+the free limit. These observations do not qualify live account refresh,
+other versions, authenticated external providers or model quality.
+OpenCode 2.1.2 and Pi 1.4.0 retain only the earlier scoped CLI observations.
+
+**Simplify** selection by leaving provider protocol and login with each
+[installed CLI](../AGENT_PROVIDERS.md#opencode-and-pi-campaign-defaults).
+**Remove** the global free-model naming restriction. **Retain** the managed
+broker for explicit managed connections. A refusal never changes modes.
+The [isolation tests](../../backend/tests/unit/integrations/test_native_plan_isolation.py)
+cover the exact command, mounts and environment required for submission.
+
+**Remove** the host `/usr/bin/node` assumption for native Pi. Resolve Node
+through the operator’s `PATH` and transport its executable identity to
+Bubblewrap. The [process proof](../../backend/tests/dependency_complete/test_fleet_plan_native_steps.py)
+uses a dedicated toolchain directory. The receiver refuses changed binaries.
+
+**Retain** structured free-limit reporting for OpenCode 2.6.7. A live
+review-only continuation retained the original successful implementation
+and verification and stopped when both approved models refused. A separate
+live refusal carried a retry delay beyond the available campaign window.
+The [controlled switch cases](../../backend/tests/integration/services/test_agent_provider_failover.py)
+exercise clean settlement, source invalidation, exhaustion and redelivery.
+A CLI report alone cannot authorize failover. Pi and other provider error
+formats remain unqualified for this native signal.
+
 ## Supervised rollout · HUG-217 package 08
 
 The initial combined qualification is serial managed Pi 1.3.0 CLI on Linux

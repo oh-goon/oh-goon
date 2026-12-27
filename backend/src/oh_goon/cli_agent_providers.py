@@ -60,6 +60,7 @@ class UnsupportedNativeSetupCatalog(AgentProviderError):
 
 def _provider_error_message(error: Exception) -> str:
     messages = {
+        "NATIVE_MODEL_SELECTION_REQUIRED": "No unambiguous native model could be selected",
         "OPENCODE_SELECTION_REQUIRED": "No unambiguous managed OpenCode connection was selected",
         "UNSUPPORTED_CATALOG_FORMAT": (
             "Guided setup writes JSON catalogs; select a .json path or author TOML manually"
@@ -86,6 +87,11 @@ def _print_provider_refusal(args: argparse.Namespace, error: Exception, *, nativ
     code = _provider_error_code(error)
     if code == "UNSUPPORTED_CATALOG_FORMAT":
         action = "Use --config with a .json path, or manually author the existing TOML catalog."
+    elif isinstance(error, agent_providers.NativeModelSelectionError):
+        action = (
+            "Check your harness default or use --model <provider>/<model-id>. "
+            "Use --mode managed only for a separately selected inference profile."
+        )
     elif isinstance(error, OpenCodeSelectionError):
         action = (
             "Select one OpenCode global model with a supported endpoint and named credential, "
@@ -154,7 +160,11 @@ def add_native_setup_command[_Parser: argparse.ArgumentParser](
     setup.add_argument("--profile", help="New execution profile name")
     setup.add_argument("--executable", type=Path, help="Selected installed public executable")
     setup.add_argument("--runtime-root", type=Path, action="append", default=[])
-    setup.add_argument("--mode", choices=("managed", "codex-login", "codex-service"))
+    setup.add_argument(
+        "--mode",
+        choices=("native", "managed", "codex-login", "codex-service"),
+        help="OpenCode and Pi use their native CLI for campaign phases by default. Choose managed for an explicit broker connection.",
+    )
     setup.add_argument(
         "--workspace-root", type=Path, action="append", default=[], help="Allowed workspace root"
     )
@@ -178,7 +188,7 @@ def add_native_setup_command[_Parser: argparse.ArgumentParser](
     setup.add_argument(
         "--home", type=Path, help="Explicit existing native Codex authentication home"
     )
-    setup.add_argument("--model", help="Explicit model for the existing typed Codex connection")
+    setup.add_argument("--model", help="Native OpenCode/Pi provider/model or explicit Codex model")
     setup.add_argument("--reasoning-effort", help="Explicit native Codex reasoning selection")
     setup.add_argument("--make-default", action="store_true", help="Select this native default")
     setup.add_argument("--no-input", action="store_true", help="Refuse missing policy choices")
@@ -199,8 +209,8 @@ def add_native_warmup_command[_Parser: argparse.ArgumentParser](
 # Setup modes each harness supports; one source for warmup reporting.
 _HARNESS_MODES: dict[str, list[str]] = {
     "codex": ["managed", "codex-login", "codex-service"],
-    "pi": ["managed"],
-    "opencode": ["managed"],
+    "pi": ["native", "managed"],
+    "opencode": ["native", "managed"],
 }
 
 
@@ -273,6 +283,20 @@ def _warmup_home_auth(home: str | None) -> dict[str, Any]:
 
 
 def _warmup_profile_auth(catalog: Any, profile: Any) -> dict[str, Any]:
+    if profile.native_model is not None:
+        try:
+            bound, _state = agent_providers.bind_native_profile(profile, os.environ)
+            resolved = bound.native_model
+        except AgentProviderError:
+            resolved = None
+        return {
+            "kind": "native-owned",
+            "owner": profile.allowed_agents[0],
+            "selection": profile.native_model_selection,
+            "model": resolved,
+            "authentication": "unverified",
+            "availability": "unverified",
+        }
     if profile.codex_service is not None:
         return _warmup_home_auth(profile.codex_service.home)
     if profile.codex_login is not None:
@@ -298,6 +322,8 @@ def _warmup_profile_ready(profile: Any, auth: dict[str, Any]) -> bool:
     isolation owner falls back to a private copy in attempt-owned
     scratch, preserving the same private-writes guarantee.
     """
+    if profile.native_model is not None:
+        return auth["model"] is not None
     if auth["kind"] == "native-home":
         return bool(auth["home_exists"] and auth["auth_file_present"])
     if auth["kind"] == "inference":
@@ -322,7 +348,14 @@ def _warmup_blockers(
         blockers.append("no profile configured")
         return blockers
     for name, _profile, auth in own_profiles:
-        if auth["kind"] == "native-home":
+        if _profile.native_model is not None:
+            if auth["model"] is None:
+                blockers.append(f"profile {name} has no supported native model selected")
+            if not entry["catalog_version_supported"]:
+                blockers.append(f"profile {name} requires a supported native CLI version")
+            if not entry["bubblewrap_present"]:
+                blockers.append(f"profile {name} requires Bubblewrap")
+        elif auth["kind"] == "native-home":
             if not auth["home_exists"]:
                 blockers.append(f"profile {name} native home missing")
             elif not auth["auth_file_present"]:
@@ -344,7 +377,23 @@ def _warmup_decision(
     default_profile = defaults.get("default_native_profile")
     ordered = [(name, harnesses[name]) for name in NATIVE_AGENT_PREFERENCE if name in harnesses]
     if default_profile is not None:
-        ordered.sort(key=lambda pair: default_profile not in pair[1]["ready_profiles"])
+        ordered = [
+            (name, entry)
+            for name, entry in ordered
+            if any(profile["name"] == default_profile for profile in entry["profiles"])
+        ]
+        if ordered and all(
+            default_profile not in entry["ready_profiles"] or not entry["ready"]
+            for _, entry in ordered
+        ):
+            name, entry = ordered[0]
+            return {
+                "action": "fix",
+                "harness": name,
+                "profile": default_profile,
+                "command": f"Check profile {default_profile} and run oh-goon agent warmup",
+                "blockers": entry["blockers"],
+            }
     for name, entry in ordered:
         if entry.get("ready"):
             ready = entry["ready_profiles"]
@@ -545,8 +594,13 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
         entry["qualification"] = "NOT_QUALIFIED"
         from oh_goon.integrations.agent_native_execution import (
             native_agent_service_version_qualified,
+            native_catalog_version_supported,
         )
 
+        entry["catalog_version_supported"] = native_catalog_version_supported(
+            harness, entry.get("version")
+        )
+        entry["bubblewrap_present"] = bwrap_executable is not None
         entry["service_version_qualified"] = native_agent_service_version_qualified(
             harness, entry.get("version")
         )
@@ -564,13 +618,17 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
                 " --workspace-root <workspace-root> --mode managed"
                 f" --inference-profile {inference or '<inference-profile>'}"
             )
-            if harness == "opencode":
-                # Native-first: managed OpenCode setup derives its
-                # inference profile from the harness's own global
-                # configuration; no providers prerequisite is needed.
-                # (Setup itself falls back to providers guidance when
-                # no harness default can be derived.)
-                entry["next_step"] = setup_command.partition(" --inference-profile ")[0]
+            if harness in ("opencode", "pi"):
+                entry["next_step"] = (
+                    f"oh-goon agent setup {harness} --config {catalog_path}"
+                    f" --profile {harness}-native"
+                    + (
+                        f" --executable {entry['executable']}"
+                        if harness == "opencode"
+                        else " --executable <public-package>/dist/bundle/cli.js --runtime-root <public-package>"
+                    )
+                    + " --workspace-root <workspace-root> --mode native --make-default"
+                )
             elif inference is None:
                 # No inference profile exists yet: creating one is the
                 # prerequisite, through the existing providers owner.
@@ -582,11 +640,15 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
             else:
                 entry["next_step"] = setup_command
         entry["modes"] = _HARNESS_MODES[harness]
-        # Readiness: executable + observed version + at least one profile
-        # whose backend requirement (Bubblewrap overlay) and auth presence
-        # both check out. Presence only — never qualification.
+        # Presence and invocation support are local observations, never a provider probe.
         entry["ready_profiles"] = [
-            name for name, profile, auth in own_profiles if _warmup_profile_ready(profile, auth)
+            name
+            for name, profile, auth in own_profiles
+            if _warmup_profile_ready(profile, auth)
+            and (
+                profile.native_model is None
+                or (entry["catalog_version_supported"] and entry["bubblewrap_present"])
+            )
         ]
         entry["ready"] = entry["status"] == "present" and bool(entry["ready_profiles"])
         entry["blockers"] = _warmup_blockers(harness, entry, own_profiles)
@@ -672,6 +734,12 @@ def run_native_warmup_command(args: argparse.Namespace) -> int:
                 f" version={entry.get('version')}"
                 f" profiles=[{profiles_text}]"
             )
+            for profile in entry["profiles"]:
+                auth = profile["auth"]
+                if auth.get("owner"):
+                    print(
+                        f"      {profile['name']}: owner={auth['owner']} model={auth.get('model') or 'unresolved'} authentication={auth['authentication']}"
+                    )
             for blocker in entry["blockers"]:
                 print(f"      blocked: {blocker}")
     return 0
@@ -721,15 +789,35 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                 str(root.expanduser().resolve()) for root in args.add_workspace_root
             )
         else:
-            mode = (
-                args.mode
-                if args.mode is not None
-                else ("managed" if args.harness != "codex" else None)
+            mode = args.mode
+            if mode is None and harness in {"opencode", "pi"}:
+                mode = (
+                    "managed"
+                    if args.inference_profile or args.pi_rpc or args.api_key_env
+                    else "native"
+                )
+            mode = _setup_choice(
+                args, mode, "--mode (native, managed, codex-login or codex-service)"
             )
-            mode = _setup_choice(args, mode, "--mode (managed, codex-login or codex-service)")
-            if mode not in {"managed", "codex-login", "codex-service"}:
-                raise AgentProviderError("Select managed, codex-login or codex-service setup mode")
-            if args.harness != "codex" and mode != "managed":
+            if mode not in {"native", "managed", "codex-login", "codex-service"}:
+                raise AgentProviderError(
+                    "Select native, managed, codex-login or codex-service setup mode"
+                )
+            if mode == "native":
+                if harness not in {"opencode", "pi"} or any(
+                    (
+                        args.api_key_env,
+                        args.inference_profile,
+                        args.home,
+                        args.reasoning_effort,
+                        args.pi_rpc,
+                    )
+                ):
+                    raise AgentProviderError(
+                        "Native catalog selection owns its provider and runtime"
+                    )
+                model = args.model if args.model is not None else "default"
+            elif harness != "codex" and mode != "managed":
                 raise AgentProviderError("Protected native login/service setup requires Codex")
             if args.api_key_env is not None and (
                 args.harness != "opencode" or args.inference_profile is not None
@@ -745,8 +833,7 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                 raise AgentProviderError("Protected Codex setup cannot select managed inference")
             roots = args.workspace_root or [Path(_setup_choice(args, None, "--workspace-root"))]
             workspace_roots = tuple(str(root.expanduser().resolve()) for root in roots)
-            home = model = reasoning = None
-            if mode != "managed":
+            if mode in {"codex-login", "codex-service"}:
                 home = str(
                     Path(_setup_choice(args, str(args.home) if args.home else None, "--home"))
                     .expanduser()
@@ -780,7 +867,14 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
                 raise AgentProviderError(
                     "Native agent definition already exists; reuse it without --executable or --runtime-root"
                 )
-            if mode == "managed":
+            if mode == "native":
+                profile = NativeAgentProfile(
+                    backend="bubblewrap",
+                    allowed_agents=(harness,),
+                    workspace_roots=workspace_roots,
+                    native_model=model,
+                )
+            elif mode == "managed":
                 inference_value = args.inference_profile
                 if inference_value is None:
                     if harness == "opencode":
@@ -839,13 +933,8 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
             definition=definition,
             make_default=args.make_default,
         )
-        mode = (
-            "codex-service"
-            if selected.profile.codex_service is not None
-            else "codex-login"
-            if selected.profile.codex_login is not None
-            else "managed"
-        )
+        mode = selected.profile.connection_mode
+        selection = (profile or config.native_profiles[profile_name]).native_model_selection
         report = {
             "schema_version": "oh-goon.native-agent-setup/v1",
             "status": "configured_not_qualified",
@@ -856,6 +945,15 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
             if args.make_default
             else config.default_native_profile,
             "mode": mode,
+            **(
+                {
+                    "model": selected.profile.native_model,
+                    "model_selection": selection,
+                    "model_availability": "unverified",
+                }
+                if selected.profile.native_model
+                else {}
+            ),
             "inference_source": inference_source if mode == "managed" else "native",
             "executable": selected.definition.executable,
             "executable_sha256": selected.executable_sha256,
@@ -880,6 +978,13 @@ def run_native_setup_command(args: argparse.Namespace) -> int:
     else:
         verb = "Extended" if extending else "Configured"
         print(f"{verb} native {harness} profile {profile_name}: {path}")
+        if selected.profile.native_model is not None and selection is not None:
+            print(
+                f"Model: {selected.profile.native_model} ({selection.replace('_', ' ')}). {harness} handles provider requests."
+            )
+            print(
+                "The CLI uses its own settings and login. Only authorized implementation roots are writable. Availability is unverified."
+            )
         print(f"Observed native version {version}. Execution remains NOT_QUALIFIED.")
     return 0
 
@@ -972,6 +1077,22 @@ def _provider_config_report(config: AgentProvidersConfig, path: Path) -> dict[st
             for name, model in config.models.items()
         },
     }
+    if config.native_profiles:
+        report["native_profiles"] = {
+            name: {
+                "mode": profile.connection_mode,
+                "allowed_agents": profile.allowed_agents,
+                **(
+                    {
+                        "native_model": profile.native_model,
+                        "model_selection": profile.native_model_selection,
+                    }
+                    if profile.native_model
+                    else {}
+                ),
+            }
+            for name, profile in config.native_profiles.items()
+        }
     if config.default_native_profile is not None:
         report["default_native_profile"] = config.default_native_profile
     return report
@@ -1036,6 +1157,10 @@ def run_provider_command(args: argparse.Namespace) -> int:
         print("Configuration is valid. No provider connection or installation check performed.")
         if config.default_native_profile is not None:
             print(f"Default native profile: {config.default_native_profile}")
+        for name, native in config.native_profiles.items():
+            harnesses = ", ".join(native.allowed_agents)
+            model_label = f" / {native.native_model}" if native.native_model else ""
+            print(f"  {name}: {native.connection_mode} ({harnesses}){model_label}")
         for name, provider in config.providers.items():
             print(f"  {name}: {provider.api} at {provider.base_url}")
         for name, model in config.models.items():

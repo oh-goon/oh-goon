@@ -108,9 +108,6 @@ def test_warmup_next_step_recommends_setup_command_for_unconfigured_harness(
 
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    # Native-first: no default model exists yet, but managed OpenCode
-    # setup derives inference from the harness config, so the setup
-    # command itself is the next step (no providers prerequisite).
     assert report["harnesses"]["opencode"]["next_step"].startswith(
         "oh-goon agent setup opencode --config "
     )
@@ -252,7 +249,8 @@ def test_warmup_blockers_name_missing_executable_and_modes(
     assert main(["agent", "warmup", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["harnesses"]["codex"]["modes"] == ["managed", "codex-login", "codex-service"]
-    assert report["harnesses"]["opencode"]["modes"] == ["managed"]
+    for harness in ("opencode", "pi"):
+        assert report["harnesses"][harness]["modes"] == ["native", "managed"]
     assert report["harnesses"]["codex"]["blockers"] == ["codex executable not found"]
     assert report["harnesses"]["codex"]["ready"] is False
 
@@ -453,7 +451,7 @@ def test_warmup_decision_setup_and_install(
     report = json.loads(capsys.readouterr().out)
     assert report["decision"]["action"] == "setup"
     assert report["decision"]["harness"] == "opencode"
-    # Empty isolated catalog: providers setup precedes agent setup.
+    assert "--mode native" in report["decision"]["command"]
     assert "oh-goon agent setup opencode" in report["decision"]["command"]
 
     empty = tmp_path / "empty-bin"
@@ -594,3 +592,65 @@ def test_warmup_reports_default_model_credential_and_native_home_auth(
         "auth_file_present": True,
     }
     assert "CANARY-NEVER-READ" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("defect", ["missing-default", "unsupported-version", "no-isolation", None])
+def test_native_warmup_respects_selected_profile_even_when_a_different_route_is_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    defect: str | None,
+) -> None:
+    _isolate_default_catalog(tmp_path, monkeypatch)
+    for key in ("OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    _fake_executable(
+        tmp_path,
+        "opencode",
+        "opencode v2.9.9" if defect == "unsupported-version" else "opencode v2.6.7",
+    )
+    if defect != "no-isolation":
+        _fake_executable(tmp_path, "bwrap", "bubblewrap 0.11.2")
+    if defect != "missing-default":
+        config = tmp_path / "xdg-config/opencode/opencode.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"model": "opencode/native-free"}))
+    catalog = tmp_path / "providers.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "default_native_profile": "chosen",
+                "providers": {
+                    "direct": {
+                        "api": "openai-chat-completions",
+                        "base_url": "https://models.example/v1",
+                    }
+                },
+                "models": {"existing": {"provider": "direct", "model": "test-model-1"}},
+                "native_profiles": {
+                    "other": {
+                        "backend": "bubblewrap",
+                        "allowed_agents": ["opencode"],
+                        "inference_profile": "existing",
+                    },
+                    "chosen": {
+                        "backend": "bubblewrap",
+                        "allowed_agents": ["opencode"],
+                        "native_model": "default",
+                    },
+                },
+            }
+        )
+    )
+    assert main(["agent", "warmup", "--config", str(catalog), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    decision = report["decision"]
+    assert decision["profile"] == "chosen"
+    assert decision["action"] == ("fix" if defect else "run")
+    assert bool(decision["blockers"]) == bool(defect)
+    profiles = {p["name"]: p for p in report["harnesses"]["opencode"]["profiles"]}
+    auth = profiles["chosen"]["auth"]
+    assert auth["owner"] == "opencode" and auth["selection"] == "harness_default"
+    assert auth["model"] == (None if defect == "missing-default" else "opencode/native-free")
+    assert auth["availability"] == auth["authentication"] == "unverified"

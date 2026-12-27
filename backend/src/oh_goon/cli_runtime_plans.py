@@ -54,6 +54,8 @@ class _AgentReviewRepairOptions(TypedDict, total=False):
     review_write_roots: tuple[str, ...]
     agent_connection: AgentConnection
     failover_connections: tuple[AgentConnection, ...]
+    failover_models: tuple[str, ...]
+    resume_review: bool
     native_agent: ResolvedNativeAgent
     native_workspace: Path
 
@@ -266,8 +268,17 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             destination = sys.stderr if as_json else sys.stdout
             for repository in args._run_configuration.repositories:
                 print(f"Selected target: {repository.path}", file=destination)
-            for line in captured_workflow_summary(args._source_graph):
+            if getattr(args, "resume_review", False):
+                print(
+                    "Review-only continuation. The source selection below is the original workflow.",
+                    file=destination,
+                )
+            for line in captured_workflow_summary(args._source_graph, native=native):
                 print(line, file=destination)
+            if models := getattr(args, "failover_model", None):
+                print(
+                    f"Approved review alternatives in order: {json.dumps(models)}", file=destination
+                )
             destination.flush()
         if repair_budget is not None:
             review = getattr(args, "review_passes", None) is not None
@@ -276,6 +287,11 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 review_options = dict(review_write_roots=tuple(args.repair_write_root))
                 if getattr(args, "supervise_repair", None) is not None:
                     review_options["automatic_recovery"] = True
+                    if getattr(args, "failover_model", None) or getattr(
+                        args, "resume_review", False
+                    ):
+                        review_options["failover_models"] = tuple(args.failover_model or ())
+                        review_options["resume_review"] = args.resume_review
                     policy = args._run_configuration.snapshot.selection.repair.milestones
                     if policy is not None:
                         review_options["milestones"] = policy

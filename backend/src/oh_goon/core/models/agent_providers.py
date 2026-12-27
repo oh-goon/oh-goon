@@ -469,6 +469,21 @@ class CodexServiceConnection(ImmutableModel):
         return value
 
 
+# Provider identity is required for disclosure. Catalog membership, prices
+# and credentials are owned by the selected native program.
+NATIVE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._:+/-]{0,190}")
+
+
+class NativeCLIState(ImmutableModel):
+    """Native file references frozen at resolution. No account data is serialized."""
+
+    configuration: tuple[tuple[str, int, int, int, int], ...] = Field(default=(), max_length=3)
+    account: str | None = Field(default=None, max_length=4096)
+    node_runtime: tuple[str, str] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
 class NativeAgentProfile(ImmutableModel):
     """Existing backend and resource policy selected for one native workload."""
 
@@ -481,14 +496,47 @@ class NativeAgentProfile(ImmutableModel):
     timeout_seconds: float = Field(default=7200.0, gt=0, le=21600, allow_inf_nan=False, strict=True)
     resources: CicdResourcePolicy = Field(default_factory=CicdResourcePolicy)
     inference_profile: str | None = None
+    native_model: str | None = Field(
+        default=None,
+        pattern=rf"^(default|{NATIVE_MODEL.pattern})$",
+        exclude_if=lambda value: value is None,
+    )
     pi_rpc: bool = Field(default=False, exclude_if=lambda value: value is False)
     codex_login: CodexLoginConnection | None = None
     codex_service: CodexServiceConnection | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
+    @property
+    def native_model_selection(self) -> Literal["harness_default", "explicit"] | None:
+        if self.native_model is None:
+            return None
+        return "harness_default" if self.native_model == "default" else "explicit"
+
+    @property
+    def connection_mode(self) -> str:
+        if self.native_model is not None:
+            return "native"
+        if self.codex_service is not None:
+            return "codex-service"
+        if self.codex_login is not None:
+            return "codex-login"
+        return "managed" if self.inference_profile else "unconfigured"
+
     @model_validator(mode="after")
     def native_login_boundary(self) -> NativeAgentProfile:
+        if self.native_model is not None and (
+            self.backend != "bubblewrap"
+            or self.sandbox_owner != "harness"
+            or self.allowed_agents not in {("opencode",), ("pi",)}
+            or self.inference_profile is not None
+            or self.codex_login is not None
+            or self.codex_service is not None
+            or self.pi_rpc
+        ):
+            raise ValueError(
+                "Native catalog execution requires its own protected profile without a managed connection"
+            )
         if self.pi_rpc and (
             self.backend != "bubblewrap"
             or self.allowed_agents != ("pi",)
@@ -709,6 +757,10 @@ class ResolvedNativeAgent:
     backend_configuration_id: str | None = None
     session: Annotated[PiSessionIntent | None, Field(exclude_if=lambda value: value is None)] = None
 
+    cli_state: Annotated[NativeCLIState | None, Field(exclude_if=lambda value: value is None)] = (
+        None
+    )
+
     @property
     def uses_persistent_pi_session(self) -> bool:
         return self.session is not None and self.session.persistent
@@ -718,7 +770,19 @@ class ResolvedNativeAgent:
         return self.session is not None and self.session.mode == "continue"
 
     @property
+    def native_account_access(
+        self,
+    ) -> Literal["none", "pi_native_auth_read_only", "opencode_native_data_read_write"]:
+        if self.cli_state is None or self.cli_state.account is None:
+            return "none"
+        return (
+            "pi_native_auth_read_only" if self.agent == "pi" else "opencode_native_data_read_write"
+        )
+
+    @property
     def disclosure_recipients(self) -> tuple[str, ...]:
+        if self.profile.native_model is not None:
+            return (self.profile.native_model.partition("/")[0],)
         if self.profile.codex_login is not None or self.profile.codex_service is not None:
             return ("codex",)
         return (self.connection.provider_name,) if self.connection is not None else ()

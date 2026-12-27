@@ -8,6 +8,7 @@ from typing import Literal
 
 from oh_goon.core.agent_goal_progress import goal_stalled
 from oh_goon.core.agent_goal_settlement import goal_history_error
+from oh_goon.core.agent_provider_failover import native_review_refusal
 from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.models.agent_campaign_control import AgentCampaignOperator
 from oh_goon.core.models.agent_repair import (
@@ -95,7 +96,7 @@ def _provider(step: ResolvedAgentStep) -> str | None:
     elif isinstance(workload, ResolvedNativeAgentWorkload):
         native = workload.native_agent
         if native.connection is None:
-            return native.agent
+            return native.profile.native_model or native.agent
         connection = native.connection
     else:
         return None
@@ -143,6 +144,10 @@ def campaign_operator(
     )
     decisions = [r.fact for r in campaign.records if isinstance(r.fact, AgentCampaignDecision)]
     switches = [d.provider_switch for d in decisions if d.provider_switch]
+    refusal = native_review_refusal(details[-1]) if details else None
+    retry_at = refusal["not_before"] if refusal else None
+    if not terminal and switches and isinstance(campaign.records[-1].fact, AgentCampaignDecision):
+        retry_at = switches[-1].not_before
     progress = [d.goal_progress for d in decisions if d.goal_progress]
     # A proposal, a restored pass or a stale measurement never becomes a
     # verified milestone. Replay the original check evidence before naming it.
@@ -175,7 +180,13 @@ def campaign_operator(
                 digest = goal.sha256
         break
     if len(switches) < len(intent.provider_labels):
-        current_provider = intent.provider_labels[len(switches)]
+        latest = campaign.records[-1].fact
+        if (
+            not current_provider
+            or not switches
+            or (isinstance(latest, AgentCampaignDecision) and latest.provider_switch)
+        ):
+            current_provider = intent.provider_labels[len(switches)]
     confirmed_cancel = control is not None and control.action == "cancel"
     paused = control is not None and control.action == "pause"
     closed = terminal is not None or (confirmed_cancel and not active_run)
@@ -224,8 +235,17 @@ def campaign_operator(
         state = "running"
     if cleanup == "unresolved" or state == "unavailable" or history_error:
         next_action = "inspect_original_runs"
+    elif campaign.review_successor_id:
+        next_action = "inspect_review_successor"
     elif active_run:
         next_action = "await_cleanup" if confirmed_cancel else "await_current_run"
+    elif (
+        terminal
+        and retry_at
+        and retry_at > now
+        and terminal.stop_reason == AgentRepairStopReason.REVIEW_INCOMPLETE
+    ):
+        next_action = "wait_for_retry"
     elif terminal:
         next_action = (
             "review_operator_question"
@@ -260,7 +280,13 @@ def campaign_operator(
         remaining_runs=remaining,
         remaining_seconds=seconds,
         current_provider=current_provider,
-        switch_reason=switches[-1].failure.kind if switches else None,
+        review_successor_id=campaign.review_successor_id,
+        retry_not_before=retry_at,
+        switch_reason=switches[-1].failure.kind
+        if switches
+        else intent.review_reuse.switch.failure.kind
+        if intent.review_reuse
+        else None,
         final_candidate=final_candidate,
         elapsed_seconds=elapsed,
         active_seconds=busy,

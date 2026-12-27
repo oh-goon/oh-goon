@@ -529,6 +529,15 @@ def _main(
     from oh_goon.cli_result import CliUsageRejected, select_json_output
 
     select_json_output(bool(getattr(args, "as_json", False)))
+    if (
+        args.command == "run"
+        and (args.resume_review or args.failover_model)
+        and (not args.supervise_repair or not args.failover_model or args.failover_provider)
+    ):
+        raise CliUsageRejected(
+            "NATIVE_REVIEW_SELECTION_REQUIRED",
+            "Select --supervise-repair with one or more --failover-model choices and no direct provider switch.",
+        )
     if args.command == "run" and args.failover_provider and not args.supervise_repair:
         raise CliUsageRejected(
             "REPAIR_FAILOVER_SELECTION_INVALID",

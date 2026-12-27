@@ -645,11 +645,25 @@ The existing owners enforce these contracts:
   marker the candidate owner re-proves and the backend masks.
 - **Native configuration and tools.** Codex/OpenCode reject explicit
   `configuration_directory` inputs before resolving the path. Pi retains its public,
-  non-secret configuration-directory contract. Personal native auth/config stores
-  are never inputs or runtime roots. Disposable adapter bootstrap state belongs to
+  non-secret configuration-directory contract. Personal account stores never become
+  generic runtime roots. Only the typed native CLI submission can receive
+  the harness's own settings and login. Disposable adapter bootstrap state belongs to
   execution scratch; native service configuration remains native-owned. Native process path semantics, shebangs, model settings,
   tool behavior and configuration precedence retain their native owners.
   Model/destination conflicts fail; there is no fallback provider or profile.
+- **Native CLI campaigns.** The provider resolver binds `native_model` once
+  for admission. A Run override takes precedence over a pinned profile,
+  followed by the supported harness default. Model pricing is independent
+  of implementation, review and repair authority.
+  The Step supplies the captured scope, qualified evidence and Skill through
+  the [isolated CLI](EXECUTION_SUPERVISOR.md#native-cli-campaign-submissions).
+  The harness owns its model protocol. A reported free-limit refusal
+  (`NATIVE_REPORTED_FREE_LIMIT`) is an observation under unknown execution.
+  It never establishes billing or acceptance. The [review failover policy](../AGENT_PROVIDERS.md#retry-a-rate-limited-native-review)
+  binds explicit model approvals to a settled, tool-free review and its
+  original candidate. A native retry delay can only postpone eligibility.
+  The campaign writer checks the selection, its predecessor and physical
+  evidence again. Superseded attempts remain visible in the Journal.
 - **Mandatory frozen context.** For broker-managed native modes, the receiver supplies the original frozen
   task, complete selected Skill and exact qualified Hashmarks presentation to the
   existing broker. Every admitted model request receives those three inputs in a

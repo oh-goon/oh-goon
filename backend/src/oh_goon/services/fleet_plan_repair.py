@@ -22,12 +22,13 @@ from oh_goon.core.agent_campaign_settlement import (
 )
 from oh_goon.core.agent_goal_progress import goal_context, measured_progress, require_goal_proposal
 from oh_goon.core.agent_provider_failover import provider_switch_error
+from oh_goon.core.agent_provider_routes import native_route_digest
 from oh_goon.core.agent_review_plan import agent_review_phases
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.execution_lock_identity import build_execution_lock
 from oh_goon.core.fleet_plan_output_refs import step_output_reference
 from oh_goon.core.models.agent_goal import AgentGoalIntent, AgentGoalProgress, AgentGoalProposal
-from oh_goon.core.models.agent_providers import AgentConnection
+from oh_goon.core.models.agent_providers import AgentConnection, ResolvedNativeAgent
 from oh_goon.core.models.agent_repair import (
     AgentCampaignDecision,
     AgentCampaignReadback,
@@ -355,10 +356,17 @@ class AgentReviewRepairCampaign:
         write_roots: tuple[str, ...],
         lock_artifacts: tuple[LockedExternalArtifact, ...] = (),
         provider_connections: tuple[AgentConnection, ...] = (),
+        native_routes: tuple[ResolvedNativeAgent, ...] = (),
+        review_only: bool = False,
     ) -> None:
         self.original = plan
         self.provider_connections = provider_connections
-        self.provider_routes = tuple(provider_connection_digest(c) for c in provider_connections)
+        self.native_routes = native_routes
+        self.provider_routes = (
+            tuple(native_route_digest(n) for n in native_routes)
+            if native_routes
+            else tuple(provider_connection_digest(c) for c in provider_connections)
+        )
         self.provider_index = 0
         validate_failover_handoffs(handoffs, provider_connections[1:])
         self.handoffs = handoffs
@@ -386,7 +394,9 @@ class AgentReviewRepairCampaign:
             raise FleetPlanInvalid("Campaign phases must share one candidate and scope")
         self.verification_outputs: tuple[str, ...] = ()
         self.milestone_context: dict[str, Any] | None = None
-        self.phase = next(iter(self.phases))
+        if review_only and (not self.implement_first or not native_routes):
+            raise FleetPlanInvalid("Review continuation requires the original implementation Plan")
+        initial_phase = "review" if review_only else next(iter(self.phases))
         self.review_pass = 1
         self.goal: AgentGoalIntent | None = None
         self.progress: AgentGoalProgress | None = None
@@ -412,7 +422,7 @@ class AgentReviewRepairCampaign:
             raise FleetPlanInvalid(
                 "Agent phase projections must retain valid local dependencies"
             ) from exc
-        self.phase = next(iter(self.phases))
+        self.phase = initial_phase
         self.plan = self._select_phase()
 
     def start_goal(self, goal: AgentGoalIntent) -> None:
@@ -520,6 +530,11 @@ class AgentReviewRepairCampaign:
 
     def _select_phase(self, admission: AgentRepairContext | None = None) -> ResolvedFleetPlan:
         members = set(self.phases[self.phase])
+        selected_native = (
+            self.native_routes[self.provider_index]
+            if self.native_routes and self.phase == "review"
+            else self.original.native_agent
+        )
         reviews = []
         # Command-only phases consume no Agent context. After apply their
         # candidate intentionally differs from the preceding review source.
@@ -571,7 +586,19 @@ class AgentReviewRepairCampaign:
             if step.step_id not in members:
                 continue
             if isinstance(step, ResolvedAgentStep):
-                if self.provider_index:
+                if self.native_routes and self.phase == "review":
+                    if step.workload.harness != "native":
+                        raise FleetPlanInvalid(
+                            "Native review switching cannot replace a different harness"
+                        )
+                    step = step.model_copy(
+                        update={
+                            "workload": step.workload.model_copy(
+                                update={"native_agent": selected_native}
+                            )
+                        }
+                    )
+                elif self.provider_index:
                     replacement = resolve_delivered_agent_step(
                         self.handoffs[step.step_id],
                         connection=self.provider_connections[self.provider_index],
@@ -631,7 +658,7 @@ class AgentReviewRepairCampaign:
             step_sources=tuple(s for s in self.original.step_sources if s.step_id in members),
             skill_sources=self.original.skill_sources,
             execution_sources=self.original.execution_sources,
-            native_agent=self.original.native_agent,
+            native_agent=selected_native,
             configuration=configuration,
         )
         projected._project_archives.update(
