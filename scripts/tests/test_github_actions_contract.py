@@ -66,7 +66,7 @@ def _cpu_preparation(job: dict[str, Any]) -> str:
     assert len(preparation_steps) == 1
     expected_condition = "env.OH_GOON_TEST_CPUS != '0'"
     if "eligibility" in job.get("outputs", {}):
-        expected_condition += " && steps.eligibility.outputs.state == 'verify'"
+        expected_condition += " && steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'"
     elif "matrix" in job.get("strategy", {}):
         expected_condition += (
             " || matrix.target == 'check-backend-tests'"
@@ -194,7 +194,7 @@ def test_native_host_setup_uses_only_admitted_capability_without_new_required_ch
         "outputs.native_resources" in step.get("if", "")
         for name, other in workflow["jobs"].items()
         if name != "behavioral"
-        for step in other["steps"]
+        for step in other.get("steps", [])
     )
 
 
@@ -238,7 +238,7 @@ def test_browser_setup_uses_only_admitted_execution_capability() -> None:
         "playwright install" in step.get("run", "")
         for name, other in jobs.items()
         if name != "behavioral"
-        for step in other["steps"]
+        for step in other.get("steps", [])
     ), "Browser collection/static proof must not install a browser"
 
 
@@ -344,7 +344,7 @@ def test_native_chromium_preparation_preserves_selected_cache_and_failure(
         ("ci.yml", "admit"),
         ("ci.yml", "static"),
         ("ci.yml", "behavioral"),
-        ("release-validation.yml", "full-regression"),
+        ("portable-checks.yml", "full-regression"),
         ("focused-feedback.yml", "focused-behavior"),
     ],
 )
@@ -747,6 +747,10 @@ def test_pull_request_checks_have_read_only_uncredentialed_execution(
         else:
             assert "permissions" not in job
         assert "secrets" not in job
+        if "uses" in job:
+            assert job["uses"] == "./.github/workflows/portable-checks.yml"
+            assert job["with"]["sha"] == "${{ github.sha }}"
+            continue
         for step in job["steps"]:
             if "uses" in step:
                 assert re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", step["uses"])
@@ -1062,7 +1066,7 @@ def test_independent_jobs_execute_one_plan_before_the_existing_proof_aggregate()
     admission_commands = [
         (job_name, shlex.split(step.get("run", "")))
         for job_name, job in jobs.items()
-        for step in job["steps"]
+        for step in job.get("steps", [])
         if "oh-goon-verify-change" in shlex.split(step.get("run", ""))
         and "--plan" in shlex.split(step.get("run", ""))
     ]
@@ -1105,7 +1109,7 @@ def test_independent_jobs_execute_one_plan_before_the_existing_proof_aggregate()
     proof = jobs["verify"]
     assert proof["name"] == "selected-proof" and "always()" in proof["if"]
     assert set(proof["needs"]) == {"admit", "static", "behavioral"}
-    assert set(_merge_aggregate()["needs"]) == {"admit", "verify"}
+    assert set(_merge_aggregate()["needs"]) == {"admit", "verify", "fast"}
     downloads = [
         step
         for step in proof["steps"]
@@ -1323,7 +1327,7 @@ def test_complete_native_owner_enters_its_sdk_shell_with_prepared_private_eviden
     tmp_path: Path,
 ) -> None:
     workflow = yaml.safe_load(
-        (ROOT / ".github/workflows/release-validation.yml").read_text()
+        (ROOT / ".github/workflows/portable-checks.yml").read_text()
     )
     job = workflow["jobs"]["full-regression"]
     steps = job["steps"]
@@ -1387,7 +1391,13 @@ def test_gate_refuses_missing_or_ambiguous_producer_evidence_before_download(
     guard = _merge_aggregate()["steps"][0]
     completed = subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", guard["run"]],
-        env={"PROOF_RESULT": result, "PROOF_ARTIFACT_ID": artifact_id},
+        env={
+            "PROOF_RESULT": result,
+            "PROOF_ARTIFACT_ID": artifact_id,
+            "ADMISSION": "success",
+            "FAST_RESULT": "skipped",
+            "ROUTE": "selected",
+        },
         capture_output=True,
         check=False,
     )
@@ -1421,7 +1431,7 @@ def test_relevant_events_keep_merge_candidates_and_main_health_distinct() -> Non
     assert "github.event.pull_request.draft" not in json.dumps(workflow)
     assert proof["outputs"]["eligibility"] == "${{ steps.eligibility.outputs.state }}"
     assert workflow["jobs"]["verify"]["if"] == (
-        "always() && github.event_name != 'push' && needs.admit.outputs.eligibility == 'verify'"
+        "always() && github.event_name != 'push' && needs.admit.outputs.eligibility == 'verify' && needs.admit.outputs.route == 'selected'"
     )
     assert "github.event.pull_request.base.sha" in proof["env"]["BASE_SHA"]
     assert "github.event.merge_group.base_sha" in proof["env"]["BASE_SHA"]
@@ -1555,6 +1565,10 @@ def test_fast_paths_have_no_hidden_complete_gate_or_unconditional_frontend_setup
         "frontend-check",
     }
     for job_name, job in workflow["jobs"].items():
+        if job_name == "fast":
+            assert job["if"] == "needs.admit.outputs.route == 'fast'"
+            assert job["with"]["fast"] is True
+            continue
         for step in job["steps"]:
             words = shlex.split(step.get("run", ""), comments=True)
             assert not full_targets.intersection(words)
@@ -1618,7 +1632,7 @@ def test_static_project_preparation_precedes_observation_without_granting_proof(
         < gate_steps.index(preparation)
         < gate_steps.index(final)
     )
-    assert "if" not in final
+    assert final["if"] == "steps.route.outputs.route == 'selected'"
     assert "--prepare-static-project" not in final["run"]
     assert setup["with"]["node-version"] == gate_setup["with"]["node-version"]
 
@@ -1655,7 +1669,10 @@ def test_selected_proof_prepares_the_original_native_python_build_environment(
     )
     assert "--frozen" in hosted
     if job_name == "admit":
-        assert preparation["if"] == "steps.eligibility.outputs.state == 'verify'"
+        assert (
+            preparation["if"]
+            == "steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'"
+        )
         assert index < next(
             position
             for position, step in enumerate(steps)
@@ -1676,17 +1693,10 @@ def test_selected_proof_prepares_the_original_native_python_build_environment(
     assert execution[execution.index("--workers") + 1] == "4"
 
 
-@pytest.mark.process
-@pytest.mark.parametrize(
-    ("mode", "admission_status"),
-    [("focused", 0), ("merge", 0), ("merge", 2), ("merge", 17), ("merge", 124)],
-)
-def test_candidate_admission_passes_mode_and_stops_setup_after_rejection(
-    tmp_path: Path, mode: str, admission_status: int
-) -> None:
-    bash = shutil.which("bash", path=os.defpath)
+@pytest.fixture
+def candidate_checkout(tmp_path: Path) -> tuple[Path, str, str]:
     git = shutil.which("git", path=os.defpath)
-    assert bash is not None and git is not None
+    assert git is not None
     checkout = tmp_path / "checkout"
     checkout.mkdir()
 
@@ -1701,9 +1711,13 @@ def test_candidate_admission_passes_mode_and_stops_setup_after_rejection(
 
     native_git("init", "-q")
     readme = checkout / "README.md"
-    for text in ("Original source.\n", "Candidate source.\n"):
+    for index, text in enumerate(("Original source.\n", "Candidate source.\n")):
         readme.write_text(text, encoding="utf-8")
-        native_git("add", "README.md")
+        if index:
+            (checkout / "generated").mkdir()
+            (checkout / "generated/contract.ts").touch()
+            (checkout / "name with a space.py").touch()
+        native_git("add", ".")
         native_git(
             "-c",
             "user.name=Verifier",
@@ -1717,6 +1731,23 @@ def test_candidate_admission_passes_mode_and_stops_setup_after_rejection(
         )
     base = native_git("rev-parse", "HEAD^")
     candidate = native_git("rev-parse", "HEAD")
+    return checkout, base, candidate
+
+
+@pytest.mark.process
+@pytest.mark.parametrize(
+    ("mode", "admission_status"),
+    [("focused", 0), ("merge", 0), ("merge", 2), ("merge", 17), ("merge", 124)],
+)
+def test_candidate_admission_passes_mode_and_stops_setup_after_rejection(
+    tmp_path: Path,
+    candidate_checkout: tuple[Path, str, str],
+    mode: str,
+    admission_status: int,
+) -> None:
+    bash = shutil.which("bash", path=os.defpath)
+    assert bash is not None
+    checkout, base, candidate = candidate_checkout
     scripts = checkout / "scripts"
     scripts.mkdir()
     (scripts / "development_test_resources.sh").write_text(
@@ -1737,7 +1768,10 @@ def test_candidate_admission_passes_mode_and_stops_setup_after_rejection(
     post_admission = tmp_path / "post-admission-setup"
     proof = _workflow()["jobs"]["admit"]
     step = next(value for value in proof["steps"] if value.get("id") == "selection")
-    assert step["if"] == "steps.eligibility.outputs.state == 'verify'"
+    assert (
+        step["if"]
+        == "steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'"
+    )
     assert "continue-on-error" not in step
     # A later setup effect must not start after this real admission step fails.
     command = step["run"] + '\nprintf prepared > "$POST_ADMISSION_SETUP"\n'
@@ -1808,27 +1842,39 @@ def test_required_aggregate_rejects_every_non_success_dependency(
     aggregate = _merge_aggregate()
     assert "always()" in aggregate["if"]
     assert "continue-on-error" not in aggregate
-    guards = [
-        (step, key)
-        for step in aggregate["steps"]
-        for key, value in step.get("env", {}).items()
-        if isinstance(value, str)
-        and re.fullmatch(r"\$\{\{ needs\.\w+\.result \}\}", value)
-    ]
-    assert len(guards) == 1
-    step, key = guards[0]
-    assert "continue-on-error" not in step and "if" not in step
-    bash = shutil.which("bash", path=os.defpath)
-    assert bash is not None
-    observed = subprocess.run(
-        [bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
-        cwd=tmp_path,
-        env={"PATH": os.defpath, key: result, "PROOF_ARTIFACT_ID": "13339619478"},
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    assert observed.returncode == (0 if result == "success" else 1), observed.stderr
+    guard = aggregate["steps"][0]
+    assert "continue-on-error" not in guard and "if" not in guard
+    assert {
+        key: value
+        for key, value in guard["env"].items()
+        if value.endswith(".result }}")
+    } == {
+        "PROOF_RESULT": "${{ needs.verify.result }}",
+        "ADMISSION": "${{ needs.admit.result }}",
+        "FAST_RESULT": "${{ needs.fast.result }}",
+    }
+    for route in ("selected", "fast"):
+        env = {
+            "ADMISSION": "success",
+            "ROUTE": route,
+            "PROOF_ARTIFACT_ID": "13339619478",
+            "FAST_RESULT": "success" if route == "fast" else "skipped",
+            "PROOF_RESULT": "success" if route == "selected" else "skipped",
+        }
+        for key in ("ADMISSION", "PROOF_RESULT", "FAST_RESULT", "ROUTE"):
+            observed = subprocess.run(
+                ["bash", "-e", "-o", "pipefail", "-c", guard["run"]],
+                cwd=tmp_path,
+                env={**env, key: result},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            assert (observed.returncode == 0) == (result == env[key]), (
+                route,
+                key,
+                result,
+            )
 
 
 @pytest.mark.process
@@ -1845,7 +1891,7 @@ def test_merge_control_uses_only_the_trusted_base_and_keeps_its_failure(
     assert len(steps) == 1
     step = steps[0]
     assert "continue-on-error" not in step
-    assert "if" not in step
+    assert step["if"] == "steps.route.outputs.route == 'selected'"
     assert "${{" not in step["run"]
     checkouts = [
         value["with"]
@@ -2103,3 +2149,53 @@ def test_python_ci_native_controls_expose_lost_exec_and_failure_masking(
     assert _python_ci_shell_phase(gitlab, failed)[0] == 23
     masked = _python_ci_shell_fixture(tmp_path / "masked-failure", 23, 0)
     assert _python_ci_shell_phase("(\n" + gitlab + "\n) || true\n", masked)[0] == 0
+
+
+@pytest.mark.process
+def test_hosted_scope_uses_git_before_selection_and_refuses_unknown_sources(
+    tmp_path: Path,
+    candidate_checkout: tuple[Path, str, str],
+) -> None:
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    steps = jobs["admit"]["steps"]
+    routing = next(s for s in steps if s.get("id") == "route")
+    assert steps.index(routing) < next(
+        i
+        for i, s in enumerate(steps)
+        if s.get("uses", "").startswith("astral-sh/setup-uv@")
+    )
+    assert (
+        next(s for s in jobs["merge-gate"]["steps"] if s.get("id") == "route")["run"]
+        == routing["run"]
+    )
+    assert jobs["fast"]["with"]["targets"] == "${{ needs.admit.outputs.targets }}"
+    root, base, candidate = candidate_checkout
+
+    def route(expected: str | None, threshold: int, head: str = base) -> None:
+        output = tmp_path / "outputs"
+        output.write_text("")
+        result = subprocess.run(
+            ["bash", "-c", routing["run"]],
+            cwd=root,
+            capture_output=True,
+            timeout=10,
+            env={
+                "PATH": os.defpath,
+                "FAST_SUITE_MIN_PATHS": str(threshold),
+                "BASE_SHA": base,
+                "GITHUB_SHA": candidate,
+                "REQUESTED_HEAD": head,
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            },
+        )
+        if expected is None:
+            assert result.returncode and not output.read_bytes()
+        else:
+            assert result.returncode == 0, result.stderr
+            assert output.read_text().splitlines()[0] == "route=" + expected
+
+    route("selected", 2)
+    route("fast", 1)
+    route(None, 1, "f" * 40)

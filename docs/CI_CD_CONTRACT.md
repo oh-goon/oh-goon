@@ -24,7 +24,27 @@ certification remain Oh-Goon-owned.
 
 ## Repository checks on GitHub
 
-Ordinary updates use [relevant verification](../.github/workflows/ci.yml).
+[Relevant verification](../.github/workflows/ci.yml) chooses a scope before
+installing tools. Git counts paths between the actual base and checkout, excluding
+Markdown and `generated/`. A rename counts both the old and new names.
+
+At **128 paths or more**, GitHub runs the complete fast portable suite. It
+skips per-file impact analysis. The [shared jobs](../.github/workflows/portable-checks.yml)
+consume the same `make release-check-plan` targets as scheduled regression.
+Up to four owners run concurrently. Pytest uses the ordinary merge marker
+`not certification and not slow and not daily`, including process and scale
+tests. The native project, frontend, static, contract and lock checks retain
+their normal scope. No coverage beyond those owners is implied.
+
+The independent gate recomputes the route and checks the owner list against
+the base Makefile. It uses the immutable base’s receipt readers to validate
+the raw reports for this run and candidate, including the fast marker, source
+identity and exact pytest outcomes. Only this readback omits the unused
+Hashmarks installation. Test jobs install the complete frozen environment.
+A failed job can be retried without replaying successful owners from the same
+run. A missing, stale or failed receipt blocks the gate.
+
+Smaller updates use targeted selection. A selection error cannot switch routes.
 Hashmarks supplies a bounded pair of its selected and source-reference verifiers,
 with direct and indirect relationships and the original search qualifications;
 Oh-Goon admits the affected fast tests, bounded real proofs and applicable
@@ -44,7 +64,7 @@ actual attempt to pass; skipped, retried, flaky, omitted or extra results refuse
 The existing browser owner controls fixture startup and cleanup. Browser engines
 are prepared only when the admitted plan actually contains browser cases.
 
-Hosted verification admits one immutable plan, then runs its static checks and
+Targeted verification admits one immutable plan, then runs its static checks and
 selected behavioral proof in separate GitHub jobs. Each execution job has its
 own 15-minute budget; steps within a job share that budget. The behavioral job
 still uses the original native batching owner and complete selected membership.
@@ -86,7 +106,7 @@ before atomic publication. The matching readers reject oversized input. This
 transport budget does not change native nomination limits, test membership or
 coverage claims, and overflow remains `SELECTION_UNVERIFIED`.
 
-The same admission is available locally through `make check` or `make test`.
+Targeted admission is available locally through `make check` or `make test`.
 Use a focused owner test while editing; these front doors do not run unrelated
 complete suites. `VERIFY_BASE=<commit> make check` selects an explicit comparison.
 Small local edits repeat the affected native file or test case, rather than
@@ -589,7 +609,7 @@ normal PR proof for its current base/head/candidate before merge. Retain the
 native source and check identities with that observation; no synthetic success or
 additional required check can replace the platform result.
 
-The normal required gate targets p95 ≤300 seconds and aims for p50 ≤120 seconds,
+The targeted gate aims for p95 ≤300 seconds and p50 ≤120 seconds,
 including queue, setup, selection, execution and aggregation. Local warm focused
 feedback aims for p50 ≤10 seconds and p95 ≤30 seconds. These are measured goals,
 not permission to shorten timeouts or truncate membership. Timing is provisional
@@ -656,7 +676,7 @@ replace the separately required APP/native/browser/host qualification or the
 release owner's final source/artifact promotion checks. An older scheduled SHA
 cannot qualify a newer release. Existing exact-candidate evidence may be reused
 only when the release owner already admits that reuse.
-Ordinary PRs use selected proof and its independent trusted-base `merge-gate`.
+Both hosted scopes report through the independent trusted-base `merge-gate`.
 Package smoke runs only for an admitted distribution-boundary change; routine
 updates do not assemble release artifacts or claim APP certification.
 
