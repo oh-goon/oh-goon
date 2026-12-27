@@ -18,7 +18,7 @@ from oh_goon.core.models.execution_lock_models import ExecutionLock
 from oh_goon.core.models.fleet_plan_composition import PlanInputValue
 from oh_goon.runtime.goon_templates import GoonTemplateStore
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
-from oh_goon.services.fleet_plans import _generate_execution_lock
+from oh_goon.services.fleet_plans import generate_execution_lock
 
 
 def run_lock_with_owner(
@@ -150,7 +150,7 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
                 fields=("target.repository",),
             )
         if not selected:
-            return _generate_execution_lock(
+            return generate_execution_lock(
                 resolver,
                 plan,
                 extensions_path=None,

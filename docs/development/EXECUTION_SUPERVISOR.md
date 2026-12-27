@@ -365,3 +365,12 @@ The original Step supervisor enforces the remaining time. A campaign may
 supply an earlier deadline. An interrupted observer cannot remove the
 worker's deadline or grant cleanup authority. Use the original Run ID to
 inspect [bounded verification](VERIFY_UNTIL_CLEAN.md).
+
+For repair campaigns, the CLI and shared-plan API reject any Step timeout
+longer than the campaign. Equal limits are valid. Fleet checks the remaining
+time after any pause or recapture and the Step supervisor checks again at
+launch. Both use `FleetPlanRunLimits` to cap the Step at the time still
+available to its phase. Repair preserves verification and settlement time.
+Verification can spend its own reserve and preserves settlement time.
+Settlement can use the remaining campaign time. An exhausted budget starts
+no further work.

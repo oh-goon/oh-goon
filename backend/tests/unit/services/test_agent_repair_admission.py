@@ -50,6 +50,17 @@ def test_run_limits_protect_reserves_operation_aware():
     assert limits.protected_reserve_seconds("settlement") == 0
     assert limits.protected_reserve_seconds(None) == 1800
 
+    # A pause can leave less than a full Step. The original deadline and
+    # each phase's reserve still apply at both admission and actual launch.
+    now = limits.deadline_at - timedelta(seconds=1900)
+    assert limits.available_step_seconds("repair", now=now) == 100
+    assert limits.available_step_seconds("verification", now=now) == 1300
+    assert limits.available_step_seconds("settlement", now=now) == 1900
+    assert limits.available_step_seconds("repair", now=now, monotonic_remaining=1800) == 0
+    assert limits.available_step_seconds("verification", now=now, monotonic_remaining=700) == 100
+    assert limits.available_step_seconds("verification", now=limits.deadline_at) == 0
+    assert limits.available_step_seconds("repair", now=now - timedelta(hours=2)) == 3600
+
 
 def test_attempt_metadata_cannot_exceed_budget_or_omit_parent():
     base = dict(

@@ -1264,7 +1264,7 @@ class FleetPlanService:
         source_graph: FleetPlanSourceGraph | None = None,
         repository: Path | None = None,
     ) -> ExecutionLock:
-        return _generate_execution_lock(
+        return generate_execution_lock(
             self._resolver,
             plan_path,
             extensions_path=extensions_path,
@@ -2538,22 +2538,15 @@ class FleetPlanService:
                     else self._runs.begin_agent_campaign(initial)
                 )
                 campaign_revision = retained_intent.latest_revision
+            limits = FleetPlanRunLimits(
+                deadline_at=deadline_at,
+                step_timeout_seconds=budget.step_timeout_seconds,
+                verification_reserve_seconds=budget.verification_reserve_seconds,
+                settlement_reserve_seconds=budget.settlement_reserve_seconds,
+            )
             validated_control: int | None = None
             while len(attempts) < maximum_runs:
                 ordinal = len(attempts) + 1
-                # Admission must preserve the declared verification and
-                # settlement reserves: never start a Step that would
-                # consume time independent verification still needs.
-                reserve_needed = (
-                    budget.step_timeout_seconds
-                    + budget.verification_reserve_seconds
-                    + budget.settlement_reserve_seconds
-                )
-                if deadline - time.monotonic() < reserve_needed:
-                    return result(
-                        RepairStop.TIMED_OUT,
-                        "Campaign deadline would consume verification/settlement reserve",
-                    )
                 if (stop := stop_requested()) is not None:
                     return result(stop)
                 if automatic_recovery:
@@ -2606,6 +2599,16 @@ class FleetPlanService:
                     require_same_subject()
                 except (OSError, FleetPlanInvalid) as exc:
                     return result(RepairStop.SOURCE_CHANGED, str(exc))
+                # Recheck after pauses and recapture, before authorizing a child Run.
+                if not limits.available_step_seconds(
+                    campaign.phase if campaign else None,
+                    now=utc_now(),
+                    monotonic_remaining=deadline - time.monotonic(),
+                ):
+                    return result(
+                        RepairStop.TIMED_OUT,
+                        "Campaign deadline would consume verification/settlement reserve",
+                    )
                 repair_context = AgentRepairContext.model_validate(
                     {
                         "repair_id": repair_id,
@@ -2628,12 +2631,7 @@ class FleetPlanService:
                             if campaign is not None
                             else {}
                         ),
-                        "limits": FleetPlanRunLimits(
-                            deadline_at=deadline_at,
-                            step_timeout_seconds=budget.step_timeout_seconds,
-                            verification_reserve_seconds=budget.verification_reserve_seconds,
-                            settlement_reserve_seconds=budget.settlement_reserve_seconds,
-                        ),
+                        "limits": limits,
                         "previous_run_id": attempts[-1].run.fleet_run_id if attempts else None,
                     }
                 )
@@ -3359,7 +3357,7 @@ def _selected_source_graph(
     return source_graph
 
 
-def _generate_execution_lock(
+def generate_execution_lock(
     resolver: FleetPlanResolver,
     plan_path: Path,
     *,

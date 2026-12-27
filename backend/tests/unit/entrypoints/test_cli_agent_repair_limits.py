@@ -13,6 +13,12 @@ from oh_goon.cli import main
     [
         {"review_passes": 2},
         {
+            "review_passes": 2,
+            "write_roots": ["src"],
+            "timeout_seconds": 9,
+            "step_timeout_seconds": 10,
+        },
+        {
             "review_passes": 0,
             "write_roots": ["src"],
             "timeout_seconds": 30,
@@ -101,7 +107,7 @@ def test_persisted_repair_scope_needs_fresh_action_before_native_or_runtime_effe
         "oh_goon.cli_ai.native_plan_selection", lambda *a, **kw: pytest.fail("native work began")
     )
     monkeypatch.setattr(
-        "oh_goon.cli_lock._generate_execution_lock",
+        "oh_goon.cli_lock.generate_execution_lock",
         lambda *a, **kw: pytest.fail("lock owner began"),
     )
     assert main(["run", str(source)]) == 2

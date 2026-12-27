@@ -85,13 +85,13 @@ def test_original_lock_writer_is_called_once(workflow, monkeypatch):
     import oh_goon.cli_lock as cli_lock
 
     observed = []
-    original = cli_lock._generate_execution_lock
+    original = cli_lock.generate_execution_lock
 
     def exact_original(resolver, plan_path, **kwargs):
         observed.append((plan_path, kwargs))
         return original(resolver, plan_path, **kwargs)
 
-    monkeypatch.setattr(cli_lock, "_generate_execution_lock", exact_original)
+    monkeypatch.setattr(cli_lock, "generate_execution_lock", exact_original)
     assert main(["workflow", "prepare", str(workflow)]) == 0
     snapshot = load_run_configuration(workflow)
     assert len(observed) == 1

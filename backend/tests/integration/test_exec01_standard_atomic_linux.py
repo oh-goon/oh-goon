@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import time
 from pathlib import Path
 
@@ -21,14 +20,14 @@ from oh_goon.engine.git import GitService
 from oh_goon.integrations.fleet_plan_run_execution import FleetPlanRunExecutor
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
 from oh_goon.services.fleet_plans import prepare_execution_target
+from tests.factories.fleet_plan_targets import copy_locked_standard_atomic
 
-EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "standard-atomic"
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="Linux/WSL host process integration")
 
 
 def _ready(tmp_path: Path):
     repo = tmp_path / "repo"
-    shutil.copytree(EXAMPLE, repo)
+    copy_locked_standard_atomic(repo)
     source = repo / "goon.yml"
     target = prepare_execution_target(FleetPlanResolver(), source, lock_path=repo / "goon.lock")
     executor = FleetPlanRunExecutor(GitService(), process_isolation_backends=())

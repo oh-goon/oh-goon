@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -34,6 +35,20 @@ class FleetPlanRunLimits(ImmutableModel):
         if phase == "settlement":
             return 0.0
         return self.verification_reserve_seconds + self.settlement_reserve_seconds
+
+    def available_step_seconds(
+        self,
+        phase: str | None,
+        *,
+        now: datetime,
+        monotonic_remaining: float | None = None,
+    ) -> float:
+        """Bound this phase by both clocks, only the applicable reserves and the Step cap."""
+        remaining = (self.deadline_at - now).total_seconds()
+        if monotonic_remaining is not None:
+            remaining = min(remaining, monotonic_remaining)
+        available = remaining - self.protected_reserve_seconds(phase)
+        return max(0.0, min(self.step_timeout_seconds, available))
 
 
 class ExecutionPurpose(StrEnum):

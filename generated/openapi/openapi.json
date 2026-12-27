@@ -3043,9 +3043,9 @@
           }
         },
         "required": [
-          "max_attempts",
           "timeout_seconds",
-          "step_timeout_seconds"
+          "step_timeout_seconds",
+          "max_attempts"
         ],
         "title": "AgentRepairBudget",
         "type": "object"
@@ -34942,10 +34942,10 @@
           }
         },
         "required": [
-          "review_passes",
-          "write_roots",
           "timeout_seconds",
-          "step_timeout_seconds"
+          "step_timeout_seconds",
+          "review_passes",
+          "write_roots"
         ],
         "title": "RunRepairSelection",
         "type": "object"
