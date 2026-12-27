@@ -787,6 +787,7 @@ manual work remains the default.
 | Configuration | Scope of support |
 | --- | --- |
 | Serial supervised native repair | The [installed Pi rehearsal](development/AGENT_HARNESS_COMPATIBILITY.md#supervised-rollout--hug-217-package-08) covers headless managed Pi 1.3.0 on Linux with Bubblewrap, a long synthetic history and loopback inference. Start with that configuration. Only the apply command can receive the approved writable roots. |
+| Native OpenCode review failover | [Explicit free review alternatives](#retry-a-rate-limited-native-review) apply to a single tool-free review. They keep the same account, harness and recipient. |
 | Direct provider failover | The separate [ordered recipient policy](#approve-alternate-providers-for-a-supervised-repair) applies to approved direct Steps only. Protocol tests use loopback providers. |
 | Installed Codex, OpenCode, other Pi modes or hosts | Their earlier individual checks remain scoped. The combined recovery and compaction rehearsal does not qualify those combinations. No cross-harness fallback, session transfer or automatic credential discovery is supported. |
 | [Scheduled writable Pi](AUTOMATION_MODEL.md#scheduled-writable-rounds) | Existing scheduled approvals, paused state, published seed and branch reservation remain independent. A repair campaign grants no scheduled task or publication permission. |
@@ -917,6 +918,65 @@ The no-gain clock starts with baseline admission and includes downtime.
 The original deadline and review limit still apply. Three review passes
 allow up to eleven linked Runs including the baseline. A provider switch
 uses the same budget.
+
+### Retry a rate-limited native review
+
+To approve other free OpenCode models for review, name them in order at
+the original supervised launch. The operator decides which models may
+receive the captured review material. Check the current model catalog,
+price and availability first. No model is added automatically.
+
+```sh
+oh-goon run run.yml --authorize-repair --supervise-repair cleanup-42 \
+  --failover-model opencode/muse-ember-1.1-free \
+  --failover-model opencode/hy4-flash-free
+```
+
+The primary and the one to three alternatives must be distinct exact
+`opencode/*-free` IDs. The name identifies a catalog choice. It cannot
+establish price, quota or a successful connection. A provider remapping,
+custom model alias or disabled model blocks the selection. Only a
+single-Step native review can switch. Implementation, adjudication,
+proposals and commands retain their original selection and authority.
+
+The controller requires a structured OpenCode `provider.free-limit` event
+with HTTP 429 before any output or tool use, an actual failed process
+exit, verified cleanup and unchanged source. An ordinary HTTP error,
+a model mentioning 429, partial output, a previous successful reviewer,
+missing custody or a changed candidate cannot start a replacement.
+Each replacement consumes a new Run and uses the original deadline.
+A provider retry delay is a lower bound, including across models on
+the same provider. If it does not fit, the campaign stops. Inspect
+`oh-goon runs campaign cleanup-42 --operator-only --json` for the
+recorded `retry_not_before`. That timestamp is not a reservation.
+
+For a closed `agents/implement-review` campaign that already passed
+implementation and verification but stopped on that review refusal,
+use the **unchanged original workflow and lock**. Name the stopped
+campaign and explicitly authorize fresh review choices.
+
+```sh
+oh-goon run run.yml --authorize-repair --supervise-repair cleanup-42 \
+  --resume-review --failover-model opencode/nemotron-3.5-lightning-free
+```
+
+A linked campaign gets one review Run per approved alternative and a
+fresh time window from the original budget. Its `review_reuse` receipt
+references the original implementation, verification, failed review and
+terminal decision. The controller checks the exact repository, candidate,
+scope, workflow, Skill, verifier, native configuration, release of effects
+and retained evidence before admitting another review. The previous
+decision and every failed attempt remain intact. Only a newly accepted
+CLEAN review can complete the linked campaign.
+
+Inspect the original campaign to find its committed `review_successor_id`.
+Repeat the exact invocation after interruption. A completed invocation
+returns its original receipt. Changing the list cannot fork that decision.
+If the new review exhausts its choices, wait for the reported delay and
+use its returned campaign ID for a separately authorized continuation.
+A later independent edit requires a fresh campaign. A fee-bearing model,
+a different account or harness, and a new implementation pass are never
+implicit recovery options.
 
 ### Approve alternate providers for a supervised repair
 

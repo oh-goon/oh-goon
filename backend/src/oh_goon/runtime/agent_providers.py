@@ -290,6 +290,34 @@ def bind_native_profile(
     return profile.model_copy(update={"native_model": model}), state
 
 
+def require_native_review_catalog(selected: ResolvedNativeAgent, models: tuple[str, ...]) -> None:
+    """An explicit approval cannot turn a custom route or disabled alias into a free model."""
+    if not selected.cli_state or not selected.cli_state.configuration:
+        return
+    (source,) = selected.cli_state.configuration
+    data = _read_model_settings(Path(source[0]))
+    providers = data.get("providers", {})
+    entry = providers.get("opencode", {}) if isinstance(providers, dict) else None
+    if not isinstance(entry, dict) or set(entry) - {"models", "name"}:
+        raise AgentProviderError(
+            "Native review alternatives require the built-in OpenCode provider"
+        )
+    configured = entry.get("models", {})
+    if not isinstance(configured, dict):
+        raise AgentProviderError("Invalid OpenCode model settings")
+    for item in (selected.profile.native_model, *models):
+        assert item is not None
+        options = configured.get(item.partition("/")[2], {})
+        if (
+            not isinstance(options, dict)
+            or set(options) - {"disabled", "name"}
+            or options.get("disabled", False) is not False
+        ):
+            raise AgentProviderError(
+                "Review failover cannot select a disabled model or custom provider mapping"
+            )
+
+
 def derive_opencode_inference(
     config: AgentProvidersConfig, *, environment: Mapping[str, str], api_key_env: str | None = None
 ) -> tuple[AgentProvidersConfig, str]:

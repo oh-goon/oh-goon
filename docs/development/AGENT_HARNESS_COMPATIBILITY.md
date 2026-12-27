@@ -45,10 +45,19 @@ OpenCode 2.1.2 and Pi 1.4.0 retain only the earlier scoped CLI observations.
 
 **Simplify** selection by leaving provider protocol and login with each
 [installed CLI](../AGENT_PROVIDERS.md#opencode-and-pi-campaign-defaults).
-**Remove** the free-model naming restriction. **Retain** the managed
+**Remove** the global free-model naming restriction. **Retain** the managed
 broker for explicit managed connections. A refusal never changes modes.
 The [isolation tests](../../backend/tests/unit/integrations/test_native_plan_isolation.py)
 cover the exact command, mounts and environment required for submission.
+
+**Retain** structured free-limit reporting for OpenCode 2.6.7. A live
+review-only continuation retained the original successful implementation
+and verification and stopped when both approved models refused. A separate
+live refusal carried a retry delay beyond the available campaign window.
+The [controlled switch cases](../../backend/tests/integration/services/test_agent_provider_failover.py)
+exercise clean settlement, source invalidation, exhaustion and redelivery.
+A CLI report alone cannot authorize failover. Pi and other provider error
+formats remain unqualified for this native signal.
 
 ## Supervised rollout · HUG-217 package 08
 

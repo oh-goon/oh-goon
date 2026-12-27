@@ -825,3 +825,57 @@ def test_codex_service_native_directory_overlap_rejects_before_any_executable_re
     )
     with pytest.raises(AgentProviderError, match="authentication home"):
         resolve_native_agent(config, "codex", "service", workspace=workspace, environment={})
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"settings": {"baseURL": "https://other.invalid"}},
+        {"models": {"second-free": {"modelID": "billed"}}},
+        {"models": {"second-free": {"disabled": True}}},
+        {"models": {"first-free": {"headers": {"X-Routing": "changed"}}}},
+        {"models": {"first-free": {"disabled": False}, "second-free": {"disabled": False}}},
+    ],
+)
+def test_approved_native_review_keeps_the_builtin_provider_and_actual_model_ids(
+    tmp_path: Path, override: dict
+):
+    import json
+
+    from oh_goon.runtime.agent_providers import require_native_review_catalog
+
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    config = tmp_path / ".config/opencode/opencode.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({"providers": {"opencode": override}}))
+    program = tmp_path / "opencode"
+    program.write_text("#!/bin/sh\\nexit 1\\n")
+    program.chmod(0o755)
+    catalog = tmp_path / "providers.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "native_agents": {"opencode": {"executable": str(program)}},
+                "native_profiles": {
+                    "test": {
+                        "backend": "bubblewrap",
+                        "allowed_agents": ["opencode"],
+                        "native_model": "opencode/first-free",
+                    }
+                },
+            }
+        )
+    )
+    native = resolve_native_agent(
+        load_agent_providers(catalog),
+        "opencode",
+        "test",
+        workspace=workspace,
+        environment={"HOME": str(tmp_path)},
+    )
+    if len(override.get("models", {})) == 2:
+        require_native_review_catalog(native, ("opencode/second-free",))
+    else:
+        with pytest.raises(AgentProviderError):
+            require_native_review_catalog(native, ("opencode/second-free",))

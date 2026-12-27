@@ -155,6 +155,12 @@ def supervised_preview(
     summary = None
     if step.task_summary and not is_private_pi_step(step):
         summary = redact_diagnostic_text(redact_host_secret_text(step, step.task_summary))[:256]
+    if campaign.native_routes:
+        return (
+            summary,
+            step.task_sha256,
+            tuple(route.profile.native_model or "" for route in campaign.native_routes),
+        )
     routes = campaign.provider_connections
     if not routes:
         if isinstance(step.workload, ResolvedProviderAgentWorkload):
@@ -183,6 +189,7 @@ def recovery_digest(
     caller: CallerInputFileIdentity | None,
     priority: SchedulingPriority,
     repository_goon: bool,
+    approved_routes: tuple[str, ...] | None = None,
 ) -> str:
     """Bind the immutable parts of a repair across authorized candidate edits.
 
@@ -190,6 +197,7 @@ def recovery_digest(
     the rest of the handoff source identity even when the repository bytes change.
     Only this digest is retained, never configuration bytes or credential values.
     """
+    routes = campaign.provider_routes if approved_routes is None else approved_routes
     root = repository.resolve(strict=True)
     # A Git checkout can acquire new top-level entries during an authorized apply.
     # Otherwise require the stricter ordinary subject identity, including root ctime.
@@ -207,7 +215,7 @@ def recovery_digest(
             **(
                 {"goal": campaign.goal.model_dump(mode="json")} if campaign.goal is not None else {}
             ),
-            **({"provider_routes": campaign.provider_routes} if campaign.provider_routes else {}),
+            **({"provider_routes": routes} if routes else {}),
             "caller": caller.model_dump(mode="json") if caller else None,
             "priority": priority.value,
             "repository_goon": repository_goon,

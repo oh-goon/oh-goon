@@ -554,6 +554,8 @@ def _native_observation_from_protocol(
     prepared: AgentHarnessInput,
     protocol: NativeAgentEvents,
     execution: NativeServiceExecutionEvidence | None = None,
+    *,
+    retry_after_ms: int | None = None,
 ) -> NativeAgentObservation:
     """Bind retained claims to the exact receiving Step without result authority."""
     assert step.workload.harness == "native"
@@ -570,6 +572,7 @@ def _native_observation_from_protocol(
         role=step.workload.role,
         events=protocol.observations,
         native_event_count=protocol.event_count,
+        retry_after_ms=retry_after_ms,
         omitted_observations=protocol.omitted_observations,
         settled=protocol.settled,
         failed=protocol.failed,
@@ -1217,6 +1220,9 @@ def execute_native_agent_step(
             prepared,
             NativeAgentEvents(events, "", settled, failed, count, omitted),
             service_execution,
+            retry_after_ms=parser.retry_after_ms
+            if parser and outcome.failure_kind == "native_free_limit_reported"
+            else None,
         )
         outcome = replace(outcome, observations=(*outcome.observations, observation))
         if execution_returncode == 0:

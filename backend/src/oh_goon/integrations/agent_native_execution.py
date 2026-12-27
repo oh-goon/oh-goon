@@ -813,6 +813,7 @@ class NativeAgentEventParser:
         self._observations: list[AgentHarnessObservation] = []
         self.reported_tool_activity = False
         self.reported_free_limit = False
+        self.retry_after_ms: int | None = None
         self._omitted = 0
         self._final_text = ""
         self._final_text_bytes = 0
@@ -981,6 +982,11 @@ class NativeAgentEventParser:
             except ValueError:
                 raise AgentProviderError("Invalid native Pi relay refusal") from None
             return
+        initial_error = self._event_count == 0 or (
+            self._event_count == 1 and self._last_kind == "step_start"
+        )
+        self.reported_free_limit = False
+        self.retry_after_ms = None
         self._event_count += 1
         self._last_kind = str(event_type)
         if self._agent == "opencode":
@@ -1030,9 +1036,16 @@ class NativeAgentEventParser:
                 quota = (
                     isinstance(error, dict)
                     and error.get("type") == "provider.free-limit"
+                    and type(error.get("status")) is int
                     and error.get("status") == 429
                 )
-                self.reported_free_limit |= quota
+                # Only a single, complete refusal before model output can select
+                # an alternate. Never shorten an invalid or excessive retry hint.
+                if quota and initial_error and isinstance(error, dict):
+                    delay = error.get("retryAfterMs")
+                    if delay is None or (type(delay) is int and 0 <= delay <= 604800000):
+                        self.reported_free_limit = True
+                        self.retry_after_ms = delay
                 self._observe("agent", "provider.free-limit (HTTP 429)" if quota else "error")
         elif self._agent == "pi":
             message = record.get("message")

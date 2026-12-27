@@ -737,6 +737,16 @@
             "title": "Repository Id",
             "type": "string"
           },
+          "review_reuse": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentReviewReuse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scope_identity": {
             "anyOf": [
               {
@@ -960,6 +970,29 @@
             "title": "Remaining Seconds",
             "type": "number"
           },
+          "retry_not_before": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Not Before"
+          },
+          "review_successor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Successor Id"
+          },
           "revision": {
             "minimum": 0.0,
             "title": "Revision",
@@ -1137,6 +1170,17 @@
             },
             "title": "Records",
             "type": "array"
+          },
+          "review_successor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Successor Id"
           },
           "supervision_stop_revision": {
             "anyOf": [
@@ -2851,7 +2895,15 @@
         "description": "Single-use successor selection under the original campaign decision.",
         "properties": {
           "failure": {
-            "$ref": "#/components/schemas/ProviderFailureEvidence"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderFailureEvidence"
+              },
+              {
+                "$ref": "#/components/schemas/NativeReviewRefusal"
+              }
+            ],
+            "title": "Failure"
           },
           "fleet_run_id": {
             "minLength": 1,
@@ -3335,6 +3387,52 @@
           "reviewed_paths"
         ],
         "title": "AgentReviewRecord",
+        "type": "object"
+      },
+      "AgentReviewReuse": {
+        "additionalProperties": false,
+        "description": "Explicit, single-use successor to a closed implementation campaign.",
+        "properties": {
+          "campaign_id": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "decision_id": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Decision Id",
+            "type": "string"
+          },
+          "implementation": {
+            "$ref": "#/components/schemas/AgentCampaignRunEvidence"
+          },
+          "refused_review": {
+            "$ref": "#/components/schemas/AgentCampaignRunEvidence"
+          },
+          "review_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Review Digest",
+            "type": "string"
+          },
+          "switch": {
+            "$ref": "#/components/schemas/AgentProviderSwitch"
+          },
+          "verification": {
+            "$ref": "#/components/schemas/AgentCampaignRunEvidence"
+          }
+        },
+        "required": [
+          "campaign_id",
+          "decision_id",
+          "implementation",
+          "verification",
+          "refused_review",
+          "review_digest",
+          "switch"
+        ],
+        "title": "AgentReviewReuse",
         "type": "object"
       },
       "AgentRunControl": {
@@ -21728,6 +21826,19 @@
             "title": "Profile",
             "type": "string"
           },
+          "retry_after_ms": {
+            "anyOf": [
+              {
+                "maximum": 604800000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After Ms"
+          },
           "role": {
             "enum": [
               "report",
@@ -21956,6 +22067,32 @@
           "omitted_characters"
         ],
         "title": "NativeFinalAdvisory",
+        "type": "object"
+      },
+      "NativeReviewRefusal": {
+        "additionalProperties": false,
+        "description": "The CLI reported a free limit. This makes no claim about provider billing.",
+        "properties": {
+          "acceptance": {
+            "const": "unknown",
+            "default": "unknown",
+            "title": "Acceptance",
+            "type": "string"
+          },
+          "kind": {
+            "const": "native_free_limit_reported",
+            "default": "native_free_limit_reported",
+            "title": "Kind",
+            "type": "string"
+          },
+          "origin": {
+            "const": "opencode",
+            "default": "opencode",
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "title": "NativeReviewRefusal",
         "type": "object"
       },
       "NativeRuntimeSliceEvidence": {

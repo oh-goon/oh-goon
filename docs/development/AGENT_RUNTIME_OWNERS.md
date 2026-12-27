@@ -659,7 +659,11 @@ The existing owners enforce these contracts:
   the [isolated CLI](EXECUTION_SUPERVISOR.md#native-cli-campaign-submissions).
   The harness owns its model protocol. A reported free-limit refusal
   (`NATIVE_REPORTED_FREE_LIMIT`) is an observation under unknown execution.
-  It cannot authorize retry, switch providers or establish billing or acceptance.
+  It never establishes billing or acceptance. The [review failover policy](../AGENT_PROVIDERS.md#retry-a-rate-limited-native-review)
+  binds explicit model approvals to a settled, tool-free review and its
+  original candidate. A native retry delay can only postpone eligibility.
+  The campaign writer checks the selection, its predecessor and physical
+  evidence again. Superseded attempts remain visible in the Journal.
 - **Mandatory frozen context.** For broker-managed native modes, the receiver supplies the original frozen
   task, complete selected Skill and exact qualified Hashmarks presentation to the
   existing broker. Every admitted model request receives those three inputs in a

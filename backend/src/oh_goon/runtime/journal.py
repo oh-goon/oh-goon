@@ -17,6 +17,7 @@ from oh_goon.core.agent_campaign_settlement import (
     regression_phase_context_error,
     regression_recovery,
     require_campaign_advancement,
+    review_reuse_for,
 )
 from oh_goon.core.agent_goal_settlement import goal_history_error
 from oh_goon.core.agent_provider_failover import (
@@ -380,6 +381,8 @@ class Journal:
                     latest.revision if latest else 0
                 ):
                     raise CampaignSupervisionStopped("Supervision changed before campaign approval")
+            if intent.review_reuse:
+                self._require_review_reuse(connection, view, intent)
             _require_free_campaign_run(connection, view, intent.campaign_id)
             self._facts.append_campaign(connection, intent)
             if recovery_digest is not None:
@@ -587,15 +590,59 @@ class Journal:
             if error := goal_history_error(current, details, now=utc_now() if resuming else None):
                 raise JournalConflict(error)
 
+    def _require_review_reuse(
+        self, connection: sqlite3.Connection, view: JournalReadView, intent: AgentCampaignIntent
+    ) -> None:
+        """Authorize one linked review at the writer cut. Never reopen the parent."""
+        reuse = intent.review_reuse
+        assert reuse is not None
+        parent = view.campaign(reuse.campaign_id)
+        try:
+            expected = review_reuse_for(
+                parent,
+                tuple(view.required_run_detail(p.fleet_run_id) for p in parent.phases),
+                intent.provider_routes[0],
+            )
+        except FleetPlanInvalid as exc:
+            raise JournalConflict(str(exc)) from exc
+        original = parent.intent
+        context = parent.phases[-1].context
+        if (
+            reuse != expected
+            or original is None
+            or intent.campaign_id != expected.switch.successor_run_id
+            or intent.original_execution_digest != original.original_execution_digest
+            or intent.repository_id != original.repository_id
+            or intent.budget != original.budget
+            or intent.write_roots != original.write_roots
+            or intent.initial_step_ids != parent.phases[-1].selected_step_ids
+            or (intent.candidate_identity, intent.scope_identity)
+            != (context.candidate_identity, context.scope_identity)
+            or intent.deadline_at <= reuse.switch.not_before
+        ):
+            raise JournalConflict("Review continuation differs from the accepted original scope")
+        self._require_campaign_recovery_cut(
+            connection, view, parent, reusing=expected.refused_review.fleet_run_id
+        )
+
     def _require_campaign_recovery_cut(
-        self, connection: sqlite3.Connection, view: JournalReadView, current: AgentCampaignReadback
+        self,
+        connection: sqlite3.Connection,
+        view: JournalReadView,
+        current: AgentCampaignReadback,
+        *,
+        reusing: str | None = None,
     ) -> None:
         """Prior work must be fully settled before transferring or using recovered control."""
         from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
         from oh_goon.runtime.execution.sqlite_lease import SQLiteExecutionLeaseStore
 
         intent = current.intent
-        if intent is None or not current.complete or utc_now() >= intent.deadline_at:
+        if (
+            intent is None
+            or not current.complete
+            or (reusing is None and utc_now() >= intent.deadline_at)
+        ):
             raise JournalConflict("Campaign intent is incomplete or its original deadline expired")
         if not current.phases and view.run_detail(current.campaign_id) is not None:
             raise JournalConflict("Initial campaign Run already exists without exact phase linkage")
@@ -627,8 +674,10 @@ class Journal:
                 )
             ):
                 raise JournalConflict("Campaign Run is cancelled, active or unresolved")
-            if regression_recovery(detail) is None and not provider_failure_can_resume(
-                current, detail
+            if (
+                run_id != reusing
+                and regression_recovery(detail) is None
+                and not provider_failure_can_resume(current, detail)
             ):
                 try:
                     completed_phase_steps(detail, target.plan)
@@ -889,7 +938,10 @@ class Journal:
                 and (
                     decision.next_phase
                     not in {"review", "adjudicate", "repair", "regression", "verification"}
-                    or decision.remaining_runs < minimum_phase_runs(decision.next_phase)
+                    or decision.remaining_runs
+                    < minimum_phase_runs(
+                        decision.next_phase, implement_first=intent.implement_first
+                    )
                 )
             ):
                 raise JournalConflict(
@@ -1026,6 +1078,10 @@ class Journal:
             )
         previous = current.records[-1].fact
         details = tuple(view.required_run_detail(phase.fleet_run_id) for phase in phases)
+        if intent.review_reuse and not phases:
+            self._require_review_reuse(connection, view, intent)
+            if utc_now() < intent.review_reuse.switch.not_before:
+                raise JournalConflict("Native review backoff has not elapsed")
         if error := provider_route_error(current, target):
             raise JournalConflict(error)
         if phases:

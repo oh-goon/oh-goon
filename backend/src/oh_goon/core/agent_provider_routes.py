@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
 from ipaddress import IPv6Address, ip_address
 from posixpath import normpath
 from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
+from pydantic import TypeAdapter
+
 from oh_goon.core.errors import FleetPlanInvalid
-from oh_goon.core.models.agent_providers import AgentConnection, AgentProvidersConfig
+from oh_goon.core.models.agent_providers import (
+    AgentConnection,
+    AgentProvidersConfig,
+    ResolvedNativeAgent,
+)
+from oh_goon.core.product_identity import stable_id
 
 MAX_FAILOVER_CONNECTIONS = 3
 
@@ -109,3 +118,50 @@ def validate_failover_connections(
                 "Alternate providers must preserve disclosure policy, protocol and limits"
             )
     return selected
+
+
+_FREE_ID = re.compile(r"opencode/[a-z0-9][a-z0-9.-]{0,100}-free")
+
+
+def native_route_digest(selected: ResolvedNativeAgent) -> str:
+    """Bind the entire resolved harness, including the account reference, without credentials."""
+    if (
+        selected.agent != "opencode"
+        or selected.connection is not None
+        or selected.profile.backend != "bubblewrap"
+        or selected.interactive
+        or selected.session is not None
+        or not _FREE_ID.fullmatch(selected.profile.native_model or "")
+    ):
+        raise FleetPlanInvalid("Review failover requires an explicit native OpenCode free model")
+    return stable_id(
+        "native-route", TypeAdapter(ResolvedNativeAgent).dump_python(selected, mode="json")
+    ).removeprefix("native-route-")
+
+
+def validate_native_review_models(alternates: tuple[str, ...], primary: str | None = None) -> None:
+    if type(alternates) is not tuple or not 1 <= len(alternates) <= MAX_FAILOVER_CONNECTIONS:
+        raise FleetPlanInvalid("Select one to three ordered free review alternatives")
+    if any(type(model) is not str or not _FREE_ID.fullmatch(model) for model in alternates):
+        raise FleetPlanInvalid("Only exact opencode/<model>-free review alternatives are eligible")
+    if len(set(alternates)) != len(alternates) or primary in alternates:
+        raise FleetPlanInvalid(
+            "Native review alternatives must be distinct from the original and each other"
+        )
+
+
+def native_review_routes(
+    primary: ResolvedNativeAgent | None,
+    alternates: tuple[str, ...],
+) -> tuple[ResolvedNativeAgent, ...]:
+    """Only operator-named models within the same native provider can be substituted."""
+    if primary is None:
+        raise FleetPlanInvalid("Native review alternatives require an explicit primary")
+    native_route_digest(primary)
+    validate_native_review_models(alternates, primary.profile.native_model)
+    routes = [primary]
+    for model in alternates:
+        routes.append(
+            replace(primary, profile=primary.profile.model_copy(update={"native_model": model}))
+        )
+    return tuple(routes)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import Generator
@@ -514,3 +515,222 @@ def test_restart_uses_only_the_committed_alternate_and_never_resends_to_primary(
         assert after.run_events(_CAMPAIGN).events == before.run_events(_CAMPAIGN).events
         assert len(after.run_details()) == 3
         assert len(case.primary.calls) == len(case.alternate.calls) == 1
+
+
+# The native OpenCode namespace has neither a shell nor Python. A standalone
+# protocol fixture exercises the real worker, filesystem and Journal, with
+# no model service, native credentials, or change to the sandbox.
+_NATIVE_REVIEW = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1],"--version")) {
+        puts("opencode v2.6.7");
+        return 0;
+    }
+    const char *role = "", *model = "";
+    for (int i=1;i+1<argc;i++) {
+        if (!strcmp(argv[i],"--agent")) role=argv[i+1];
+        if (!strcmp(argv[i],"--model")) model=argv[i+1];
+    }
+    static char input[1048577];
+    if (!fread(input,1,sizeof(input)-1,stdin) || !strstr(input,"Hashmarks")) return 5;
+    puts("{\"type\":\"step_start\"}");
+    if (!strcmp(role,"implementer")) {
+        if (strcmp(model,"opencode/first-free")) return 6;
+        FILE *out=fopen("src/status","wx");
+        if (!out) return 7;
+        fputs("ready\n",out);
+        fclose(out);
+        puts("{\"type\":\"text\",\"part\":{\"text\":\"implemented\",\"time\":{\"end\":1}}}");
+    } else {
+        if (access("src/status",F_OK)==0) return 8;
+        if (strcmp(model,"opencode/last-free")) {
+            puts("{\"type\":\"error\",\"error\":{\"type\":\"provider.free-limit\",\"status\":429,\"retryAfterMs\":1500}}");
+            return 1;
+        }
+        // Echo the exact simple fixture identifiers supplied by the controller.
+        const char *fields=strstr(input,"\"identity\":{");
+        if (!fields || !strstr(input,"repo/src/status")) return 9;
+        fields+=strlen("\"identity\":{");
+        if (!strchr(fields,'}')) return 10;
+        fputs("{\"type\":\"text\",\"part\":{\"text\":\"{",stdout);
+        while (*fields!='}') {
+            if (*fields=='"') putchar('\\');
+            putchar(*fields++);
+        }
+        puts(",\\\"schema\\\":\\\"oh-goon.agent-review/v1\\\",\\\"reviewed_paths\\\":[\\\"repo/src/status\\\",\\\"repo/verify\\\"],\\\"summary\\\":\\\"Checked verified candidate\\\",\\\"findings\\\":[],\\\"verdict\\\":\\\"CLEAN\\\"}\",\"time\":{\"end\":1}}}");
+    }
+    puts("{\"type\":\"step_finish\"}");
+    return 0;
+}
+"""
+
+
+@pytest.mark.parametrize("mode", ["closed", "automatic", "exhausted"])
+@pytest.mark.skipif(
+    not shutil.which("bwrap") or not shutil.which("cc"),
+    reason="native process fixture needs Bubblewrap and a C compiler",
+)
+def test_native_free_review_reuses_verified_candidate_without_repeating_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    from oh_goon.cli import main
+
+    home = tmp_path / "operator"
+    home.mkdir()
+    for name in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, path in {
+        "HOME": home,
+        "OH_GOON_DB": tmp_path / "state/runtime.db",
+        "OH_GOON_LEAGUE_FILE": tmp_path / "league.yml",
+        "OH_GOON_PROVIDERS_FILE": tmp_path / "providers.json",
+        "XDG_DATA_HOME": home / "data",
+        "XDG_CONFIG_HOME": home / "config",
+        "XDG_CACHE_HOME": home / "cache",
+        "XDG_STATE_HOME": home / "state",
+    }.items():
+        monkeypatch.setenv(name, str(path))
+    program = tmp_path / "native-fixture"
+    subprocess.run(
+        ["cc", "-x", "c", "-", "-o", str(program)],
+        input=_NATIVE_REVIEW.encode(),
+        check=True,
+        timeout=20,
+    )
+    repo = tmp_path / "targets/repo"
+    (repo / "src").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "verify").write_text("#!/bin/sh\ngrep -qx ready src/status\n")
+    (repo / "verify").chmod(0o755)
+    skill = tmp_path / "skills/task"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# Task\nCheck the status label.")
+    assert (
+        main(
+            [
+                "agent",
+                "setup",
+                "opencode",
+                "--profile",
+                "native",
+                "--executable",
+                str(program),
+                "--workspace-root",
+                str(repo.parent),
+                "--model",
+                "opencode/first-free",
+                "--no-input",
+            ]
+        )
+        == 0
+    )
+    workflow = tmp_path / "run.yml"
+    workflow.write_text(
+        yaml.safe_dump(
+            {
+                "version": 2,
+                "source": {"kind": "catalog-plan", "name": "agents/implement-review"},
+                "target": {"repository": str(repo)},
+                "inputs": {
+                    "repo": "local:repo",
+                    "skill": "local:skills/task",
+                    "verification_command": "verify",
+                    "goal": "Create the status label.",
+                },
+                "agent": {
+                    "implementation": "opencode",
+                    "profile": "native",
+                    "acceptance": "native-coding",
+                    "repository_root": str(repo.parent),
+                    "skill_root": ".",
+                },
+                "repair": {
+                    "review_passes": 1,
+                    "write_roots": ["src"],
+                    "timeout_seconds": 240,
+                    "step_timeout_seconds": 60,
+                },
+            }
+        )
+    )
+    assert main(["workflow", "prepare", str(workflow), "--register-target", "--no-input"]) == 0
+    capsys.readouterr()
+    base = ["run", str(workflow), "--authorize-repair", "--supervise-repair", "original", "--json"]
+    options = ["--failover-model", "opencode/second-free", "--failover-model", "opencode/last-free"]
+    resume = mode != "automatic"
+    if resume:
+        assert main(base) == 1
+        original = json.loads(capsys.readouterr().out)
+        assert original["stop_reason"] == "review_incomplete"
+        assert original["campaign"]["operator"]["retry_not_before"]
+        assert (
+            original["campaign"]["runs"][-1]["recorded_steps"][0]["failure_kind"]
+            == "native_free_limit_reported"
+        )
+        options.insert(0, "--resume-review")
+        (repo / "src/status").write_text("different\n")
+        assert main(base + options) != 0
+        capsys.readouterr()
+        (repo / "src/status").write_text("ready\n")
+    if mode == "exhausted":
+        assert main(base + options[:3]) == 1
+        stopped = json.loads(capsys.readouterr().out)
+        assert stopped["stop_reason"] == "review_incomplete"
+        base[4] = stopped["repair_id"]
+        options = [options[0], *options[3:]]
+    code = main(base + options)
+    output = capsys.readouterr()
+    data = json.loads(output.out)
+    assert code == 0, (
+        data.get("stop_reason"),
+        data.get("code"),
+        data.get("message"),
+        output.err[-350:],
+    )
+    assert data["campaign"]["result"] == "converged"
+    rows = data["campaign"]["runs"]
+    assert [row["phase"] for row in rows] == (
+        ["review"]
+        if mode == "exhausted"
+        else ["review", "review"]
+        if resume
+        else ["implementation", "verification", "review", "review", "review"]
+    )
+    if mode != "exhausted":
+        assert rows[-2]["outcome"] == "ATTENTION_REQUIRED"
+    assert rows[-1]["outcome"] == "SUCCESS"
+    assert len({row["candidate_identity"] for row in rows if row["phase"] != "implementation"}) == 1
+    if resume:
+        linked = data["campaign"]["review_reuse"]
+        assert (
+            linked["decision_id"]
+            == (stopped if mode == "exhausted" else original)["committed_decision_id"]
+        )
+        assert [
+            linked[key]["fleet_run_id"]
+            for key in ("implementation", "verification", "refused_review")
+        ] == [
+            *original["admitted_run_ids"][:2],
+            (stopped if mode == "exhausted" else original)["admitted_run_ids"][-1],
+        ]
+        assert main([*base[:4], "original", "--json"]) == 1
+        assert (
+            json.loads(capsys.readouterr().out)["committed_decision_id"]
+            == original["committed_decision_id"]
+        )
+    assert main(base + options) == 0
+    replay = json.loads(capsys.readouterr().out)
+    assert replay["admitted_run_ids"] == data["admitted_run_ids"]
+    assert replay["committed_decision_id"] == data["committed_decision_id"]
+    # A duplicate caller cannot use a different model order to create a second successor.
+    assert main(base + [*options[:-1], "opencode/changed-free"]) != 0
+    capsys.readouterr()
+    assert main(base + options) == 0
+    assert json.loads(capsys.readouterr().out)["admitted_run_ids"] == data["admitted_run_ids"]

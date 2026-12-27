@@ -272,12 +272,29 @@ def _campaign_preview(args: argparse.Namespace) -> dict[str, Any] | None:
         raise FleetPlanInvalid(
             "Failover requires supervised repair and distinct direct provider profiles"
         )
+    models = getattr(args, "failover_model", None) or []
+    resume = getattr(args, "resume_review", False)
+    if (models or resume) and (
+        not identities
+        or not models
+        or not agent
+        or agent.implementation != "opencode"
+        or alternatives
+    ):
+        raise FleetPlanInvalid(
+            "Review failover requires a supervised native OpenCode campaign and explicit free alternatives"
+        )
+    if models:
+        from oh_goon.core.agent_provider_routes import validate_native_review_models
+
+        validate_native_review_models(tuple(models), agent.native_model if agent else None)
     if repair is None:
         return None
     objective = args._selected_inputs.get("goal") if repair.milestones is not None else None
     return {
         "campaign_id": identities[0] if identities else None,
-        "supervision_required": repair.milestones is not None or bool(alternatives),
+        "supervision_required": repair.milestones is not None or bool(alternatives or models),
+        **({"failover_models": models, "resume_review": resume} if models else {}),
         "objective_sha256": hashlib.sha256(objective.encode("utf-8")).hexdigest()
         if isinstance(objective, str)
         else None,
@@ -404,6 +421,8 @@ def _print_current_target_preview(report: dict[str, Any]) -> None:
             print("  Requires --supervise-repair CAMPAIGN_ID")
         if campaign["objective_sha256"]:
             print(f"  Goal SHA-256: {campaign['objective_sha256']}")
+        for model in campaign.get("failover_models", []):
+            print(f"  Approved alternate review model: {model}")
         for index, route in enumerate(campaign["failover_providers"], 1):
             print(
                 f"  Alternate recipient {index}: {route['provider']}:{route['profile']} (unverified)"

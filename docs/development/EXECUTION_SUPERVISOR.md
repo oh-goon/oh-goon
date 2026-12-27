@@ -27,6 +27,19 @@ workspace and deny tools. Apply, Git, Hashmarks and verification keep their
 own isolated filesystem and network policies without account access.
 A model response cannot settle the Step without exit and cleanup evidence.
 
+## Review-only recovery
+
+The existing supervised campaign owner commits a model switch before
+admitting its exact successor. The Step owner records bounded OpenCode
+refusal and retry timing facts. It never authorizes another process.
+The [selection policy](../AGENT_PROVIDERS.md#retry-a-rate-limited-native-review)
+requires a fresh disclosure approval for a closed campaign. A deterministic
+successor ID binds that approval to one terminal decision. Journal admission
+revalidates the original successful implementation and verifier, the
+failure, current effects and the exact review identity. The successor
+cannot select any phase except review. Its deadline grants no additional
+time to the parent or permission to write.
+
 ## Detached Runs and native observation
 
 Agents and operators must use these native lifecycle interfaces instead of

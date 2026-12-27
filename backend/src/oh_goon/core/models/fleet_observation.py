@@ -193,6 +193,9 @@ class NativeAgentObservation(ImmutableModel):
     role: Literal["report", "review", "adjudication", "proposal"]
     events: tuple[AgentHarnessObservation, ...] = Field(default=(), max_length=128)
     native_event_count: int = Field(ge=0)
+    retry_after_ms: int | None = Field(
+        default=None, ge=0, le=604800000, strict=True, exclude_if=lambda value: value is None
+    )
     omitted_observations: int = Field(default=0, ge=0)
     settled: bool
     failed: bool
@@ -203,6 +206,10 @@ class NativeAgentObservation(ImmutableModel):
 
     @model_validator(mode="after")
     def native_service_execution_owner(self) -> NativeAgentObservation:
+        if self.retry_after_ms is not None and (
+            self.agent != "opencode" or self.settled or not self.failed
+        ):
+            raise ValueError("A native retry delay requires a failed OpenCode submission")
         if self.execution is not None and self.agent != "codex":
             raise ValueError("Codex service execution evidence requires the Codex harness")
         return self

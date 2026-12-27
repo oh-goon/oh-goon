@@ -208,6 +208,14 @@ def provider_connection_digest(connection: AgentConnection) -> str:
     )
 
 
+class NativeReviewRefusal(ImmutableModel):
+    """The CLI reported a free limit. This makes no claim about provider billing."""
+
+    kind: Literal["native_free_limit_reported"] = "native_free_limit_reported"
+    origin: Literal["opencode"] = "opencode"
+    acceptance: Literal["unknown"] = "unknown"
+
+
 class AgentProviderSwitch(ImmutableModel):
     """Single-use successor selection under the original campaign decision."""
 
@@ -215,7 +223,7 @@ class AgentProviderSwitch(ImmutableModel):
     operation_id: str = Field(min_length=1)
     step_id: str = Field(min_length=1)
     physical_execution_id: str = Field(min_length=1)
-    failure: ProviderFailureEvidence
+    failure: ProviderFailureEvidence | NativeReviewRefusal
     from_digest: ProviderRouteDigest
     to_digest: ProviderRouteDigest
     successor_run_id: str = Field(min_length=1, max_length=160)
@@ -225,13 +233,31 @@ class AgentProviderSwitch(ImmutableModel):
     def require_distinct_successor(self) -> AgentProviderSwitch:
         if self.fleet_run_id == self.successor_run_id or self.from_digest == self.to_digest:
             raise ValueError("A provider switch requires a new Run and a different route")
-        if (
+        if isinstance(self.failure, ProviderFailureEvidence) and (
             self.failure.kind not in {"pre_send_unavailable", "transient_refusal"}
             or self.failure.multiple_requests
             or self.failure.tool_effects != "not_applicable"
         ):
             raise ValueError("A provider switch requires one unambiguous tool-free refusal")
         return self
+
+
+class AgentCampaignRunEvidence(ImmutableModel):
+    fleet_run_id: str = Field(min_length=1)
+    terminal_sequence: int = Field(ge=1)
+    operation_ids: tuple[str, ...] = ()
+
+
+class AgentReviewReuse(ImmutableModel):
+    """Explicit, single-use successor to a closed implementation campaign."""
+
+    campaign_id: str = Field(min_length=1, max_length=160)
+    decision_id: str = Field(min_length=1, max_length=160)
+    implementation: AgentCampaignRunEvidence
+    verification: AgentCampaignRunEvidence
+    refused_review: AgentCampaignRunEvidence
+    review_digest: ProviderRouteDigest
+    switch: AgentProviderSwitch
 
 
 class AgentCampaignIntent(ImmutableModel):
@@ -246,6 +272,9 @@ class AgentCampaignIntent(ImmutableModel):
     maximum_runs: int = Field(ge=1, le=160)
     deadline_at: AwareDatetime
     milestone: MilestoneBinding | None = Field(default=None, exclude_if=lambda value: value is None)
+    review_reuse: AgentReviewReuse | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     initial_phase: str = Field(min_length=1)
     initial_step_ids: tuple[str, ...] = Field(min_length=1)
     goal: AgentGoalIntent | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -269,7 +298,11 @@ class AgentCampaignIntent(ImmutableModel):
     def final_phase(self) -> str:
         from oh_goon.core.agent_review_plan import campaign_order
 
-        return campaign_order(implement_first=self.initial_phase == "implementation")[-1]
+        return campaign_order(implement_first=self.implement_first)[-1]
+
+    @property
+    def implement_first(self) -> bool:
+        return self.initial_phase == "implementation" or self.review_reuse is not None
 
     @model_validator(mode="after")
     def validate_provider_routes(self) -> AgentCampaignIntent:
@@ -282,10 +315,24 @@ class AgentCampaignIntent(ImmutableModel):
             or not self.write_roots
         ):
             raise ValueError("Goal campaigns must start with the entire admitted baseline")
+        reuse = self.review_reuse
+        if reuse and (
+            self.initial_phase != "review"
+            or self.goal
+            or self.milestone
+            or not self.provider_routes
+            or self.maximum_runs != len(self.provider_routes)
+            or reuse.switch.successor_run_id != self.campaign_id
+            or reuse.switch.fleet_run_id != reuse.refused_review.fleet_run_id
+            or not isinstance(reuse.switch.failure, NativeReviewRefusal)
+            or reuse.switch.to_digest != self.provider_routes[0]
+            or reuse.switch.from_digest in self.provider_routes
+        ):
+            raise ValueError("A review continuation must select the approved fresh review only")
         if self.provider_routes and (
-            len(self.provider_routes) < 2
+            (not reuse and len(self.provider_routes) < 2)
             or len(set(self.provider_routes)) != len(self.provider_routes)
-            or (self.goal is None and self.initial_phase != "review")
+            or (self.goal is None and self.initial_phase not in ("review", "implementation"))
         ):
             raise ValueError("Failover requires a phased campaign and distinct ordered providers")
         return self
@@ -301,12 +348,6 @@ class AgentCampaignPhase(ImmutableModel):
     context: AgentRepairContext
     execution_digest: str = Field(min_length=1)
     selected_step_ids: tuple[str, ...] = Field(min_length=1)
-
-
-class AgentCampaignRunEvidence(ImmutableModel):
-    fleet_run_id: str = Field(min_length=1)
-    terminal_sequence: int = Field(ge=1)
-    operation_ids: tuple[str, ...] = ()
 
 
 class AgentRegressionFeedbackReference(ImmutableModel):
@@ -429,6 +470,7 @@ class AgentCampaignReadback(ImmutableModel):
 
     campaign_id: str
     journal_revision: int = Field(ge=0)
+    review_successor_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     records: tuple[AgentCampaignRecord, ...]
     complete: bool = True
     controller_revision: int | None = Field(

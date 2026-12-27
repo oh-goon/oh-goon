@@ -33,6 +33,7 @@ def project_agent_campaign(
     """
     if journal_revision is None and campaign is not None:
         journal_revision = campaign.journal_revision
+    intent = campaign.intent if campaign else None
     members = []
     for detail in details:
         target = detail.run.target
@@ -95,6 +96,7 @@ def project_agent_campaign(
                         if step.teardown is not None
                         else None,
                         "blocking_cause": step.reason if step.status == "SKIPPED" else None,
+                        **({"failure_kind": step.failure_kind} if step.failure_kind else {}),
                         "native_observations": [
                             {
                                 **observation.model_dump(mode="json", exclude={"events"}),
@@ -448,6 +450,11 @@ def project_agent_campaign(
         "adjudications": adjudications,
         "repair_attempts": repairs,
         "verification": verification,
+        **(
+            {"review_reuse": intent.review_reuse.model_dump(mode="json")}
+            if intent and intent.review_reuse
+            else {}
+        ),
         "claim_authority": "Review and adjudication records are source-bound Agent claims; Step results retain execution authority",
         "continuation_authority": "Read-only projection; a fresh authorized invocation is required",
     }
