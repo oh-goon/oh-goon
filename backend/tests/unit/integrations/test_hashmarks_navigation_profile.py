@@ -66,7 +66,7 @@ def test_native_profiles_bind_scope_symbols_and_preserve_source(
     assert before == {path.name: path.read_bytes() for path in root.iterdir()}
 
 
-def test_typescript_preserves_unreported_capabilities_and_unknown_negative_evidence(
+def test_typescript_preserves_native_capability_limits_and_unknown_negative_evidence(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "repo"
@@ -78,9 +78,10 @@ def test_typescript_preserves_unreported_capabilities_and_unknown_negative_evide
     assert profile["selection"]["limit"] == 8
     assert [row["target"] for row in profile["targets"]] == ["view.ts::render"]
     assert profile["targets"][0]["dimensions"]["verifier_file_count"] == 0
-    # These are absent from this released packet; the consumer supplies no inferred capability.
-    assert "language" not in profile["targets"][0]
-    assert "call_analysis" not in profile["targets"][0]["coverage"]
+    target = profile["targets"][0]
+    assert target["language"] == "typescript"
+    assert target["coverage"]["call_analysis"] == "unavailable"
+    assert profile["coverage"]["languages"][0]["builtin_call_extraction"] == "not-emitted"
     assert profile["negative_evidence_admissible"] is False
     assert observed["presentation"] == present_repository_evidence(profile, format="compact")
 
@@ -279,3 +280,19 @@ def test_navigation_transport_rejects_disagreement_in_automatic_sample(
     presentation = present_repository_evidence(profile, format="compact")
     with pytest.raises(ValueError):
         _validate_navigation_profile(profile, presentation, path="alpha.py", limit=2)
+
+
+@pytest.mark.parametrize("changed", ["generation", "workspace_fingerprint"])
+def test_navigation_rejects_parse_counts_from_another_index(tmp_path, monkeypatch, changed):
+    root = _repository(tmp_path / "repo")
+    assert observe_repository_navigation(root, overlap=True)["repository_parse_errors"] == 0
+    status = RepositoryIndex.status
+
+    def stale(index):
+        observed = status(index)
+        observed[changed] = -1 if changed == "generation" else "stale"
+        return observed
+
+    monkeypatch.setattr(RepositoryIndex, "status", stale)
+    with pytest.raises(ValueError, match="Navigation and index observations differ"):
+        observe_repository_navigation(root, overlap=True)

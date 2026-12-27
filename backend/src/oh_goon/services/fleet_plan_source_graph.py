@@ -15,6 +15,7 @@ from oh_goon.core.models.fleet_plan import (
     ExtensionPlanStep,
     PlanStep,
     PreCommitPlanStep,
+    RequiredEnvVariable,
 )
 from oh_goon.core.models.git_sources import LocalApplicationSource, LockedExecutionSource
 from oh_goon.core.path_authority import ContainedPathSpace, canonical_path, navigation_path
@@ -64,6 +65,33 @@ class FleetPlanSourceGraph:
 
     def projects(self) -> tuple[CapturedProject, ...]:
         return tuple(node.project for node in self._nodes.values() if node.project is not None)
+
+    def acceptance_profiles(self, selected: str) -> tuple[str, ...]:
+        """Declared acceptance_profile defaults across the authoring graph.
+
+        Preparation must authorize every profile a Goon may bind through
+        its own default, not only the caller's agent.acceptance.
+        """
+        from oh_goon.core.models.fleet_plan_composition import PlanInputType
+
+        profiles = {selected}
+        for node in self._nodes.values():
+            for definition in node.compiled.inputs:
+                if (
+                    definition.input_type is PlanInputType.ACCEPTANCE_PROFILE
+                    and isinstance(definition.default, str)
+                    and definition.default
+                ):
+                    profiles.add(definition.default)
+        return tuple(sorted(profiles))
+
+    def required_env_variables(self) -> tuple[RequiredEnvVariable, ...]:
+        """Unique `requires.env` declarations across the authoring graph."""
+        seen: dict[str, RequiredEnvVariable] = {}
+        for node in self._nodes.values():
+            for variable in node.compiled.requires_env:
+                seen.setdefault(variable.name, variable)
+        return tuple(seen.values())
 
     def immutable_source_closure_identity(self) -> str:
         """Digest the already-analyzed original Plan + every imported Goon.
@@ -174,7 +202,10 @@ class FleetPlanSourceGraph:
         walk(self.root, "", None)
         if not agent_steps:
             raise FleetPlanInvalid("Agent selection requires authored Agent Steps")
-        if any((step.harness == "native") != native_selected for step in agent_steps):
+        if any(
+            step.harness != "selected" and (step.harness == "native") != native_selected
+            for step in agent_steps
+        ):
             raise FleetPlanInvalid(
                 "Selected native/provider agent differs from the authored harness"
             )
@@ -208,6 +239,12 @@ class FleetPlanSourceGraph:
                 "Source-only agent selection requires recipient-free read-only local-search; "
                 "model harnesses require an explicit model_profile or native selection"
             )
+        if not owners:
+            written = False
+            for agent in agent_steps:
+                if written and agent.role == "review":
+                    raise FleetPlanInvalid("Post-edit review requires a fresh campaign phase")
+                written |= agent.requested_effects.repository_access == "write"
         if require_review_phases is False and owners:
             raise FleetPlanInvalid(
                 "Authored bounded repair phases require the repair selection group"

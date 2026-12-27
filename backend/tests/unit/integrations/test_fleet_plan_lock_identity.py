@@ -35,7 +35,8 @@ def test_direct_step_runtime_uses_full_admitted_lock_identity(tmp_path: Path, mo
         stdout = ""
         stderr = ""
 
-        def __init__(self, repository, runtime, observer):
+        def __init__(self, repository, runtime, observer, *, direct_artifact_retention):
+            assert direct_artifact_retention == {}
             self.runtime = runtime
 
         def run_direct(self, step, *, imported_reason=None):

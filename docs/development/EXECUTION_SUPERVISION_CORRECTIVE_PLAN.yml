@@ -1,0 +1,163 @@
+schema_version: oh-goon.implementation-plan/v1
+kind: implementation
+plan_id: execution-supervision-corrective
+revision: 1
+objective: >-
+  Make OH-Goon own detachment, supervision, run discoverability and
+  progress observation for native Runs, so agents submit work, disconnect,
+  reconnect, observe and recover without external shell supervision.
+requirements:
+  - id: R-R01
+    statement: Canonical run identity, liveness, progress and deadlines are auditable from native surfaces.
+    acceptance: Audit recorded mapping each concept to its existing owner.
+  - id: R-R02
+    statement: Native detached execution survives caller termination for single Runs, reusing the existing systemd detachment owner.
+    acceptance: A detached Run completes after the admitting terminal closes; admission reports service status, not execution success.
+  - id: R-R03
+    statement: A run ID is obtainable immediately after admission without waiting for completion.
+    acceptance: Detached admission returns a durable discovery handle; timeline --last or equivalent resolves the admitted Run.
+  - id: R-R04
+    statement: Execution phases are observable without temporary-file polling.
+    acceptance: runs timeline --follow (or equivalent) shows phase progression for a live Run.
+  - id: R-R05
+    statement: Interrupted runs reconcile to an accurate terminal state with repository effect settlement.
+    acceptance: Interrupted Run settles as interrupted/cancelled; uncertain effects quarantine and require evidence-bound acknowledgement.
+  - id: R-R06
+    statement: Recovered candidates bind to verification evidence without rewriting execution history.
+    acceptance: Candidate acceptance and Run outcome remain separate facts; recovered candidates are verified before acceptance.
+  - id: R-R07
+    statement: Agents discover and use native lifecycle interfaces.
+    acceptance: Operator guidance documents detach, discovery, follow, reconcile and quarantine flows.
+  - id: R-R08
+    statement: A real milestone executes using only native lifecycle interfaces.
+    acceptance: A milestone is admitted detached, observed, and closed with verified evidence and no external supervision.
+phases:
+  - id: R01
+    title: Audit current execution and supervision
+    owner: backend execution owners
+    timeout_seconds: 3600
+    verification: Audit recorded; focused inspection evidence recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [run identity, liveness, progress, deadlines]
+    non_scope: [new authorities]
+    stop_conditions: [owner not identifiable]
+    tasks:
+      - id: R01.1
+        title: Map run identity, liveness, progress and deadline owners
+        requirement_ids: [R-R01]
+        acceptance: Each concept mapped to an existing native owner or recorded as missing.
+  - id: R02
+    title: Native detachment for single Runs
+    owner: backend CLI and loop owners
+    depends_on: [R01]
+    timeout_seconds: 7200
+    verification: Focused detachment tests pass; detached Run survives caller termination in a disposable test.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [run --detach via existing systemd unit owner]
+    non_scope: [new daemon, second supervisor]
+    stop_conditions: [systemd unavailable; fail closed instead of foreground fallback]
+    tasks:
+      - id: R02.1
+        title: Admit single Runs under a systemd --user unit
+        requirement_ids: [R-R02]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Detached admission returns immediately with unit identity; Run completes after terminal closure; refusal without systemd-run.
+  - id: R03
+    title: Immediate run discoverability
+    owner: backend CLI and timeline owners
+    depends_on: [R02]
+    timeout_seconds: 3600
+    verification: Focused tests pass; admitted Run resolvable by discovery handle before completion.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [admission discovery handle, timeline --last]
+    non_scope: [new event store]
+    stop_conditions: [Run identity not durable at admission]
+    tasks:
+      - id: R03.1
+        title: Return a durable discovery handle at detached admission
+        requirement_ids: [R-R03]
+        execution: {kind: plan, name: agents/native-coding}
+        acceptance: Caller obtains run identity or a resolvable handle without waiting for completion.
+  - id: R04
+    title: Native progress observation
+    owner: backend timeline owners
+    depends_on: [R03]
+    timeout_seconds: 3600
+    verification: Focused timeline tests pass; live Run phases visible via follow.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [runs timeline --follow]
+    non_scope: [custom polling framework]
+    stop_conditions: [follow cannot bind to live Run]
+    tasks:
+      - id: R04.1
+        title: Prove follow observation binds to live Runs
+        requirement_ids: [R-R04]
+        acceptance: Phase progression observable through timeline follow without temporary files.
+  - id: R05
+    title: Interrupted run reconciliation
+    owner: backend reconciliation owners
+    depends_on: [R01]
+    timeout_seconds: 3600
+    verification: Focused reconciliation tests pass; interrupted Run settles accurately.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [runs reconcile, effect quarantine]
+    non_scope: [automatic replay of uncertain effects]
+    stop_conditions: [terminal state cannot be proven]
+    tasks:
+      - id: R05.1
+        title: Qualify interrupted settlement and quarantine acknowledgement evidence
+        requirement_ids: [R-R05]
+        acceptance: Interrupted Runs settle as interrupted; quarantine acknowledgement requires repository-state and candidate evidence.
+  - id: R06
+    title: Candidate recovery binding
+    owner: backend campaign plan owners
+    depends_on: [R05]
+    timeout_seconds: 3600
+    verification: Focused tests pass; recovered candidate acceptance stays separate from Run outcome.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [recovered candidate evidence binding]
+    non_scope: [rewriting execution history]
+    stop_conditions: [candidate identity not bindable]
+    tasks:
+      - id: R06.1
+        title: Bind recovered candidates to verification evidence
+        requirement_ids: [R-R06]
+        acceptance: Recovered candidate verified before acceptance; interrupted Run outcome preserved.
+  - id: R07
+    title: Agent usage guidance
+    owner: backend documentation owners
+    depends_on: [R02, R03, R04]
+    timeout_seconds: 3600
+    verification: Focused documentation tests pass; guidance reviewed against implemented commands with recorded evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [operator guidance for native lifecycle]
+    non_scope: [new frameworks]
+    stop_conditions: [guidance contradicts implementation]
+    tasks:
+      - id: R07.1
+        title: Document native detach, discovery, follow and recovery flows
+        requirement_ids: [R-R07]
+        acceptance: Guidance names only implemented commands and their refusal behavior.
+  - id: R08
+    title: Independent dogfood qualification
+    owner: backend execution owners
+    depends_on: [R02, R03, R04, R05, R06, R07]
+    timeout_seconds: 7200
+    verification: Real milestone closed using only native lifecycle interfaces with verified evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [end-to-end native lifecycle qualification]
+    non_scope: [full qualification]
+    stop_conditions: [external supervision required]
+    tasks:
+      - id: R08.1
+        title: Execute a real milestone detached with native observation
+        requirement_ids: [R-R08]
+        acceptance: Milestone admitted detached, observed via timeline, closed with verified evidence.

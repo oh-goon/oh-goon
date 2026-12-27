@@ -1,4 +1,4 @@
-"""The released producer observes one captured repository for the guided UI."""
+"""The released producer observes one repository for exploration and checks."""
 
 from __future__ import annotations
 
@@ -241,6 +241,7 @@ def _validate_navigation_profile(
     path: str | None = None,
     targets: Sequence[str] | None = None,
     limit: int | None = None,
+    overlap: bool = False,
 ) -> dict[str, Any]:
     """Check request and transport binding; the loaded producer owns measurements."""
     from hashmarks.evidence_presentation_conformance import validate_evidence_presentation
@@ -257,7 +258,11 @@ def _validate_navigation_profile(
     ):
         raise ValueError("Navigation evidence differs from the loaded observer authority")
     bounds = packet.get("bounds")
-    if not isinstance(bounds, dict) or bounds.get("overlap") is not False or "overlap" in packet:
+    if (
+        not isinstance(bounds, dict)
+        or bounds.get("overlap") is not overlap
+        or ("overlap" in packet) != overlap
+    ):
         raise ValueError("Navigation evidence differs from the requested bounds")
     freshness = packet.get("freshness")
     if (
@@ -287,17 +292,18 @@ def _navigation_profile(
     path: str | None = None,
     targets: Sequence[str] | None = None,
     limit: int | None = None,
+    overlap: bool = False,
 ) -> dict[str, Any]:
     from hashmarks.evidence_presentation import present_repository_evidence
 
     request = _navigation_request(path=path, targets=targets, limit=limit)
     producer = require_loaded_hashmarks_runtime()
     try:
-        profile = native.structure.navigation_profile(**request, overlap=False)
+        profile = native.structure.navigation_profile(**request, overlap=overlap)
     except (KeyError, PermissionError) as exc:
         raise ValueError("Requested navigation source is unavailable") from exc
     presentation = present_repository_evidence(profile, format="compact")
-    _validate_navigation_profile(profile, presentation, **request)
+    _validate_navigation_profile(profile, presentation, **request, overlap=overlap)
     if require_loaded_hashmarks_runtime() != producer:
         raise ValueError("Repository navigation producer changed during observation")
     return {"producer_identity": producer, "profile": profile, "presentation": presentation}
@@ -309,6 +315,7 @@ def observe_repository_navigation(
     path: str | None = None,
     targets: Sequence[str] | None = None,
     limit: int | None = None,
+    overlap: bool = False,
 ) -> dict[str, Any]:
     """Observe bounded native navigation against the caller's captured source."""
     request = _navigation_request(path=path, targets=targets, limit=limit)
@@ -317,7 +324,19 @@ def observe_repository_navigation(
         with repository_evidence_scope(
             root, state_dir=state / "index", artifact_db=state / "artifacts.sqlite3"
         ) as scope:
-            result = _navigation_profile(scope.native, **request)
+            result = _navigation_profile(scope.native, **request, overlap=overlap)
+            if overlap:
+                # The overlap sample omits files that failed to parse. The
+                # index already counted them during this profile's single sync.
+                status = scope.native.index.status()
+                profile = result["profile"]
+                if (
+                    status.get("generation") != profile["freshness"].get("generation")
+                    or profile["repository_identity"]
+                    != f"sha256:{status.get('workspace_fingerprint')}"
+                ):
+                    raise ValueError("Navigation and index observations differ")
+                result["repository_parse_errors"] = status.get("parse_errors")
             scope.verify_policy()
     if require_loaded_hashmarks_runtime() != result["producer_identity"]:
         raise ValueError("Repository navigation producer changed during observation")

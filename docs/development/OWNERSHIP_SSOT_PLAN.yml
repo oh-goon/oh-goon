@@ -1,0 +1,161 @@
+schema_version: oh-goon.implementation-plan/v1
+kind: implementation
+plan_id: ownership-ssot
+revision: 1
+objective: >-
+  One authoritative owner per execution fact and one canonical
+  implementation per capability, with directional dependency flow
+  from consumers toward capability owners.
+requirements:
+  - id: R-S01
+    statement: Every relevant execution fact has an identifiable authoritative owner.
+    acceptance: Audit recorded with competing interpretations identified from source.
+  - id: R-S02
+    statement: B02 is corrected at its canonical owner without a duplicated fallback.
+    acceptance: logs consumes the shared handoff projection; raw output availability represented accurately.
+  - id: R-S03
+    statement: Execution information flows from authoritative facts through canonical interpretation to presentation.
+    acceptance: Consumers do not define execution truth; no command-to-command dependencies.
+  - id: R-S04
+    statement: Methods are replaceable within their owning responsibility.
+    acceptance: Representative changes stay localized to owner and contract consumers.
+  - id: R-S05
+    statement: A new consumer can reuse canonical facts without duplicated interpretation.
+    acceptance: Extension exercise passes with no duplicated failure, liveness or output logic.
+  - id: R-S06
+    statement: Ownership violations are removed; one implementation per capability remains.
+    acceptance: Duplicated interpretation and fallback logic eliminated.
+  - id: R-S07
+    statement: Verification happens at the canonical owner, with consumers verified for selection and presentation.
+    acceptance: Owner tests and consumer tests cover running, settled, failed and missing-output states.
+  - id: R-S08
+    statement: Independent review confirms understandability, extensibility and single ownership.
+    acceptance: Concrete findings recorded; established deficiencies corrected.
+phases:
+  - id: S01
+    title: Audit authoritative facts and dependency flow
+    owner: backend architecture owners
+    timeout_seconds: 3600
+    verification: Audit recorded with focused inspection evidence.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [explain, logs, timeline, list, HTML, Game Tape, output retrieval]
+    non_scope: [implementation]
+    stop_conditions: [owner unidentifiable]
+    tasks:
+      - id: S01.1
+        title: Map facts to authoritative owners and consumers
+        requirement_ids: [R-S01]
+        acceptance: Duplicated interpretation and fallback logic identified from source.
+  - id: S02
+    title: Correct B02 at its canonical owner
+    owner: backend readback owners
+    depends_on: [S01]
+    timeout_seconds: 3600
+    verification: Focused logs and projection tests pass.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [runs logs durable fallback via handoff projection]
+    non_scope: [new log store, raw log persistence]
+    stop_conditions: [durable identity insufficient]
+    tasks:
+      - id: S02.1
+        title: Consume canonical failure facts in runs logs
+        requirement_ids: [R-S02]
+        acceptance: No duplicated fallback interpretation; raw availability represented accurately.
+  - id: S03
+    title: Establish directional execution information flow
+    owner: backend architecture owners
+    depends_on: [S02]
+    timeout_seconds: 3600
+    verification: Flow recorded; focused inspection recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [projection contracts]
+    non_scope: [universal service]
+    stop_conditions: [circular ownership found]
+    tasks:
+      - id: S03.1
+        title: Confirm presentation consumes canonical projections only
+        requirement_ids: [R-S03]
+        acceptance: No competing execution state or command-to-command dependency.
+  - id: S04
+    title: Verify method replaceability
+    owner: backend architecture owners
+    depends_on: [S03]
+    timeout_seconds: 3600
+    verification: Replaceability recorded for representative owners.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [harness invocation, output retrieval, failure classification, timeline, detach]
+    non_scope: [extension frameworks]
+    stop_conditions: [change forces unrelated edits]
+    tasks:
+      - id: S04.1
+        title: Assess replaceability of representative methods
+        requirement_ids: [R-S04]
+        acceptance: Changes stay localized to owner and contract consumers.
+  - id: S05
+    title: Verify consumer extensibility
+    owner: backend readback owners
+    depends_on: [S02, S03]
+    timeout_seconds: 3600
+    verification: Extension exercise passes with no duplicated interpretation.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [new consumer exercise]
+    non_scope: [permanent production feature]
+    stop_conditions: [consumer needs new authoritative state]
+    tasks:
+      - id: S05.1
+        title: Exercise a new consumer against canonical projections
+        requirement_ids: [R-S05]
+        acceptance: No duplicated failure, liveness or output logic.
+  - id: S06
+    title: Remove ownership violations
+    owner: backend architecture owners
+    depends_on: [S02, S04, S05]
+    timeout_seconds: 3600
+    verification: Focused tests pass after relocation or removal.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [duplicated interpretation and fallback logic]
+    non_scope: [compatibility branches]
+    stop_conditions: [relocation weakens a boundary]
+    tasks:
+      - id: S06.1
+        title: Remove duplicated interpretation and fallback logic
+        requirement_ids: [R-S06]
+        acceptance: One authoritative implementation per capability.
+  - id: S07
+    title: Ownership-aware verification
+    owner: backend verification owners
+    depends_on: [S02, S05, S06]
+    timeout_seconds: 3600
+    verification: Owner and consumer tests pass across execution states.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [running, settled, failed, missing-output states]
+    non_scope: [full qualification]
+    stop_conditions: [consumer presents inconsistent facts]
+    tasks:
+      - id: S07.1
+        title: Verify owners and consumers across execution states
+        requirement_ids: [R-S07]
+        acceptance: Consumers present consistent authoritative facts.
+  - id: S08
+    title: Independent architecture review
+    owner: backend architecture owners
+    depends_on: [S06, S07]
+    timeout_seconds: 3600
+    verification: Independent review recorded; established findings corrected.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [independent review]
+    non_scope: [new mechanisms]
+    stop_conditions: [established deficiency uncorrected]
+    tasks:
+      - id: S08.1
+        title: Record independent review and correct established findings
+        requirement_ids: [R-S08]
+        acceptance: Single ownership and directional flow confirmed by independent inspection.

@@ -23,7 +23,9 @@ or parent scan is needed.
 
 This Goon has no caller inputs. Optional `oh-goon workflow inspect ./run.yml`
 reports that contract before preparation; it does not register or execute the
-target. Preparation writes the lock for the selected local source. Run waits
+target. The example ships without a lock. Preparation binds the selected local
+source to the installed Oh-Goon version. Prepare again with the executable
+that will run the workflow after an upgrade. Run waits
 for native execution; successful completion returns a Run ID and `SUCCESS`.
 Game Tape records the Step/process result and output evidence. There is no
 Python workload or workload dependency-group setup.

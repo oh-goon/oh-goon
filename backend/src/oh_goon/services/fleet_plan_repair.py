@@ -11,11 +11,14 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from oh_goon.core.agent_campaign_settlement import (
-    completed_phase_steps as completed_phase_steps,
-)
-from oh_goon.core.agent_campaign_settlement import (
+    campaign_successor,
+    missing_verification_outputs,
+    phase_reviews,
     regression_feedback_context,
     regression_recovery,
+)
+from oh_goon.core.agent_campaign_settlement import (
+    completed_phase_steps as completed_phase_steps,
 )
 from oh_goon.core.agent_goal_progress import goal_context, measured_progress, require_goal_proposal
 from oh_goon.core.agent_provider_failover import provider_switch_error
@@ -41,6 +44,7 @@ from oh_goon.core.models.agent_review import (
     review_wire_record,
 )
 from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
+from oh_goon.core.models.diagnosis import DiagnosisRecord
 from oh_goon.core.models.execution_lock_models import LockedExternalArtifact
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
 from oh_goon.core.models.fleet_plan import (
@@ -276,6 +280,58 @@ def repair_attempt_decision(
     return None
 
 
+def diagnosis_from_adjudication(
+    adjudication: AgentAdjudicationRecord,
+    reviews: tuple[AgentReviewRecord, ...],
+    *,
+    failure_ref: str,
+    reproduction_ref: str,
+    candidate_ref: str,
+    write_roots: tuple[str, ...],
+) -> DiagnosisRecord | None:
+    """Bind a verified adjudication to a confirmed repair diagnosis.
+
+    Review-driven repair has no failed Run: the adjudication Run is
+    the failure_ref and the review Run is the reproduction. Only
+    repair-admitted findings contribute, and the proposed scope is
+    the write roots actually containing their evidence, so the
+    existing diagnosis gate still confines write authority.
+    Returns None when no admitted finding evidence falls inside the
+    authorized write roots; the gate then fails closed.
+    """
+    admitted = {
+        (d.reviewer, d.finding_id) for d in adjudication.dispositions if d.decision == "repair"
+    }
+    if not admitted:
+        return None
+    roots: set[str] = set()
+    evidence_refs: list[str] = []
+    for review in reviews:
+        for finding in review.findings:
+            if (review.reviewer, finding.finding_id) not in admitted:
+                continue
+            evidence_refs.append(finding.finding_id)
+            for item in finding.evidence:
+                rel = item.path.removeprefix("repo/")
+                for root in write_roots:
+                    if rel == root or rel.startswith(root.rstrip("/") + "/"):
+                        roots.add(root)
+    if not roots:
+        return None
+    expectations = " ".join(entry.regression_expectation for entry in adjudication.queue)[:2000]
+    return DiagnosisRecord(
+        failure_ref=failure_ref,
+        candidate_ref=candidate_ref,
+        classification="product",
+        reproduction_ref=reproduction_ref,
+        evidence_refs=tuple(evidence_refs[:32]),
+        responsible_owner="campaign-adjudication",
+        proposed_scope=tuple(sorted(roots)),
+        disposition="confirmed",
+        expected_verification=expectations or "Regression review of admitted findings.",
+    )
+
+
 def _has_feedback(step: PlanStepExecution, name: str) -> bool:
     return any(output.name == name and 0 < output.byte_count <= 2048 for output in step.outputs)
 
@@ -320,12 +376,23 @@ class AgentReviewRepairCampaign:
             raise FleetPlanInvalid(
                 "--review-passes requires a completely phase-classified Agent Plan"
             )
-        self.phase = "review"
+        self.implement_first = "implementation" in self.phases
+        if (
+            len(
+                {(h.source.repository.content_identity, review_scope(h)) for h in handoffs.values()}
+            )
+            != 1
+        ):
+            raise FleetPlanInvalid("Campaign phases must share one candidate and scope")
+        self.verification_outputs: tuple[str, ...] = ()
+        self.milestone_context: dict[str, Any] | None = None
+        self.phase = next(iter(self.phases))
         self.review_pass = 1
         self.goal: AgentGoalIntent | None = None
         self.progress: AgentGoalProgress | None = None
         self.proposal: AgentGoalProposal | None = None
-        self.proposal_run_id: str | None = None
+        self.review_run_id: str | None = None
+        self.diagnosis: DiagnosisRecord | None = None
         self.message = ""
         self.reviews: tuple[AgentReviewRecord, ...] = ()
         self.adjudication: AgentAdjudicationRecord | None = None
@@ -345,7 +412,7 @@ class AgentReviewRepairCampaign:
             raise FleetPlanInvalid(
                 "Agent phase projections must retain valid local dependencies"
             ) from exc
-        self.phase = "review"
+        self.phase = next(iter(self.phases))
         self.plan = self._select_phase()
 
     def start_goal(self, goal: AgentGoalIntent) -> None:
@@ -377,6 +444,27 @@ class AgentReviewRepairCampaign:
                     raise FleetPlanInvalid(
                         "native review phases require headless isolated read-only Agent execution"
                     )
+        if any(
+            not isinstance(step.workspace.source, RepositoryWorkspaceSource)
+            or not isinstance(step.cache.source, EmptyPlanCacheSource)
+            for step in self.original.steps
+        ):
+            raise FleetPlanInvalid(
+                "Agent phases require the admitted repository workspace and empty cache"
+            )
+
+        if self.implement_first:
+            writer = self.handoffs[self.phases["implementation"][0]]
+            native = self.original.native_agent
+            if (
+                native is None
+                or native.profile.backend != "bubblewrap"
+                or native.profile.sandbox_owner != "harness"
+                or writer.requested_effects.repository_access != "write"
+                or self.passes != 1
+            ):
+                raise FleetPlanInvalid("Implementation requires one writable isolated native pass")
+            return
         proposal, apply = (
             next(s for s in self.original.steps if s.step_id == identifier)
             for identifier in self.phases["repair"]
@@ -396,14 +484,6 @@ class AgentReviewRepairCampaign:
             raise FleetPlanInvalid(
                 "repair must consume its own proposal through native batch apply with @admitted roots and @candidate identity"
             )
-        if any(
-            not isinstance(step.workspace.source, RepositoryWorkspaceSource)
-            or not isinstance(step.cache.source, EmptyPlanCacheSource)
-            for step in self.original.steps
-        ):
-            raise FleetPlanInvalid(
-                "Agent phases require the admitted repository workspace and empty cache"
-            )
 
     def bind_admission(self, admission: AgentRepairContext) -> ResolvedFleetPlan:
         """Bind the current Run's limits and check membership before locking its phase."""
@@ -416,6 +496,12 @@ class AgentReviewRepairCampaign:
             or admission.write_roots != self.write_roots
         ):
             raise FleetPlanInvalid("Campaign context differs from its selected phase")
+        if admission.phase == "repair" and (
+            self.diagnosis is None
+            or admission.diagnosis != self.diagnosis
+            or self.diagnosis.candidate_ref != admission.candidate_identity
+        ):
+            raise FleetPlanInvalid("Repair requires the accepted diagnosis for this candidate")
         self.plan = self._select_phase(admission)
         return self.plan
 
@@ -452,8 +538,18 @@ class AgentReviewRepairCampaign:
             if self.adjudication
             else None,
         }
-        if self.regression_feedback is not None:
+        # Failed-regression feedback follows the fresh cycle
+        # (review, adjudicate, repair, regression) until a changed
+        # repair clears it; verification starts blind.
+        if self.regression_feedback is not None and self.phase in {
+            "review",
+            "adjudicate",
+            "repair",
+            "regression",
+        }:
             context_data["regression_feedback"] = self.regression_feedback
+        if self.milestone_context is not None:
+            context_data["milestone"] = self.milestone_context
         if self.goal is not None and self.phase in {"review", "adjudicate", "repair"}:
             if self.progress is None or self.progress.candidate_identity != self.candidate_identity:
                 raise FleetPlanInvalid("Missing goal measurements for this exact candidate")
@@ -461,7 +557,7 @@ class AgentReviewRepairCampaign:
         if admission is not None and self.phase in {"review", "adjudicate", "repair"}:
             context_data["campaign"] = admission.observation(
                 maximum_review_passes=self.passes,
-                regression=self.phases["regression"],
+                regression=self.phases.get("regression", ()),
                 verification=self.phases["verification"],
             )
         context = json.dumps(
@@ -567,6 +663,13 @@ class AgentReviewRepairCampaign:
         )
         # Recapture may replace candidate bytes, never the caller's resolved
         # commands, connection, policy, bindings or import membership.
+        if (
+            len(
+                {(h.source.repository.content_identity, review_scope(h)) for h in handoffs.values()}
+            )
+            != 1
+        ):
+            raise FleetPlanInvalid("Recapture changed campaign scope between occurrences")
         if self.frozen_configuration(plan) != self.frozen_configuration():
             raise FleetPlanInvalid("Agent continuation changed resolved execution configuration")
         identity = next(iter(handoffs.values())).source.repository.content_identity
@@ -575,6 +678,31 @@ class AgentReviewRepairCampaign:
         self.original = plan
         self.handoffs = handoffs
         return identity
+
+    def _accept_adjudication(self, record: AgentAdjudicationRecord, run_id: str) -> None:
+        """Freeze authority at the adjudication, independent of later provider attempts."""
+        from oh_goon.core.models.diagnosis import diagnosis_authorizes_repair
+
+        record.verify(self.reviews)
+        if self.review_run_id is None:
+            raise FleetPlanInvalid("Adjudication lacks its accepted review Run")
+        diagnosis = diagnosis_from_adjudication(
+            record,
+            self.reviews,
+            failure_ref=run_id,
+            reproduction_ref=self.review_run_id,
+            candidate_ref=record.candidate_identity,
+            write_roots=self.write_roots,
+        )
+        if any(d.decision == "repair" for d in record.dispositions) and (
+            diagnosis is None
+            or not diagnosis_authorizes_repair(
+                diagnosis, failure_ref=run_id, authorized_scope=self.write_roots
+            )
+        ):
+            raise FleetPlanInvalid("Repair requires a diagnosis within the approved scope")
+        self.adjudication = record
+        self.diagnosis = diagnosis
 
     def _remember_findings(self) -> bool:
         fingerprint = tuple(
@@ -644,9 +772,9 @@ class AgentReviewRepairCampaign:
                     raise FleetPlanInvalid(error)
                 self.select_successor(decision.provider_switch)
                 continue
-            if self.phase == "repair":
+            if self.phase in {"implementation", "repair"}:
                 candidate, scope = decision.candidate_identity, decision.scope_identity
-                if candidate in self.history:
+                if self.phase == "repair" and candidate in self.history:
                     raise FleetPlanInvalid("Campaign repeated an earlier candidate")
                 self.history.add(candidate)
                 self.regression_feedback = None
@@ -661,6 +789,7 @@ class AgentReviewRepairCampaign:
                     self.review_pass += 1
                 self.reviews = ()
                 self.adjudication = None
+                self.diagnosis = None
                 self.regression_feedback = None
                 if decision.regression_recovery is not None:
                     self.regression_feedback = regression_feedback_context(
@@ -668,14 +797,10 @@ class AgentReviewRepairCampaign:
                     )
             elif self.phase in {"review", "adjudicate"}:
                 steps = completed_phase_steps(detail, target.plan)
-                records = [
-                    obs.record
-                    for step in steps
-                    for obs in step.observations
-                    if isinstance(obs, AgentReviewObservation)
-                ]
                 if self.phase == "review":
-                    self.reviews = tuple(r for r in records if isinstance(r, AgentReviewRecord))
+                    self.reviews = phase_reviews(
+                        steps, context.candidate_identity, context.scope_identity
+                    )
                     if (
                         tuple(r.reviewer for r in self.reviews) != selected
                         or not self._remember_findings()
@@ -686,12 +811,29 @@ class AgentReviewRepairCampaign:
                         self.proposal = require_goal_proposal(self.reviews, self.progress)
                         if self.proposal != decision.goal_proposal:
                             raise FleetPlanInvalid("Goal proposal changed during recovery")
-                        self.proposal_run_id = detail.run.fleet_run_id
+                    self.review_run_id = detail.run.fleet_run_id
                 else:
+                    records = [
+                        obs.record
+                        for step in steps
+                        for obs in step.observations
+                        if isinstance(obs, AgentReviewObservation)
+                    ]
                     if len(records) != 1 or not isinstance(records[0], AgentAdjudicationRecord):
                         raise FleetPlanInvalid("Missing adjudication history")
-                    self.adjudication = records[0]
-                    self.adjudication.verify(self.reviews)
+                    self._accept_adjudication(records[0], detail.run.fleet_run_id)
+            if (
+                campaign_successor(
+                    self.phase,
+                    implement_first=self.implement_first,
+                    reviews=self.reviews,
+                    baseline_satisfied=bool(
+                        self.goal and index == 0 and self.progress and not self.progress.unmet
+                    ),
+                )
+                != decision.next_phase
+            ):
+                raise FleetPlanInvalid("Committed phase differs from the accepted transition")
             self.phase, selected = decision.next_phase, decision.next_step_ids
         if (candidate, scope) != (self.candidate_identity, self.scope_identity):
             raise FleetPlanInvalid("Current source differs from the committed campaign candidate")
@@ -746,30 +888,27 @@ class AgentReviewRepairCampaign:
                 steps = ()
             else:
                 return {
+                    "implementation": Stop.APPLY_FAILED,
                     "review": Stop.REVIEW_INCOMPLETE,
                     "adjudicate": Stop.ADJUDICATION_INCOMPLETE,
                     "repair": Stop.APPLY_FAILED,
                     "regression": Stop.REGRESSION_FAILED,
                     "verification": Stop.VERIFICATION_FAILED,
                 }[self.phase]
+        baseline_satisfied = False
+        if self.phase == "verification" and missing_verification_outputs(
+            steps, self.verification_outputs
+        ):
+            self.message = "Missing required verification output evidence"
+            return Stop.VERIFICATION_FAILED
         if self.phase == "review":
-            records = []
-            for step in steps:
-                observations = [
-                    o for o in step.observations if isinstance(o, AgentReviewObservation)
-                ]
-                if len(observations) != 1 or not isinstance(
-                    observations[0].record, AgentReviewRecord
-                ):
-                    return Stop.REVIEW_INCOMPLETE
-                record = observations[0].record
-                try:
-                    record.verify(self.handoffs[step.step_id], step.step_id)
-                except FleetPlanInvalid as exc:
-                    self.message = str(exc)
-                    return Stop.REVIEW_INCOMPLETE
-                records.append(record)
-            self.reviews = tuple(records)
+            try:
+                self.reviews = phase_reviews(steps, self.candidate_identity, self.scope_identity)
+                for record in self.reviews:
+                    record.verify(self.handoffs[record.reviewer], record.reviewer)
+            except FleetPlanInvalid as exc:
+                self.message = str(exc)
+                return Stop.REVIEW_INCOMPLETE
             self._recapture(require_unchanged=True)
             if self.goal is not None:
                 assert self.progress is not None
@@ -778,25 +917,12 @@ class AgentReviewRepairCampaign:
                 except FleetPlanInvalid as exc:
                     self.message = str(exc)
                     return Stop.REVIEW_INCOMPLETE
-                self.proposal_run_id = detail.run.fleet_run_id
-                if self.proposal.action == "ask":
-                    self.message = self.proposal.question or ""
-                    return Stop.DECISION_REQUIRED
+            self.review_run_id = detail.run.fleet_run_id
+            if self.proposal and self.proposal.action == "ask":
+                self.message = self.proposal.question or ""
+                return Stop.DECISION_REQUIRED
             if not self._remember_findings():
                 return Stop.NO_PROGRESS
-            if all(record.verdict == "CLEAN" for record in self.reviews):
-                if self.regression_feedback is not None:
-                    return Stop.REGRESSION_FAILED
-                self.phase = "verification"
-            elif any(
-                record.verdict in ("LEAVE_ALONE", "INSUFFICIENT_EVIDENCE")
-                for record in self.reviews
-            ):
-                return Stop.REVIEW_INCOMPLETE
-            elif self.review_pass >= self.passes:
-                return Stop.ATTEMPTS_EXHAUSTED
-            else:
-                self.phase = "adjudicate"
         elif self.phase == "adjudicate":
             observations = [
                 o for o in steps[0].observations if isinstance(o, AgentReviewObservation)
@@ -805,23 +931,20 @@ class AgentReviewRepairCampaign:
                 observations[0].record, AgentAdjudicationRecord
             ):
                 return Stop.ADJUDICATION_INCOMPLETE
-            self.adjudication = observations[0].record
             try:
-                self.adjudication.verify(self.reviews)
+                self._accept_adjudication(observations[0].record, detail.run.fleet_run_id)
             except FleetPlanInvalid as exc:
                 self.message = str(exc)
                 return Stop.ADJUDICATION_INCOMPLETE
-            if not any(d.decision == "repair" for d in self.adjudication.dispositions):
+            if self.diagnosis is None:
                 return Stop.NO_PROGRESS
             self._recapture(require_unchanged=True)
-            self.phase = "repair"
-        elif self.phase == "repair":
+        elif self.phase in {"implementation", "repair"}:
             candidate = self._recapture(require_unchanged=False)
-            if candidate in self.history:
+            if self.phase == "repair" and candidate in self.history:
                 return Stop.NO_PROGRESS
             self.history.add(candidate)
             self.regression_feedback = None
-            self.phase = "regression"
         elif self.phase == "regression":
             self._recapture(require_unchanged=True)
             if recovery is None:
@@ -836,14 +959,27 @@ class AgentReviewRepairCampaign:
                 self.review_pass += 1
             self.reviews = ()
             self.adjudication = None
-            self.phase = (
-                "verification"
-                if baseline and self.progress and not self.progress.unmet
-                else "review"
-            )
+            self.diagnosis = None
+            baseline_satisfied = bool(baseline and self.progress and not self.progress.unmet)
         else:
             self._recapture(require_unchanged=True)
+        try:
+            successor = campaign_successor(
+                self.phase,
+                implement_first=self.implement_first,
+                reviews=self.reviews,
+                baseline_satisfied=baseline_satisfied,
+            )
+        except FleetPlanInvalid as exc:
+            self.message = str(exc)
+            return Stop.REVIEW_INCOMPLETE
+        if successor is None:
             return Stop.CONVERGED
+        if successor == "verification" and self.regression_feedback is not None:
+            return Stop.REGRESSION_FAILED
+        if successor == "adjudicate" and self.review_pass >= self.passes:
+            return Stop.ATTEMPTS_EXHAUSTED
+        self.phase = successor
         try:
             self.plan = self._select_phase()
         except FleetPlanInvalid as exc:

@@ -18,6 +18,7 @@ Use [the template first-run guide](../templates/README.md) to register a target 
 | [Staged Iris publication](iris-pipeline/README.md) | Runnable with prerequisites | Four ordered native commands from the same Iris project, bounded data/model values, an evaluation gate and retained model bytes. |
 | [Recurring Iris training](scheduled-iris/README.md) | Runnable with prerequisites | Existing wall-clock Schedules, the foreground product process and original per-occurrence Run/model evidence. |
 | [Independent application](independent-application/README.md) | Runnable with prerequisites | Separately maintained Atomic Goon selecting local or pinned Git application bytes, native commands and original Run readback; actual registered target required. |
+| [Verify and fix](verify-fix-loop/README.md) | Preview-only fixture (draft) | One scoped implementation, a native check and a fresh review through the shipped campaign. |
 
 The per-domain Plan READMEs contain small configurations for Python, OCI, Kubernetes, security, ML and advanced teaching workflows. Native tools and services retain their command/session semantics beneath the admitted Step; they do not own Oh-Goon Run admission, recovery or results. Replace placeholder repository paths, endpoint addresses and provider/model selections deliberately; configuration inspection is not an external qualification receipt.
 

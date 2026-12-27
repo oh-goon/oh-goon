@@ -126,30 +126,6 @@ def _require_goal_target(
             raise FleetPlanInvalid("Goal Agent context differs from measured progress or proposal")
 
 
-def _goal_reviews(
-    detail: FleetRunDetail, target: FleetPlanTarget, goal: AgentGoalIntent
-) -> tuple[AgentReviewRecord, ...]:
-    from oh_goon.core.agent_campaign_settlement import completed_phase_steps
-
-    context = target.agent_repair
-    assert context is not None
-    records: list[AgentReviewRecord] = []
-    for step in completed_phase_steps(detail, target.plan):
-        rows = [o.record for o in step.observations if isinstance(o, AgentReviewObservation)]
-        if (
-            len(rows) != 1
-            or not isinstance(rows[0], AgentReviewRecord)
-            or rows[0].reviewer != step.step_id
-            or rows[0].candidate_identity != context.candidate_identity
-            or rows[0].scope_identity != context.scope_identity
-        ):
-            raise FleetPlanInvalid("Goal review lacks exact candidate-bound reviewer evidence")
-        records.append(rows[0])
-    if tuple(r.reviewer for r in records) != goal.review_step_ids:
-        raise FleetPlanInvalid("Goal review membership changed")
-    return tuple(records)
-
-
 def _require_adjudication(
     detail: FleetRunDetail, target: FleetPlanTarget, reviews: tuple[AgentReviewRecord, ...]
 ) -> None:
@@ -213,7 +189,9 @@ def _require_goal_history(
     now: datetime | None,
 ) -> None:
     from oh_goon.core.agent_campaign_settlement import (
+        campaign_successor,
         completed_phase_steps,
+        phase_reviews,
         regression_phase_context_error,
         regression_recovery,
     )
@@ -321,7 +299,6 @@ def _require_goal_history(
                 error := provider_switch_error(campaign, detail, choice)
             ):
                 raise FleetPlanInvalid("A provider switch cannot claim goal progress")
-            expected = context.phase
         elif context.phase == "regression":
             progress = measured_progress(goal, progress, detail)
             if choice.goal_progress != progress:
@@ -331,12 +308,15 @@ def _require_goal_history(
                 or choice.regression_recovery != regression_recovery(detail)
             ):
                 raise FleetPlanInvalid("Goal has stalled or lacks exact regression recovery")
-            expected = "verification" if index == 0 and not progress.unmet else "review"
             if index:
                 review_pass += 1
         elif context.phase == "review":
             assert progress is not None
-            reviews = _goal_reviews(detail, selected, goal)
+            reviews = phase_reviews(
+                completed_phase_steps(detail, selected.plan),
+                context.candidate_identity,
+                context.scope_identity,
+            )
             proposal = require_goal_proposal(reviews, progress)
             if choice.goal_proposal != proposal:
                 raise FleetPlanInvalid("Goal decision differs from the accepted reviewer proposal")
@@ -349,16 +329,13 @@ def _require_goal_history(
                 and review_pass >= intent.budget.max_attempts
             ):
                 raise FleetPlanInvalid("Goal repair would exceed its review pass budget")
-            expected = "verification" if proposal.action == "verify" else "adjudicate"
         elif context.phase == "adjudicate":
             _require_adjudication(detail, selected, reviews)
-            expected = "repair"
         elif context.phase == "repair":
             completed_phase_steps(detail, selected.plan)
             if not choice.candidate_identity or choice.candidate_identity in seen:
                 raise FleetPlanInvalid("Goal repair did not produce a new candidate")
             seen.add(choice.candidate_identity)
-            expected = "regression"
         else:
             verified = completed_phase_steps(detail, selected.plan)
             if detail.operations[0].resource_settlement != "SETTLED" or any(
@@ -378,6 +355,16 @@ def _require_goal_history(
             if index + 1 != len(details):
                 raise FleetPlanInvalid("Goal cannot continue after a stop")
             return
+        expected = (
+            context.phase
+            if choice.provider_switch is not None
+            else campaign_successor(
+                context.phase or "",
+                implement_first=False,
+                reviews=reviews,
+                baseline_satisfied=bool(index == 0 and progress and not progress.unmet),
+            )
+        )
         if (
             choice.stop_reason is not None
             or not expected

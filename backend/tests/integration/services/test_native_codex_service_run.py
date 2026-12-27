@@ -23,7 +23,6 @@ from time import monotonic, sleep
 from typing import Any
 
 import pytest
-import yaml
 
 from oh_goon.application import ApplicationRuntime
 from oh_goon.core.errors import FleetPlanInvalid
@@ -1154,13 +1153,6 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
             write_roots += ("alternate.txt", "regression-other.txt")
         if scenario == "clean":
             (repository / "code.txt").write_text("repaired\n")
-        source = yaml.safe_load(
-            (tmp_path / "native-goons/agents/agentic-review-repair-loop/goon.yml").read_text()
-        )
-        source["execution"] = {"purpose": "verification"}
-        for edge in source["goons"]:
-            edge["from"] = "native-goons"
-        path.write_text(yaml.safe_dump(source, sort_keys=False))
         subprocess.run(["git", "init", "-q", str(repository)], check=True)
         git_config = (repository / ".git/config").read_bytes()
         plan, _, _ = resolver.resolve_frozen_agents(path, **options)

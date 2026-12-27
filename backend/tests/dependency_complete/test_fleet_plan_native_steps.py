@@ -1286,6 +1286,9 @@ def test_codex_service_failed_preflight_retains_original_cleanup_in_durable_step
                 finding = schema["$defs"]["ReviewFinding"]["properties"]
                 assert finding["explanation"]["maxLength"] == 4000
                 assert finding["evidence"]["maxItems"] == 16
+                binding = finding["requirement_id"]
+                assert "default" not in binding
+                assert {option["type"] for option in binding["anyOf"]} == {"string", "null"}
                 expanded, compact = schema["properties"]["reviewed_paths"]["anyOf"]
                 assert expanded["type"] == "array" and expanded["items"] == {"type": "string"}
                 assert compact["properties"]["complete_scope"]["enum"] == [review_scope(handoff)]
@@ -1349,7 +1352,7 @@ def test_codex_service_failed_preflight_retains_original_cleanup_in_durable_step
     assert retained_failure.observations == (observation,)
 
 
-@pytest.mark.parametrize("rejection", ("phase", "protocol"))
+@pytest.mark.parametrize("rejection", ("phase", "protocol", "private-phase"))
 def test_private_native_rejection_retains_bounded_static_context_after_a_settled_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rejection: str
 ) -> None:
@@ -1412,6 +1415,12 @@ def test_private_native_rejection_retains_bounded_static_context_after_a_settled
             raise FleetPlanInvalid("RAW_PRIVATE_SUBMISSION_ERROR_CANARY")
 
         monkeypatch.setattr(native_owner, "decode_agent_harness_submission", reject_submission)
+    elif rejection == "private-phase":
+
+        def reject_phase(*_args: object, **_kwargs: object) -> NoReturn:
+            raise FleetPlanInvalid("RAW_PRIVATE_ROLE_ERROR_CANARY")
+
+        monkeypatch.setattr(native_owner, "accept_agent_phase_output", reject_phase)
     outcome = execute_direct_step(repository, step, runtime, step_order=1)
     assert outcome.returncode == PLAN_CONTRACT_RETURN_CODE
     assert "RAW_PRIVATE" not in outcome.stdout + outcome.stderr
@@ -1424,7 +1433,7 @@ def test_private_native_rejection_retains_bounded_static_context_after_a_settled
     assert diagnostic.kind == "context"
     assert (
         "NATIVE_PHASE_OUTPUT_REJECTED"
-        if rejection == "phase"
+        if rejection != "protocol"
         else "NATIVE_PROTOCOL_SUBMISSION_REJECTED"
     ) in diagnostic.summary
     assert "RAW_PRIVATE" not in observation.model_dump_json()

@@ -3,15 +3,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import signal
 import sys
-import threading
 import time
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import nullcontext
 from contextvars import ContextVar
 from pathlib import Path
-from types import FrameType
 from typing import TypedDict
 
 from oh_goon.application import ApplicationRuntime
@@ -24,7 +21,7 @@ from oh_goon.cli_plan_run_readback import (
     run_plan_readback,
 )
 from oh_goon.cli_plan_summary import captured_workflow_summary
-from oh_goon.cli_result import CliTermination
+from oh_goon.cli_result import CliTermination, default_cli_signals
 from oh_goon.core.errors import FleetDomainError, FleetPlanInvalid, StateConflict
 from oh_goon.core.models.agent_goal import AgentGoalPolicy
 from oh_goon.core.models.agent_providers import AgentConnection, ResolvedNativeAgent
@@ -76,6 +73,10 @@ class _PlanSourceIdentity(TypedDict, total=False):
 
 
 def run_plan_command(runtime: ApplicationRuntime, args: argparse.Namespace) -> int | None:
+    if args.command == "campaign":
+        from oh_goon.cli_campaign_plan import run_campaign_plan_command
+
+        return run_campaign_plan_command(args, runtime.runs)
     if args.command == "runs":
         if args.runs_command in {"verify-candidate", "export-candidate"}:
             from oh_goon.cli_candidate_workspace import run_parallel_candidate_command
@@ -97,6 +98,10 @@ def run_plan_command(runtime: ApplicationRuntime, args: argparse.Namespace) -> i
             from oh_goon.cli_run_cancel import run_cancel_command
 
             return run_cancel_command(runtime, args)
+        if args.runs_command == "reconcile":
+            from oh_goon.cli_plan_run_readback import run_reconcile_command
+
+            return run_reconcile_command(runtime, args)
         return (
             _export_artifact(runtime, args)
             if args.runs_command == "export-artifact"
@@ -207,31 +212,8 @@ def _run_result(
     }
 
 
-def _request_cli_run_termination(_signum: int, _frame: FrameType | None) -> None:
-    raise CliTermination
-
-
-@contextmanager
-def _waited_run_sigterm(wait: bool) -> Generator[None, None, None]:
-    # Embedding threads and explicit caller signal handlers retain their native
-    # authority. Only the ordinary executable's default SIGTERM is adapted.
-    if (
-        not wait
-        or threading.current_thread() is not threading.main_thread()
-        or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL
-    ):
-        yield
-        return
-    previous = signal.signal(signal.SIGTERM, _request_cli_run_termination)
-    try:
-        yield
-    finally:
-        if signal.getsignal(signal.SIGTERM) is _request_cli_run_termination:
-            signal.signal(signal.SIGTERM, previous)
-
-
 def _run(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
-    with _waited_run_sigterm(args.wait):
+    with default_cli_signals(waited_run=True) if args.wait else nullcontext():
         return _run_selected(runtime, args)
 
 
@@ -313,6 +295,7 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             result = runtime.plans.repair(
                 args.plan,
                 budget=repair_budget,
+                milestone=getattr(args, "milestone", None),
                 repository_id=args.repository_ids[0],
                 inputs=selected_inputs,
                 agent_repository_root=args.agent_repository_root,
@@ -420,7 +403,7 @@ def _run_selected(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             )
         else:
             print(
-                "Plan invocation interrupted by SIGTERM."
+                "Plan invocation interrupted by signal."
                 if isinstance(interruption, CliTermination)
                 else "Plan invocation interrupted."
             )
@@ -586,13 +569,7 @@ def _print_agent_repair_result(
             print(
                 f"Run {attempt.run.fleet_run_id}: {attempt.run.status.value} / {attempt.outcome.value}"
             )
-    return (
-        0
-        if result.test_passed or result.converged
-        else 130
-        if result.stop_reason.value == "cancelled"
-        else 1
-    )
+    return 0 if result.test_passed else 130 if result.stop_reason.value == "cancelled" else 1
 
 
 _PROGRESS_WAIT_SLICE_SECONDS = 1.0

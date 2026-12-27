@@ -52,6 +52,9 @@ class PlanPublishedOutput(ImmutableModel):
     name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
     path: str = Field(min_length=1, max_length=240)
     max_bytes: int = Field(default=4096, ge=1, le=65536)
+    # Declarative output guarantee: a successful Step whose required
+    # output is empty must fail publication instead of being accepted.
+    non_empty: bool = False
 
     @field_validator("path")
     @classmethod
@@ -68,6 +71,7 @@ class PlanStreamOutput(ImmutableModel):
     stream: Literal["stdout", "stderr"]
     max_bytes: int = Field(default=4096, ge=1, le=65536)
     retain: bool = Field(default=False, exclude_if=lambda value: not value)
+    non_empty: bool = False
 
     @model_validator(mode="after")
     def validate_retained_stream(self) -> PlanStreamOutput:

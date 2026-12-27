@@ -854,7 +854,7 @@ def test_ai_absent_default_catalog_does_not_infer_native_model_connection(
     del argv[index : index + 2]
     assert main(argv) == 2
     assert "FLEET_PLAN_INVALID" in capsys.readouterr().err
-    lookup.assert_called_once_with(agent or "codex", path=os.environ.get("PATH", ""))
+    lookup.assert_called_once_with(agent or "opencode", path=os.environ.get("PATH", ""))
     native_cli.build.assert_not_called()
 
 

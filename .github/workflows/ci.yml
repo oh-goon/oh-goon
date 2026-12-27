@@ -20,6 +20,7 @@ permissions:
 
 env:
   VERIFY_MODE: merge
+  FAST_SUITE_MIN_PATHS: 128
 
 concurrency:
   group: relevant-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -36,6 +37,8 @@ jobs:
       pull-requests: read
     outputs:
       eligibility: ${{ steps.eligibility.outputs.state }}
+      route: ${{ steps.route.outputs.route }}
+      slot: ${{ steps.route.outputs.slot }}
       plan_artifact_id: ${{ steps.plan-proof.outputs.artifact-id }}
       static_project: ${{ steps.selection.outputs.static_project }}
       static_phase: ${{ steps.selection.outputs.static_phase }}
@@ -88,18 +91,32 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - name: Choose the hosted test scope before preparing either toolchain
+        id: route
         if: steps.eligibility.outputs.state == 'verify'
+        shell: bash
+        run: &route |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$BASE_SHA" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$REQUESTED_HEAD" "$GITHUB_SHA"
+          paths=$(git diff --no-renames --name-only -z "$BASE_SHA" "$GITHUB_SHA" -- . ':!generated' ':!*.md' | tr -cd '\0' | wc -c)
+          route=selected
+          if (( paths >= FAST_SUITE_MIN_PATHS )); then route=fast; fi
+          printf 'route=%s\nslot=%s\n' "$route" "$(git show -s --format=%cs HEAD)" >> "$GITHUB_OUTPUT"
+          printf 'Verification scope **%s** for %s paths outside Markdown and generated files (threshold %s).\n' "$route" "$paths" "$FAST_SUITE_MIN_PATHS" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        if: steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'
         with:
           version: "0.12.5"
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
           cache-suffix: py312-dev-quality-build
       - name: Materialize only the Python verification and build environment
-        if: steps.eligibility.outputs.state == 'verify'
+        if: steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'
         run: uv sync --project backend --frozen --group dev --group quality --group build
       - name: Resolve the native verification context before collection
-        if: steps.eligibility.outputs.state == 'verify'
+        if: steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'
         run: |
           runner_uid=$(id -u)
           runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$runner_uid}"
@@ -107,7 +124,7 @@ jobs:
           printf 'XDG_RUNTIME_DIR=%s\n' "$runtime_dir" >> "$GITHUB_ENV"
           printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "${DBUS_SESSION_BUS_ADDRESS:-unix:path=$runtime_dir/bus}" >> "$GITHUB_ENV"
       - name: Prepare optional native test CPU control
-        if: env.OH_GOON_TEST_CPUS != '0' && steps.eligibility.outputs.state == 'verify'
+        if: env.OH_GOON_TEST_CPUS != '0' && steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'
         run: |
           test "${RUNNER_ENVIRONMENT:-}" = github-hosted
           runner_uid="$OH_GOON_CI_RUNNER_UID"
@@ -116,7 +133,7 @@ jobs:
           test -S "$XDG_RUNTIME_DIR/bus"
       - name: Resolve existing frontend preparation requirements
         id: capabilities
-        if: steps.eligibility.outputs.state == 'verify'
+        if: steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'
         run: |
           uv run --offline --frozen --no-sync --project backend oh-goon-verify-change \
             --base "$BASE_SHA" --candidate "$GITHUB_SHA" --prepare-capabilities \
@@ -132,27 +149,33 @@ jobs:
         run: make frontend-install
       - name: Admit the exact candidate once
         id: selection
-        if: steps.eligibility.outputs.state == 'verify'
+        if: steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'
         run: |
           control_dir=$(mktemp -d "$RUNNER_TEMP/oh-goon-relevant.XXXXXX")
           export CONTROL_DIR="$control_dir"
           printf 'CONTROL_DIR=%s\n' "$control_dir" >> "$GITHUB_ENV"
-          test -n "$BASE_SHA"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git merge-base --is-ancestor "$BASE_SHA" "$GITHUB_SHA"
           bash scripts/development_test_resources.sh \
             uv run --offline --frozen --no-sync --project backend oh-goon-verify-change \
             --base "$BASE_SHA" --candidate "$GITHUB_SHA" --head "$REQUESTED_HEAD" \
             --mode "$VERIFY_MODE" --plan "$CONTROL_DIR/plan.json" --github-output "$GITHUB_OUTPUT"
       - name: Retain the single admitted plan
         id: plan-proof
-        if: steps.eligibility.outputs.state == 'verify'
+        if: steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: admitted-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.CONTROL_DIR }}/plan.json
           if-no-files-found: error
           retention-days: 7
+  fast:
+    needs: admit
+    if: needs.admit.outputs.route == 'fast'
+    uses: ./.github/workflows/portable-checks.yml
+    with:
+      sha: ${{ github.sha }}
+      targets: &fast_targets '["test-execution-fast","check-backend-quality","check-tooling-quality","check-frontend-quality","architecture","check-generated","release-locks-check"]'
+      slot: ${{ needs.admit.outputs.slot }}
+      fast: true
   static:
     name: selected-static
     needs: admit
@@ -360,7 +383,7 @@ jobs:
           retention-days: 7
   verify:
     name: selected-proof
-    if: always() && github.event_name != 'push' && needs.admit.outputs.eligibility == 'verify'
+    if: always() && github.event_name != 'push' && needs.admit.outputs.eligibility == 'verify' && needs.admit.outputs.route == 'selected'
     needs: [admit, static, behavioral]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -473,7 +496,7 @@ jobs:
   merge-gate:
     name: ${{ github.event_name == 'push' && 'merge-not-applicable' || github.event_name == 'workflow_dispatch' && 'replay-feedback' || needs.admit.outputs.eligibility == 'deferred' && 'verification-deferred' || 'merge-gate' }}
     if: always() && github.event_name != 'push' && needs.admit.outputs.eligibility != 'deferred'
-    needs: [admit, verify]
+    needs: [admit, verify, fast]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -483,11 +506,23 @@ jobs:
     steps:
       - name: Require completed candidate proof
         env:
+          ADMISSION: ${{ needs.admit.result }}
+          ROUTE: ${{ needs.admit.outputs.route }}
+          FAST_RESULT: ${{ needs.fast.result }}
           PROOF_RESULT: ${{ needs.verify.result }}
           PROOF_ARTIFACT_ID: ${{ needs.verify.outputs.proof_artifact_id }}
         run: |
-          test "$PROOF_RESULT" = success
-          [[ "$PROOF_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          test "$ADMISSION" = success
+          case "$ROUTE" in
+            selected)
+              test "$FAST_RESULT" = skipped
+              test "$PROOF_RESULT" = success
+              [[ "$PROOF_ARTIFACT_ID" =~ ^[0-9]+$ ]] ;;
+            fast)
+              test "$PROOF_RESULT" = skipped
+              test "$FAST_RESULT" = success ;;
+            *) exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base }}
@@ -500,6 +535,18 @@ jobs:
           path: candidate
           fetch-depth: 0
           persist-credentials: false
+      - name: Independently establish the scope of the candidate
+        id: route
+        working-directory: candidate
+        shell: bash
+        run: *route
+      - name: Require agreement on scope and base
+        env:
+          ADMITTED: ${{ needs.admit.outputs.route }}
+          OBSERVED: ${{ steps.route.outputs.route }}
+        run: |
+          test "$(git -C trusted-base rev-parse HEAD)" = "$BASE_SHA"
+          test "$ADMITTED" = "$OBSERVED"
       - name: Require reviewed bootstrap controls
         run: |
           test -f trusted-base/backend/src/oh_goon/repository_tooling/verification_gate_control.py || {
@@ -507,6 +554,7 @@ jobs:
             exit 1
           }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.route.outputs.route == 'selected'
         with:
           artifact-ids: ${{ needs.verify.outputs.proof_artifact_id }}
           path: proof
@@ -518,6 +566,7 @@ jobs:
           cache-dependency-glob: trusted-base/backend/uv.lock
           cache-suffix: py312-base-control
       - name: Materialize the immutable base controller
+        if: steps.route.outputs.route == 'selected'
         run: uv sync --project trusted-base/backend --frozen --no-default-groups
       - name: Admit the retained native static-project preparation request
         id: static-capability
@@ -546,6 +595,7 @@ jobs:
             --head "$REQUESTED_HEAD" --root "$GITHUB_WORKSPACE/candidate" \
             --trusted-root "$GITHUB_WORKSPACE/trusted-base" --prepare-static-project
       - name: Independently validate untrusted candidate evidence
+        if: steps.route.outputs.route == 'selected'
         run: |
           uv run --offline --frozen --no-sync --project trusted-base/backend python -I \
             trusted-base/backend/src/oh_goon/repository_tooling/verification_gate_control.py \
@@ -553,6 +603,64 @@ jobs:
             --candidate "$GITHUB_SHA" --base "$BASE_SHA" --control-base "$BASE_SHA" \
             --head "$REQUESTED_HEAD" \
             --root "$GITHUB_WORKSPACE/candidate" --trusted-root "$GITHUB_WORKSPACE/trusted-base"
+      - name: Fetch this run's portable receipts
+        if: steps.route.outputs.route == 'fast'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fast-owner-*
+          path: receipts
+          digest-mismatch: error
+      - name: Prepare only trusted receipt readers without repository indexing
+        if: steps.route.outputs.route == 'fast'
+        run: uv sync --project trusted-base/backend --frozen --no-default-groups --no-install-package hashmarks
+      - name: Check the portable jobs against the immutable base
+        if: steps.route.outputs.route == 'fast'
+        env:
+          TARGETS: *fast_targets
+          SLOT: ${{ steps.route.outputs.slot }}
+        run: |
+          uv run --offline --frozen --no-sync --project trusted-base/backend python -I - <<'PY'
+          import json, os, shlex, subprocess, sys
+          from pathlib import Path
+          from oh_goon.repository_tooling import daily_regression as receipts
+          from oh_goon.repository_tooling.pytest_batch_cli import parse_batch_args
+          from oh_goon.repository_tooling.release.package_slim import canonical_source_identity
+          from oh_goon.repository_tooling.verification_gate_control import require_native_pytest_pass
+
+          command = subprocess.check_output(
+              ["make", "--no-print-directory", "--dry-run", "test-execution-fast"],
+              cwd="trusted-base", text=True, timeout=10,
+          )
+          words = shlex.split(command.replace("\\\n", " "))
+          sys.argv = words[words.index(".venv/bin/oh-goon-test-batches"):]
+          _, expected = parse_batch_args()
+          source = canonical_source_identity(Path("candidate").resolve())
+          targets = json.loads(os.environ["TARGETS"])
+          root = Path("receipts")
+          if targets.count("test-execution-fast") != 1 or len(targets) != len(set(targets)):
+              raise SystemExit("Missing or repeated execution proof")
+          if {p.name for p in root.iterdir()} != {"fast-owner-" + t for t in targets}:
+              raise SystemExit("Portable owner artifacts differ from the frozen Make plan")
+          for target in targets:
+              directory = root / ("fast-owner-" + target)
+              row = receipts._read(directory / "owner.json")
+              attempt = row["attempt"]
+              if type(attempt) is not int or not 1 <= attempt <= int(os.environ["GITHUB_RUN_ATTEMPT"]):
+                  raise SystemExit("Invalid producing attempt")
+              identity = dict(sha=os.environ["GITHUB_SHA"], slot=os.environ["SLOT"],
+                              run_id=int(os.environ["GITHUB_RUN_ID"]), attempt=attempt)
+              native = None
+              if target == "test-execution-fast":
+                  native = receipts._read(directory / "pytest.json")
+                  files = require_native_pytest_pass(native, expected_source=source)
+                  if native["marker"] != expected.marker or files != set(map(str, expected.paths)):
+                      raise SystemExit("Execution tests differ from the trusted Make target")
+              verified = receipts.owner_result(target=target, **identity, exit_code=0,
+                  native_report=native, requires_native_report=target == "test-execution-fast")
+              if row != verified or not verified["satisfied"]:
+                  raise SystemExit(f"Unverified portable job: {target}")
+              print(target, verified["membership"] or "passed")
+          PY
   main-health:
     name: main-health
     if: github.event_name == 'push'

@@ -9,15 +9,23 @@ import argparse
 import json
 import shlex
 import sys
+import tempfile
 import time
+import webbrowser
 from collections.abc import Iterator
 from itertools import islice
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_plan_summary import configuration_summary
 from oh_goon.cli_result import CliTermination
+from oh_goon.cli_timeline import format_duration, render_run_timeline
+from oh_goon.cli_timeline_html import (
+    publish_html,
+    render_chain_html,
+    render_timeline_html,
+)
 from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetDomainError, InvalidRequest, RunNotFound
 from oh_goon.core.game_tape_pi_session import fleet_run_event_readback, private_pi_step_ids
@@ -36,19 +44,16 @@ from oh_goon.core.models.run_admission import (
     fleet_rerun_parent,
 )
 from oh_goon.core.models.target import FleetPlanTarget
-from oh_goon.core.projections.run_handoff import handoff_evidence
-from oh_goon.core.vocabulary import GameTapeStatus
+from oh_goon.core.projections.run_handoff import (
+    failed_run_steps,
+    recorded_run_lineage,
+    run_handoff_projection,
+)
+from oh_goon.core.projections.run_timeline import TimelineWindow
 
 
 def _print_json(value: object) -> None:
     print(json.dumps(value, sort_keys=True, ensure_ascii=False))
-
-
-def _recorded_run_lineage(execution: FleetExecutionAdmission) -> dict[str, str | None]:
-    return {
-        "rerun_from_run_id": fleet_rerun_parent(execution),
-        "readmitted_from_run_id": fleet_readmission_parent(execution),
-    }
 
 
 def _print_run_lineage(execution: FleetExecutionAdmission) -> None:
@@ -131,12 +136,8 @@ def run_completion_facts(detail: FleetRunDetail) -> dict[str, object]:
             "not_run": summary.not_run_steps,
         },
         "why_not": tape.why_not.model_dump(mode="json") if tape.why_not is not None else None,
-        **_pi_session_field(tape),
+        **({"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}),
     }
-
-
-def _pi_session_field(tape: GameTape) -> dict[str, object]:
-    return {"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}
 
 
 def print_pi_session_readback(evidence: GameTapePiSessionEvidence | None) -> None:
@@ -258,18 +259,13 @@ def print_run_completion(detail: FleetRunDetail) -> None:
     if tape.why_not is not None:
         print(f"Failure: {tape.why_not.code}: {tape.why_not.message}")
         print(f"Next action: {tape.why_not.safe_next_action}")
-    failed_steps = (
-        (repository.repository.name, step)
-        for repository in tape.repositories
-        for step in repository.steps
-        if step.status is GameTapeStatus.FAILED
-    )
-    for repository_name, step in islice(failed_steps, 8):
+    failed = failed_run_steps(tape)
+    for repository, step in islice(failed, 8):
         exit_code = f" (exit {step.exit_code})" if step.exit_code is not None else ""
-        print(f"Failed Step: {repository_name}/{step.step_id}{exit_code}")
+        print(f"Failed Step: {repository.repository.name}/{step.step_id}{exit_code}")
         if step.reason is not None:
             print(f"  Recorded reason: {step.reason}")
-    if next(failed_steps, None) is not None:
+    if next(failed, None) is not None:
         print("More failed Steps are recorded; inspect the Run below.")
     _print_completion_outputs(tape, fleet_run_id=detail.run.fleet_run_id)
     for label, command in (
@@ -338,7 +334,7 @@ def _status(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     result = {
         "schema": "oh-goon.plan-run-status/v1",
         "fleet_run_id": detail.run.fleet_run_id,
-        **_recorded_run_lineage(detail.execution),
+        **recorded_run_lineage(detail.execution),
         "plan_id": plan.plan_id if plan is not None else None,
         "status": detail.run.status.value,
         "outcome": detail.outcome.value,
@@ -350,12 +346,35 @@ def _status(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         else:
             _print_json(result)
     else:
+        from datetime import UTC, datetime
+
         print(f"Fleet Run ID: {result['fleet_run_id']}")
         print(f"Plan ID: {result['plan_id'] or 'unknown'}")
         print(f"Status: {result['status']}")
         print(f"Outcome: {result['outcome']}")
         _print_run_lineage(detail.execution)
         print(f"Progress: {detail.run.progress.completed}/{detail.run.progress.total}")
+        tape = getattr(detail, "game_tape", None)
+        started_steps = (
+            [
+                step
+                for repo in tape.repositories
+                for step in repo.steps
+                if step.started_at is not None
+            ]
+            if tape is not None
+            else []
+        )
+        current = next(
+            (step for step in started_steps if step.status.value == "RUNNING"),
+            started_steps[-1] if started_steps else None,
+        )
+        if current is not None:
+            print(f"Current Step: {current.step_id} [{current.status.value}]")
+        run_started_at = getattr(detail.run, "started_at", None)
+        if run_started_at is not None:
+            end = getattr(detail.run, "finished_at", None) or datetime.now(UTC)
+            print(f"Elapsed: {format_duration((end - run_started_at).total_seconds())}")
         print_agent_review_results(detail)
     return 0
 
@@ -378,7 +397,7 @@ def _history(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             {
                 "admitted_revision": item.admitted_revision,
                 "fleet_run_id": run.fleet_run_id,
-                **_recorded_run_lineage(item.execution),
+                **recorded_run_lineage(item.execution),
                 "plan_id": target.plan.plan_id if isinstance(target, FleetPlanTarget) else None,
                 "plan_name": target.plan.name if isinstance(target, FleetPlanTarget) else None,
                 "source": run.source.value,
@@ -465,6 +484,185 @@ def _events(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
+def _timeline(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
+    # Presentation only: step rows come from the Game Tape projection;
+    # journal events supply the Run spine, counts and full history.
+    # --follow re-pages the same cursor until a terminal journal event;
+    # observing never cancels or replays work.
+    if args.follow and args.event is not None:
+        raise InvalidRequest("--follow cannot be combined with --event")
+    if args.follow and args.as_json:
+        raise InvalidRequest("--follow cannot be combined with --json")
+    if args.follow and (args.html or args.open):
+        raise InvalidRequest("--follow cannot be combined with --html or --open")
+    if args.follow and args.all_events:
+        raise InvalidRequest(
+            "--follow cannot be combined with --all; the live view shows the recent "
+            "window. Use one-shot --all for complete history."
+        )
+    if args.chain and (args.follow or args.event is not None):
+        raise InvalidRequest("--chain cannot be combined with --follow or --event")
+
+    if args.event is not None:
+        batch = runtime.runs.events(args.fleet_run_id, after=args.event - 1, limit=1)
+        events = fleet_run_event_readback(batch)["events"]
+        if not events or events[0]["sequence"] != args.event:
+            raise InvalidRequest(f"No journal event with sequence {args.event} for this Run")
+        _print_json(events[0])
+        return 0
+
+    if args.follow:
+        if getattr(args, "duration_seconds", None) is not None and not (
+            isinstance(args.duration_seconds, (int, float)) and args.duration_seconds > 0
+        ):
+            raise InvalidRequest("--duration-seconds requires a positive number")
+        window = TimelineWindow()
+        consecutive_failures = 0
+        observation_started = time.monotonic()
+        try:
+            while True:
+                duration_seconds = getattr(args, "duration_seconds", None)
+                if duration_seconds is not None and (
+                    time.monotonic() - observation_started >= duration_seconds
+                ):
+                    print(
+                        "Observation window elapsed; the Run continues "
+                        "independently of this observer.",
+                        file=sys.stderr,
+                    )
+                    return 0
+                try:
+                    frames = runtime.runs.run_timeline(
+                        args.fleet_run_id,
+                        window=window,
+                        include_outputs=False,
+                        include_attempt_details=args.attempts,
+                    )
+                    consecutive_failures = 0
+                except RunNotFound:
+                    # Detached admission allocates the identity before
+                    # the child records the Run. A not-yet-recorded
+                    # identity is an admission delay, not an invalid
+                    # observation: wait briefly (bounded by the
+                    # observation window or a 60s admission grace)
+                    # instead of failing the observation.
+                    grace_deadline = observation_started + 60.0
+                    if duration_seconds is not None and (
+                        time.monotonic() - observation_started >= duration_seconds
+                    ):
+                        print(
+                            "Observation window elapsed before the Run was "
+                            "recorded; the detached child may still admit it.",
+                            file=sys.stderr,
+                        )
+                        return 0
+                    if time.monotonic() >= grace_deadline:
+                        raise
+                    time.sleep(0.5)
+                    continue
+                except OSError as exc:
+                    # Transport failures only: domain refusals are
+                    # permanent and must not be retried here.
+                    consecutive_failures += 1
+                    if consecutive_failures >= 5:
+                        raise
+                    print(
+                        f"Journal read failed ({type(exc).__name__}); "
+                        "observation continues, Run state unaffected.",
+                        file=sys.stderr,
+                    )
+                    time.sleep(min(0.5 * consecutive_failures, 2.0))
+                    continue
+                if frames:
+                    timeline = frames[0]
+                    if sys.stdout.isatty():
+                        sys.stdout.write("\033[H\033[J")
+                    print(
+                        render_run_timeline(
+                            timeline, show_all=False, events=[], show_attempts=args.attempts
+                        )
+                    )
+                    if timeline["has_more"]:
+                        continue
+                    if timeline["terminal"]:
+                        break
+                time.sleep(0.5)
+        except KeyboardInterrupt as exc:
+            print(
+                "Stopped following the Run timeline; this observer requested no Run cancellation.",
+                file=sys.stderr,
+            )
+            return 143 if isinstance(exc, CliTermination) else 130
+        return 0
+    frames = runtime.runs.run_timeline(
+        args.fleet_run_id,
+        chain=args.chain,
+        include_events=args.all_events,
+        include_outputs=bool(args.html or args.open or args.as_json),
+        include_attempt_details=bool(args.attempts or args.as_json),
+    )
+    if args.html or args.open:
+        document = (
+            render_chain_html(frames, show_attempts=args.attempts)
+            if args.chain
+            else render_timeline_html(
+                frames[0], show_attempts=args.attempts, events=frames[0].get("events")
+            )
+        )
+        return _publish_timeline_html(args, document)
+    if args.as_json:
+        _print_json(
+            {
+                "schema": "oh-goon.run-timeline-chain/v1",
+                "summary": [frame["summary"] for frame in frames],
+                "iterations": frames,
+            }
+            if args.chain
+            else frames[0]
+        )
+        return 0
+    for index, timeline in enumerate(frames, start=1):
+        if args.chain:
+            print(f"Iteration {index}")
+        print(
+            render_run_timeline(
+                timeline,
+                show_all=args.all_events,
+                events=timeline.get("events", []),
+                show_attempts=args.attempts,
+            )
+        )
+    if args.chain:
+        print("Chain summary:")
+        for frame in frames:
+            entry = frame["summary"]
+            print(
+                f"  {entry['fleet_run_id']}  {entry['status']} · {entry['outcome']}  "
+                f"{entry['passed']} passed · {entry['failed']} failed · "
+                f"{entry['steps']} steps"
+            )
+    return 0
+
+
+def _publish_timeline_html(args: argparse.Namespace, document: str) -> int:
+    """Publish an HTML snapshot atomically; --open launches the browser."""
+    if args.html is not None:
+        try:
+            destination = publish_html(document, args.html, force=args.force)
+        except ValueError as exc:
+            raise InvalidRequest(str(exc)) from exc
+        print(f"HTML report: {destination}")
+        return 0
+    destination = Path(tempfile.gettempdir()) / f"oh-goon-timeline-{args.fleet_run_id}.html"
+    try:
+        publish_html(document, destination, force=True)
+    except ValueError as exc:
+        raise InvalidRequest(str(exc)) from exc
+    print(f"HTML report: {destination}")
+    webbrowser.open(destination.as_uri())
+    return 0
+
+
 def _logs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     # Live output is transient (ACTIVE/SEALED/UNAVAILABLE), NOT durable journal
     # evidence. The control plane alone determines retention and its cursor.
@@ -476,6 +674,29 @@ def _logs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print(f"Fleet Run ID: {batch.fleet_run_id}")
         print(f"Live output: {batch.state}")
         _print_log_batch(batch)
+        if batch.state == "UNAVAILABLE" and not follow:
+            print(
+                "Live output is CLI-owned only; for worker Runs use "
+                "'runs timeline --follow' for live progress."
+            )
+            # Raw output is transient and process-local by design; after
+            # settlement it is gone. Render the canonical durable
+            # failure facts from the shared handoff projection rather
+            # than re-deriving them here.
+            try:
+                projection = run_handoff_projection(runtime.runs.get(args.fleet_run_id))
+            except Exception:
+                projection = None
+            if projection is not None:
+                print("Durable failure summary (raw output is transient; see runs explain):")
+                why_not = projection.get("why_not")
+                if why_not is not None:
+                    print(f"  Failure: {why_not['code']} stage={why_not['stage']}")
+                for failed in projection.get("failed_steps", []):
+                    print(
+                        f"  {failed['step_id']} [{failed['status']}] exit={failed['exit_code']}"
+                        + (f" reason={failed['reason']}" if failed["reason"] else "")
+                    )
         if follow:
             try:
                 while batch.state == "ACTIVE":
@@ -523,9 +744,9 @@ def _print_log_batch(batch: GameTapeLiveOutputBatch) -> None:
 def _explain(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     """Explain one original read cut, preserving settlement and unknown evidence."""
     detail = runtime.runs.get(args.fleet_run_id)
-    result = run_handoff_projection(detail)
-    result["schema"] = "oh-goon.run-explanation/v1"
     if args.as_json:
+        result = run_handoff_projection(detail)
+        result["schema"] = "oh-goon.run-explanation/v1"
         _print_json(result)
     else:
         print(f"Fleet Run ID: {detail.run.fleet_run_id}")
@@ -581,31 +802,52 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     # stable execution IDs and already projected reason/why/evidence. Do not
     # reconstruct status, progress, or failure links from events.
     tape = runtime.runs.get(args.fleet_run_id).game_tape
-    result = {
-        "schema": "oh-goon.plan-run-steps/v1",
-        "fleet_run_id": tape.fleet_run_id,
-        "issue_focus": [focus.model_dump(mode="json") for focus in tape.issue_focus],
-        "repositories": [
-            {
-                "repository_execution_id": repo.repository_execution_id,
-                "repository": repo.repository.model_dump(mode="json"),
-                "status": repo.status.value,
-                "steps": [step.model_dump(mode="json") for step in repo.steps],
-            }
-            for repo in tape.repositories
-        ],
-    }
     if args.as_json:
+        result = {
+            "schema": "oh-goon.plan-run-steps/v1",
+            "fleet_run_id": tape.fleet_run_id,
+            "issue_focus": [focus.model_dump(mode="json") for focus in tape.issue_focus],
+            "repositories": [
+                {
+                    "repository_execution_id": repo.repository_execution_id,
+                    "repository": repo.repository.model_dump(mode="json"),
+                    "status": repo.status.value,
+                    "steps": [step.model_dump(mode="json") for step in repo.steps],
+                }
+                for repo in tape.repositories
+            ],
+        }
         _print_json(result)
     else:
+        from datetime import UTC, datetime
+
+        now = datetime.now(UTC)
         print(f"Fleet Run ID: {tape.fleet_run_id}")
         for repo in tape.repositories:
             print(f"Repository: {repo.repository.name} ({repo.repository_execution_id})")
             for step in repo.steps:
-                print(
+                line = (
                     f"  {step.order}: {step.step_id} [{step.status.value}] "
                     f"({step.step_execution_id})"
                 )
+                if step.started_at is not None:
+                    frozen = step.finished_at or step.terminal_observed_at
+                    end = frozen or now
+                    elapsed = (end - step.started_at).total_seconds()
+                    line += f" elapsed {format_duration(elapsed)}"
+                    if step.timeout_seconds is not None:
+                        line += f" · limit {format_duration(step.timeout_seconds)}"
+                        if frozen is None:
+                            remaining = step.timeout_seconds - elapsed
+                            if remaining > 0:
+                                line += f" · remaining {format_duration(remaining)}"
+                if step.exit_code is not None:
+                    line += f" rc={step.exit_code}"
+                if step.attempt_count:
+                    line += f" attempts={step.attempt_count}"
+                if step.review_verdict:
+                    line += f" verdict={step.review_verdict}"
+                print(line)
         if tape.issue_focus:
             print("Original issue focus is available with --json or 'runs tape'.")
     return 0
@@ -649,7 +891,7 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         "schema": "oh-goon.plan-run-outputs/v1",
         "fleet_run_id": tape.fleet_run_id,
         "repositories": repositories,
-        **_pi_session_field(tape),
+        **({"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}),
         "artifact_observation": (
             tape.artifact_observation.model_dump(mode="json")
             if tape.artifact_observation is not None
@@ -674,86 +916,6 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print("Evidence metadata only; raw output uses 'runs logs' when available.")
         _print_artifact_observation(tape)
     return 0
-
-
-# Presentation-only readback inventory for independent agents.  These are
-# argv tokens, never shell scripts or instructions to retry/re-execute work.
-# All destinations are the existing read-only Plan CLI views; consumers still
-# decide which evidence to inspect and the original owner decides its meaning.
-_READBACK_EVIDENCE_KINDS = (
-    ("show", "durable_run_projection"),
-    ("events", "durable_journal"),
-    ("tape", "durable_game_tape_projection"),
-    ("steps", "durable_game_tape_projection"),
-    ("outputs", "durable_game_tape_projection"),
-    ("logs", "transient_live_output"),
-)
-
-
-def _readback_references(fleet_run_id: str) -> dict[str, dict[str, object]]:
-    """Render navigable original views without classifying the Run or logs."""
-    views: dict[str, dict[str, object]] = {}
-    for command, evidence_kind in _READBACK_EVIDENCE_KINDS:
-        argv = ["oh-goon", "runs", command, fleet_run_id]
-        item: dict[str, object] = {"argv": argv, "evidence_kind": evidence_kind}
-        if command == "events":
-            argv.extend(("--after", "0", "--limit", "100"))
-            item["resume_cursor_field"] = "next_sequence"
-            item["has_more_field"] = "has_more"
-        if command == "logs":
-            argv.extend(("--after", "0"))
-            item["availability"] = "not_checked"
-        argv.append("--json")
-        views[command] = item
-    return views
-
-
-def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
-    """Project ONE supplied canonical read cut; retain uncertainty and omission facts."""
-    tape = detail.game_tape
-    return {
-        "schema": "oh-goon.plan-run-handoff/v1",
-        "feedback": detail.feedback.model_dump(mode="json", by_alias=True),
-        "fleet_run_id": detail.run.fleet_run_id,
-        **_recorded_run_lineage(detail.execution),
-        **_pi_session_field(tape),
-        "journal_revision": detail.journal_revision,
-        "artifact_observation": (
-            tape.artifact_observation.model_dump(mode="json")
-            if tape.artifact_observation is not None
-            else None
-        ),
-        "campaign_journal": detail.campaign_journal.model_dump(mode="json")
-        if detail.campaign_journal is not None
-        else None,
-        "plan_id": tape.plan_id,
-        "status": detail.run.status.value,
-        "outcome": detail.outcome.value,
-        "game_tape_status": tape.status.value,
-        "progress": detail.run.progress.model_dump(mode="json"),
-        "receipt": tape.receipt.model_dump(mode="json"),
-        "summary": tape.summary.model_dump(mode="json"),
-        "issue_count": tape.issue_count,
-        "issue_focus": [item.model_dump(mode="json") for item in tape.issue_focus],
-        "hidden_issue_count": tape.hidden_issue_count,
-        "why_not": tape.why_not.model_dump(mode="json") if tape.why_not is not None else None,
-        "enforcer_receipt_available": tape.enforcer_receipt_available,
-        "observability": tape.observability.model_dump(mode="json"),
-        # Navigation references carry no recommendation, diagnosis or retry
-        # permission.  The Fleet Run ID remains one argv element even if the
-        # caller chooses a shell-sensitive literal ID.
-        "readback": _readback_references(detail.run.fleet_run_id),
-        **handoff_evidence(detail),
-        "supporting_diagnostics": {
-            "path_readback_argv": ["oh-goon", "local-state", "diagnostics-path"],
-            "correlate_fleet_run_id": detail.run.fleet_run_id,
-            "availability": "not_checked; bounded rotation or storage failure may remove supporting output",
-            "authority": "supporting controller diagnostics; no Run outcome, permission or cleanup authority",
-        },
-        "native_payload_retention": "Only native observations from accepted Step results are projected; cancelled/interrupted work without such a result has unavailable journal payload. Cancellation receipts retain physical settlement and cleanup evidence. Supporting diagnostics may retain earlier visible output.",
-        "record_authority": "Original journal/Game Tape facts; native summaries remain untrusted claims",
-        "remaining_work": "Not independently inferred; inspect canonical Step statuses, why_not and explicitly unverified claims",
-    }
 
 
 def _handoff(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
@@ -935,12 +1097,62 @@ def _feedback(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
+def _liveness(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
+    report = runtime.runs.active_run_liveness(limit=args.limit)
+    if args.as_json:
+        _print_json(report)
+    else:
+        for observation in report["runs"]:
+            print(
+                f"{observation['fleet_run_id']} {observation['lifecycle_state']} {observation['assessment']}"
+                f" last_event={observation['last_event_sequence']} ({observation['last_event_type']})"
+            )
+        if report["escalations"]:
+            print(f"{report['escalations']} execution owner(s) lost; reconciliation required.")
+        if report["unobserved"]:
+            print(f"{report['unobserved']} active Run(s) outside the observation limit.")
+        if not report["active_runs"]:
+            print("No active Runs.")
+    return 2 if report["escalations"] or report["unobserved"] else 0
+
+
+def run_reconcile_command(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
+    """Reconcile one abandoned Run through the existing custody owner.
+
+    This never terminalizes directly: `recover_worker_exit` refuses
+    live custody, requires a dead worker and process quiescence,
+    and records RECONCILIATION_* journal events before any
+    settlement. A refusal leaves the Run explicitly unresolved.
+    """
+    try:
+        runtime.recovery.recover_worker_exit(args.fleet_run_id)
+    except Exception as exc:  # custody refusal, busy, or invalid scope
+        print(f"Reconciliation refused for {args.fleet_run_id}: {type(exc).__name__}: {exc}")
+        return 2
+    detail = runtime.runs.get(args.fleet_run_id)
+    print(f"Reconciled {args.fleet_run_id}: {detail.run.status.value}")
+    # Settling the Run does not clear uncertain effects: report any
+    # remaining quarantines so admission blocks stay explainable.
+    try:
+        quarantines = runtime.recovery.status().effect_quarantines
+    except Exception:
+        quarantines = ()
+    for quarantine in quarantines:
+        print(
+            f"Unresolved effect quarantine {quarantine.operation_id} "
+            f"({quarantine.status.value}); inspect with 'oh-goon dev effect-quarantines'"
+        )
+    return 0 if detail.run.status.terminal else 2
+
+
 _READ_COMMANDS = {
+    "liveness": _liveness,
     "list": _history,
     "show": _status,
     "explain": _explain,
     "status": _status,
     "events": _events,
+    "timeline": _timeline,
     "logs": _logs,
     "tape": _tape,
     "steps": _steps,
@@ -956,7 +1168,7 @@ def run_plan_readback(runtime: ApplicationRuntime, args: argparse.Namespace) -> 
     """Dispatch presentation only; do not interpret Run truth or start work."""
     try:
         command = args.runs_command if args.command == "runs" else args.plan_command
-        if command == "logs" and getattr(args, "follow", False) and args.as_json:
+        if command in ("logs", "timeline") and getattr(args, "follow", False) and args.as_json:
             raise InvalidRequest(
                 "--follow cannot be combined with --json; read bounded JSON snapshots with --after "
                 "and the original next_sequence cursor"

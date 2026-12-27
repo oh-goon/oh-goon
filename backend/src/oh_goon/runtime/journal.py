@@ -16,6 +16,7 @@ from oh_goon.core.agent_campaign_settlement import (
     completed_phase_steps,
     regression_phase_context_error,
     regression_recovery,
+    require_campaign_advancement,
 )
 from oh_goon.core.agent_goal_settlement import goal_history_error
 from oh_goon.core.agent_provider_failover import (
@@ -60,6 +61,7 @@ from oh_goon.core.models.agent_repair import (
     AgentRepairResult,
     AgentRepairStopReason,
 )
+from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.branch_advance import is_branch_round_run_id
 from oh_goon.core.models.fleet import OperationState
@@ -235,6 +237,11 @@ def _terminal_event(
         fleet_run_id=fleet_run_id,
         failure=failure,
     )
+
+
+def _current_process_identity() -> str | None:
+    birth = observe_process_birth()
+    return f"{birth.boot_id}:{birth.start_ticks}" if birth is not None else None
 
 
 def _campaign_controller_identity() -> tuple[ProcessBirthIdentity, tuple[int, int]]:
@@ -566,7 +573,7 @@ class Journal:
         last = current.records[-1].fact
         if (
             isinstance(last, AgentCampaignPhase)
-            and last.context.phase == "repair"
+            and last.context.phase in {"repair", "implementation"}
             and not provider_failure_can_resume(
                 current, view.required_run_detail(last.fleet_run_id)
             )
@@ -805,7 +812,7 @@ class Journal:
                 )
             if (
                 decision.stop_reason is AgentRepairStopReason.CONVERGED
-                and latest.phase != "verification"
+                and latest.phase != intent.final_phase
             ):
                 raise JournalConflict(
                     "Campaign convergence requires its final settled verification phase"
@@ -909,6 +916,10 @@ class Journal:
                 raise JournalConflict("Campaign advancement contains spurious regression recovery")
             elif intent.provider_routes and phases[-1].context.phase == decision.next_phase:
                 raise JournalConflict("Provider phase replay requires an exact switch decision")
+            try:
+                require_campaign_advancement(intent, latest_detail, decision)
+            except FleetPlanInvalid as exc:
+                raise JournalConflict(str(exc)) from exc
         if decision.stop_reason is AgentRepairStopReason.CONVERGED:
             error = campaign_convergence_error(
                 current,
@@ -1139,6 +1150,8 @@ class Journal:
             termination_reason: str | None = None,
             output_count: int | None = None,
             cancellation: PlanStepCancellationEvidence | None = None,
+            review_record: AgentReviewRecord | None = None,
+            activity: tuple[int, str] | None = None,
         ) -> None:
             self.record_execution_lifecycle(
                 fleet_run_id=fleet_run_id,
@@ -1156,6 +1169,8 @@ class Journal:
                 termination_reason=termination_reason,
                 output_count=output_count,
                 cancellation=cancellation,
+                review_record=review_record,
+                activity=activity,
             )
 
         return observe
@@ -1179,6 +1194,8 @@ class Journal:
         termination_reason: str | None = None,
         output_count: int | None = None,
         cancellation: PlanStepCancellationEvidence | None = None,
+        review_record: AgentReviewRecord | None = None,
+        activity: tuple[int, str] | None = None,
     ) -> None:
         """Append one live lifecycle fact inside a caller-owned write transaction."""
         view = self._facts.read_view(connection)
@@ -1203,6 +1220,8 @@ class Journal:
             output_count,
             cancellation,
             workspace_materialization_id,
+            review_record,
+            activity,
         )
         identity = _execution_lifecycle_identity(candidate)
         for existing in events:
@@ -1234,6 +1253,8 @@ class Journal:
         termination_reason: str | None = None,
         output_count: int | None = None,
         cancellation: PlanStepCancellationEvidence | None = None,
+        review_record: AgentReviewRecord | None = None,
+        activity: tuple[int, str] | None = None,
     ) -> None:
         """Append one live execution transition to the canonical Fleet journal."""
         with self._database.transaction(write=True) as connection:
@@ -1254,6 +1275,8 @@ class Journal:
                 termination_reason=termination_reason,
                 output_count=output_count,
                 cancellation=cancellation,
+                review_record=review_record,
+                activity=activity,
             )
 
     def reserve_pi_session_writer(
@@ -2049,6 +2072,8 @@ class Journal:
             event_type=FleetRunEventType.RUN_STARTED,
             sequence=len(events) + 1,
             fleet_run_id=fleet_run_id,
+            owner_pid=os.getpid(),
+            owner_process_identity=_current_process_identity(),
         )
         state = project_fleet_run_detail([*events, candidate], view.operation).run
         self._facts.append_run_event(connection, candidate)

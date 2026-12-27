@@ -327,6 +327,57 @@ def test_scout_overview_is_bounded_with_5000_repositories() -> None:
     assert len(overview.trend) <= 25
 
 
+def test_overview_counts_total_and_preview_share_one_eligible_set_beyond_twenty() -> None:
+    now = utc_now()
+    # 25 eligible repositories: each has positive passed CPU and a failed
+    # run, so both heavy-hitter and failure-waste eligibility apply. Three
+    # zero-CPU repositories are ineligible for both.
+    steps: list[ScoutStepObservation] = []
+    for repo in range(25):
+        steps.append(_observation(repo=repo, sample=0, now=now, cpu=float(100 - repo)))
+        steps.append(
+            replace(
+                _observation(repo=repo, sample=1, now=now, cpu=5.0),
+                repository_status=GameTapeStatus.FAILED,
+                step_status=GameTapeStatus.FAILED,
+            )
+        )
+    for repo in range(25, 28):
+        steps.append(_observation(repo=repo, sample=0, now=now, cpu=0.0))
+    observations = tuple(steps)
+    runs = tuple(
+        RepositoryRunObservation(
+            run_id=step.run_id,
+            started_at=step.started_at,
+            run_status=step.repository_status,
+            repository_id=step.repository_id,
+            repository_name=step.repository_name,
+            repository_status=step.repository_status,
+            plan_id="plan",
+            plan_name="plan",
+        )
+        for step in observations
+    )
+
+    overview = project_scout_overview(
+        ScoutEvidenceSnapshot(journal_revision=6, runs=runs, steps=observations),
+        window=_window(now),
+        limit=20,
+    )
+    counts = {item.category: item.count for item in overview.needs_scouting}
+
+    # Counts, total, and the bounded preview all come from the same
+    # eligible set: counts/total are uncapped at 25 while preview is 20.
+    assert counts["HEAVY_HITTER"] == 25
+    assert counts["FAILURE_WASTE"] == 25
+    assert overview.heavy_hitter_total == 25
+    assert len(overview.heavy_hitters) == 20
+    assert overview.heavy_hitters[0].repository_id == "repo-0"
+    assert {row.repository_id for row in overview.heavy_hitters}.isdisjoint(
+        {"repo-25", "repo-26", "repo-27"}
+    )
+
+
 def test_shared_run_counts_repository_executions_without_collapsing_fleet_run_id() -> None:
     now = utc_now()
     steps = tuple(

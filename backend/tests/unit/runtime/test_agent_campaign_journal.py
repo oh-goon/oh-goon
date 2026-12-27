@@ -547,7 +547,7 @@ def test_sqlite_full_during_advancement_preserves_only_the_original_child(tmp_pa
     """Constrain the fixture's SQLite pager only. No filesystem fill or OS ENOSPC claim."""
     journal, repository, _ = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
     run_id, target = admit_phase(journal, repository)
-    settle(journal, repository, run_id, target)
+    settle(journal, repository, run_id, target, record=_recovery_review("candidate", clean=True))
     before = journal.read_view()
     db = journal._database
     revision = db.durable_revision()
@@ -607,7 +607,7 @@ def test_missing_retained_regression_text_blocks_resume_even_with_output_digest(
 def test_late_verified_success_cannot_overtake_a_committed_cancel(tmp_path: Path) -> None:
     journal, repo, _ = campaign(tmp_path, recovery_digest=_RECOVERY_DIGEST)
     first, review = admit_phase(journal, repo)
-    settle(journal, repo, first, review)
+    settle(journal, repo, first, review, record=_recovery_review("candidate", clean=True))
     journal.commit_agent_campaign_decision(decision(journal))
     second, check = admit_phase(journal, repo, ordinal=2, phase="verification")
     settle(journal, repo, second, check)
@@ -658,7 +658,7 @@ def test_admission_and_exact_phase_linkage_rollback_together(
 def test_committed_terminal_receipt_survives_restart_and_exact_retry(tmp_path: Path) -> None:
     journal, repository, intent = campaign(tmp_path)
     run_id, target = admit_phase(journal, repository)
-    settle(journal, repository, run_id, target)
+    settle(journal, repository, run_id, target, record=_recovery_review("candidate", clean=True))
     advance = decision(journal)
     journal.commit_agent_campaign_decision(advance)
     run_id, target = admit_phase(journal, repository, ordinal=2, phase="verification")
@@ -731,7 +731,7 @@ def test_control_pause_settles_inflight_child_but_fences_even_prepared_admission
         observer.control_agent_campaign(
             "campaign", _control(observer.agent_campaign("campaign"), "resume", "early")
         )
-    settle(journal, repo, run_id, target)
+    settle(journal, repo, run_id, target, record=_recovery_review("candidate", clean=True))
     advanced = journal.commit_agent_campaign_decision(decision(journal))
     with pytest.raises(CampaignControlConflict, match="prevents admission"):
         admit_phase(journal, repo, ordinal=2, phase="verification")
@@ -1006,7 +1006,14 @@ def _interrupted_controller(path: Path, cut: str) -> None:
     if cut == "cancelled":
         terminalize_run(journal, run_id, FleetRunTerminalIntent.CANCEL)
     elif cut != "active":
-        settle(journal, repository, run_id, target, attempts=cut != "missing_attempt")
+        settle(
+            journal,
+            repository,
+            run_id,
+            target,
+            attempts=cut != "missing_attempt",
+            record=_recovery_review("candidate", clean=True) if phase == "review" else None,
+        )
 
 
 def _after_controller_exit(tmp_path: Path, cut: str) -> Journal:
@@ -1228,12 +1235,31 @@ def test_campaign_controller_uses_verified_journal_chain(tmp_path: Path) -> None
         Journal(LocalDatabase(tmp_path / "state.db")).campaign_recovery_digest("campaign")
 
 
+@pytest.mark.parametrize("record", ["missing", "stale", "finding"])
+def test_successful_review_process_cannot_skip_adjudication_or_source_binding(tmp_path, record):
+    journal, repository, _ = campaign(tmp_path)
+    run_id, target = admit_phase(journal, repository)
+    review = (
+        None
+        if record == "missing"
+        else _recovery_review(
+            "stale" if record == "stale" else "candidate", clean=record != "finding"
+        )
+    )
+    settle(journal, repository, run_id, target, record=review)
+    before = journal.read_view().revision
+    with pytest.raises(JournalConflict, match="reviewer evidence|successor"):
+        journal.commit_agent_campaign_decision(decision(journal))
+    assert journal.read_view().revision == before
+    assert journal.agent_campaign("campaign").terminal_decision is None
+
+
 def test_competing_advancements_commit_only_one_successor(tmp_path: Path) -> None:
     journal, repository, _ = campaign(tmp_path)
     run_id, target = admit_phase(journal, repository)
-    settle(journal, repository, run_id, target)
+    settle(journal, repository, run_id, target, record=_recovery_review("candidate", clean=True))
     first = decision(journal, decision_id="first")
-    second = decision(journal, decision_id="second", next_phase="repair")
+    second = decision(journal, decision_id="second")
 
     def publish(value: AgentCampaignDecision) -> str:
         try:
@@ -1270,7 +1296,7 @@ def test_changed_settled_evidence_and_unselected_phase_rejected_before_publicati
 ) -> None:
     journal, repository, _ = campaign(tmp_path)
     run_id, target = admit_phase(journal, repository)
-    settle(journal, repository, run_id, target)
+    settle(journal, repository, run_id, target, record=_recovery_review("candidate", clean=True))
     original = decision(journal)
     wrong = original.model_copy(update={"consumed_runs": ()})
     before = journal.read_view().revision
@@ -1320,7 +1346,7 @@ def test_convergence_requires_final_verification_and_its_exact_candidate_scope(
 ) -> None:
     journal, repository, _ = campaign(tmp_path)
     run_id, target = admit_phase(journal, repository)
-    settle(journal, repository, run_id, target)
+    settle(journal, repository, run_id, target, record=_recovery_review("candidate", clean=True))
     premature = decision(journal, stop=AgentRepairStopReason.CONVERGED)
     with pytest.raises(JournalConflict, match="final settled verification"):
         journal.commit_agent_campaign_decision(premature)
@@ -2146,7 +2172,14 @@ def test_convergence_consumes_canonical_service_completion_before_publication(
         reason="ACCEPTED_SERVICE_COMPLETION",
         observed_returncode=-15,
     )
-    settle(journal, repository, run_id, target, settlement=settlement)
+    settle(
+        journal,
+        repository,
+        run_id,
+        target,
+        settlement=settlement,
+        record=_recovery_review("candidate", clean=True),
+    )
     journal.commit_agent_campaign_decision(decision(journal))
     run_id, target = admit_phase(journal, repository, ordinal=2, phase="verification")
     settle(journal, repository, run_id, target)

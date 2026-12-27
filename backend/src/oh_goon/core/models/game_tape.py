@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, Field, computed_field, model_validator
 
 from oh_goon.core.models.agent_notes import ParallelAgentTape
 from oh_goon.core.models.agent_repair import AgentCampaignReadback
+from oh_goon.core.models.agent_review import ReviewVerdict
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.execution_authority_diagnostics import (
     PlanExecutionAuthorityDiagnosticEvidence,
@@ -124,6 +125,13 @@ class GameTapeRetryContextSummary(ImmutableModel):
 class GameTapeStepExecution(ImmutableModel):
     """One identity reused by Flow, Timeline, Logs/evidence and the inspector."""
 
+    # The Journal may close a Step before its OperationReport settles.
+    terminal_observed_at: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    review_verdict: ReviewVerdict | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     step_execution_id: str = Field(min_length=1)
     step_id: str = Field(min_length=1)
     kind: str = Field(min_length=1)
@@ -132,6 +140,9 @@ class GameTapeStepExecution(ImmutableModel):
     started_at: AwareDatetime | None = None
     finished_at: AwareDatetime | None = None
     duration_ms: int | None = Field(default=None, ge=0)
+    timeout_seconds: float | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
     command: tuple[str, ...] = Field(default_factory=tuple)
     working_directory: str = Field(default=".", min_length=1, max_length=240)
     project_source: CapturedProjectSource | None = None

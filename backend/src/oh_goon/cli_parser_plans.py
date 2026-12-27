@@ -122,12 +122,31 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
         choices=("goons", "applications", "skills"),
         help="Explicitly refresh only the selected source pin kind; repeat to combine",
     )
+    prepare.add_argument(
+        "--blind-snapshot",
+        type=Path,
+        metavar="DESTINATION",
+        help="Materialize a blind snapshot of the captured Agent repository at DESTINATION; "
+        "preparation only, grants no execution authority",
+    )
     run = subparsers.add_parser(
         "run", help="Execute one locked run.yml through Fleet", allow_abbrev=False
     )
     run.add_argument("configuration", type=Path)
     run.add_argument("--json", action="store_true", dest="as_json")
     run.add_argument("--no-input", action="store_true")
+    run.add_argument(
+        "--implementation-plan", type=Path, help="Implementation plan for this campaign"
+    )
+    run.add_argument("--phase", help="Selected implementation milestone")
+    run.add_argument("--allow-final-qualification", action="store_true")
+    run.add_argument(
+        "--detach",
+        action="store_true",
+        help="Admit the Run under a systemd --user unit and return immediately; "
+        "the Run survives terminal and shell closure. Requires systemd-run; "
+        "without it the Run is refused rather than run in the foreground",
+    )
     run.add_argument(
         "--yes",
         action="store_true",
@@ -334,6 +353,17 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
     retire_pi.add_argument("fleet_run_id", help="Exact latest writer Run ID")
     retire_pi.add_argument("--authorize", action="store_true", required=True)
     retire_pi.add_argument("--json", action="store_true", dest="as_json")
+    reconcile = plan_subparsers.add_parser(
+        "reconcile",
+        help="Reconcile one abandoned Run through the custody-proof recovery owner",
+    )
+    reconcile.add_argument("fleet_run_id", help="Exact abandoned Run ID")
+    reconcile.add_argument("--json", action="store_true", dest="as_json")
+    liveness = plan_subparsers.add_parser(
+        "liveness", help="Detect active Runs whose recorded owner identity is dead"
+    )
+    liveness.add_argument("--limit", type=int, default=100)
+    liveness.add_argument("--json", action="store_true", dest="as_json")
     recovery = plan_subparsers.add_parser(
         "repair-recovery", help="Inspect a campaign's recovery state without starting work"
     )
@@ -464,15 +494,72 @@ def _add_run_readback_commands[_Parser: argparse.ArgumentParser](
         help="Maximum durable events per page (1–100; default 100)",
     )
     events.add_argument("--json", action="store_true", dest="as_json")
+    timeline = plan_subparsers.add_parser(
+        "timeline", help="Vertical Run timeline: step durations, parallelism and full history"
+    )
+    _add_run_selector(timeline)
+    timeline.add_argument(
+        "--all", action="store_true", dest="all_events", help="Show every journal event"
+    )
+    timeline.add_argument(
+        "--event", type=int, default=None, help="Inspect one journal event by sequence"
+    )
+    timeline.add_argument(
+        "--follow",
+        action="store_true",
+        help="Re-render the timeline as new journal events arrive until the Run completes",
+    )
+    timeline.add_argument(
+        "--duration-seconds",
+        type=float,
+        default=None,
+        help="With --follow, exit after this many seconds of observation "
+        "(Run keeps running); terminal settlement exits earlier",
+    )
+    timeline.add_argument(
+        "--chain",
+        action="store_true",
+        help="Render the lineage chain (reruns/readmissions) as iterations, oldest first",
+    )
+    timeline.add_argument(
+        "--attempts",
+        action="store_true",
+        help="Expand per-attempt durations, return codes and retry decisions",
+    )
+    timeline.add_argument(
+        "--html",
+        type=Path,
+        default=None,
+        help="Write a standalone HTML execution report to PATH",
+    )
+    timeline.add_argument(
+        "--open",
+        action="store_true",
+        help="Generate an HTML report and open it in the default browser",
+    )
+    timeline.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow --html to overwrite an existing file",
+    )
+    timeline.add_argument("--json", action="store_true", dest="as_json")
     logs = plan_subparsers.add_parser(
-        "logs", help="Read retained transient Game Tape output (not durable Run truth)"
+        "logs",
+        help=(
+            "Read retained transient Game Tape output (not durable Run truth); "
+            "serves CLI-owned Runs only — worker Runs do not share the "
+            "live-output owner, use 'runs timeline --follow' for those"
+        ),
     )
     _add_run_selector(logs)
     logs.add_argument("--after", type=_nonnegative_cursor, default=0)
     logs.add_argument(
         "--follow",
         action="store_true",
-        help="Follow only while the original live-output owner is active",
+        help=(
+            "Follow only while the original CLI-owned live-output owner is "
+            "active; for worker Runs use 'runs timeline --follow'"
+        ),
     )
     logs.add_argument("--json", action="store_true", dest="as_json")
     export = plan_subparsers.add_parser(

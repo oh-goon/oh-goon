@@ -310,7 +310,7 @@ def test_shared_repair_capture_uses_original_deadline_and_reports_no_unwritten_j
     monkeypatch.setattr(runtime.runs, "start_prepared_plan", unexpected)
     captures = []
     if case == "expired-before-capture":
-        request["repair"]["timeout_seconds"] = 1e-9
+        request["repair"].update(timeout_seconds=1e-9, step_timeout_seconds=1e-9)
         monkeypatch.setattr(runtime.plans, "prepare_agent_plan", unexpected)
     else:
         capture = runtime.plans._resolver.resolve_frozen_agents
@@ -326,7 +326,7 @@ def test_shared_repair_capture_uses_original_deadline_and_reports_no_unwritten_j
             return capture(*args, **kwargs)
 
         if case == "expired-during-capture":
-            request["repair"]["timeout_seconds"] = 0.5
+            request["repair"].update(timeout_seconds=0.5, step_timeout_seconds=0.5)
         monkeypatch.setattr(runtime.plans._resolver, "resolve_frozen_agents", delayed_or_cancelled)
     response = client.post("/api/league/shared-plan-repairs", json=request)
     assert response.status_code == 200, response.text
@@ -361,6 +361,7 @@ def test_shared_repair_capture_uses_original_deadline_and_reports_no_unwritten_j
         ("unknown_selection", 422),
         ("duplicate_acceptance", 400),
         ("budget", 422),
+        ("step_exceeds_campaign", 422),
     ],
 )
 def test_changed_shared_agent_authority_refuses_before_delivery_or_admission(
@@ -398,6 +399,9 @@ def test_changed_shared_agent_authority_refuses_before_delivery_or_admission(
             "max_seconds_without_progress": 60,
         }
         monkeypatch.setattr(runtime.plans, "require_plan_ingress_preparation", unexpected)
+    elif change == "step_exceeds_campaign":
+        request["repair"]["timeout_seconds"] = 1
+        monkeypatch.setattr(runtime.plans, "require_plan_ingress_preparation", unexpected)
     elif change == "missing_model":
         request["agent"].pop("model_profile")
     elif change == "unknown_selection":
@@ -414,6 +418,7 @@ def test_changed_shared_agent_authority_refuses_before_delivery_or_admission(
         "local_milestones",
         "unknown_selection",
         "budget",
+        "step_exceeds_campaign",
     ):
         monkeypatch.setattr(runtime.plans, "prepare_agent_plan", unexpected)
     response = client.post("/api/league/shared-plan-repairs", json=request)

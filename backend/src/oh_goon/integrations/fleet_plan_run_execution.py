@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -343,19 +343,8 @@ class FleetPlanRunExecutor:
             candidate_verifier=candidate_verifier,
             candidate_baseline=baseline,
         )
-        if not any(getattr(step, "project_source", None) is not None for step in active_plan.steps):
-            sequence = FleetPlanStepSequence(repository, runtime, output_observer)
-            for step in plan.steps:
-                sequence.run_direct(step, imported_reason=import_skips.get(step.step_id))
-            return self._outcome(sequence)
-        from oh_goon.integrations.python_goon_projects import materialize_plan_projects
-
-        if self._run_parent is not None:
-            self._run_parent.mkdir(parents=True, exist_ok=True)
-        active_plan = self._with_project_delivery(active_plan, execution_target, repository_id)
-        temporary = TemporaryDirectory(
-            prefix="oh-goon-python-run-", dir=self._run_parent, delete=False
-        )
+        temporary: TemporaryDirectory[str] | None = None
+        retention: dict[str, DirectArtifactRetention] = {}
         retain_package_scratch = False
 
         def retain_unsettled_package_scratch() -> None:
@@ -363,66 +352,89 @@ class FleetPlanRunExecutor:
             retain_package_scratch = True
 
         try:
-            directory = temporary.name
-            layout = RunPathLayout.from_root(Path(directory))
-            sources = materialize_plan_projects(active_plan, layout)
-            workspaces: dict[str, Path] = {}
-            retention: dict[str, DirectArtifactRetention] = {}
-            for step in active_plan.steps:
-                if isinstance(step, ResolvedCommandStep) and step.project_source is not None:
-                    workspace = AttemptPathLayout.from_root(
-                        layout.attempt_root(step.step_id, 1)
-                    ).workspace
-                    if step.project_source.application is None:
-                        workspace.mkdir(parents=True)
-                    else:
-                        expected = step.project_source
-                        observed = copy_frozen_directory(
-                            sources[expected.content_sha256],
-                            workspace,
-                            label=f"Application {step.step_id} attempt workspace",
-                            cancel_requested=cancel_requested,
-                        )
-                        if observed != SnapshotIdentity(
-                            sha256=expected.content_sha256,
-                            byte_count=expected.byte_count,
-                            entry_count=expected.entry_count,
-                        ):
-                            raise FleetPlanInvalid(
-                                "Captured application changed while creating its attempt workspace"
+            if any(getattr(step, "project_source", None) is not None for step in active_plan.steps):
+                from oh_goon.integrations.python_goon_projects import materialize_plan_projects
+
+                if self._run_parent is not None:
+                    self._run_parent.mkdir(parents=True, exist_ok=True)
+                active_plan = self._with_project_delivery(
+                    active_plan, execution_target, repository_id
+                )
+                temporary = TemporaryDirectory(
+                    prefix="oh-goon-python-run-", dir=self._run_parent, delete=False
+                )
+                directory = temporary.name
+                layout = RunPathLayout.from_root(Path(directory))
+                sources = materialize_plan_projects(active_plan, layout)
+                workspaces: dict[str, Path] = {}
+                for step in active_plan.steps:
+                    if isinstance(step, ResolvedCommandStep) and step.project_source is not None:
+                        workspace = AttemptPathLayout.from_root(
+                            layout.attempt_root(step.step_id, 1)
+                        ).workspace
+                        if step.project_source.application is None:
+                            workspace.mkdir(parents=True)
+                        else:
+                            expected = step.project_source
+                            observed = copy_frozen_directory(
+                                sources[expected.content_sha256],
+                                workspace,
+                                label=f"Application {step.step_id} attempt workspace",
+                                cancel_requested=cancel_requested,
                             )
-                    RepositoryPathSpace.from_root(workspace).resolve(
-                        step.working_directory,
-                        label=f"Captured project {step.step_id} working_directory",
-                        kind="directory",
-                        require_exists=step.project_source.application is not None,
-                    ).mkdir(parents=True, exist_ok=True)
-                    workspaces[step.step_id] = workspace
-                    if any(item.retention == "content_store" for item in step.artifacts):
-                        assert retention_store is not None and repository_id is not None
-                        retention[step.step_id] = DirectArtifactRetention(
-                            workspace=RepositoryScopedPath.create(
-                                owner_repository_id=repository_id,
-                                root=layout.root,
-                                path=workspace,
-                                label=f"Trusted-local Step {step.step_id} artifact workspace",
-                            ),
-                            content_store=retention_store,
-                            cancel_requested=cancel_requested,
-                        )
-            runtime = replace(
-                runtime,
-                project_sources=sources,
-                project_workspaces=workspaces,
-                on_unsettled_run_process=retain_unsettled_package_scratch,
-            )
-            sequence = FleetPlanStepSequence(
-                repository, runtime, output_observer, direct_artifact_retention=retention
-            )
-            for step in plan.steps:
-                sequence.run_direct(step, imported_reason=import_skips.get(step.step_id))
-            outcome = self._outcome(sequence)
-            if any(
+                            if observed != SnapshotIdentity(
+                                sha256=expected.content_sha256,
+                                byte_count=expected.byte_count,
+                                entry_count=expected.entry_count,
+                            ):
+                                raise FleetPlanInvalid(
+                                    "Captured application changed while creating its attempt workspace"
+                                )
+                        RepositoryPathSpace.from_root(workspace).resolve(
+                            step.working_directory,
+                            label=f"Captured project {step.step_id} working_directory",
+                            kind="directory",
+                            require_exists=step.project_source.application is not None,
+                        ).mkdir(parents=True, exist_ok=True)
+                        workspaces[step.step_id] = workspace
+                        if any(item.retention == "content_store" for item in step.artifacts):
+                            assert retention_store is not None and repository_id is not None
+                            retention[step.step_id] = DirectArtifactRetention(
+                                workspace=RepositoryScopedPath.create(
+                                    owner_repository_id=repository_id,
+                                    root=layout.root,
+                                    path=workspace,
+                                    label=f"Trusted-local Step {step.step_id} artifact workspace",
+                                ),
+                                content_store=retention_store,
+                                cancel_requested=cancel_requested,
+                            )
+                runtime = replace(
+                    runtime,
+                    project_sources=sources,
+                    project_workspaces=workspaces,
+                    on_unsettled_run_process=retain_unsettled_package_scratch,
+                )
+            with (
+                TemporaryDirectory(prefix="oh-goon-agent-evidence-")
+                if runtime.agent_delivery_for is not None
+                else nullcontext(None)
+            ) as evidence_directory:
+                if evidence_directory is not None:
+                    runtime = replace(runtime, evidence_directory=Path(evidence_directory))
+                sequence = FleetPlanStepSequence(
+                    repository, runtime, output_observer, direct_artifact_retention=retention
+                )
+                try:
+                    for step in plan.steps:
+                        sequence.run_direct(step, imported_reason=import_skips.get(step.step_id))
+                except BaseException as error:
+                    if sequence.results:
+                        error.__dict__["partial_plan_outcome"] = self._outcome(sequence)
+                    raise
+                outcome = self._outcome(sequence)
+
+            if temporary is not None and any(
                 step.status != "SKIPPED" and step.settlement.cleanup != "VERIFIED"
                 for step in outcome.steps
             ):
@@ -430,11 +442,13 @@ class FleetPlanRunExecutor:
                 outcome = replace(
                     outcome,
                     stderr=outcome.stderr.rstrip()
-                    + f"\nPython Goon Run scratch retained while native process cleanup is incomplete: {directory}",
+                    + f"\nPython Goon Run scratch retained while native process cleanup is incomplete: {temporary.name}",
                 )
             return outcome
         except BaseException as error:
-            if retain_package_scratch or uv_preparation_requires_retained_scratch(error):
+            if temporary is not None and (
+                retain_package_scratch or uv_preparation_requires_retained_scratch(error)
+            ):
                 retain_package_scratch = True
                 retained_note = (
                     "Python Goon Run scratch retained while native process cleanup is incomplete: "
@@ -457,7 +471,7 @@ class FleetPlanRunExecutor:
                     )
             raise
         finally:
-            if not retain_package_scratch:
+            if temporary is not None and not retain_package_scratch:
                 temporary.cleanup()
 
     def _require_direct_retention(
@@ -627,8 +641,18 @@ class FleetPlanRunExecutor:
         )
         execution_inputs = prepared_run.execution_input_evidence()
         sequence = FleetPlanStepSequence(repository, runtime, output_observer)
-        for step in plan.steps:
-            sequence.run_strict(prepared_run, step)
+        try:
+            for step in plan.steps:
+                sequence.run_strict(prepared_run, step)
+        except BaseException as error:
+            if sequence.results:
+                try:
+                    error.__dict__["partial_plan_outcome"] = self._outcome(
+                        sequence, execution_inputs=execution_inputs
+                    )
+                except Exception:
+                    pass
+            raise
         return self._outcome(sequence, execution_inputs=execution_inputs)
 
     def _step_runtime(

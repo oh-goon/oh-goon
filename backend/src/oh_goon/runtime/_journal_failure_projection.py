@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from oh_goon.core.errors import InvalidRequest
 from oh_goon.core.fleet_plan_projection import atomic_goon_by_step, fleet_plan_logical_slot
 from oh_goon.core.models.fleet_failures import FleetFailureGroup, FleetFailureRepositoryItem
 from oh_goon.core.models.game_tape import GameTapeRepositoryExecution
@@ -99,24 +98,5 @@ def current_failure(
                 else report.outcome.reason_code.value
             ),
             failure_message=failed_step.reason if failed_step is not None else None,
-        ),
-    )
-
-
-def group_from_failures(group_id: str, failures: list[CurrentFleetFailure]) -> FleetFailureGroup:
-    if not failures:
-        raise InvalidRequest(f"Unknown current failure group: {group_id}")
-    first = failures[0]
-    item = first.item
-    return FleetFailureGroup(
-        group_id=group_id,
-        plan_id=item.plan_id,
-        plan_name=item.plan_name,
-        source_kind=first.source_kind,
-        goon_name=item.goon_name,
-        step_id=item.step_id,
-        affected_repositories=len({failure.item.repository.repository_id for failure in failures}),
-        signature_count=len(
-            {failure.signature_id for failure in failures if failure.signature_id is not None}
         ),
     )

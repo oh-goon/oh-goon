@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -33,12 +34,23 @@ class RepositoryRunObservation:
 
 def project_repository_run_observations(
     details: tuple[FleetRunDetail, ...],
+    *,
+    repository_ids: Collection[str] | None = None,
 ) -> tuple[RepositoryRunObservation, ...]:
+    """Project observations, expanding only selected repositories when given.
+
+    Bounded callers pass the already-selected page so non-page repository
+    facts are never projected and then discarded.
+    """
     observations: list[RepositoryRunObservation] = []
     for detail in details:
         tape = detail.game_tape
         run_started_at = tape.receipt.started_at
         for repository in tape.repositories:
+            if repository_ids is not None and (
+                repository.repository.repository_id not in repository_ids
+            ):
+                continue
             started_at = repository.started_at or run_started_at
             if started_at is None:
                 continue

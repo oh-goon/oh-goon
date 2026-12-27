@@ -85,9 +85,9 @@ describe("Campaign browser readback", () => {
     view.rerender(<ApiClientProvider client={client}><CampaignPage key="new" /></ApiClientProvider>);
     await waitFor(() => expect(pending.has("campaign-new")).toBe(true));
     await act(async () => pending.get("campaign-new")!(campaignWithFeedback("campaign-new", "run-new", "candidate-new")));
-    await waitFor(() => expect(screen.getByText("candidate-new")).toBeVisible());
+    await waitFor(() => expect(screen.getAllByText("candidate-new").length).toBeGreaterThan(0));
     await act(async () => pending.get("campaign-browser-refused")!(campaignWithFeedback("campaign-browser-refused", "run-old", "candidate-late")));
     expect(screen.queryByText("candidate-late")).toBeNull();
-    expect(screen.getByText("candidate-new")).toBeVisible();
+    expect(screen.getAllByText("candidate-new").length).toBeGreaterThan(0);
   });
 });

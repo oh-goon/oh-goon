@@ -216,6 +216,8 @@ The browser localizes and renders these facts but does not choose comparison run
 
 `compare_game_tapes()` compares exactly two canonical Game Tape projections. It is deliberately narrow: run/plan identity and duration, repository commit/branch, per-step status/duration, exact-command change, and safe provenance-source change. The API does not expose a generic arbitrary JSON diff framework, and the browser does not recreate execution semantics to compare runs.
 
+Timing deltas are comparable only when both tapes carry the same admitted `plan_id` and a recorded receipt duration; otherwise `duration_delta_ms` is `null` at run and step level (per-run facts are still shown) and the browser suppresses the shared duration scale and delta badges. The Performance baseline applies the same eligibility to its "previous comparable run": same plan, same repository set, `PASSED`, and a recorded receipt duration.
+
 ### Search
 
 Run-level Search filters the backend Game Tape projection in memory. It covers step identity/kind/status, exact commands, safe environment source names, declared outputs, `why` facts, failure fingerprints, and repository requirements. It also searches currently retained bounded transient output chunks in the active or sealed process-local window. There is no persisted search index or second cache/source of truth. Raw-log text is absent from durable history; the sealed debugging window expires after its ten-minute handoff or is lost on process restart.
@@ -421,3 +423,30 @@ Game Tape is feature-complete, so maintainability work must reduce interpretatio
 The browser follows the same rule. `gameTapeSteps.ts` owns the feature-local repository→step context traversal and selected-step lookup used by the shell, Logs/Evidence, Attempts and Search. The shared `GameTapeStepInspector.tsx` owns exact-command copy, declaration provenance and failure-evidence navigation. Views render or select those facts; they do not recreate step lookup or inspector semantics.
 
 This split is intentionally not another framework layer. These are narrow Game Tape owners around facts already required by the existing feature. `OBS-016` keeps the top-level projector small and prevents step/fingerprint/receipt interpretation or frontend step selection from drifting back into multiple views.
+
+## Bounded presentation (phase Q)
+
+Presentation reads select before they project. `project_bounded_execution_timeline` projects only the selected repository page through `project_repository_run_observations(repository_ids=...)`; `runs timeline --event N` requests one event from cursor N − 1; text and `--follow` timeline renders build output and attempt-detail projections only when they will be rendered. No caching layer was added.
+
+Representative measurement, recorded 2026-12-25 on this host (synthetic in-memory fixtures, median of 5 runs, `time.perf_counter`):
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| `build_run_timeline`: 300 overlapping steps, 2,000 events | 44.7 ms | 10.3 ms |
+| `render_timeline_html`: same projection, 2,000 events | 10.3 ms | 10.7 ms |
+| `project_bounded_execution_timeline`: 200 runs × 20 repositories, `limit=1` | 5.5 ms | 1.3 ms |
+
+The HTML render showed no measurable change (the first-event timestamp is now parsed once instead of per row, but document serialization dominates at this scale); the other two workloads improved with the redundant work removed. These are local synthetic timings, not a qualification bound.
+
+Text, JSON, HTML, follow and lineage views use `FleetRunControlPlane.run_timeline`.
+Each read binds the selected Run, its Game Tape and public events to one
+Journal revision. The Run lifecycle can be complete while its outcome still
+requires attention. Use the recorded outcome for success indicators.
+`active_run_liveness` selects nonterminal Runs before applying the probe limit
+and reports unobserved Runs. Both reads use the same process observations.
+
+Timeline Steps carry the repository and Step execution identifiers from Game
+Tape. Match live terminal events by repository and Step together. The public
+event projection omits private Pi review records, including on timeline reads.
+A process identity that cannot be observed is unverifiable. Only the recovery
+owner may act after independently revalidating custody.

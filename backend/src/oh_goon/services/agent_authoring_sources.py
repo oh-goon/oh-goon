@@ -3,6 +3,10 @@
 The resolver captures the authorized trees once and returns the passive core
 source contract. The original Fleet transaction consumes that exact delivery;
 neither source capture nor its journal bridge launches an Agent Step.
+
+Blindness guarantees for this owner — what the names-only workspace scan
+proves and what it does not (Git HEAD, history, objects and refs) — are
+recorded in ``docs/development/BLIND_VERIFICATION_THREAT_MODEL.md``.
 """
 
 from __future__ import annotations
@@ -57,6 +61,8 @@ def capture_agent_sources(
     expected_repository: Path | None = None,
     private_native_roots: tuple[Path, ...] = (),
     provider_connection: AgentConnection | None = None,
+    blind_scan_cache: dict[str, tuple[int, int, int, int]] | None = None,
+    blind: bool = False,
 ) -> agent_source.FrozenAgentSourceCapture:
     """Capture bytes ONCE via the existing AG-01 reader, without effects.
 
@@ -92,6 +98,8 @@ def capture_agent_sources(
         expected_repository=expected_repository,
         private_native_roots=private_native_roots,
         provider_connection=provider_connection,
+        blind_scan_cache=blind_scan_cache,
+        blind=blind,
     )
     frozen = agent_source.FrozenAgentSourceCapture(
         plan_source_sha256=plan_source_sha256,
@@ -166,6 +174,8 @@ def explain_agent_sources(
     expected_repository: Path | None = None,
     private_native_roots: tuple[Path, ...] = (),
     provider_connection: AgentConnection | None = None,
+    blind_scan_cache: dict[str, tuple[int, int, int, int]] | None = None,
+    blind: bool = False,
 ) -> dict[str, object]:
     """Project immutable read-only identities without admitting or executing work."""
     repo_ref, authored_skill_ref, accepted = agent_source_references(definitions, values)
@@ -228,6 +238,8 @@ def explain_agent_sources(
         tree_cache=tree_cache,
         expected_directory=expected_repository,
         private_native_roots=private_native_roots,
+        blind_scan_cache=blind_scan_cache,
+        blind=blind,
     )
     skill = _snapshot_authorized_tree(
         prepared.root if prepared else skill_root,
@@ -321,6 +333,65 @@ def _require_public_agent_source_selection(root: Path, reference: str) -> None:
     _require_no_live_dotenv_source_path(resolved)
 
 
+def _require_blind_native_workspace(
+    workspace: Path, *, cancel_requested: Callable[[], bool] | None = None
+) -> None:
+    """Prove a native workspace is blind without capturing its bytes.
+
+    Used only when the evidence scope is a strict subdirectory of the
+    native workspace. The walk is fd-anchored, names-only and bounded;
+    it rejects grader-only and live dotenv paths anywhere in the
+    workspace and fails closed when the walk itself exceeds budget.
+    ``.git`` metadata is not workspace source, matching capture.
+    """
+    if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
+        raise FleetPlanInvalid("AG-02 native workspace requires fd-anchored inspection")
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    visited = 0
+    directory_count = 0
+
+    def read_dir(dir_fd: int, subpath: Path, depth: int) -> None:
+        nonlocal visited, directory_count
+        if cancel_requested is not None and cancel_requested():
+            raise OperationCancelledError("Agent source capture cancelled")
+        directory_count += 1
+        if directory_count > agent_source.MAX_SOURCE_ENTRIES or depth > 64:
+            raise FleetPlanInvalid("Native Agent workspace exceeds blind-scan budget")
+        with os.scandir(dir_fd) as iterator:
+            entries = sorted(iterator, key=lambda entry: entry.name)
+        for entry in entries:
+            visited += 1
+            if visited > 4 * agent_source.MAX_SOURCE_ENTRIES:
+                raise FleetPlanInvalid("Native Agent workspace exceeds blind-scan budget")
+            rel = subpath / entry.name
+            if is_grader_private_source_path(rel) or is_live_dotenv_state(rel):
+                raise FleetPlanInvalid(
+                    "Native Agent workspace contains grader-only material; select a blind checkout"
+                )
+            # DirEntry type checks use the cached d_type when available;
+            # a stat is only needed for entries whose type is unknown.
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name in {".git", ".venv"}:
+                    # VCS metadata and generated virtualenvs are not
+                    # workspace source, matching capture's exclusions.
+                    continue
+                next_fd = os.open(entry.name, dir_flags, dir_fd=dir_fd)
+                try:
+                    read_dir(next_fd, rel, depth + 1)
+                finally:
+                    os.close(next_fd)
+            elif not entry.is_file(follow_symlinks=False):
+                raise FleetPlanInvalid(
+                    f"Native Agent workspace contains non-regular source: {rel.as_posix()}"
+                )
+
+    root_fd = os.open(workspace, dir_flags)
+    try:
+        read_dir(root_fd, Path("."), 0)
+    finally:
+        os.close(root_fd)
+
+
 def _snapshot_authorized_tree(
     root: Path,
     reference: str,
@@ -332,6 +403,8 @@ def _snapshot_authorized_tree(
     tree_cache: dict[tuple[str, str], agent_source.FrozenSourceTree] | None = None,
     expected_directory: Path | None = None,
     private_native_roots: tuple[Path, ...] = (),
+    blind_scan_cache: dict[str, tuple[int, int, int, int]] | None = None,
+    blind: bool = False,
 ) -> dict[str, Any]:
     """Read exactly once from an fd-anchored authorized tree.
 
@@ -342,13 +415,18 @@ def _snapshot_authorized_tree(
     if cancel_requested is not None and cancel_requested():
         raise OperationCancelledError("Agent source capture cancelled")
     _require_public_agent_source_selection(root, reference)
-    if (
-        expected_directory is not None
-        and (root / reference.removeprefix("local:")).resolve(strict=True) != expected_directory
-    ):
-        raise FleetPlanInvalid(
-            "Captured Agent repository differs from the explicit native workspace"
-        )
+    workspace: Path | None = None
+    if expected_directory is not None:
+        # The evidence scope may be the native workspace itself or one
+        # contained subdirectory of it. A scope outside the workspace is
+        # never captured: native execution still runs in the workspace,
+        # so evidence must be drawn from inside it.
+        selected = (root / reference.removeprefix("local:")).resolve(strict=True)
+        workspace = expected_directory.resolve(strict=True)
+        if selected != workspace and not selected.is_relative_to(workspace):
+            raise FleetPlanInvalid(
+                "Captured Agent repository differs from the explicit native workspace"
+            )
     if private_native_roots:
         _require_private_native_source_separation(
             private_native_roots, (root / reference.removeprefix("local:"),)
@@ -376,13 +454,33 @@ def _snapshot_authorized_tree(
                 for item in frozen.members
             ],
         }
-    if root.is_symlink() or not root.is_dir():
-        raise FleetPlanInvalid(f"AG-01 {label} authorized root must be a regular directory")
     relative = PurePosixPath(reference.removeprefix("local:"))
     if not relative.parts or any(
         part in {"", ".", ".."} or part.startswith(".") for part in relative.parts
     ):
         raise FleetPlanInvalid(f"AG-01 {label} path contains a forbidden component")
+    if (
+        workspace is not None
+        and (root / reference.removeprefix("local:")).resolve(strict=True) != workspace
+    ):
+        # Scoped evidence does not weaken the blind-workspace guarantee:
+        # the capture below proves the selected scope only, so prove the
+        # rest of the native workspace separately, by name, before any
+        # member bytes are read. One scan per workspace root identity
+        # per capture session: a changed root re-scans.
+        root_stat = os.stat(workspace)
+        root_identity = (
+            root_stat.st_dev,
+            root_stat.st_ino,
+            root_stat.st_mtime_ns,
+            root_stat.st_ctime_ns,
+        )
+        if blind_scan_cache is None or blind_scan_cache.get(str(workspace)) != root_identity:
+            _require_blind_native_workspace(workspace, cancel_requested=cancel_requested)
+            if blind_scan_cache is not None:
+                blind_scan_cache[str(workspace)] = root_identity
+    if root.is_symlink() or not root.is_dir():
+        raise FleetPlanInvalid(f"AG-01 {label} authorized root must be a regular directory")
 
     if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
         raise FleetPlanInvalid(f"AG-02 {label} requires native fd-anchored source acquisition")
@@ -435,11 +533,14 @@ def _snapshot_authorized_tree(
             rel = subpath / entry.name
             _require_no_live_dotenv_source_path(rel)
             if is_grader_private_source_path(rel):
-                if label == "repository" and expected_directory is not None:
+                if label == "repository" and expected_directory is not None and not blind:
                     raise FleetPlanInvalid(
                         "Native Agent workspace contains grader-only material; "
                         "select a blind checkout"
                     )
+                # Blind mode: grader-private paths are excluded from the
+                # capture (and therefore from any blind snapshot built
+                # from it); never read or disclose them.
                 continue
             if ".git" in rel.parts or (label == "repository" and is_transient_source_path(rel)):
                 continue

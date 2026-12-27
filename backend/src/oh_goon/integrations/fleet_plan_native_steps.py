@@ -78,6 +78,7 @@ from oh_goon.integrations.agent_inference_broker import (
 )
 from oh_goon.integrations.agent_inference_relay import model_inference_relay
 from oh_goon.integrations.agent_native_execution import (
+    OPENCODE_PACKAGES,
     NativeAgentCommand,
     NativeAgentEventParser,
     NativeAgentEvents,
@@ -338,11 +339,6 @@ def _bootstrap(
     environment = dict(command.environment)
     environment["OH_GOON_NATIVE_BROKER_KEY"] = "oh-goon-local"
     if selected.agent == "opencode":
-        packages = {
-            "openai-chat-completions": "@opencode/ai/providers/openai-compatible",
-            "openai-responses": "@opencode/ai/providers/openai-compatible/responses",
-            "anthropic-messages": "@opencode/ai/providers/anthropic-compatible",
-        }
         native = directory / "opencode-bootstrap"
         native.mkdir()
         content = {
@@ -351,7 +347,7 @@ def _bootstrap(
                 "oh-goon": {
                     "name": "Approved inference",
                     "env": ["OH_GOON_NATIVE_BROKER_KEY"],
-                    "package": packages[api],
+                    "package": OPENCODE_PACKAGES[api],
                     "settings": {"baseURL": base_url + "/v1", "transport": "http"},
                     "models": {"approved": {"modelID": model, "name": model}},
                 }
@@ -618,6 +614,7 @@ def execute_native_agent_step(
     *,
     deadline: float,
     attempt_number: int,
+    step_order: int = 1,
 ) -> StepOutcome:
     """Run initial producer evidence and one native workload through the supplied runner."""
     assert step.workload.harness == "native"
@@ -701,7 +698,7 @@ def execute_native_agent_step(
         if not selected.interactive
         else None
     )
-    parser_error: str | None = None
+    parser_rejected = False
     service_outcome: StepOutcome | None = None
     broker: ApprovedModelBroker | None = None
     service_protocol: NativeAgentEvents | None = None
@@ -721,16 +718,36 @@ def execute_native_agent_step(
         if event.kind == "DESCENDANTS_QUIESCENT":
             quiescent_pi_process = event.physical_execution_id
 
+    _activity_last_at = 0.0
+
     def consume_native_output(stream: Literal["stdout", "stderr"], text: str) -> None:
-        nonlocal parser_error
-        if stream != "stdout" or parser is None or parser_error is not None:
+        nonlocal parser_rejected, _activity_last_at
+        if stream != "stdout" or parser is None or parser_rejected:
             return
         try:
             parser.feed(text)
-        except AgentProviderError as exc:
+        except AgentProviderError:
             # Protocol data has no process authority. Drain under the same
             # original deadline, then refuse its claim at the typed boundary.
-            parser_error = str(exc)
+            parser_rejected = True
+            return
+        # Bounded native liveness: journal a heartbeat at most every
+        # 30s so observers see progress inside long agent Steps
+        # without flooding the journal.
+        observer = runtime.lifecycle_observer
+        if (
+            observer is not None
+            and time.monotonic() - _activity_last_at >= 30.0
+            and parser.activity()[0]
+        ):
+            _activity_last_at = time.monotonic()
+            observer(
+                step.step_id,
+                step_order,
+                "AGENT_ACTIVITY",
+                attempt_number=attempt_number,
+                activity=parser.activity(),
+            )
 
     with ExitStack() as writer_scope, ExitStack() as stack:
         writer = None
@@ -1033,7 +1050,7 @@ def execute_native_agent_step(
                         writer,
                         quiescent_pi_process,
                         parser.pi_session_observation
-                        if result.returncode == 0 and parser_error is None
+                        if result.returncode == 0 and not parser_rejected
                         else None,
                     )
     outcome = service_outcome if service_outcome is not None else from_command(result)
@@ -1044,7 +1061,7 @@ def execute_native_agent_step(
         persistent_pi
         and execution_returncode != 0
         and parser is not None
-        and parser_error is None
+        and not parser_rejected
         and parser.pi_session_refusal is not None
     ):
         outcome = replace(outcome, failure_kind=parser.pi_session_refusal)
@@ -1061,8 +1078,8 @@ def execute_native_agent_step(
             events: tuple[Any, ...] = ()
             settled, failed, count, omitted = False, execution_returncode != 0, 0, 0
         else:
-            if parser_error is not None:
-                raise AgentProviderError(parser_error)
+            if parser_rejected:
+                raise AgentProviderError("Native protocol decoding failed")
             if service_protocol is not None:
                 parsed = service_protocol
             else:
@@ -1146,19 +1163,17 @@ def execute_native_agent_step(
         if execution_returncode == 0 and outcome.returncode == 0:
             accepting_role_output = step.workload.role != "report"
             outcome = accept_agent_phase_output(step, prepared.handoff, outcome)
-    except (AgentProviderError, FleetPlanInvalid) as exc:
+    except (AgentProviderError, FleetPlanInvalid):
+        # Exception messages can contain arbitrary model output, native request
+        # bodies and private session data. Only the rejecting boundary is public.
+        rejection = (
+            "NATIVE_PHASE_OUTPUT_REJECTED. The typed phase acceptor rejected the native role result."
+            if accepting_role_output
+            else "NATIVE_PROTOCOL_SUBMISSION_REJECTED. The native conversation failed protocol validation."
+        )
         if any(isinstance(item, NativeAgentObservation) for item in outcome.observations):
             diagnostic = AgentHarnessObservation(
-                kind="context",
-                summary=(
-                    "Controller diagnostic (not a native claim): NATIVE_PHASE_OUTPUT_REJECTED. "
-                    "The original typed phase acceptor rejected the native role result; "
-                    "a completed conversation does not establish accepted review, adjudication or proposal output."
-                    if accepting_role_output
-                    else "Controller diagnostic (not a native claim): NATIVE_PROTOCOL_SUBMISSION_REJECTED. "
-                    "The original native protocol/submission checks rejected the conversation; "
-                    "no accepted phase output is established."
-                ),
+                kind="context", summary=f"Controller diagnostic (not a native claim): {rejection}"
             )
             outcome = replace(
                 outcome,
@@ -1184,7 +1199,7 @@ def execute_native_agent_step(
                         _retained_native_summary(
                             step,
                             "",
-                            diagnostic="Native protocol was rejected; no valid final summary was retained. Rejected native event counts are unavailable.",
+                            diagnostic=f"{rejection} No valid final summary or event count is available.",
                             host_environment=process.host_environment,
                         ),
                     ),
@@ -1197,7 +1212,7 @@ def execute_native_agent_step(
             outcome = replace(outcome, observations=(*outcome.observations, observation))
         if execution_returncode == 0:
             outcome = output_contract_failure(
-                step, FleetPlanInvalid(str(exc)), outcome.argv, base=outcome
+                step, FleetPlanInvalid(rejection), outcome.argv, base=outcome
             )
     if private_output and outcome.returncode != 0:
         outcome = replace(

@@ -31,7 +31,12 @@ def supervision_incident(
         if len({a.physical_execution_id for a in step.attempts if a.physical_execution_id}) > 1:
             return "duplicate_effect"
         permitted = (
-            context.write_roots if context.phase == "repair" and step.kind == "command" else ()
+            context.write_roots
+            if (
+                (context.phase == "repair" and step.kind == "command")
+                or (context.phase == "implementation" and step.kind == "agent")
+            )
+            else ()
         )
         for attempt in step.attempts:
             isolation = attempt.standard_isolation

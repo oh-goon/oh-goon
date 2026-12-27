@@ -22,6 +22,14 @@ the shared read-only repository/Step observability vocabulary. Execution Overvie
 may bucket, count, filter and page these facts, but it must not invent another
 status vocabulary or persist another copy.
 
+For example, `COMPLETED` with `ATTENTION_REQUIRED` is a settled Run with
+work to inspect. Use the recorded outcome for success indicators. Select
+Steps by repository execution ID and Step execution ID, including when
+several repositories run an identically named check. Timeline text, JSON,
+HTML and live observation share [one projection](development/GAME_TAPE.md).
+The source stream and the retained value can differ in size after whitespace
+normalization or redaction. Their sizes alone cannot establish truncation.
+
 Worker health, process exit, logs and diagnostic events cannot establish custody
 or terminal success. The [execution supervisor](development/EXECUTION_SUPERVISOR.md)
 owns fresh-worker process submission and the atomic SQLite claim. Complete
@@ -108,3 +116,11 @@ Every new metric must define source, unit, aggregation and missing-data semantic
 `GET /fleet/runs/observations` is a bounded read projection over canonical Run/Game Tape facts. It accepts one common `day | week | month` bucketing path plus optional Plan/repository filters and repository pagination. Cells contain counts of existing `GameTapeStatus` values. The browser does not aggregate raw Runs itself.
 
 Grid drill-down reuses `GET /fleet/runs` with repository/time/Plan filters and then the normal Run → Game Tape → Goon → Step → evidence path. No grid-specific detail model exists.
+
+Phase O (O02) assessed the grid for a repeated-failure identification gap and
+rejected a change: each cell already renders one chip per recorded status with
+a symbol, count and status text (`ExecutionTimelineGrid`), cells are keyboard
+buttons with an accessible run/status label, and the bounded/filterable
+drill-down is covered by `frontend/e2e/fleet-scale.spec.ts` and
+`frontend/e2e/accessibility.spec.ts`. No concrete repeated-failure gap was
+demonstrated, so no grid change was made.

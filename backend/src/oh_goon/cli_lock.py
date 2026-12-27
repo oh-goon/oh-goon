@@ -18,7 +18,7 @@ from oh_goon.core.models.execution_lock_models import ExecutionLock
 from oh_goon.core.models.fleet_plan_composition import PlanInputValue
 from oh_goon.runtime.goon_templates import GoonTemplateStore
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
-from oh_goon.services.fleet_plans import _generate_execution_lock
+from oh_goon.services.fleet_plans import generate_execution_lock
 
 
 def run_lock_with_owner(
@@ -32,12 +32,12 @@ def run_lock_with_owner(
         if hasattr(args, "_run_configuration"):
             from oh_goon.core.plan_validation_diagnostics import safe_plan_diagnostic
 
-            report = dict(safe_plan_diagnostic(exc))
+            failure_report = dict(safe_plan_diagnostic(exc))
             registration = getattr(args, "_target_registration", None)
             if registration is not None:
-                report["target_registration"] = registration
+                failure_report["target_registration"] = registration
             if getattr(args, "as_json", False):
-                print(json.dumps(report, ensure_ascii=False))
+                print(json.dumps(failure_report, ensure_ascii=False))
             else:
                 from oh_goon.cli_plan_diagnostics import print_safe_plan_diagnostic
 
@@ -47,23 +47,42 @@ def run_lock_with_owner(
         else:
             print(str(exc))
         return 2
+    blind_snapshot = None
+    if getattr(args, "blind_snapshot", None) is not None:
+        from oh_goon.cli_blind_snapshot import (
+            blind_snapshot_report,
+            prepare_blind_snapshot_for_args,
+        )
+
+        try:
+            blind_snapshot = blind_snapshot_report(prepare_blind_snapshot_for_args(args))
+        except (FleetDomainError, OSError, UnicodeError, ValueError) as exc:
+            if hasattr(args, "_run_configuration"):
+                from oh_goon.cli_plan_diagnostics import print_safe_plan_diagnostic
+
+                print_safe_plan_diagnostic(exc, as_json=bool(getattr(args, "as_json", False)))
+            else:
+                print(str(exc))
+            return 2
     destination = args.output or (args.plan.parent / "goon.lock")
     if getattr(args, "as_json", False):
-        print(
-            json.dumps(
-                {
-                    "schema": "oh-goon.workflow-prepare/v1",
-                    "status": "prepared",
-                    "lock_path": str(destination),
-                    "execution_digest": lock.digest,
-                    "target_registration": getattr(args, "_target_registration", None),
-                },
-                ensure_ascii=False,
-            )
-        )
+        report: dict[str, object] = {
+            "schema": "oh-goon.workflow-prepare/v1",
+            "status": "prepared",
+            "lock_path": str(destination),
+            "execution_digest": lock.digest,
+            "target_registration": getattr(args, "_target_registration", None),
+        }
+        if blind_snapshot is not None:
+            report["blind_snapshot"] = blind_snapshot
+        print(json.dumps(report, ensure_ascii=False))
         return 0
     print(f"Generated: {destination}")
     print(f"Execution digest: {lock.digest}")
+    if blind_snapshot is not None:
+        print(f"Blind snapshot: {blind_snapshot['destination']}")
+        print(f"Blind snapshot digest: {blind_snapshot['snapshot_digest']}")
+        print(f"Candidate identity: {blind_snapshot['candidate_identity']}")
     registration = getattr(args, "_target_registration", None)
     if registration is not None:
         print("Target registration: " + json.dumps(registration))
@@ -115,6 +134,13 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
         inputs: dict[str, PlanInputValue] | None,
         output: Path | None,
     ) -> ExecutionLock:
+        if getattr(args, "blind_snapshot", None) is not None and not selected:
+            from oh_goon.core.errors import FleetPlanInvalid
+
+            raise FleetPlanInvalid(
+                "--blind-snapshot requires an agent source capture; "
+                "select an agent workflow whose repository is captured during preparation"
+            )
         if hasattr(args, "_run_configuration") and not args._run_configuration.registered:
             from oh_goon.core.errors import RunConfigurationInvalid
 
@@ -124,7 +150,7 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
                 fields=("target.repository",),
             )
         if not selected:
-            return _generate_execution_lock(
+            return generate_execution_lock(
                 resolver,
                 plan,
                 extensions_path=None,
@@ -176,11 +202,13 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
             git_service=git,
             locked_skills=existing.skill_sources if existing else None,
             update_skills=args.update_skills,
+            blind_snapshot=getattr(args, "blind_snapshot", None) is not None,
             require_review_phases=bool(args.review_passes),
             source_graph=getattr(args, "_source_graph", None),
         )
+        args._blind_snapshot_capture = next(iter(handoffs.values())).source
         if native is not None or hasattr(args, "_run_configuration"):
-            captured = next(iter(handoffs.values())).source
+            captured = args._blind_snapshot_capture
             repository = (
                 args.agent_repository_root / captured.repository_reference.removeprefix("local:")
             ).resolve(strict=True)
@@ -189,7 +217,16 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
                 if hasattr(args, "_run_configuration")
                 else args.native_workspace
             )
-            if repository != expected_repository:
+            if expected_repository.exists():
+                # `repository` is resolved; compare like with like so a
+                # symlinked target path cannot fail containment spuriously.
+                expected_repository = expected_repository.resolve(strict=True)
+            if repository != expected_repository and not repository.is_relative_to(
+                expected_repository
+            ):
+                # Scoped evidence may select a contained subdirectory of
+                # the target; capture containment is proven per occurrence
+                # during resolution. A scope outside the target is refused.
                 from oh_goon.core.errors import FleetPlanInvalid
 
                 raise FleetPlanInvalid(
@@ -202,6 +239,7 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
             external_artifacts=args._run_configuration.snapshot.external_artifacts()
             if hasattr(args, "_run_configuration")
             else (),
+            blind_snapshot=getattr(args, "blind_snapshot", None) is not None,
         )
         if hasattr(args, "_run_configuration"):
             args._run_configuration.snapshot.require_fresh()

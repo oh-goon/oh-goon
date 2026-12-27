@@ -637,7 +637,6 @@ def test_installed_wheel_initializes_complete_agent_workflow_without_checkout_re
         "inputs.repo",
         "inputs.regression_command",
         "inputs.verification_command",
-        "agent.model_profile",
         "repair.write_roots",
     } <= set(initialized["required_fields"])
     assert not (output / "goon.lock").exists()
@@ -654,6 +653,9 @@ def test_installed_wheel_initializes_complete_agent_workflow_without_checkout_re
     assert (output / selected["target"]["repository"]).resolve() == repository
     assert "repo" not in selected.get("inputs", {})
     assert selected["agent"]["repository_root"] == str(repository.parent)
+    assert "agent.model_profile" not in initialized["required_fields"]
+    assert selected["agent"]["implementation"] == "opencode"
+    assert selected["agent"]["profile"] == "isolated-managed"
     assert "model_profile" not in selected["agent"]
     assert "write_roots" not in selected["repair"]
     selected.setdefault("inputs", {}).update(
@@ -661,7 +663,6 @@ def test_installed_wheel_initializes_complete_agent_workflow_without_checkout_re
         regression_command="scripts/regression",
         verification_command="scripts/verify",
     )
-    selected["agent"]["model_profile"] = "inspection-only"
     selected["repair"]["write_roots"] = ["src"]
     (output / "run.yml").write_text(yaml.safe_dump(selected, sort_keys=False))
     inspected = subprocess.run(

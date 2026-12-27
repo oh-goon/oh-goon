@@ -65,6 +65,7 @@ class _Tape:
             kind="command",
             exit_code=7,
             reason="Original verifier failure",
+            failure=None,
             native_agent_observations=(),
             project_source=None,
             uv=None,

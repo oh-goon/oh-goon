@@ -254,10 +254,18 @@ stopped or changed generation. `CONTROL_REQUEST_UNCONFIRMED` means a request
 may have reached the owner: inspect the Run before deciding what to do next.
 The CLI does not automatically resend, adopt a worker or signal native PIDs.
 
+A waited Run reports Ctrl-C as exit 130 and default SIGTERM as exit 143.
+If a launcher left SIGINT ignored, the waited CLI restores normal Ctrl-C
+handling for the duration of the wait. Explicit caller handlers and ignored
+SIGTERM remain under the caller’s control.
+
 ### Decide what to do after a failed or cancelled Run
 
-Start with `oh-goon runs explain RUN_ID`. Its guidance comes from the original
-Game Tape and preserves unknown settlement and cleanup. A recorded `retryable`
+Start with `oh-goon runs explain RUN_ID`. Completion and explanation show
+the first eight failed or cancelled Steps with the repository name, exit code
+and recorded reason where available. `oh-goon runs steps RUN_ID --json` shows
+the full Step records. The original Game Tape preserves unknown settlement
+and cleanup. A recorded `retryable`
 failure is advisory; it grants no replay, repair or execution authority.
 
 | Recorded situation | Next action |

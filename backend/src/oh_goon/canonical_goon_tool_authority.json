@@ -225,6 +225,9 @@
     "python/dependency-inventory": {
       "dependency-inventory": []
     },
+    "python/navigation-check": {
+      "observe": []
+    },
     "python/package-artifacts": {
       "package-artifacts": []
     },

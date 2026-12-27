@@ -305,23 +305,49 @@ def test_review_record_requires_source_bound_evidence_and_exact_occurrence(tmp_p
 
 
 def test_same_native_workflow_keeps_phase_occurrences_when_implementation_changes(tmp_path):
+    from oh_goon.services.run_configuration import load_run_configuration
+    from tests.factories.shipped_templates import TEMPLATES
+
+    example = load_run_configuration(
+        TEMPLATES.parent / "examples/agentic-review-repair-loop/run.yml"
+    )
+    agent = example.selection.agent
+    assert agent.implementation == "opencode" and agent.model_profile is None
+    resolver, path, repo, options = agent_review_case(
+        tmp_path, plan_template=example.selection.source.name
+    )
+    options["inputs"] = {**example.inputs, "repo": "local:repo"}
+    for check_name in ("regression_command", "verification_command"):
+        check = repo / example.inputs[check_name]
+        check.parent.mkdir(exist_ok=True, parents=True)
+        check.write_bytes((repo / "check").read_bytes())
+        check.chmod(0o755)
+    provider_plan, _, _ = resolver.resolve_frozen_agents(path, **options)
     selected = ResolvedNativeAgent(
         agent="pi",
         profile_name="isolated",
         definition=NativeAgentDefinition(executable="/native/pi"),
-        profile=NativeAgentProfile(backend="bubblewrap"),
+        profile=NativeAgentProfile(backend="bubblewrap", inference_profile="review"),
+        connection=options.pop("connection"),
         executable_sha256="a" * 64,
     )
-    resolver, path, _, options = agent_review_case(tmp_path, native_agent=selected)
+    options.update(native_agent=selected, repository=repo)
     plan, deliveries, _ = resolver.resolve_frozen_agents(path, **options)
     changed = replace(
-        selected, agent="opencode", definition=NativeAgentDefinition(executable="/native/opencode")
+        selected,
+        agent=agent.implementation,
+        profile_name=agent.profile,
+        definition=NativeAgentDefinition(executable="/native/opencode"),
     )
     options["native_agent"] = changed
     another, another_deliveries, _ = resolver.resolve_frozen_agents(
         path, previous=deliveries, **options
     )
-    assert agent_review_phases(plan) == agent_review_phases(another)
+    assert (
+        agent_review_phases(provider_plan)
+        == agent_review_phases(plan)
+        == agent_review_phases(another)
+    )
     assert tuple(deliveries) == tuple(another_deliveries)
     assert {key: value.handoff_identity for key, value in deliveries.items()} == {
         key: value.handoff_identity for key, value in another_deliveries.items()
@@ -360,14 +386,16 @@ def test_same_native_workflow_keeps_phase_occurrences_when_implementation_change
 
 
 def test_native_workspace_mismatch_rejects_before_source_bytes(tmp_path, monkeypatch):
+    resolver, path, repo, options = agent_review_case(tmp_path)
     selected = ResolvedNativeAgent(
         agent="pi",
         profile_name="isolated",
         definition=NativeAgentDefinition(executable="/native/pi"),
-        profile=NativeAgentProfile(backend="bubblewrap"),
+        profile=NativeAgentProfile(backend="bubblewrap", inference_profile="review"),
+        connection=options.pop("connection"),
         executable_sha256="a" * 64,
     )
-    resolver, path, _, options = agent_review_case(tmp_path, native_agent=selected)
+    options.update(native_agent=selected, repository=repo)
     other = tmp_path / "repos/other"
     other.mkdir()
     from unittest.mock import Mock
@@ -637,14 +665,16 @@ def test_native_git_input_uses_the_original_injected_observation_runner(tmp_path
     from oh_goon.engine.command import CommandResult
     from oh_goon.engine.git import GitService
 
+    resolver, path, repo, options = agent_review_case(tmp_path)
     selected = ResolvedNativeAgent(
         agent="pi",
         profile_name="isolated",
         definition=NativeAgentDefinition(executable="/native/pi"),
-        profile=NativeAgentProfile(backend="bubblewrap"),
+        profile=NativeAgentProfile(backend="bubblewrap", inference_profile="review"),
+        connection=options.pop("connection"),
         executable_sha256="a" * 64,
     )
-    resolver, path, repo, options = agent_review_case(tmp_path, native_agent=selected)
+    options.update(native_agent=selected, repository=repo)
     source = yaml.safe_load(path.read_text())
     source["goons"][0] = {
         "import": source["goons"][0],
@@ -694,13 +724,83 @@ def test_native_configured_model_marker_freezes_one_literal_recipient_before_cap
         connection=connection,
     )
     resolver, path, _, options = agent_review_case(tmp_path, native_agent=selected)
-    authored = tmp_path / "native-goons/agents/review/goon.yml"
-    assert "recipients: [configured_model]" in authored.read_text()
+    from oh_goon.runtime.goon_templates import GoonTemplateStore
+
+    authored = GoonTemplateStore().source("agents/review").path
+    before = authored.read_bytes()
     plan, handoffs, _ = resolver.resolve_frozen_agents(path, **options)
     assert {handoff.requested_effects.recipients for handoff in handoffs.values()} == {("company",)}
-    assert "recipients: [configured_model]" in authored.read_text()
+    assert authored.read_bytes() == before
     again, reused, _ = resolver.resolve_frozen_agents(path, previous=handoffs, **options)
     assert reused == handoffs and again == plan
+
+
+def test_bind_agent_selection_resolves_configured_model_for_each_harness():
+    """NB05/NB06: the configured_model marker binds through the existing
+    owner — Codex service stays `codex`, managed OpenCode uses its
+    provider — and an explicit mismatched recipient still fails closed."""
+    from oh_goon.core.models.agent_providers import (
+        AgentConnection,
+        AgentModel,
+        AgentProvider,
+        AgentProvidersConfig,
+    )
+    from oh_goon.core.models.fleet_plan import AgentPlanStep, AgentStepRequestedEffects
+    from oh_goon.services.fleet_plan_step_resolution import bind_agent_selection
+
+    def step(recipients: tuple[str, ...]) -> AgentPlanStep:
+        return AgentPlanStep(
+            step_id="review",
+            harness="native",
+            role="review",
+            task="review",
+            requested_effects=AgentStepRequestedEffects(
+                repository_access="read_only", recipients=recipients
+            ),
+        )
+
+    codex = ResolvedNativeAgent(
+        agent="codex",
+        profile_name="codex-service",
+        definition=NativeAgentDefinition(executable="/native/codex"),
+        profile=NativeAgentProfile(
+            backend="local",
+            codex_service=CodexServiceConnection(
+                home="/native-home", model="native-model", reasoning_effort="low"
+            ),
+        ),
+        executable_sha256="a" * 64,
+    )
+    assert bind_agent_selection(
+        step(("configured_model",)), codex
+    ).requested_effects.recipients == ("codex",)
+    with pytest.raises(FleetPlanInvalid, match="disclosure differs"):
+        bind_agent_selection(step(("opencode",)), codex)
+
+    connection = AgentConnection.select(
+        AgentProvidersConfig(
+            default_model="approved",
+            providers={
+                "company": AgentProvider(
+                    api="openai-chat-completions", base_url="http://127.0.0.1:12345/v1"
+                )
+            },
+            models={"approved": AgentModel(provider="company", model="native-model")},
+        )
+    )
+    opencode = ResolvedNativeAgent(
+        agent="opencode",
+        profile_name="opencode-managed",
+        definition=NativeAgentDefinition(executable="/native/opencode"),
+        profile=NativeAgentProfile(backend="bubblewrap", inference_profile="approved"),
+        executable_sha256="a" * 64,
+        connection=connection,
+    )
+    assert bind_agent_selection(
+        step(("configured_model",)), opencode
+    ).requested_effects.recipients == ("company",)
+    with pytest.raises(FleetPlanInvalid, match="disclosure differs"):
+        bind_agent_selection(step(("codex",)), opencode)
 
 
 def test_native_wrong_literal_recipient_rejects_before_source_capture(tmp_path, monkeypatch):
@@ -733,7 +833,15 @@ def test_native_wrong_literal_recipient_rejects_before_source_capture(tmp_path, 
         connection=connection,
     )
     resolver, path, _, options = agent_review_case(tmp_path, native_agent=selected)
-    authored = tmp_path / "native-goons/agents/review/goon.yml"
+    from shutil import copytree
+
+    from oh_goon.runtime.goon_templates import GoonTemplateStore
+    from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
+
+    catalog = tmp_path / "mutated"
+    copytree(GoonTemplateStore().root / "agents", catalog / "agents")
+    resolver = FleetPlanResolver(goon_templates=GoonTemplateStore(catalog))
+    authored = catalog / "agents/review/goon.yml"
     authored.write_text(authored.read_text().replace("[configured_model]", "[wrong-company]"))
     capture = Mock(side_effect=AssertionError("Wrong disclosure reached source-byte capture"))
     monkeypatch.setattr("oh_goon.services.agent_authoring_sources.capture_agent_sources", capture)
@@ -823,18 +931,20 @@ def test_shipped_native_plan_swaps_pi_opencode_without_reauthoring_and_keeps_ver
 
 @pytest.mark.parametrize("attack", ["wrong_role", "local", "interactive"])
 def test_native_phase_constraints_fail_before_first_phase(tmp_path, attack):
+    resolver, path, repo, options = agent_review_case(tmp_path)
     selected = ResolvedNativeAgent(
         agent="pi",
         profile_name="isolated",
         definition=NativeAgentDefinition(executable="/native/pi"),
-        profile=NativeAgentProfile(backend="bubblewrap"),
+        profile=NativeAgentProfile(backend="bubblewrap", inference_profile="review"),
+        connection=options.pop("connection"),
         executable_sha256="a" * 64,
     )
     if attack == "local":
         selected = replace(selected, profile=NativeAgentProfile(backend="local"))
     elif attack == "interactive":
         selected = replace(selected, interactive=True)
-    resolver, path, _, options = agent_review_case(tmp_path, native_agent=selected)
+    options.update(native_agent=selected, repository=repo)
     with pytest.raises(FleetPlanInvalid):
         plan, deliveries, _ = resolver.resolve_frozen_agents(path, **options)
         if attack == "wrong_role":
@@ -1156,3 +1266,30 @@ def test_frozen_capture_reuses_the_exact_preflight_graph_without_rediscovery(tmp
         resolver.resolve_frozen_agents(
             tmp_path / "different-plan.yml", source_graph=graph, **options
         )
+
+
+@pytest.mark.parametrize(
+    "role,access", [("report", "read_only"), ("review", "write"), ("proposal", "write")]
+)
+def test_selection_cannot_turn_a_read_only_campaign_role_into_a_writer(role, access):
+    from oh_goon.core.models.fleet_plan import AgentPlanStep, AgentStepRequestedEffects
+    from oh_goon.services.fleet_plan_step_resolution import bind_agent_selection
+
+    step = AgentPlanStep(
+        step_id="inspect",
+        harness="selected",
+        role="review",
+        task="Review",
+        requested_effects=AgentStepRequestedEffects(recipients=("configured_model",)),
+    )
+    assert bind_agent_selection(step, None).harness == "provider-review"
+    change = step.model_copy(
+        update={
+            "role": role,
+            "requested_effects": step.requested_effects.model_copy(
+                update={"repository_access": access}
+            ),
+        }
+    )
+    with pytest.raises(FleetPlanInvalid, match="read-only"):
+        bind_agent_selection(change, None)

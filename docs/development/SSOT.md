@@ -2,6 +2,16 @@
 
 oh-goon persists facts and unresolved coordination only. Read models are rebuilt from one pinned durable cut.
 
+## Campaign decisions
+
+An [implementation plan](IMPLEMENTATION_PLAN_ARTIFACT.md) declares the
+required work. The original Journal owns the linked admissions and the
+committed decision. Reuse compares the current selection, candidate,
+applicable declaration and prerequisite decisions. A changed scope,
+missing output or unresolved cleanup leaves the affected claim incomplete.
+Neither a planning file nor a client-maintained progress record can advance
+a milestone. See the [execution and readback entry points](AGENT_RUNTIME_OWNERS.md#current-execution-path).
+
 ## Durable authorities
 
 - **Journal** — append-only, hash-linked canonical `OperationReport`, Fleet orchestration, effect reconciliation, and acknowledgement history.

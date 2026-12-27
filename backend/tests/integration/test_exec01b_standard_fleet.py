@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -24,9 +23,8 @@ from oh_goon.core.models.fleet_plan_execution_policy import (
     CicdExecutionPolicy,
 )
 from oh_goon.core.product_identity import repository_id, repository_subject_instance_id
+from tests.factories.fleet_plan_targets import copy_locked_standard_atomic
 
-ROOT = Path(__file__).resolve().parents[3]
-EXAMPLE = ROOT / "examples" / "standard-atomic"
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="Linux/WSL host process tests")
 
 
@@ -37,7 +35,7 @@ def _git(repo: Path, *args: str) -> None:
 def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, script: str | None = None):
     repo = tmp_path / "repos" / "sample"
     repo.parent.mkdir()
-    shutil.copytree(EXAMPLE, repo)
+    copy_locked_standard_atomic(repo)
     if script is not None:
         (repo / "scripts" / "hello.sh").write_text(script, encoding="utf-8")
     _git(repo, "init", "-q", "-b", "main")
@@ -76,8 +74,8 @@ def _run(repo: Path, *, run_id: str):
 def test_durable_standard_fleet_run_executes_real_atomic_and_publishes_tape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    shipped_lock = (ROOT / "examples/standard-atomic/goon.lock").read_bytes()
     repo = _repo(tmp_path, monkeypatch)
+    prepared_lock = (repo / "goon.lock").read_bytes()
     detail, persisted = _run(repo, run_id="exec01b-pass")
     assert detail.outcome.value == "SUCCESS"
     assert detail.run.status.value == "COMPLETED"
@@ -87,7 +85,7 @@ def test_durable_standard_fleet_run_executes_real_atomic_and_publishes_tape(
     assert step.step_id == "hello"
     assert step.stdout_evidence.sha256 == hashlib.sha256(b"oh-goon-atomic-ok").hexdigest()
     assert persisted.game_tape.status.value == "PASSED"
-    assert (repo / "goon.lock").read_bytes() == shipped_lock
+    assert (repo / "goon.lock").read_bytes() == prepared_lock
 
 
 def test_durable_standard_fleet_run_records_nonzero_real_process(

@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.capability import CapabilitySnapshot
 from oh_goon.core.models.fleet_plan_evidence import PlanStepCancellationEvidence
@@ -93,6 +94,10 @@ class RunAdmittedEvent(_FleetRunEventBase):
 
 class RunStartedEvent(_FleetRunEventBase):
     event_type: Literal[FleetRunEventType.RUN_STARTED]
+    # Identity of the process that owns Run lifecycle and settlement.
+    # Absent only for Runs admitted before owner identity was recorded.
+    owner_pid: int | None = Field(default=None, ge=1)
+    owner_process_identity: str | None = Field(default=None, min_length=1)
 
 
 class RunResourcesObservedEvent(_FleetRunEventBase):
@@ -146,6 +151,24 @@ class StepAttemptCreatedEvent(_FleetRunEventBase):
     step_order: int = Field(ge=1)
     attempt_number: int = Field(ge=1)
     step_attempt_id: str = Field(min_length=1)
+
+
+class AgentActivityEvent(_FleetRunEventBase):
+    """Bounded live heartbeat from the streaming native harness parser.
+
+    Observation only: it proves the native process is consuming events
+    and reports the cumulative event count and last observation kind.
+    It grants no acceptance, verdict, or execution authority.
+    """
+
+    event_type: Literal[FleetRunEventType.AGENT_ACTIVITY]
+    repository_id: str = Field(min_length=1)
+    operation_id: str = Field(min_length=1)
+    step_id: str = Field(min_length=1)
+    step_order: int = Field(ge=1)
+    attempt_number: int = Field(ge=1)
+    event_count: int = Field(ge=1)
+    last_kind: str = Field(min_length=1, max_length=80)
 
 
 class PiSessionWriterReservedEvent(_FleetRunEventBase):
@@ -268,6 +291,9 @@ class _StepTerminalEventBase(_FleetRunEventBase):
 class StepSucceededEvent(_StepTerminalEventBase):
     event_type: Literal[FleetRunEventType.STEP_SUCCEEDED]
     returncode: int
+    # Accepted typed review record, journaled at Step completion so the
+    # verdict is durable before settlement. None for non-review Steps.
+    review: AgentReviewRecord | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class StepFailedEvent(_StepTerminalEventBase):
@@ -340,6 +366,7 @@ type FleetRunEvent = Annotated[
     | StepReachedEvent
     | StepStartedEvent
     | StepAttemptCreatedEvent
+    | AgentActivityEvent
     | PiSessionWriterReservedEvent
     | PiSessionWriterObservedEvent
     | PiSessionRetirementRequestedEvent

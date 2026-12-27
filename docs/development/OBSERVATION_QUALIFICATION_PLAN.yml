@@ -1,0 +1,123 @@
+schema_version: oh-goon.implementation-plan/v1
+kind: implementation
+plan_id: observation-progress-qualification
+revision: 1
+objective: >-
+  Qualify native observation: accurate live timing, discoverable follow
+  exit reasons, bounded observation windows, and explicit progress
+  semantics, reusing existing timeline and supervision owners.
+requirements:
+  - id: R-O01
+    statement: Active execution timing advances without requiring new Journal events; terminal timing is immutable.
+    acceptance: Focused controlled-time tests pass for running and terminal Runs.
+  - id: R-O02
+    statement: Follow exit reasons are accurate and distinguishable from Run completion.
+    acceptance: Terminal, observer cancellation, window elapsed and transport failure exits are distinct.
+  - id: R-O03
+    statement: Agents can observe for a bounded duration and reconnect without duplicate admission.
+    acceptance: --duration-seconds bounds observation; reconnect resolves the same Run; bounded memory preserved.
+  - id: R-O04
+    statement: Liveness and progress are represented separately; unsupported progress is explicitly unknown.
+    acceptance: Timeline shows advancing elapsed without fabricating progress; semantics recorded.
+  - id: R-O05
+    statement: An independent agent qualifies the lifecycle with a small deterministic workflow.
+    acceptance: Detached admission, bounded observation, observer interruption, reconnection and terminal settlement proven without shell supervision.
+  - id: R-O06
+    statement: M06 candidate is reviewed independently and the campaign resumes.
+    acceptance: M06 evidence retained; resume uses valid records only.
+phases:
+  - id: O01
+    title: Accurate live execution timing
+    owner: backend timeline owners
+    timeout_seconds: 3600
+    verification: Focused controlled-time tests pass.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [timeline elapsed and remaining for active Runs]
+    non_scope: [new liveness authority]
+    stop_conditions: [terminal timing becomes mutable]
+    tasks:
+      - id: O01.1
+        title: Measure active timing against observation time
+        requirement_ids: [R-O01]
+        acceptance: Running elapsed advances without new events; terminal timing immutable in tests.
+  - id: O02
+    title: Native follow exit diagnosis
+    owner: backend timeline owners
+    depends_on: [O01]
+    timeout_seconds: 3600
+    verification: Focused follow tests pass for each exit reason.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [follow exit reasons]
+    non_scope: [execution lifetime changes]
+    stop_conditions: [observer exit implies completion]
+    tasks:
+      - id: O02.1
+        title: Distinguish follow exit reasons
+        requirement_ids: [R-O02]
+        acceptance: Terminal, cancellation, window-elapsed and transport exits are distinct.
+  - id: O03
+    title: Bounded native observation
+    owner: backend timeline owners
+    depends_on: [O02]
+    timeout_seconds: 3600
+    verification: Focused tests pass for bounded observation and reconnection.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [--duration-seconds follow window]
+    non_scope: [polling framework]
+    stop_conditions: [bounded memory violated]
+    tasks:
+      - id: O03.1
+        title: Add bounded follow observation window
+        requirement_ids: [R-O03]
+        acceptance: Observation exits on window elapsed; Run continues; reconnect resolves the same Run.
+  - id: O04
+    title: Native harness progress
+    owner: backend native step owners
+    depends_on: [O01]
+    timeout_seconds: 3600
+    verification: Progress semantics recorded; focused inspection recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [liveness versus progress semantics]
+    non_scope: [progress stream reconstruction]
+    stop_conditions: [progress fabricated from CPU]
+    tasks:
+      - id: O04.1
+        title: Record liveness and progress separation
+        requirement_ids: [R-O04]
+        acceptance: Progress explicitly unknown during native Steps; liveness is process supervision only.
+  - id: O05
+    title: Independent usability qualification
+    owner: backend execution owners
+    depends_on: [O01, O02, O03, O04]
+    timeout_seconds: 3600
+    verification: Deterministic workflow qualified detached with observer interruption and reconnection; recorded terminal outcome verified.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [native lifecycle qualification]
+    non_scope: [repeating expensive M06]
+    stop_conditions: [shell supervision required]
+    tasks:
+      - id: O05.1
+        title: Qualify detached lifecycle with a deterministic workflow
+        requirement_ids: [R-O05]
+        acceptance: No setsid, temporary-file polling or shell sleeps; accurate timing and terminal settlement.
+  - id: O06
+    title: Review and resume
+    owner: backend campaign owners
+    depends_on: [O05]
+    timeout_seconds: 3600
+    verification: M06 evidence retained; resume recorded.
+    verification_checks:
+      - {kind: plan, name: agents/agentic-review-repair-loop}
+    scope: [campaign resume]
+    non_scope: [restarting completed phases]
+    stop_conditions: [M06 evidence invalidated]
+    tasks:
+      - id: O06.1
+        title: Resume the original campaign from valid evidence
+        requirement_ids: [R-O06]
+        acceptance: M06 retained; next milestone admitted from valid records.

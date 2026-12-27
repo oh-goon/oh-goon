@@ -178,10 +178,10 @@ def test_dependency_source_preparation_reuses_one_inventory_before_composite_rea
         prepared: list[tuple[int, tuple[str, ...]]] = []
         observed_current: list[bool] = []
 
-        def track_inventory(prefix: str = "") -> Iterator[Any]:
+        def track_inventory(prefix: str = "", **options: Any) -> Iterator[Any]:
             if prefix == "backend/src":
                 inventory_depths.append(native.reads.depth)
-            yield from inventory(prefix)
+            yield from inventory(prefix, **options)
 
         def track_synchronization(paths: Any = None, **options: Any) -> Any:
             if paths is not None:

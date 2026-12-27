@@ -127,7 +127,7 @@ def inspect_recovery(
                 "decide", "No progress within the approved limit. Record the stop.", None, remaining
             )
     if isinstance(last, AgentCampaignPhase):
-        if last.context.phase == "repair" and not provider_failure_can_resume(
+        if last.context.phase in {"repair", "implementation"} and not provider_failure_can_resume(
             retained, details[-1]
         ):
             # The proposal and successful apply do not prove the bytes now on disk.

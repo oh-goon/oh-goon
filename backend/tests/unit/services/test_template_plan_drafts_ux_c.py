@@ -289,9 +289,11 @@ def test_reviewer_authoring_preserves_order_companions_and_compiler_contract(tmp
     assert "target" not in selected
     assert "model_profile" not in selected["agent"]
     assert "write_roots" not in selected["repair"]
-    assert {"target.repository", "agent.model_profile", "repair.write_roots"} <= set(
+    assert {"target.repository", "agent.repository_root", "repair.write_roots"} <= set(
         result.required_fields
     )
+    assert selected["agent"]["implementation"] == "opencode"
+    assert selected["agent"]["profile"] == "isolated-managed"
     assert result.execution_digest is None and not (output / "goon.lock").exists()
     authored = yaml.safe_load((output / "goons/agents/review-repair/goon.yml").read_text())
     assert [(edge["as"], edge["with"]["skill"]) for edge in authored["goons"][:2]] == list(
@@ -359,7 +361,7 @@ def test_reviewer_authoring_refuses_other_plans_and_existing_destination(tmp_pat
     [
         ("agents/native-review", True, False),
         ("agents/native-coding", True, False),
-        ("agents/agentic-review-repair-loop", False, True),
+        ("agents/agentic-review-repair-loop", True, True),
     ],
 )
 @pytest.mark.parametrize("kind", ["plan", "goon"])
@@ -371,7 +373,7 @@ def test_draft_agent_defaults_follow_compiled_harness_without_fabricating_requir
     result = initialize_draft(key, tmp_path / "workflow", kind=kind)
     selected = yaml.safe_load(result.path.read_text())
     assert selected["source"]["kind"] == ("catalog-plan" if kind == "plan" else "file-plan")
-    assert (selected["agent"].get("implementation") == "codex") is native
+    assert (selected["agent"].get("implementation") == "opencode") is native
     assert (selected["agent"].get("profile") == "isolated-managed") is native
     assert "model_profile" not in selected["agent"]
     assert ("repair" in selected) is repair
@@ -680,3 +682,14 @@ def test_initialization_prompts_only_compiler_required_names(typed_graph):
 
     assert bind_initialization_inputs(typed_graph, {}, prompt=prompt)["text"] == "日本語"
     assert prompted == ["text"]
+
+
+def test_implementation_draft_requires_authorized_scope_for_the_single_writer(tmp_path):
+    import yaml
+
+    result = initialize_draft("agents/implement-review", tmp_path / "workflow", kind="plan")
+    request = yaml.safe_load(result.path.read_text())
+    assert request["repair"]["review_passes"] == 1
+    assert "write_roots" not in request["repair"]
+    assert "repair.write_roots" in result.required_fields
+    assert request["agent"]["implementation"] == "opencode"

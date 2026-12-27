@@ -42,6 +42,7 @@ class AgentCaptureOptions(TypedDict):
     source_graph: NotRequired[FleetPlanSourceGraph | None]
     root_expected_name: NotRequired[str | None]
     locked_sources: NotRequired[tuple[LockedExecutionSource, ...]]
+    blind_snapshot: NotRequired[bool]
 
 
 @dataclass(frozen=True)

@@ -5,9 +5,10 @@ from typing import Literal
 
 from oh_goon.core.game_tape_attempt_comparison import compare_adjacent_attempts
 from oh_goon.core.game_tape_identity import step_execution_id
-from oh_goon.core.game_tape_lifecycle import step_status
+from oh_goon.core.game_tape_lifecycle import step_status, terminal_step_event
 from oh_goon.core.game_tape_pi_session import is_private_pi_step
-from oh_goon.core.models.fleet_observation import NativeAgentObservation
+from oh_goon.core.models.agent_review import AgentReviewRecord
+from oh_goon.core.models.fleet_observation import AgentReviewObservation, NativeAgentObservation
 from oh_goon.core.models.fleet_plan import (
     ResolvedAgentStep,
     ResolvedCommandStep,
@@ -41,7 +42,13 @@ from oh_goon.core.models.game_tape import (
     GameTapeStepExecution,
     GameTapeWhy,
 )
-from oh_goon.core.models.run_events import StepCancelledEvent, StepStartedEvent
+from oh_goon.core.models.run_events import (
+    StepCancelledEvent,
+    StepFailedEvent,
+    StepSkippedEvent,
+    StepStartedEvent,
+    StepSucceededEvent,
+)
 from oh_goon.core.product_identity import stable_id
 from oh_goon.core.vocabulary import GameTapeStatus
 
@@ -101,6 +108,7 @@ def project_steps(
                 source_label=source_label,
                 operation_reason_code=operation_reason_code,
                 live_started_at=live_start,
+                terminal_event=terminal_step_event(events),
                 cancellation=cancellation,
             )
         )
@@ -120,6 +128,11 @@ def _step_execution(
     source_label: str,
     operation_reason_code: str | None,
     live_started_at: datetime | None = None,
+    terminal_event: StepSucceededEvent
+    | StepFailedEvent
+    | StepSkippedEvent
+    | StepCancelledEvent
+    | None = None,
     cancellation: PlanStepCancellationEvidence | None = None,
 ) -> GameTapeStepExecution:
     started_at = execution.started_at if execution is not None else live_started_at
@@ -127,6 +140,20 @@ def _step_execution(
     returncode = getattr(execution, "returncode", None) if execution is not None else None
     transitions = compare_adjacent_attempts(execution.attempts) if execution is not None else ()
     private_pi = is_private_pi_step(step)
+    verdict = None
+    if not private_pi:
+        if execution is not None:
+            verdict = next(
+                (
+                    observation.record.verdict
+                    for observation in execution.observations
+                    if isinstance(observation, AgentReviewObservation)
+                    and isinstance(observation.record, AgentReviewRecord)
+                ),
+                None,
+            )
+        elif isinstance(terminal_event, StepSucceededEvent) and terminal_event.review:
+            verdict = terminal_event.review.verdict
     attempts = execution.attempts if execution is not None else ()
     outputs = _published_outputs(execution)
     observations = (
@@ -152,6 +179,10 @@ def _step_execution(
             for observation in observations
         )
     return GameTapeStepExecution(
+        terminal_observed_at=terminal_event.generated_at
+        if terminal_event is not None and execution is None
+        else None,
+        review_verdict=verdict,
         step_execution_id=step_execution_id(fleet_run_id, repository_id, step.step_id),
         step_id=step.step_id,
         kind=step.kind,
@@ -164,6 +195,7 @@ def _step_execution(
         else cancellation.duration_ms
         if cancellation is not None
         else None,
+        timeout_seconds=getattr(step, "timeout_seconds", None),
         command=()
         if private_pi
         else execution.argv

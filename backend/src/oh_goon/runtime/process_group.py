@@ -6,7 +6,39 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from oh_goon.core.models.liveness import LivenessObservation, LivenessRequest, LivenessVerdict
+from oh_goon.core.process_birth import observe_process_birth, observe_process_liveness
+
 PROCESS_GROUP_POLL_INTERVAL_SECONDS = 0.1
+
+
+class LocalProcessLivenessProbe:
+    """Native /proc liveness probe; observation only, no authority.
+
+    Compares the recorded ``boot_id:start_ticks`` identity against the
+    current kernel state, so a reused PID never proves a worker alive.
+    """
+
+    def observe(self, request: LivenessRequest) -> LivenessObservation:
+        from datetime import UTC, datetime
+
+        verdict: LivenessVerdict = "unknown"
+        live = observe_process_liveness(request.pid)
+        if live is False:
+            verdict = "dead"
+        elif live is True and (birth := observe_process_birth(request.pid)) is not None:
+            verdict = (
+                "alive"
+                if f"{birth.boot_id}:{birth.start_ticks}" == request.process_identity
+                else "dead"
+            )
+        return LivenessObservation(
+            execution_id=request.execution_id,
+            verdict=verdict,
+            source="local-process",
+            observed_at=datetime.now(UTC),
+            identity_matched=verdict == "alive",
+        )
 
 
 def reap_process_group_children(process_group_id: int) -> None:

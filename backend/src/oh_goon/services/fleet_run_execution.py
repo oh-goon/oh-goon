@@ -8,9 +8,11 @@ if TYPE_CHECKING:
 
 from oh_goon.core.capability_registry import resolve_bound_capability_intent
 from oh_goon.core.models.diagnostic import DiagnosticEvent
+from oh_goon.core.models.fleet_plan_execution_policy import VerificationExecutionPolicy
 from oh_goon.core.models.repository import IncludedRepositoryCatalogEntry
 from oh_goon.core.models.run import FleetRunDetail, FleetRunFailure
 from oh_goon.core.models.run_admission import StrictFleetExecutionAdmission
+from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.ports.diagnostics import DiagnosticEmitter
 from oh_goon.core.vocabulary import FleetRunFailureStage, FleetRunTerminalIntent, FleetScope
 from oh_goon.engine.errors import OperationCancelledError
@@ -197,6 +199,11 @@ class FleetRunExecution:
                 admitted_run=(
                     authority.admitted_run
                     if isinstance(execution, StrictFleetExecutionAdmission)
+                    or (
+                        isinstance(authority.target, FleetPlanTarget)
+                        and isinstance(authority.target.plan.execution, VerificationExecutionPolicy)
+                        and authority.target.plan.execution.timeout_seconds is not None
+                    )
                     else None
                 ),
                 validate_authority_in=lambda connection: self._lifecycle.require_execution_authority_in(

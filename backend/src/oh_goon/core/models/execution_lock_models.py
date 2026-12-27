@@ -35,6 +35,12 @@ class ExecutionLock(ImmutableModel):
     external: tuple[LockedExternalArtifact, ...] = Field(default_factory=tuple)
     skill_sources: tuple[LockedSkillSource, ...] = Field(default_factory=tuple, max_length=128)
     execution_sources: tuple[LockedExecutionSource, ...] = Field(default=(), max_length=128)
+    implementation_version: str = Field(min_length=1, max_length=64)
+    # Blind-snapshot mode is recorded outside the digest payload so
+    # existing locks stay valid. A lock generated with
+    # --blind-snapshot re-captures in blind mode at Run admission,
+    # excluding grader-private paths exactly as at preparation.
+    blind_snapshot: bool = False
     digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
     @model_validator(mode="after")

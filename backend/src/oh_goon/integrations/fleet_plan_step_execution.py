@@ -38,6 +38,7 @@ from oh_goon.core.diagnostic_redaction import redact_diagnostic_text
 from oh_goon.core.errors import FleetPlanInvalid, OperationDeadlineExpired
 from oh_goon.core.models.agent_providers import ResolvedNativeAgent
 from oh_goon.core.models.agent_repair import AgentRepairContext
+from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.agent_source import FrozenAgentStepHandoff, FrozenSourceMember
 from oh_goon.core.models.execution_identity import ExecutionIdentity
 from oh_goon.core.models.execution_materialization import ExecutionMaterialization
@@ -253,6 +254,8 @@ class StepLifecycleObserver(Protocol):
         termination_reason: str | None = None,
         output_count: int | None = None,
         cancellation: PlanStepCancellationEvidence | None = None,
+        review_record: AgentReviewRecord | None = None,
+        activity: tuple[int, str] | None = None,
     ) -> None: ...
 
 
@@ -284,6 +287,7 @@ class StepRuntime:
     execution_policy: PlanExecutionPolicy | None = None
     execution_identity: ExecutionIdentity | None = None
     workspace_pin: Callable[[Path], AbstractContextManager[Callable[[], None]]] | None = None
+    evidence_directory: Path | None = None
     native_profile: ResolvedNativeAgent | None = None
     pi_session_writer: PiSessionWriter | None = None
     agent_notes_for_step: AgentNotesForStep | None = None
@@ -344,10 +348,13 @@ def execute_direct_step(
     deadline = None
     if runtime.execution_limits is not None:
         limits = runtime.execution_limits
-        remaining = (limits.deadline_at - utc_now()).total_seconds()
+        remaining = limits.available_step_seconds(
+            runtime.repair_context.phase if runtime.repair_context is not None else None,
+            now=utc_now(),
+        )
         if remaining <= 0:
             raise OperationDeadlineExpired("Fleet deadline expired before Step preparation")
-        deadline = time.monotonic() + min(remaining, limits.step_timeout_seconds)
+        deadline = time.monotonic() + remaining
     elif (
         uv_step is not None
         and runtime.runtime_supervision is None
@@ -426,6 +433,7 @@ def execute_direct_step(
                     ),
                     runtime,
                     attempt_number=attempt_number,
+                    step_order=step_order,
                 )
             if process_boundary_settled(outcome) is not True:
                 if runtime.on_unsettled_run_process is not None:
@@ -529,6 +537,7 @@ def execute_strict_step(
         ),
         runtime,
         attempt_number=attempt_number,
+        step_order=step_order,
     )
 
 
@@ -539,6 +548,7 @@ def _execute_typed_step(
     runtime: StepRuntime,
     *,
     attempt_number: int,
+    step_order: int = 1,
 ) -> StepOutcome:
     try:
         if isinstance(step, ResolvedAgentStep):
@@ -603,7 +613,9 @@ def _execute_typed_step(
             if step.workload.harness == "local-search":
                 with prepare_frozen_readonly_skill_search(handoff) as (root, tool_step):
                     return _execute_command_step(root, tool_step, process, runtime)
-            with prepare_agent_evidence(handoff) as prepared:
+            with prepare_agent_evidence(
+                handoff, run_directory=runtime.evidence_directory
+            ) as prepared:
                 if native_input is not None:
                     from oh_goon.integrations.fleet_plan_native_steps import (
                         execute_native_agent_step,
@@ -619,6 +631,7 @@ def _execute_typed_step(
                         runtime,
                         deadline=native_deadline,
                         attempt_number=attempt_number,
+                        step_order=step_order,
                     )
                 observation_step = ResolvedCommandStep(
                     step_id=handoff.step_id,

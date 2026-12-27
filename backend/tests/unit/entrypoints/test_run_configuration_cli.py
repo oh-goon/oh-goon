@@ -1489,6 +1489,7 @@ def test_inspection_projects_authored_skill_references_and_unverified_pin_record
     write_execution_lock(
         lock_path,
         ExecutionLock(
+            implementation_version="test",
             lock_version=LOCK_VERSION,
             plan="sha256:" + "0" * 64,
             digest="sha256:" + "1" * 64,

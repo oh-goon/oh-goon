@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import tempfile
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -65,24 +66,43 @@ class PreparedAgentEvidence:
             raise FleetPlanInvalid("Hashmarks source visibility required for repository file read")
 
 
+def _materialize_evidence_root(root: Path, handoff: FrozenAgentStepHandoff) -> None:
+    for role, tree in (("repo", handoff.source.repository), ("skill", handoff.source.skill)):
+        base = root / role
+        base.mkdir(mode=0o700)
+        for member in tree.members:
+            path = base.joinpath(*member.path.split("/"))
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with path.open("xb") as stream:
+                stream.write(member.data)
+            path.chmod(0o400)
+
+
 @contextmanager
 def prepare_agent_evidence(
     handoff: FrozenAgentStepHandoff,
+    *,
+    run_directory: Path | None = None,
 ) -> Generator[PreparedAgentEvidence, None, None]:
-    """Materialize captured bytes; the supervised tool owns native index work."""
+    """Reuse captured trees within one serial Run. Task bytes live for one Step only."""
     handoff.verify()
-    with tempfile.TemporaryDirectory(prefix="oh-goon-agent-evidence-") as directory:
-        root = Path(directory)
-        for role, tree in (("repo", handoff.source.repository), ("skill", handoff.source.skill)):
-            base = root / role
-            base.mkdir(mode=0o700)
-            for member in tree.members:
-                path = base.joinpath(*member.path.split("/"))
-                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                with path.open("xb") as stream:
-                    stream.write(member.data)
-                path.chmod(0o400)
-        yield PreparedAgentEvidence(root, handoff)
+    source = handoff.source
+    key = hashlib.sha256(
+        f"{source.repository.content_identity}/{source.skill.content_identity}".encode()
+    ).hexdigest()
+    with (
+        tempfile.TemporaryDirectory(prefix="oh-goon-agent-evidence-")
+        if run_directory is None
+        else nullcontext(str(run_directory))
+    ) as directory:
+        root = Path(directory) / key
+        if not root.exists():
+            root.mkdir(mode=0o700)
+            _materialize_evidence_root(root, handoff)
+        try:
+            yield PreparedAgentEvidence(root, handoff)
+        finally:
+            (root / "initial-task.txt").unlink(missing_ok=True)
 
 
 def _matching_declarations(native: CodeMap, path: str, source: dict[str, Any]) -> dict[str, Any]:

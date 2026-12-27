@@ -38,6 +38,7 @@ from tests.unit.runtime.test_agent_campaign_journal import (
     _admit_review,
     _after_controller_exit,
     _control,
+    _recovery_review,
     admit_phase,
     campaign,
     decision,
@@ -203,7 +204,7 @@ def test_decision_must_consume_exact_historical_run_evidence(tmp_path: Path, mis
 def test_later_settlement_does_not_rewrite_an_unresolved_decision(tmp_path: Path) -> None:
     journal, repo, _ = campaign(tmp_path / "state")
     first, review = admit_phase(journal, repo)
-    settle(journal, repo, first, review)
+    settle(journal, repo, first, review, record=_recovery_review("candidate", clean=True))
     journal.commit_agent_campaign_decision(decision(journal))
     second, check = admit_phase(journal, repo, ordinal=2, phase="verification")
     journal.commit_agent_campaign_decision(
@@ -295,7 +296,7 @@ def test_export_requires_a_private_parent_and_never_chmods_it(tmp_path: Path) ->
 def test_unstarted_selection_is_not_attributed_to_the_prior_run(tmp_path: Path) -> None:
     journal, repo, _ = campaign(tmp_path / "state")
     first, review = admit_phase(journal, repo)
-    settle(journal, repo, first, review)
+    settle(journal, repo, first, review, record=_recovery_review("candidate", clean=True))
     journal.commit_agent_campaign_decision(decision(journal))
     selected = AgentCampaignUnstartedSelection(
         selected_run_id="private-unstarted-verifier",

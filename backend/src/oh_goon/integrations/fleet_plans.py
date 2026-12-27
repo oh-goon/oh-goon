@@ -13,7 +13,11 @@ from oh_goon.core.models.candidate_execution_receipt import CandidateExecutionRe
 from oh_goon.core.models.diagnostic import DiagnosticEvent
 from oh_goon.core.models.explanation import ReasonCode
 from oh_goon.core.models.fleet_plan_evidence import FailedPlanStepExecution, FleetPlanResult
-from oh_goon.core.models.fleet_plan_execution_policy import ExecutionPurpose
+from oh_goon.core.models.fleet_plan_execution_policy import (
+    ExecutionPurpose,
+    FleetPlanRunLimits,
+    VerificationExecutionPolicy,
+)
 from oh_goon.core.models.operation import (
     CompletedAttentionOperationOutcome,
     FailedOperationOutcome,
@@ -99,6 +103,16 @@ class PreparedCandidateFleetPlanExecution:
             self.runner._candidate_cleanup_failure(exc, self.fleet_run_id)
 
 
+def _execution_limits(request: CapabilityExecutionRequest) -> FleetPlanRunLimits | None:
+    target = cast(FleetPlanTarget, request.attempt.target)
+    if request.admitted_run is not None:
+        return request.admitted_run.run.execution_limits
+    policy = target.plan.execution
+    if isinstance(policy, VerificationExecutionPolicy) and policy.timeout_seconds is not None:
+        raise StateConflict("Bounded verification requires its original admitted Run clock")
+    return target.agent_repair.limits if target.agent_repair is not None else None
+
+
 class FleetPlanRunner:
     """Bind then execute one resolved Fleet plan from its durable admitted request."""
 
@@ -182,11 +196,9 @@ class FleetPlanRunner:
                 if request.repository_admission is not None
                 else target.plan
             )
-            if (
-                target.agent_repair is not None
-                and utc_now() >= target.agent_repair.limits.deadline_at
-            ):
-                raise OperationDeadlineExpired("Agent repair admission deadline expired")
+            limits = _execution_limits(request)
+            if limits is not None and utc_now() >= limits.deadline_at:
+                raise OperationDeadlineExpired("Fleet Run admission deadline expired")
             if target.agent_deliveries:
                 # Admission already selected this typed Step; verify the exact
                 # retained packet is available before EFFECT_STARTED.
@@ -271,29 +283,44 @@ class FleetPlanRunner:
     def execute(self, request: CapabilityExecutionRequest) -> OperationExecution:
         attempt = request.attempt
         target = cast(FleetPlanTarget, attempt.target)
-        execution = self._steps.execute_direct_run(
-            attempt.repository.path,
-            target.plan,
-            cancel_requested=request.cancel_requested,
-            repository_admission=request.repository_admission,
-            termination_requested=request.termination_requested,
-            output_observer=self._output_observer(request),
-            fleet_run_id=attempt.fleet_run_id,
-            repository_id=attempt.repository.repository_id,
-            lifecycle_observer=self._lifecycle_observer(request),
-            agent_delivery_for=self._agent_delivery_for(
-                target,
-                attempt.repository.repository_id,
+        try:
+            execution = self._steps.execute_direct_run(
+                attempt.repository.path,
+                target.plan,
+                cancel_requested=request.cancel_requested,
+                repository_admission=request.repository_admission,
+                termination_requested=request.termination_requested,
+                output_observer=self._output_observer(request),
+                fleet_run_id=attempt.fleet_run_id,
+                repository_id=attempt.repository.repository_id,
+                lifecycle_observer=self._lifecycle_observer(request),
+                agent_delivery_for=self._agent_delivery_for(
+                    target,
+                    attempt.repository.repository_id,
+                )
+                if target.agent_deliveries
+                else None,
+                pi_session_writer=request.pi_session_writer,
+                repair_context=target.agent_repair,
+                execution_target=target,
+                execution_limits=_execution_limits(request),
             )
-            if target.agent_deliveries
-            else None,
-            pi_session_writer=request.pi_session_writer,
-            repair_context=target.agent_repair,
-            execution_target=target,
-            execution_limits=target.agent_repair.limits
-            if target.agent_repair is not None
-            else None,
-        )
+        except BaseException as error:
+            partial = error.__dict__.get("partial_plan_outcome")
+            if partial is not None:
+                try:
+                    after = self._steps.observe_repository(
+                        attempt.repository.path,
+                        target.plan,
+                        request.cancel_requested,
+                        termination_requested=request.termination_requested,
+                    ).fingerprint
+                    error.__dict__["partial_operation_execution"] = self._operation_execution(
+                        request, partial, after=after
+                    )
+                except Exception:
+                    pass
+            raise
         after = self._steps.observe_repository(
             attempt.repository.path,
             target.plan,
@@ -362,46 +389,104 @@ class FleetPlanRunner:
         if target.candidate_workspace is None:
             raise StateConflict("Candidate execution lost its original target binding")
         candidate.mark_writer_started()
-        execution = self._steps.execute_direct_run(
-            candidate.path,
-            target.plan,
-            cancel_requested=request.cancel_requested,
-            repository_admission=request.repository_admission,
-            termination_requested=request.termination_requested,
-            output_observer=self._output_observer(request),
-            fleet_run_id=attempt.fleet_run_id,
-            repository_id=attempt.repository.repository_id,
-            lifecycle_observer=self._lifecycle_observer(request),
-            agent_delivery_for=self._agent_delivery_for(target, attempt.repository.repository_id),
-            execution_target=target,
-            agent_notes_for_step=request.agent_notes_for_step,
-            workspace_materialization=candidate.materialization,
-            workspace_directory_fd=candidate.workspace_directory_fd,
-            require_candidate_current=candidate.require_current,
-            candidate_verifier=candidate.verifier,
-        )
-        result = FleetPlanResult(plan_id=target.plan.plan_id, steps=execution.steps)
-        receipt = candidate.settle(result)
-        after = candidate.observe_subject()
-        return self._operation_execution(request, execution, after=after, candidate_receipt=receipt)
+        execution: PlanExecutionOutcome | None = None
+        try:
+            execution = self._steps.execute_direct_run(
+                candidate.path,
+                target.plan,
+                cancel_requested=request.cancel_requested,
+                repository_admission=request.repository_admission,
+                termination_requested=request.termination_requested,
+                output_observer=self._output_observer(request),
+                fleet_run_id=attempt.fleet_run_id,
+                repository_id=attempt.repository.repository_id,
+                lifecycle_observer=self._lifecycle_observer(request),
+                agent_delivery_for=self._agent_delivery_for(
+                    target, attempt.repository.repository_id
+                ),
+                execution_target=target,
+                agent_notes_for_step=request.agent_notes_for_step,
+                execution_limits=_execution_limits(request),
+                workspace_materialization=candidate.materialization,
+                workspace_directory_fd=candidate.workspace_directory_fd,
+                require_candidate_current=candidate.require_current,
+                candidate_verifier=candidate.verifier,
+            )
+            result = FleetPlanResult(plan_id=target.plan.plan_id, steps=execution.steps)
+            receipt = candidate.settle(result)
+            after = candidate.observe_subject()
+            return self._operation_execution(
+                request, execution, after=after, candidate_receipt=receipt
+            )
+        except BaseException as error:
+            # Preserve completed Step outcomes for interruption settlement:
+            # interruption may surface during execution or during candidate
+            # settlement after execution returned. Either way, valid results
+            # from Steps that already completed must survive; the candidate
+            # is not settled and interruption disposition still governs.
+            partial = error.__dict__.get("partial_plan_outcome") or execution
+            if partial is not None and partial.steps:
+                try:
+                    after = candidate.observe_subject()
+                except Exception:
+                    # Observation can fail while the candidate is unsettled;
+                    # the baseline fingerprint is sufficient for an
+                    # evidence-only partial report.
+                    after = attempt.baseline
+                try:
+                    error.__dict__["partial_operation_execution"] = self._operation_execution(
+                        request, partial, after=after
+                    )
+                except Exception as build_error:
+                    event = DiagnosticEvent.from_exception(
+                        build_error,
+                        severity="WARNING",
+                        source="fleet_plans",
+                        owner="FleetPlanRunner",
+                        operation="preserve_partial_operation_execution",
+                        execution_affected=True,
+                        failure_class="partial_preservation_failed",
+                        fleet_run_id=attempt.fleet_run_id,
+                    )
+                    if self._diagnostics is not None:
+                        self._diagnostics.emit(event)
+                    else:
+                        logging.getLogger(__name__).warning(
+                            "Partial operation preservation failed for Run %s (%s)",
+                            attempt.fleet_run_id,
+                            type(build_error).__name__,
+                        )
+            raise
 
     def _run_strict(
         self, prepared_run: PreparedPlanRun, request: CapabilityExecutionRequest
     ) -> OperationExecution:
         attempt = request.attempt
         target = cast(FleetPlanTarget, attempt.target)
-        execution = self._steps.execute_strict_run(
-            attempt.repository.path,
-            target.plan,
-            prepared_run,
-            cancel_requested=request.cancel_requested,
-            termination_requested=request.termination_requested,
-            output_observer=self._output_observer(request),
-            fleet_run_id=attempt.fleet_run_id,
-            repository_id=attempt.repository.repository_id,
-            lifecycle_observer=self._lifecycle_observer(request),
-            local_lace_intent_for=request.local_lace_intent_for,
-        )
+        try:
+            execution = self._steps.execute_strict_run(
+                attempt.repository.path,
+                target.plan,
+                prepared_run,
+                cancel_requested=request.cancel_requested,
+                termination_requested=request.termination_requested,
+                output_observer=self._output_observer(request),
+                fleet_run_id=attempt.fleet_run_id,
+                repository_id=attempt.repository.repository_id,
+                lifecycle_observer=self._lifecycle_observer(request),
+                local_lace_intent_for=request.local_lace_intent_for,
+            )
+        except BaseException as error:
+            partial = error.__dict__.get("partial_plan_outcome")
+            if partial is not None:
+                try:
+                    after = self._git.fingerprint(attempt.repository.path, request.cancel_requested)
+                    error.__dict__["partial_operation_execution"] = self._operation_execution(
+                        request, partial, after=after
+                    )
+                except Exception:
+                    pass
+            raise
         after = self._git.fingerprint(attempt.repository.path, request.cancel_requested)
         if after.state_id != attempt.baseline.state_id:
             raise StateConflict(

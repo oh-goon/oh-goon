@@ -311,13 +311,14 @@ def test_retention_requires_explicit_bounded_stdout(declaration: dict[str, objec
         PlanStreamOutput.model_validate(declaration)
 
 
-def test_stream_retention_default_keeps_existing_serialized_contract() -> None:
+def test_stream_defaults_allow_empty_output_without_retaining_text() -> None:
     ordinary = PlanStreamOutput(name="diagnostic", stream="stdout")
     assert ordinary.retain is False
     assert ordinary.model_dump(mode="json") == {
         "name": "diagnostic",
         "stream": "stdout",
         "max_bytes": 4096,
+        "non_empty": False,
     }
 
 

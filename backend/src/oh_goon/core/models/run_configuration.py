@@ -9,11 +9,12 @@ from pydantic import ConfigDict, Field, field_serializer, field_validator, model
 
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.agent_goal import AgentGoalPolicy
-from oh_goon.core.models.agent_repair import AgentRepairBudget
+from oh_goon.core.models.agent_repair import AgentRepairBudget, AgentRepairDeadlines
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan_composition import PlanInputValue
 from oh_goon.core.models.fleet_plan_isolation import CicdResourcePolicy
 from oh_goon.core.models.git_sources import GitSourceSelection
+from oh_goon.core.models.implementation_plan import MilestoneSelection
 from oh_goon.core.models.source_authority import RepositorySourceAuthority
 from oh_goon.core.template_identity import canonical_template_key
 
@@ -129,11 +130,12 @@ class RunAgentSelection(_SelectionModel):
         return {**inputs, "acceptance": self.acceptance}
 
 
-class RunRepairSelection(_SelectionModel):
+class RunRepairSelection(AgentRepairDeadlines, _SelectionModel):
+    milestone: MilestoneSelection | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     review_passes: int = Field(ge=1, le=32)
     write_roots: tuple[str, ...] = Field(min_length=1)
-    timeout_seconds: float = Field(gt=0, le=86400, allow_inf_nan=False)
-    step_timeout_seconds: float = Field(gt=0, le=21600, allow_inf_nan=False)
 
     @field_validator("write_roots", mode="before")
     @classmethod

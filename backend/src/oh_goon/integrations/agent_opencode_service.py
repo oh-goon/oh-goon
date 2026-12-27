@@ -19,7 +19,9 @@ if TYPE_CHECKING:
     import httpx2
 
 _MAX_READINESS_BYTES = 64 * 1024
-_SUPPORTED_VERSION = "2.1.2"
+# Only this exact OpenCode service build is qualified; warmup reports
+# the same pin so an unqualified install is visible before a Run.
+OPENCODE_SERVICE_SUPPORTED_VERSION = "2.1.2"
 
 
 class OpenCodeServiceError(AgentProviderError):
@@ -213,7 +215,7 @@ def _readiness_metadata(data: bytes | bytearray) -> OpenCodeServiceMetadata:
         if not isinstance(payload, dict):
             raise ValueError("not an object")
         version, pid = payload.get("version"), payload.get("pid")
-        if version != _SUPPORTED_VERSION or type(pid) is not int or pid <= 0:
+        if version != OPENCODE_SERVICE_SUPPORTED_VERSION or type(pid) is not int or pid <= 0:
             raise ValueError("unsupported native identity")
     except (ValueError, UnicodeError, RecursionError):
         raise OpenCodeServiceError("OpenCode service returned incompatible V2 readiness") from None
