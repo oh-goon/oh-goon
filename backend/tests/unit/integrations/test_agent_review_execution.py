@@ -26,6 +26,7 @@ from oh_goon.core.models.agent_review import (
 )
 from oh_goon.core.models.fleet_observation import AgentReviewObservation, NativeAgentObservation
 from oh_goon.engine.command import CommandResult
+from oh_goon.engine.git import GitService
 from oh_goon.integrations._fleet_plan_step_outcome import StepOutcome
 from oh_goon.integrations.agent_review_execution import (
     accept_agent_phase_output,
@@ -224,14 +225,16 @@ def test_provider_worker_receives_exact_budget_bytes_with_nested_json_escaping(t
 
 
 def native_phase_case(tmp_path):
+    resolver, path, repo, options = agent_review_case(tmp_path)
     selected = ResolvedNativeAgent(
         agent="pi",
         profile_name="isolated",
         definition=NativeAgentDefinition(executable="/native/pi"),
-        profile=NativeAgentProfile(backend="bubblewrap"),
+        profile=NativeAgentProfile(backend="bubblewrap", inference_profile="review"),
+        connection=options.pop("connection"),
         executable_sha256="a" * 64,
     )
-    resolver, path, repo, options = agent_review_case(tmp_path, native_agent=selected)
+    options.update(native_agent=selected, repository=repo)
     plan, handoffs, _ = resolver.resolve_frozen_agents(path, **options)
     return plan, handoffs, repo
 
@@ -839,7 +842,10 @@ def test_provider_step_preserves_evidence_within_selected_request_budget(
             argv=("synthetic-producer",), returncode=0, stdout="packet"
         ),
     )
-    runtime = SimpleNamespace(
+    runtime = execution.StepRuntime(
+        git=GitService(),
+        tools=None,
+        extensions=None,
         agent_delivery_for=lambda *args: handoff.encode_prework_delivery(),
         cancel_requested=None,
     )

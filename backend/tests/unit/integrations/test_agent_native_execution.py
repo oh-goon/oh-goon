@@ -518,6 +518,25 @@ def test_native_cycle_cannot_inherit_previous_claim_or_override_failed_process(
         assert failed.failed and failed.final_text == "claim"
 
 
+def test_opencode_final_text_excludes_pre_tool_commentary() -> None:
+    result = parse_native_agent_events(
+        "opencode",
+        events(
+            {"type": "step_start"},
+            {"type": "text", "part": {"text": "Looking at the code first.", "time": {"end": 1}}},
+            {
+                "type": "tool_use",
+                "part": {"id": "read", "state": {"status": "completed"}},
+            },
+            {"type": "text", "part": {"text": '{"verdict": "CLEAN"}', "time": {"end": 2}}},
+            {"type": "step_finish"},
+        ),
+        returncode=0,
+    )
+    assert result.settled and not result.failed
+    assert result.final_text == '{"verdict": "CLEAN"}'
+
+
 def test_codex_recovered_diagnostic_preserves_successful_terminal_result() -> None:
     result = parse_native_agent_events(
         "codex",

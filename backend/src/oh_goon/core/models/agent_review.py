@@ -14,6 +14,10 @@ from oh_goon.core.product_identity import stable_id
 
 if TYPE_CHECKING:
     from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
+    from oh_goon.core.models.implementation_plan import (
+        ImplementationPlan,
+        PlanTaskExecution,
+    )
 
 MAX_REVIEW_BYTES = 65536
 
@@ -59,6 +63,28 @@ class ReviewFinding(ImmutableModel):
     finding_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,100}$")
     explanation: str = Field(min_length=1, max_length=4000)
     evidence: tuple[ReviewEvidence, ...] = Field(min_length=1, max_length=16)
+    # Optional binding to an original requirement; unbound findings
+    # remain valid but cannot establish requirement coverage.
+    requirement_id: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9_.:-]{1,80}$",
+        exclude_if=lambda value: value is None,
+    )
+
+
+def finding_stable_id(finding: ReviewFinding) -> str:
+    """Candidate-independent identity: the same defect in a new
+    candidate keeps its identity so persistence is recognizable."""
+    return stable_id(
+        "finding-v1",
+        {
+            "finding_id": finding.finding_id,
+            "evidence": sorted((item.path, item.line) for item in finding.evidence),
+        },
+    )
+
+
+ReviewVerdict = Literal["FINDING", "CLEAN", "LEAVE_ALONE", "INSUFFICIENT_EVIDENCE"]
 
 
 class AgentReviewRecord(ImmutableModel):
@@ -70,7 +96,7 @@ class AgentReviewRecord(ImmutableModel):
     candidate_identity: str
     scope_identity: str
     skill_identity: str
-    verdict: Literal["FINDING", "CLEAN", "LEAVE_ALONE", "INSUFFICIENT_EVIDENCE"]
+    verdict: ReviewVerdict
     summary: str = Field(min_length=1, max_length=4000)
     reviewed_paths: tuple[str, ...] = Field(max_length=4096)
     findings: tuple[ReviewFinding, ...] = Field(default=(), max_length=64)
@@ -170,9 +196,6 @@ def review_output_schema(
     properties = schema["properties"]
     if planner:
         properties["goal_proposal"] = {"$ref": "#/$defs/AgentGoalProposal"}
-        proposal = schema["$defs"]["AgentGoalProposal"]
-        proposal["required"] = list(proposal["properties"])
-        proposal["properties"]["question"].pop("default", None)
     else:
         properties.pop("goal_proposal")
         schema["$defs"].pop("AgentGoalProposal")
@@ -195,7 +218,12 @@ def review_output_schema(
             },
         ]
     }
-    schema["required"] = list(properties)
+    # Strict generation requires each property in every object. Nullable
+    # values express absent bindings without changing the domain model.
+    for node in (schema, *schema["$defs"].values()):
+        node["required"] = list(node["properties"])
+        for field in node["properties"].values():
+            field.pop("default", None)
     return schema
 
 
@@ -258,6 +286,129 @@ class AgentAdjudicationRecord(ImmutableModel):
             for r in reviews
         ):
             raise FleetPlanInvalid("adjudication changed candidate or scope")
+
+
+class FindingComparison(ImmutableModel):
+    """Iteration-to-iteration finding movement by stable identity."""
+
+    persistent: tuple[str, ...] = Field(default=(), max_length=256)
+    resolved: tuple[str, ...] = Field(default=(), max_length=256)
+    new: tuple[str, ...] = Field(default=(), max_length=256)
+
+
+def compare_findings(
+    previous: tuple[ReviewFinding, ...], current: tuple[ReviewFinding, ...]
+) -> FindingComparison:
+    """Compare two verification iterations by candidate-independent
+    finding identity, never by reviewer wording or candidate."""
+    before = {finding_stable_id(finding) for finding in previous}
+    after = {finding_stable_id(finding) for finding in current}
+    return FindingComparison(
+        persistent=tuple(sorted(before & after)),
+        resolved=tuple(sorted(before - after)),
+        new=tuple(sorted(after - before)),
+    )
+
+
+def uncovered_requirements(
+    requirement_ids: tuple[str, ...], reviews: tuple[AgentReviewRecord, ...]
+) -> tuple[str, ...]:
+    """Requirements not established by any review iteration.
+
+    A CLEAN review (whose complete-scope claim `verify()` enforces)
+    covers every requirement. A FINDING review covers only the
+    requirements its findings are bound to; unbound findings and
+    missing reviews leave requirements uncovered. Zero findings
+    with incomplete coverage is not PASS.
+    """
+    if any(review.verdict == "CLEAN" for review in reviews):
+        return ()
+    bound = {
+        finding.requirement_id
+        for review in reviews
+        for finding in review.findings
+        if finding.requirement_id is not None
+    }
+    return tuple(sorted(set(requirement_ids) - bound))
+
+
+def repair_plan_from_adjudication(
+    adjudication: AgentAdjudicationRecord,
+    reviews: tuple[AgentReviewRecord, ...],
+    *,
+    plan_id: str,
+    revision: int,
+    owner: str,
+    verification_checks: tuple[PlanTaskExecution, ...],
+    supersedes: int | None = None,
+) -> ImplementationPlan:
+    """Build one bounded repair milestone per adjudicated queue entry.
+
+    Only findings adjudicated `repair` become tasks; every task is
+    bound to its original requirement. Findings without a
+    requirement binding cannot authorize a repair milestone.
+    """
+    from oh_goon.core.models.implementation_plan import (
+        ImplementationPlan,
+        PlanPhase,
+        PlanRequirement,
+        PlanTask,
+    )
+
+    findings = {
+        (review.reviewer, finding.finding_id): finding
+        for review in reviews
+        for finding in review.findings
+    }
+    requirements: dict[str, PlanRequirement] = {}
+    phases: list[PlanPhase] = []
+    for entry in adjudication.queue:
+        tasks = []
+        for reference in entry.findings:
+            finding = findings.get((reference.reviewer, reference.finding_id))
+            if finding is None or not finding.requirement_id:
+                raise FleetPlanInvalid("repair queue references an unbound or unreviewed finding")
+            requirements.setdefault(
+                finding.requirement_id,
+                PlanRequirement(
+                    id=finding.requirement_id,
+                    statement=f"Resolve finding {finding.finding_id}",
+                    acceptance=finding.explanation,
+                ),
+            )
+            tasks.append(
+                PlanTask(
+                    id=f"{entry.queue_id}-{reference.finding_id}",
+                    title=f"Repair {reference.finding_id}",
+                    requirement_ids=(finding.requirement_id,),
+                    acceptance=entry.regression_expectation,
+                )
+            )
+        phases.append(
+            PlanPhase(
+                id=entry.queue_id,
+                title=f"Repair queue {entry.queue_id}",
+                owner=owner,
+                depends_on=(phases[-1].id,) if phases else (),
+                tasks=tuple(tasks),
+                timeout_seconds=3600.0,
+                verification=entry.regression_expectation,
+                verification_checks=tuple(verification_checks),
+                scope=(entry.queue_id,),
+                stop_conditions=("Stop if the finding reproduces after repair.",),
+            )
+        )
+    if not phases:
+        raise FleetPlanInvalid("adjudication admits no repair work")
+    return ImplementationPlan(
+        kind="repair",
+        plan_id=plan_id,
+        revision=revision,
+        supersedes=supersedes,
+        objective=f"Repair adjudicated findings for {adjudication.candidate_identity}",
+        requirements=tuple(requirements.values()),
+        phases=tuple(phases),
+    )
 
 
 def accept_adjudication(

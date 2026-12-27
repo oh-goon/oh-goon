@@ -19,7 +19,8 @@ from oh_goon.core.models.model_usage import ModelUsageReport
 
 ProviderApi = Literal["ollama", "openai-chat-completions", "openai-responses", "anthropic-messages"]
 NativeAgentName = Literal["opencode", "pi", "codex"]
-DEFAULT_NATIVE_AGENT: NativeAgentName = "codex"
+NATIVE_AGENT_PREFERENCE: tuple[NativeAgentName, ...] = ("opencode", "pi", "codex")
+DEFAULT_NATIVE_AGENT = NATIVE_AGENT_PREFERENCE[0]
 DEFAULT_NATIVE_AGENT_PROFILE = "isolated-managed"
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}\Z")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -475,7 +476,7 @@ class NativeAgentProfile(ImmutableModel):
     sandbox_owner: Literal["harness", "execution_backend"] = Field(
         default="harness", exclude_if=lambda value: value == "harness"
     )
-    allowed_agents: tuple[NativeAgentName, ...] = ("opencode", "pi", "codex")
+    allowed_agents: tuple[NativeAgentName, ...] = NATIVE_AGENT_PREFERENCE
     workspace_roots: tuple[str, ...] = Field(default=(), max_length=32)
     timeout_seconds: float = Field(default=7200.0, gt=0, le=21600, allow_inf_nan=False, strict=True)
     resources: CicdResourcePolicy = Field(default_factory=CicdResourcePolicy)

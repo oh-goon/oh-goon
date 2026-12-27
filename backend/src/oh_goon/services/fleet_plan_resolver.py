@@ -239,6 +239,7 @@ class FleetPlanResolver:
         git_service: GitService | None = None,
         root_expected_name: str | None = None,
         locked_sources: tuple[LockedExecutionSource, ...] = (),
+        blind_snapshot: bool = False,
     ) -> tuple[ResolvedFleetPlan, dict[str, FrozenAgentStepHandoff], str]:
         """Freeze each occurrence while the canonical compiler binds its inputs.
 
@@ -292,6 +293,49 @@ class FleetPlanResolver:
                 )
             if root_expected_name is not None and graph.root.compiled.name != root_expected_name:
                 raise FleetPlanInvalid("Captured Agent source differs from the selected Plan name")
+            # Preflight: declared required variables must be present and
+            # non-empty in the resolving environment AND propagated into
+            # execution — either imported by a step environment binding
+            # or a provider credential name. Host presence alone does not
+            # make a variable visible inside isolation. Names only —
+            # values are never read into diagnostics or evidence.
+            import os as _os
+
+            from oh_goon.core.models.fleet_plan_values import HostEnvironmentPart
+
+            propagated: set[str] = set()
+            for node in graph._nodes.values():
+                for step in node.compiled.steps:
+                    for binding in getattr(step, "environment", ()):
+                        for part in binding.parts:
+                            if isinstance(part, HostEnvironmentPart):
+                                propagated.add(part.name)
+            if native_agent is not None and native_agent.connection is not None:
+                provider = native_agent.connection.provider
+                if provider.api_key_env is not None:
+                    propagated.add(provider.api_key_env)
+                propagated.update(provider.headers_from_env.values())
+            missing = [
+                variable.name
+                for variable in graph.required_env_variables()
+                if not _os.environ.get(variable.name)
+            ]
+            if missing:
+                raise FleetPlanInvalid(
+                    "Agent Goons require environment variables not present in "
+                    f"the execution environment: {', '.join(sorted(missing))}"
+                )
+            unpropagated = [
+                variable.name
+                for variable in graph.required_env_variables()
+                if variable.name not in propagated
+            ]
+            if unpropagated:
+                raise FleetPlanInvalid(
+                    "Agent Goons require environment variables that no step "
+                    "imports and that are not provider credential names, so "
+                    "they would not be visible inside execution: " + ", ".join(sorted(unpropagated))
+                )
             authored_session = graph.validate_agent_selection(
                 native_selected=native_agent is not None,
                 native_implementation=native_agent.agent if native_agent is not None else None,
@@ -313,6 +357,7 @@ class FleetPlanResolver:
                 connection = cache(connection)
             deliveries: dict[str, FrozenAgentStepHandoff] = {}
             trees: dict[tuple[str, str], FrozenSourceTree] = {}
+            blind_scans: dict[str, tuple[int, int, int, int]] = {}
             repository_reference: str | None = None
 
             def capture(
@@ -375,11 +420,17 @@ class FleetPlanResolver:
                     tree_cache=trees,
                     private_native_roots=private_native_roots,
                     provider_connection=provider_connection,
+                    blind_scan_cache=blind_scans,
+                    blind=blind_snapshot,
                 )
-                if (
+                if native_agent is None and (
                     repository_reference is not None
                     and source.repository_reference != repository_reference
                 ):
+                    # Native occurrences are bound to the one explicit
+                    # workspace; each may capture a different contained
+                    # evidence scope. Non-native occurrences keep one
+                    # shared candidate repository reference.
                     raise FleetPlanInvalid("Agent occurrences must share one candidate repository")
                 repository_reference = source.repository_reference
                 handoff = FrozenAgentStepHandoff(

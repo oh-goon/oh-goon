@@ -6,9 +6,13 @@ from collections.abc import Sequence
 from typing import Any
 
 from oh_goon.core.agent_campaign_settlement import campaign_convergence_error
-from oh_goon.core.models.agent_repair import AgentCampaignReadback, AgentRepairStopReason
+from oh_goon.core.models.agent_repair import (
+    AgentCampaignReadback,
+    AgentRepairStopReason,
+)
 from oh_goon.core.models.agent_review import AgentAdjudicationRecord, AgentReviewRecord
 from oh_goon.core.models.fleet_observation import AgentReviewObservation, NativeAgentObservation
+from oh_goon.core.models.implementation_plan import ImplementationPlan
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.run import FailedFleetRun, FleetRunDetail
 from oh_goon.core.models.target import FleetPlanTarget
@@ -173,7 +177,7 @@ def project_agent_campaign(
                                 **record.model_dump(mode="json"),
                             }
                         )
-                if context.phase == "repair":
+                if context.phase in {"implementation", "repair"}:
                     repair_steps.append(
                         {
                             **origin,
@@ -183,7 +187,7 @@ def project_agent_campaign(
                     )
         if len(detail.operations) != 1 or [step["step_id"] for step in executed] != selected:
             reasons.append(f"Run {run_id} lacks exact retained Step result membership")
-        if context.phase == "repair":
+        if context.phase in {"implementation", "repair"}:
             repairs.append(
                 {
                     "fleet_run_id": run_id,
@@ -256,7 +260,7 @@ def project_agent_campaign(
     by_previous = {row["previous_run_id"]: row for row in runs}
     for repair in repairs:
         successor = by_previous.get(repair["fleet_run_id"])
-        if successor is not None and successor["phase"] == "regression":
+        if successor is not None and successor["phase"] in {"regression", "verification"}:
             repair["candidate_after"] = successor["candidate_identity"]
     controller_result: dict[str, Any] = {"availability": "unavailable", "stop_reason": None}
     result = "incomplete"
@@ -345,7 +349,9 @@ def project_agent_campaign(
         if decision.stop_reason is AgentRepairStopReason.CONVERGED and (
             not members
             or decision.unstarted_selection is not None
-            or members[-1][0].phase != "verification"
+            or campaign is None
+            or campaign.intent is None
+            or members[-1][0].phase != campaign.intent.final_phase
             or decision.candidate_identity != members[-1][0].candidate_identity
             or decision.scope_identity != members[-1][0].scope_identity
         ):
@@ -444,4 +450,28 @@ def project_agent_campaign(
         "verification": verification,
         "claim_authority": "Review and adjudication records are source-bound Agent claims; Step results retain execution authority",
         "continuation_authority": "Read-only projection; a fresh authorized invocation is required",
+    }
+
+
+def project_implementation_progress(
+    plan: ImplementationPlan, accepted: dict[str, dict[str, Any]], *, requested: str | None = None
+) -> dict[str, Any]:
+    """Only recorded, applicable campaign decisions count toward acceptance."""
+    return {
+        "plan_id": plan.plan_id,
+        "revision": plan.revision,
+        "accepted": requested in accepted
+        if requested is not None
+        else all(p.id in accepted for p in plan.phases),
+        "phases": [
+            {
+                "phase": p.id,
+                "scope": p.verification_scope,
+                "state": "verified" if p.id in accepted else "unverified",
+                "accepted": p.id in accepted,
+                "verified": p.id in accepted,
+                **accepted.get(p.id, {}),
+            }
+            for p in plan.phases
+        ],
     }

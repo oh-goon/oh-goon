@@ -11,7 +11,9 @@ from pydantic import AwareDatetime, Field, model_validator
 from oh_goon.core.models.agent_campaign_control import AgentCampaignControlReceipt, CampaignAction
 from oh_goon.core.models.agent_goal import AgentGoalIntent, AgentGoalProgress, AgentGoalProposal
 from oh_goon.core.models.base import ImmutableModel
+from oh_goon.core.models.diagnosis import DiagnosisRecord
 from oh_goon.core.models.fleet_plan_execution_policy import FleetPlanRunLimits
+from oh_goon.core.models.implementation_plan import MilestoneBinding
 from oh_goon.core.models.provider_failure import ProviderFailureEvidence
 from oh_goon.core.product_identity import stable_id
 
@@ -26,10 +28,53 @@ TRUNCATED_AGENT_CAMPAIGN_MESSAGE = (
 )
 
 
-class AgentRepairBudget(ImmutableModel):
-    max_attempts: int = Field(strict=True, ge=1, le=32)
+class AgentRepairDeadlines(ImmutableModel):
+    """Shared Step and campaign limits for configuration and execution."""
+
     timeout_seconds: float = Field(strict=True, gt=0, le=86400, allow_inf_nan=False)
     step_timeout_seconds: float = Field(strict=True, gt=0, le=21600, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_step_deadline(self) -> AgentRepairDeadlines:
+        # A Step deadline larger than the campaign deadline can never
+        # be honored; reject the incompatible budget at admission.
+        if self.step_timeout_seconds > self.timeout_seconds:
+            raise ValueError("step_timeout_seconds must not exceed timeout_seconds")
+        return self
+
+
+class AgentRepairBudget(AgentRepairDeadlines):
+    max_attempts: int = Field(strict=True, ge=1, le=32)
+    # Explicit reserves: repair admission must never consume the time
+    # independent verification and settlement still need.
+    verification_reserve_seconds: float = Field(default=0.0, ge=0, le=86400, allow_inf_nan=False)
+    settlement_reserve_seconds: float = Field(default=0.0, ge=0, le=86400, allow_inf_nan=False)
+    # Diagnosis runs read-only and must not consume the repair budget.
+    diagnostic_budget_seconds: float = Field(default=0.0, ge=0, le=86400, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_nested_deadlines(self) -> AgentRepairBudget:
+        if (
+            self.step_timeout_seconds
+            + self.verification_reserve_seconds
+            + self.settlement_reserve_seconds
+            > self.timeout_seconds
+        ):
+            raise ValueError(
+                "step timeout plus verification and settlement reserves "
+                "must not exceed timeout_seconds"
+            )
+        if (
+            self.diagnostic_budget_seconds
+            + self.step_timeout_seconds
+            + self.verification_reserve_seconds
+            + self.settlement_reserve_seconds
+            > self.timeout_seconds
+        ):
+            raise ValueError(
+                "diagnostic budget plus step timeout and reserves must not exceed timeout_seconds"
+            )
+        return self
 
 
 class AgentRepairContext(ImmutableModel):
@@ -40,9 +85,10 @@ class AgentRepairContext(ImmutableModel):
     max_attempts: int = Field(strict=True, ge=1, le=160)
     limits: FleetPlanRunLimits
     previous_run_id: str | None = Field(default=None, min_length=1)
-    phase: Literal["review", "adjudicate", "repair", "regression", "verification"] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    phase: (
+        Literal["implementation", "review", "adjudicate", "repair", "regression", "verification"]
+        | None
+    ) = Field(default=None, exclude_if=lambda value: value is None)
     review_pass: int | None = Field(
         default=None, ge=1, le=32, exclude_if=lambda value: value is None
     )
@@ -56,6 +102,9 @@ class AgentRepairContext(ImmutableModel):
         default=None, ge=1, exclude_if=lambda value: value is None
     )
     control_revision: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
+    # Repair write authority requires an accepted diagnosis bound to
+    # the failed Run; review/adjudicate phases carry none.
+    diagnosis: DiagnosisRecord | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_attempt(self) -> AgentRepairContext:
@@ -196,6 +245,7 @@ class AgentCampaignIntent(ImmutableModel):
     budget: AgentRepairBudget
     maximum_runs: int = Field(ge=1, le=160)
     deadline_at: AwareDatetime
+    milestone: MilestoneBinding | None = Field(default=None, exclude_if=lambda value: value is None)
     initial_phase: str = Field(min_length=1)
     initial_step_ids: tuple[str, ...] = Field(min_length=1)
     goal: AgentGoalIntent | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -214,6 +264,12 @@ class AgentCampaignIntent(ImmutableModel):
     candidate_identity: str | None = None
     scope_identity: str | None = None
     write_roots: tuple[str, ...] = ()
+
+    @property
+    def final_phase(self) -> str:
+        from oh_goon.core.agent_review_plan import campaign_order
+
+        return campaign_order(implement_first=self.initial_phase == "implementation")[-1]
 
     @model_validator(mode="after")
     def validate_provider_routes(self) -> AgentCampaignIntent:
@@ -302,6 +358,9 @@ class AgentCampaignDecision(ImmutableModel):
     phase_ordinal: int = Field(ge=0, le=160)
     remaining_runs: int = Field(ge=0, le=160)
     consumed_runs: tuple[AgentCampaignRunEvidence, ...] = ()
+    verified_execution_digest: str | None = Field(
+        default=None, pattern=r"^sha256:[0-9a-f]{64}$", exclude_if=lambda value: value is None
+    )
     candidate_identity: str | None = None
     scope_identity: str | None = None
     next_phase: str | None = None

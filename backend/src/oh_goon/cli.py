@@ -546,6 +546,21 @@ def _main(
                 "Use --authorize-repair and one --supervise-repair CAMPAIGN_ID on a local repair.",
             )
         args.fleet_run_id = args.supervise_repair[0]
+    if args.command == "run" and getattr(args, "detach", False):
+        # Detachment is pre-runtime: admit the same command without
+        # --detach under a systemd --user unit and return at once,
+        # before configuration loading or runtime startup. An
+        # in-process deployment handoff cannot be transported into
+        # the detached child, so it is refused rather than degraded.
+        if fleet_provisioner is not None:
+            print(
+                "run --detach cannot use an in-process deployment handoff",
+                file=sys.stderr,
+            )
+            return 2
+        from oh_goon.cli_run_detach import detach_run_command
+
+        return detach_run_command(args, list(argv) if argv is not None else sys.argv[1:])
     if args.command == "runs":
         if (
             args.runs_command not in {"list", "export-artifact"}
@@ -652,6 +667,12 @@ def _main(
                 args.fleet_run_id = resource_handoff.scope.fleet_run_id
             else:
                 snapshot = load_run_configuration(args.configuration)
+            if args.command == "run":
+                from oh_goon.services.run_configuration import select_implementation_milestone
+
+                args.milestone = select_implementation_milestone(
+                    snapshot, args.implementation_plan, args.phase, args.allow_final_qualification
+                )
             if snapshot.selection.resources is not None:
                 if args.command == "run" and resource_handoff is None:
                     require_run_repair_authorization(snapshot, authorized=args.authorize_repair)
@@ -707,6 +728,11 @@ def _main(
 
         return run_native_setup_command(args)
 
+    if args.command == "agent" and args.agent_command == "warmup":
+        from oh_goon.cli_agent_providers import run_native_warmup_command
+
+        return run_native_warmup_command(args)
+
     if args.command == "agent" and args.agent_command == "service":
         from oh_goon.cli_agent_services import run_service_command
 
@@ -736,9 +762,20 @@ def _main(
 
         return run_stateless_lock(args)
 
-    if args.command == "doctor":
-        from oh_goon.cli_runtime_state import run_basic_doctor, run_runtime_doctor
+    if args.command == "campaign" and not getattr(args, "campaign_id", None):
+        from oh_goon.cli_campaign_plan import run_campaign_plan_command
 
+        return run_campaign_plan_command(args)
+
+    if args.command == "doctor":
+        from oh_goon.cli_runtime_state import (
+            run_basic_doctor,
+            run_runtime_doctor,
+            run_startup_doctor,
+        )
+
+        if getattr(args, "all_checks", False):
+            return run_startup_doctor(args)
         return run_runtime_doctor(args) if args.runtime else run_basic_doctor(args)
 
     if args.command == "app":
@@ -789,17 +826,21 @@ def _main(
         from oh_goon.cli_parallel_agents import run_parallel_agent_command
 
         return run_parallel_agent_command(args)
+    elif args.command == "campaign":
+        runtime = _build_application_runtime(
+            startup_purpose="observation", as_json=args.as_json, readback_id=args.campaign_id
+        )
     elif args.command == "runs":
         runtime = _build_application_runtime(
             startup_purpose=(
                 "application"
-                if args.runs_command == "continue"
+                if args.runs_command in {"continue", "reconcile"}
                 else "workflow"
                 if args.runs_command in {"retire-candidate", "retire-pi-session"}
                 else "observation"
             ),
             as_json=args.as_json,
-            readback_id=args.fleet_run_id,
+            readback_id=getattr(args, "fleet_run_id", None),
         )
     else:
         if resource_handoff is not None:

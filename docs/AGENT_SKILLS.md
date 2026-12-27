@@ -42,11 +42,29 @@ declared diagnostic. An operator can explicitly recapture repaired source for a
 separately admitted attempt, or authorize an automatic repair/retest loop with
 explicit attempt, overall-deadline and per-Step limits.
 
+## Choose the campaign by its work
+
+The [implementation-first Plan](../templates/plans/agents/implement-review/README.md)
+permits one scoped edit, then captures the changed candidate for separate
+verification and read-only review Runs. A finding stops that pass. Choose
+the review–repair loop below when the controller should adjudicate findings,
+authorize bounded corrections and review the next candidate again.
+
+For either sequence, use the [same Fleet entry points](development/AGENT_RUNTIME_OWNERS.md#current-execution-path).
+Select a [milestone](development/IMPLEMENTATION_PLAN_ARTIFACT.md) when
+the campaign should establish an implementation-plan decision. Keep final
+qualification separately authorized. An independent reviewer must cover
+the exact admitted candidate, including new and removed files.
+
 ## Native Agentic Review–Repair Loop
 
 Start with [agents/agentic-review-repair-loop](../templates/plans/agents/agentic-review-repair-loop/README.md)
 and its [setup example](../examples/agentic-review-repair-loop/README.md).
-The Plan imports the Composite Goon without repeating inputs. The Composite
+The Plan imports the Composite Goon without repeating inputs. Read-only
+campaign Steps use `harness: selected` with `role: review`, `adjudication`
+or `proposal`. The selection in `run.yml` binds each to a native Agent or
+direct model profile before capture. Keep explicit native-only Steps such
+as the writable implementation bound to their required harness. The Composite
 Goon declares ordered imports with `phase: review`, `adjudicate`, `repair`,
 `regression` and `verification`. A phase can contain Composite Goons; every
 concrete Step belongs to exactly one phase. Missing, overlapping, interleaved
@@ -78,6 +96,11 @@ complete through compaction. Findings carry exact source hashes and line referen
 `INSUFFICIENT_EVIDENCE` remain distinct and cannot satisfy the strict all-CLEAN
 goal. These are admitted Agent claims, not independent proof of semantic
 correctness. Skill text and model output confer no effects or certification.
+
+A finding can advance to adjudication even if a different reviewer reports
+insufficient evidence. An inconclusive review with no actionable finding
+stops the campaign. Convergence still requires a complete clean verdict
+from every selected reviewer on the verified candidate.
 
 All safe reviews finish before a separate read-only Agent adjudicates the
 findings. Every finding gets an explicit disposition. A coherent repair queue

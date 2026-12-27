@@ -31,7 +31,7 @@ from oh_goon.scout.evidence import (
 from oh_goon.scout.evidence import (
     project_scout_evidence as project_scout_evidence,
 )
-from oh_goon.scout.findings import all_findings, finding_counts
+from oh_goon.scout.findings import all_findings, eligible_repository_rows, finding_counts
 from oh_goon.scout.models import (
     ScoutDetailSection,
     ScoutFindingCategory,
@@ -187,7 +187,7 @@ def project_scout_overview(
     repository_rows = build_repository_rows(current_runs, current_steps)
     goon_rows = build_goon_rows(current_steps)
     findings = all_findings(snapshot, window, current_runs, current_steps, repository_rows)
-    heavy_hitters = tuple(row for row in repository_rows if (row.total_cpu_seconds or 0) > 0)
+    eligible = eligible_repository_rows(repository_rows)
     goon_leaders = tuple(row for row in goon_rows if (row.total_cpu_seconds or 0) > 0)
     failed = sum(1 for run in current_runs if run.repository_status in _FAILURE_STATUSES)
     return ScoutOverview(
@@ -198,10 +198,10 @@ def project_scout_overview(
         active_repositories=len({run.repository_id for run in current_runs}),
         failure_rate_percent=(failed / len(current_runs) * 100) if current_runs else 0.0,
         totals=resource_totals(current_steps),
-        needs_scouting=finding_counts(findings, repository_rows),
-        heavy_hitter_total=len(heavy_hitters),
+        needs_scouting=finding_counts(findings, repository_rows, eligible_rows=eligible),
+        heavy_hitter_total=len(eligible.heavy_hitters),
         goon_leader_total=len(goon_leaders),
-        heavy_hitters=tuple(sorted(heavy_hitters, key=cpu_rank_key, reverse=True)[:limit]),
+        heavy_hitters=tuple(sorted(eligible.heavy_hitters, key=cpu_rank_key, reverse=True)[:limit]),
         goon_leaders=tuple(sorted(goon_leaders, key=cpu_rank_key, reverse=True)[:limit]),
         trend=trend(current_runs, current_steps, window),
     )

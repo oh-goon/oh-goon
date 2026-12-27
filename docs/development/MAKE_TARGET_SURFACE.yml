@@ -33,6 +33,7 @@ noncanonical_make_target_classes:
   - check-backend-quality
   - check-backend-tests
   - check-frontend
+  - check-frontend-quality
   - check-generated
   - check-tooling
   - change-check

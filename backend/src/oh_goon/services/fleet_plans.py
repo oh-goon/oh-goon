@@ -86,6 +86,11 @@ from oh_goon.core.models.goon_plan_source import (
     SharedPlanSource,
     TeamGoonSource,
 )
+from oh_goon.core.models.implementation_plan import (
+    MilestoneSelection,
+    PlanTaskExecution,
+    milestone_binding,
+)
 from oh_goon.core.models.parallel_agent_work import (
     ParallelAgentWorkReadback,
     ParallelAgentWorkRequest,
@@ -1086,7 +1091,7 @@ class FleetPlanService:
             inputs=selected_inputs,
             repository_root=roots[0],
             skill_root=roots[1],
-            allowed_acceptance=(selection.acceptance,),
+            allowed_acceptance=graph.acceptance_profiles(selection.acceptance),
             extensions_path=None,
             cancel_requested=cancel_requested,
             connection=connection,
@@ -1259,7 +1264,7 @@ class FleetPlanService:
         source_graph: FleetPlanSourceGraph | None = None,
         repository: Path | None = None,
     ) -> ExecutionLock:
-        return _generate_execution_lock(
+        return generate_execution_lock(
             self._resolver,
             plan_path,
             extensions_path=extensions_path,
@@ -1474,6 +1479,7 @@ class FleetPlanService:
         # enrolled-Run pre-resolution cut as CLI/HTTP. This checks membership
         # only; the Fleet lifecycle still owns final admission and revocation.
         self.require_plan_ingress_preparation(fleet_run_id)
+
         if repository is not None:
             from oh_goon.core.product_identity import repository_id as identify_context_repository
 
@@ -1601,17 +1607,26 @@ class FleetPlanService:
                 raise FleetPlanInvalid("Agent Plan identity changed after review")
             from oh_goon.core.product_identity import repository_id
 
-            selected_handoff = (
-                next(iter(handoff.values())) if isinstance(handoff, dict) else handoff
-            )
-            repo_path = (
-                agent_repository_root
-                / selected_handoff.source.repository_reference.removeprefix("local:")
-            )
-            if native_workspace is not None and repo_path.resolve(strict=True) != native_workspace:
-                raise FleetPlanInvalid(
-                    "Captured Agent repository differs from the explicit native workspace"
-                )
+            handoffs = handoff.values() if isinstance(handoff, dict) else [handoff]
+            if native_workspace is not None:
+                # Every evidence scope must be contained in the one
+                # explicit native workspace; scopes may differ per
+                # occurrence. Identity is the workspace itself.
+                for h in handoffs:
+                    captured_path = (
+                        agent_repository_root / h.source.repository_reference.removeprefix("local:")
+                    ).resolve(strict=True)
+                    if captured_path != native_workspace and not captured_path.is_relative_to(
+                        native_workspace
+                    ):
+                        raise FleetPlanInvalid(
+                            "Captured Agent repository differs from the explicit native workspace"
+                        )
+                repo_path = native_workspace
+            else:
+                repo_path = agent_repository_root / next(
+                    iter(handoffs)
+                ).source.repository_reference.removeprefix("local:")
             if native_agent is not None and native_workspace is not None:
                 assert isinstance(handoff, dict)
                 require_native_workspace_runtime_separation(
@@ -1778,6 +1793,7 @@ class FleetPlanService:
         automatic_recovery: bool = False,
         failover_connections: tuple[AgentConnection, ...] = (),
         milestones: AgentGoalPolicy | None = None,
+        milestone: MilestoneSelection | None = None,
         repository_id: str,
         inputs: dict[str, PlanInputValue],
         agent_repository_root: Path,
@@ -2043,6 +2059,11 @@ class FleetPlanService:
                 phase_ordinal=len(retained.phases),
                 remaining_runs=maximum_runs - len(retained.phases),
                 consumed_runs=tuple(consumed),
+                verified_execution_digest=build_execution_lock(
+                    campaign.original, external_identities=lock.external
+                ).digest
+                if campaign is not None and reason is RepairStop.CONVERGED and milestone is not None
+                else None,
                 unresolved_run_ids=tuple(unresolved),
                 candidate_identity=campaign.candidate_identity if campaign is not None else None,
                 scope_identity=campaign.scope_identity if campaign is not None else None,
@@ -2058,7 +2079,7 @@ class FleetPlanService:
                 if campaign and campaign.progress and campaign.progress.fleet_run_id == last_child
                 else None,
                 goal_proposal=campaign.proposal
-                if campaign and last_child and campaign.proposal_run_id == last_child
+                if campaign and last_child and campaign.review_run_id == last_child
                 else None,
                 provider_switch=provider_switch,
                 regression_recovery=campaign.regression_recovery
@@ -2183,6 +2204,7 @@ class FleetPlanService:
             locked_skills=lock.skill_sources,
             locked_sources=lock.execution_sources,
             require_review_phases=review_write_roots is not None,
+            blind_snapshot=getattr(lock, "blind_snapshot", False),
             source_graph=source_graph,
             native_agent=native_agent,
             repository=native_workspace if native_agent is not None else selected_repository,
@@ -2282,6 +2304,12 @@ class FleetPlanService:
         maximum_runs = (
             budget.max_attempts if campaign is None else 4 * (budget.max_attempts - 1) + 2
         )
+        if campaign is not None and campaign.implement_first:
+            if milestones is not None or routes:
+                raise FleetPlanInvalid(
+                    "Implementation phases cannot select goal repair or provider switching"
+                )
+            maximum_runs = len(campaign.phases)
         if milestones is not None:
             assert campaign is not None
             objective = selected_inputs.get("goal")
@@ -2298,6 +2326,71 @@ class FleetPlanService:
                 )
             )
             maximum_runs += 1  # The initial measurement has no write or review pass.
+        binding_for_phase = None
+        if milestone is not None:
+            implementation_plan = milestone.plan
+            phase_id = milestone.phase_id
+            if campaign is None or milestones is not None or automatic_recovery:
+                raise FleetPlanInvalid(
+                    "Implementation milestones require a selected review campaign"
+                )
+            phase = next((p for p in implementation_plan.phases if p.id == phase_id), None)
+            if phase is None or not phase.scope or budget.timeout_seconds > phase.timeout_seconds:
+                raise FleetPlanInvalid("Missing phase, scope or incompatible campaign deadline")
+            if phase.verification_scope == "final" and not milestone.allow_final_qualification:
+                raise FleetPlanInvalid("Final qualification requires explicit authorization")
+            from oh_goon.runtime.plan_templates import PlanTemplateStore
+            from oh_goon.runtime.template_discovery import template_package
+
+            checks = phase.verification_checks
+            if len(checks) == 1 and checks[0].kind == "plan":
+                _, selected_plan = template_package(
+                    PlanTemplateStore().root, checks[0].name, source_name="plan.yml", kind="Plan"
+                )
+                if (selected_plan / "plan.yml").resolve() != plan_path.resolve():
+                    raise FleetPlanInvalid(
+                        "The selected Plan differs from the declared milestone check"
+                    )
+            else:
+                verification = set(campaign.phases["verification"])
+                imports = tuple(
+                    PlanTaskExecution(kind="goon", name=i.name)
+                    for i in plan.imports
+                    if i.phase == "verification"
+                )
+                if not verification or not checks or checks != imports:
+                    raise FleetPlanInvalid(
+                        "Milestone checks differ from the selected verification Goons"
+                    )
+            available = self._runs.accepted_milestones(
+                implementation_plan,
+                repository_id=repository_id,
+                candidate=campaign.candidate_identity,
+            )
+            binding_for_phase = milestone_binding(
+                implementation_plan,
+                phase,
+                {
+                    key: item.terminal_decision.decision_id
+                    for key, item in available.items()
+                    if item.terminal_decision is not None
+                },
+            )
+            previous_acceptance = available.get(phase.id)
+            if (
+                previous_acceptance
+                and previous_acceptance.terminal_decision
+                and previous_acceptance.terminal_decision.verified_execution_digest
+                == original_lock.digest
+            ):
+                return self._runs.agent_campaign_result(previous_acceptance.campaign_id)
+            campaign.verification_outputs = phase.verification_outputs
+            campaign.milestone_context = {
+                "objective": implementation_plan.objective,
+                "verification": phase.verification,
+                "scope": phase.scope,
+                "acceptance": [task.acceptance for task in phase.tasks],
+            }
         redaction_steps = plan.steps
         original_digest = lock.digest
         from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
@@ -2423,6 +2516,7 @@ class FleetPlanService:
                     budget=budget,
                     maximum_runs=maximum_runs,
                     deadline_at=deadline_at,
+                    milestone=binding_for_phase,
                     initial_phase=campaign.phase if campaign is not None else "repair",
                     initial_step_ids=tuple(step.step_id for step in plan.steps),
                     goal_summary=goal_summary,
@@ -2444,6 +2538,12 @@ class FleetPlanService:
                     else self._runs.begin_agent_campaign(initial)
                 )
                 campaign_revision = retained_intent.latest_revision
+            limits = FleetPlanRunLimits(
+                deadline_at=deadline_at,
+                step_timeout_seconds=budget.step_timeout_seconds,
+                verification_reserve_seconds=budget.verification_reserve_seconds,
+                settlement_reserve_seconds=budget.settlement_reserve_seconds,
+            )
             validated_control: int | None = None
             while len(attempts) < maximum_runs:
                 ordinal = len(attempts) + 1
@@ -2499,6 +2599,16 @@ class FleetPlanService:
                     require_same_subject()
                 except (OSError, FleetPlanInvalid) as exc:
                     return result(RepairStop.SOURCE_CHANGED, str(exc))
+                # Recheck after pauses and recapture, before authorizing a child Run.
+                if not limits.available_step_seconds(
+                    campaign.phase if campaign else None,
+                    now=utc_now(),
+                    monotonic_remaining=deadline - time.monotonic(),
+                ):
+                    return result(
+                        RepairStop.TIMED_OUT,
+                        "Campaign deadline would consume verification/settlement reserve",
+                    )
                 repair_context = AgentRepairContext.model_validate(
                     {
                         "repair_id": repair_id,
@@ -2506,6 +2616,9 @@ class FleetPlanService:
                         "control_revision": validated_control,
                         "attempt": ordinal,
                         "max_attempts": maximum_runs,
+                        "diagnosis": campaign.diagnosis
+                        if campaign and campaign.phase == "repair"
+                        else None,
                         **(
                             {
                                 "phase": campaign.phase,
@@ -2518,10 +2631,7 @@ class FleetPlanService:
                             if campaign is not None
                             else {}
                         ),
-                        "limits": FleetPlanRunLimits(
-                            deadline_at=deadline_at,
-                            step_timeout_seconds=budget.step_timeout_seconds,
-                        ),
+                        "limits": limits,
                         "previous_run_id": attempts[-1].run.fleet_run_id if attempts else None,
                     }
                 )
@@ -3247,7 +3357,7 @@ def _selected_source_graph(
     return source_graph
 
 
-def _generate_execution_lock(
+def generate_execution_lock(
     resolver: FleetPlanResolver,
     plan_path: Path,
     *,

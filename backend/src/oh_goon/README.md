@@ -2,6 +2,11 @@
 
 This is the implementation map for `oh_goon`. Read `../../AGENTS.md` and `../../README.md` first; use this file only to choose the correct Python owner before opening modules.
 
+For Agent work start with the [shared execution path](../../../docs/development/AGENT_RUNTIME_OWNERS.md#current-execution-path).
+Use `runtime/agent_providers.py` for profile resolution, `services/fleet_plans.py`
+for campaign admission and `services/fleet_run_control_plane.py` for recorded
+readback. CLI, API and HTML changes should consume those same decisions.
+
 ## Choose the owner
 
 ```text

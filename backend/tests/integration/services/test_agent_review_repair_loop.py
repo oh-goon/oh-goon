@@ -1165,14 +1165,6 @@ def test_protected_native_campaign_keeps_exact_phase_scope_through_real_apply(
                 "#!/bin/sh\nset -eu\n[ ! -e /config/native/auth.json ]\n"
                 'if [ -f tests/regression.txt ]; then /bin/sh tests/regression.txt; else [ "$(cat src/code.txt)" = repaired ]; fi\n'
             )
-            # Reuse the real phase Goons as project imports, selected by the normal resolver.
-            authored = yaml.safe_load(
-                (tmp_path / "native-goons/agents/agentic-review-repair-loop/goon.yml").read_text()
-            )
-            authored["execution"] = {"purpose": "verification"}
-            for edge in authored["goons"]:
-                edge["from"] = "native-goons"
-            path.write_text(yaml.safe_dump(authored, sort_keys=False))
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
             subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
             index_before = (repo / ".git/index").read_bytes()

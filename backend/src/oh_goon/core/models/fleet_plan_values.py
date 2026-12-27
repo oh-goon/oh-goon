@@ -42,6 +42,19 @@ class PlanEnvDefinition(ImmutableModel):
     source: PlanEnvSource
 
 
+class RequiredEnvVariable(ImmutableModel):
+    """One environment variable a Goon declares it requires.
+
+    Declaration only: it names what must be present and whether it is
+    sensitive. It never carries a value, storage location, or access
+    permission; the execution environment resolves and injects values.
+    Required by default (non-empty).
+    """
+
+    name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+    sensitive: bool = False
+
+
 class PlanStepImports(ImmutableModel):
     """Names explicitly exported into one fresh step process environment."""
 

@@ -183,6 +183,7 @@ paths or arbitrary exception text.
   this is not an automatic property of every audit report.
 - [`python/package-artifacts`](../../templates/goons/python/package-artifacts/goon.yml):
   the distribution bundle is retained content while its manifest is evidence.
+
 - [`ml/iris-train`](../../templates/goons/ml/iris-train/goon.yml): metrics and
   model parameters are retained for historical comparison and reuse. Its default
   Plan selects trusted-local verification; an explicit CI/CD Plan retains strict

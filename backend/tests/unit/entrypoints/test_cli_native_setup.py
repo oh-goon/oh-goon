@@ -33,6 +33,18 @@ def setup_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Pa
     (home / "auth.json").write_text("NATIVE_LOGIN_CANARY")
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
     monkeypatch.setenv("OH_GOON_LEAGUE_FILE", str(tmp_path / "never-created-league.yml"))
+    # Isolate HOME/XDG: native-first derivation must not read the host's
+    # real harness global configuration during setup tests.
+    monkeypatch.setenv("HOME", str(tmp_path / "isolated-home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "isolated-xdg"))
+    # Managed setup preflights Bubblewrap --overlay-src support; supply a
+    # fake overlay-capable bwrap so the check is environment-independent.
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    fake_bwrap = fake_bin / "bwrap"
+    fake_bwrap.write_text(f"#!{sys.executable}\nprint('--overlay-src SRC')\n")
+    fake_bwrap.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
     return {"root": tmp_path, "workspace": workspace, "home": home}
 
 
@@ -104,6 +116,12 @@ def test_native_setup_merges_catalog_preserves_native_state_and_observes_only_ve
     before = _catalog(catalog)
     executable = _executable(paths["root"], harness)
     argv = _setup_args(paths, executable, catalog)
+    if harness == "opencode":
+        assert main(argv) == 2
+        assert json.loads(capsys.readouterr().out)["code"] == "OPENCODE_SELECTION_REQUIRED"
+        assert json.loads(catalog.read_text()) == before
+        assert not (paths["root"] / "version-argv.json").exists()
+        argv.extend(["--inference-profile", "gateway"])
     if rpc:
         argv.append("--pi-rpc")
     assert main(argv) == 0
@@ -187,12 +205,10 @@ def test_native_setup_missing_or_incompatible_policy_refuses_before_native_probe
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import oh_goon.cli_agent_providers as command
-
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("invalid setup reached a native version probe")
 
-    monkeypatch.setattr(command, "_native_setup_version", forbidden)
+    monkeypatch.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
     paths = setup_paths
     catalog = paths["root"] / "providers.json"
     arguments = ["agent", "setup", "codex", "--config", str(catalog), "--no-input", "--json"]
@@ -247,13 +263,12 @@ def test_native_setup_cas_preserves_catalog_changed_during_native_observation(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import oh_goon.cli_agent_providers as command
-
     paths = setup_paths
     catalog = paths["root"] / "providers.json"
     payload = _catalog(catalog)
     executable = _executable(paths["root"], "pi")
-    probe = command._native_setup_version
+    from oh_goon.runtime.agent_providers import observe_native_version as probe
+
     concurrent: list[bytes] = []
 
     def replace_catalog(path: Path, harness: Any) -> str:
@@ -263,7 +278,7 @@ def test_native_setup_cas_preserves_catalog_changed_during_native_observation(
         concurrent.append(catalog.read_bytes())
         return version
 
-    monkeypatch.setattr(command, "_native_setup_version", replace_catalog)
+    monkeypatch.setattr("oh_goon.runtime.agent_providers.observe_native_version", replace_catalog)
     assert main(_setup_args(paths, executable, catalog)) == 2
     assert json.loads(capsys.readouterr().out)["code"] == "AGENT_PROVIDER_ERROR"
     assert catalog.read_bytes() == concurrent[0]
@@ -291,8 +306,6 @@ def test_native_setup_refuses_toml_authoring_before_probe_and_preserves_bytes(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import oh_goon.cli_agent_providers as command
-
     paths = setup_paths
     catalog = paths["root"] / "providers.toml"
     payload = b"version = 1\n# Keep caller TOML byte-for-byte.\n"
@@ -302,7 +315,7 @@ def test_native_setup_refuses_toml_authoring_before_probe_and_preserves_bytes(
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("unsupported catalog authoring reached a native probe")
 
-    monkeypatch.setattr(command, "_native_setup_version", forbidden)
+    monkeypatch.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
     assert main(_setup_args(paths, executable, catalog)) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["code"] == "UNSUPPORTED_CATALOG_FORMAT"
@@ -316,8 +329,6 @@ def test_native_setup_validates_all_workspace_roots_before_probe(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import oh_goon.cli_agent_providers as command
-
     paths = setup_paths
     catalog = paths["root"] / "providers.json"
     _catalog(catalog)
@@ -327,7 +338,7 @@ def test_native_setup_validates_all_workspace_roots_before_probe(
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("unavailable workspace root reached native work")
 
-    monkeypatch.setattr(command, "_native_setup_version", forbidden)
+    monkeypatch.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
     assert (
         main(
             [
@@ -349,8 +360,6 @@ def test_native_setup_refuses_explicit_blank_selection_without_using_catalog_def
     capsys: pytest.CaptureFixture[str],
     option: str,
 ) -> None:
-    import oh_goon.cli_agent_providers as command
-
     paths = setup_paths
     catalog = paths["root"] / "providers.json"
     original = _catalog(catalog)
@@ -362,7 +371,7 @@ def test_native_setup_refuses_explicit_blank_selection_without_using_catalog_def
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("explicit invalid selection reached a native probe")
 
-    monkeypatch.setattr(command, "_native_setup_version", forbidden)
+    monkeypatch.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
     assert main([*_setup_args(paths, executable, catalog), option, ""]) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "rejected"
@@ -384,8 +393,6 @@ def test_protected_native_setup_rejects_catalog_and_schema_aliases_before_privat
     mode: str,
     overlap: str,
 ) -> None:
-    import oh_goon.cli_agent_providers as command
-
     paths = setup_paths
     home = paths["home"]
     private = home / "private-catalog.json"
@@ -431,7 +438,7 @@ def test_protected_native_setup_rejects_catalog_and_schema_aliases_before_privat
     )
     with monkeypatch.context() as boundary:
         boundary.setattr(os, "open", no_private_open)
-        boundary.setattr(command, "_native_setup_version", forbidden)
+        boundary.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
         assert main(arguments) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "rejected" and report["code"] == "AGENT_PROVIDER_ERROR"
@@ -447,8 +454,6 @@ def test_native_setup_rejects_non_authoring_config_before_opening_content(
     capsys: pytest.CaptureFixture[str],
     entry: str,
 ) -> None:
-    import oh_goon.cli_agent_providers as command
-
     paths = setup_paths
     private = paths["home"] / "private-catalog.json"
     _catalog(private)
@@ -478,7 +483,7 @@ def test_native_setup_rejects_non_authoring_config_before_opening_content(
     executable = _executable(paths["root"], "pi")
     with monkeypatch.context() as boundary:
         boundary.setattr(os, "open", no_catalog_open)
-        boundary.setattr(command, "_native_setup_version", forbidden)
+        boundary.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
         assert main(_setup_args(paths, executable, catalog)) == 2
     assert json.loads(capsys.readouterr().out)["status"] == "rejected"
     assert private.read_bytes() == before
@@ -490,7 +495,6 @@ def test_native_setup_requires_loaded_hashmarks_before_probe_or_publication(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import oh_goon.cli_agent_providers as command
     from oh_goon.integrations.hashmarks import runtime_contract
 
     paths = setup_paths
@@ -505,7 +509,7 @@ def test_native_setup_requires_loaded_hashmarks_before_probe_or_publication(
         pytest.fail("native setup effect preceded loaded Hashmarks identity")
 
     monkeypatch.setattr(runtime_contract, "require_loaded_hashmarks_runtime", unavailable)
-    monkeypatch.setattr(command, "_native_setup_version", forbidden)
+    monkeypatch.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
     before = catalog.read_bytes()
     assert main(_setup_args(paths, executable, catalog)) == 2
     output = capsys.readouterr()
@@ -520,21 +524,21 @@ def test_native_setup_refuses_executable_changed_during_version_probe(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import oh_goon.cli_agent_providers as command
-
     paths = setup_paths
     catalog = paths["root"] / "providers.json"
     _catalog(catalog)
     executable = _executable(paths["root"], "pi")
     before = catalog.read_bytes()
-    probe = command._native_setup_version
+    from oh_goon.runtime.agent_providers import observe_native_version as probe
 
     def replace_executable(path: Path, harness: NativeAgentName) -> str:
         version = probe(path, harness)
         path.write_text(path.read_text() + "\n# changed after observation\n")
         return version
 
-    monkeypatch.setattr(command, "_native_setup_version", replace_executable)
+    monkeypatch.setattr(
+        "oh_goon.runtime.agent_providers.observe_native_version", replace_executable
+    )
     assert main(_setup_args(paths, executable, catalog)) == 2
     assert json.loads(capsys.readouterr().out)["code"] == "AGENT_PROVIDER_ERROR"
     assert catalog.read_bytes() == before
@@ -618,7 +622,7 @@ def test_provider_and_native_refusals_exclude_domain_notes_and_validation_contex
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("a refused catalog reached native work")
 
-    monkeypatch.setattr(command, "_native_setup_version", forbidden)
+    monkeypatch.setattr("oh_goon.runtime.agent_providers.observe_native_version", forbidden)
     if surface == "provider":
         monkeypatch.setattr(command, "load_agent_providers", refuse)
         arguments = ["agent", "providers", "validate", "--config", str(catalog)]
@@ -652,3 +656,48 @@ def test_provider_and_native_refusals_exclude_domain_notes_and_validation_contex
     else:
         assert output.out == ""
         assert expected_code in output.err
+
+
+@pytest.mark.process
+def test_codex_service_setup_refuses_unqualified_version(
+    setup_paths: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = setup_paths
+    executable = _executable(paths["root"], "codex", version="codex-cli 0.121.0")
+    catalog = paths["root"] / "new/providers.json"
+    arguments = _setup_args(paths, executable, catalog)
+    arguments[arguments.index("managed")] = "codex-service"
+    arguments.extend(
+        [
+            "--home",
+            str(paths["home"]),
+            "--model",
+            "chosen-native-model",
+            "--reasoning-effort",
+            "low",
+        ]
+    )
+    assert main(arguments) != 0
+    assert not catalog.exists()
+
+
+@pytest.mark.process
+def test_managed_setup_accepts_bubblewrap_without_overlay_support(
+    setup_paths: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Bubblewrap without --overlay-src is a reported capability, not a
+    # setup gate: the isolation owner binds a private copy in attempt
+    # scratch with the same private-writes guarantee.
+    fake_bwrap = setup_paths["root"] / "fake-bin" / "bwrap"
+    fake_bwrap.write_text(f"#!{sys.executable}\nprint('bubblewrap 0.9.0')\n")
+    catalog = setup_paths["root"] / "providers.json"
+    _catalog(catalog)
+    executable = _executable(setup_paths["root"], "opencode")
+    assert (
+        main([*_setup_args(setup_paths, executable, catalog), "--inference-profile", "gateway"])
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "configured_not_qualified"

@@ -189,8 +189,13 @@ def test_missing_or_oversized_current_diagnostic_never_reaches_model(
         runtime.shutdown(wait_for_runs=True)
 
 
-@pytest.mark.parametrize("stop", ["cancel", "step_timeout", "deadline"])
-def test_native_blocked_test_is_stopped_without_starting_a_repair(tmp_path, monkeypatch, stop):
+@pytest.mark.parametrize(
+    ("stop", "campaign_limit", "step_limit"),
+    [("cancel", 15, 10), ("step_timeout", 15, 0.4), ("deadline", 10, 10)],
+)
+def test_native_blocked_test_is_stopped_without_starting_a_repair(
+    tmp_path, monkeypatch, stop, campaign_limit, step_limit
+):
     plan, repo, options, _, entered = _repair_case(tmp_path, monkeypatch, block=True)
     runtime = ApplicationRuntime.build(standard_local=True)
     try:
@@ -200,14 +205,18 @@ def test_native_blocked_test_is_stopped_without_starting_a_repair(tmp_path, monk
             plan,
             repo,
             options,
-            timeout=1 if stop == "deadline" else 15,
-            step_timeout=0.4 if stop == "step_timeout" else 10,
+            timeout=campaign_limit,
+            step_timeout=step_limit,
             cancel_requested=(lambda: entered.exists()) if stop == "cancel" else None,
         )
         assert result.stop_reason.value == ("cancelled" if stop == "cancel" else "timed_out"), (
             result
         )
         assert len(result.attempts) == 1
+        if stop == "deadline":
+            assert entered.exists(), (
+                "A full-size Step must start within the remaining campaign time"
+            )
         assert not (tmp_path / "calls").exists()
         assert result.attempts[0].run.status.terminal
     finally:

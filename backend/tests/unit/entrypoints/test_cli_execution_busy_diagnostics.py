@@ -103,3 +103,12 @@ def test_post_admission_conflict_keeps_original_run_and_safe_guidance(
     assert "retry validation" not in action
     assert "PRIVATE_WORKER_DETAIL" not in captured.out + captured.err
     assert "RUN_TOKEN" not in captured.out + captured.err
+
+
+def test_quarantine_reports_its_owner_without_recommending_blind_retry():
+    from oh_goon.core.errors import RepositoryEffectQuarantined
+
+    result = safe_plan_diagnostic(RepositoryEffectQuarantined("private operation marker"))
+    assert result["code"] == "REPOSITORY_EFFECT_QUARANTINED"
+    assert result["stage"] == "execution_admission"
+    assert "private operation marker" not in repr(result)

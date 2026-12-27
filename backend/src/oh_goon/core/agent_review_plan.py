@@ -20,7 +20,24 @@ from oh_goon.core.models.fleet_plan import (
 if TYPE_CHECKING:
     from oh_goon.core.models.fleet_plan import ResolvedFleetPlan
 
+REVIEW_PHASE_ROLES: dict[str, AgentResultRole] = {
+    "review": "review",
+    "adjudicate": "adjudication",
+    "repair": "proposal",
+}
+PROVIDER_HARNESSES: dict[AgentResultRole, str] = {
+    "review": "provider-review",
+    "adjudication": "provider-adjudicate",
+    "proposal": "provider-proposal",
+}
+
+IMPLEMENTATION_PHASES = ("implementation", "verification", "review")
 PHASES = ("review", "adjudicate", "repair", "regression", "verification")
+
+
+def campaign_order(*, implement_first: bool) -> tuple[str, ...]:
+    """The same phase order governs authored membership, advancement and settlement."""
+    return IMPLEMENTATION_PHASES if implement_first else PHASES
 
 
 def agent_phase_role(step: PlanStep | ResolvedPlanStep) -> AgentResultRole | None:
@@ -31,16 +48,11 @@ def agent_phase_role(step: PlanStep | ResolvedPlanStep) -> AgentResultRole | Non
         if step.workload.harness == "native":
             return step.workload.role
         harness: str = step.workload.harness
-    elif step.harness == "native":
+    elif step.harness in {"native", "selected"}:
         return step.role
     else:
         harness = step.harness
-    roles: dict[str, AgentResultRole] = {
-        "provider-review": "review",
-        "provider-adjudicate": "adjudication",
-        "provider-proposal": "proposal",
-    }
-    return roles.get(harness)
+    return next((role for role, name in PROVIDER_HARNESSES.items() if name == harness), None)
 
 
 def agent_review_phases(plan: ResolvedFleetPlan) -> dict[str, tuple[str, ...]]:
@@ -73,31 +85,47 @@ def validate_agent_phase_steps(
     steps: Mapping[str, PlanStep | ResolvedPlanStep], owners: Mapping[str, str]
 ) -> dict[str, tuple[str, ...]]:
     """Apply the same phase/role policy before capture and after full resolution."""
-    selected: dict[str, list[str]] = {phase: [] for phase in PHASES}
+    implementation = "implementation" in owners.values()
+    phases = campaign_order(implement_first=implementation)
+    selected: dict[str, list[str]] = {phase: [] for phase in phases}
     for step_id, phase in owners.items():
+        if phase not in selected:
+            raise FleetPlanInvalid("Cannot mix implementation and repair phase selections")
         selected[phase].append(step_id)
     if set(owners) != set(steps) or any(not ids for ids in selected.values()):
-        raise FleetPlanInvalid(
-            "Agent loop requires complete review, adjudicate, repair, regression and verification phases"
-        )
-    order = [PHASES.index(owners[step_id]) for step_id in steps]
+        raise FleetPlanInvalid("Agent loop requires complete " + ", ".join(phases) + " phases")
+    order = [phases.index(owners[step_id]) for step_id in steps]
     if order != sorted(order):
-        raise FleetPlanInvalid(
-            "Agent phases must follow review, adjudicate, repair, regression, verification order"
-        )
-    for phase in ("review", "adjudicate"):
-        expected = "review" if phase == "review" else "adjudication"
-        if any(agent_phase_role(steps[item]) != expected for item in selected[phase]):
-            raise FleetPlanInvalid(f"{phase} phase requires read-only {expected} Agent Steps")
-    if len(selected["adjudicate"]) != 1:
-        raise FleetPlanInvalid("adjudicate phase requires exactly one Agent Step")
-    repair = [steps[item] for item in selected["repair"]]
-    if len(repair) != 2 or agent_phase_role(repair[0]) != "proposal" or repair[1].kind != "command":
-        raise FleetPlanInvalid(
-            "repair phase requires one read-only proposal Agent followed by native batch apply"
-        )
+        raise FleetPlanInvalid("Agent phases must follow " + ", ".join(phases) + " order")
+    for phase, role in (
+        ("review", REVIEW_PHASE_ROLES["review"]),
+        ("adjudicate", REVIEW_PHASE_ROLES["adjudicate"]),
+        ("implementation", "report"),
+    ):
+        if any(agent_phase_role(steps[item]) != role for item in selected.get(phase, ())):
+            raise FleetPlanInvalid(f"{phase} phase requires {role} Agent Steps")
+    if implementation:
+        if len(selected["implementation"]) != 1:
+            raise FleetPlanInvalid("implementation requires one scoped writable Agent")
+        writer = steps[selected["implementation"][0]]
+        if isinstance(writer, AgentPlanStep) and (
+            writer.harness != "native" or writer.requested_effects.repository_access != "write"
+        ):
+            raise FleetPlanInvalid("implementation requires a writable native Agent")
+    else:
+        if len(selected["adjudicate"]) != 1:
+            raise FleetPlanInvalid("adjudicate phase requires exactly one Agent Step")
+        repair = [steps[item] for item in selected["repair"]]
+        if (
+            len(repair) != 2
+            or agent_phase_role(repair[0]) != REVIEW_PHASE_ROLES["repair"]
+            or repair[1].kind != "command"
+        ):
+            raise FleetPlanInvalid(
+                "repair phase requires one read-only proposal Agent followed by native batch apply"
+            )
     for phase in ("regression", "verification"):
-        for item in selected[phase]:
+        for item in selected.get(phase, ()):
             require_native_verification_step(phase, steps[item])
     for step_id, step in steps.items():
         assert not isinstance(step, CompiledGoonImportStep)

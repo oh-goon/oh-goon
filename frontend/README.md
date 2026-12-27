@@ -8,7 +8,9 @@ After frontend installation, run `make frontend-schedule-plan-input-regression`
 at the repository root for focused Schedule input regression checks. The
 `make qualify-native-wsl` runner also uses this Vitest target before its broader
 Python and frontend checks. Use `npm run verify:functional` for the full frontend
-functional suite.
+functional suite. `make check-frontend-quality` runs the theme and static checks
+used for large PRs. The full `make frontend-check` also runs coverage, quality
+measurement and the production build.
 
 ## First minute
 

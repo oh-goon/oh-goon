@@ -757,7 +757,8 @@
       "open": "Open",
       "statusLegend": "Statuses present in this run",
       "fixedScale": "X-axis scale: 0–{{duration}} · fixed chart width",
-      "axisScaleEnd": "Scale +{{duration}}"
+      "axisScaleEnd": "Scale +{{duration}}",
+      "waitingBefore": "Elapsed before this Step"
     },
     "performance": {
       "title": "Performance",
@@ -1000,6 +1001,8 @@
       "resourcesChanged": "resource policy changed",
       "failureChanged": "failure signature changed",
       "previousComparable": "Compare previous comparable run",
+      "notComparablePlan": "Timing is not compared: these runs use different plans. Per-run facts are shown without duration deltas.",
+      "notComparableReceipt": "Timing is not compared: one run has no recorded receipt duration. Per-run facts are shown without duration deltas.",
       "sharedScaleTitle": "Shared duration scale",
       "sharedScaleRange": "0–{{duration}}",
       "sharedScaleTruth": "Baseline and current use exactly the same X-axis scale. Neither bar is independently stretched to fill the chart.",
@@ -1014,7 +1017,12 @@
     "playByPlay": {
       "title": "Play-by-Play",
       "contractTitle": "Canonical execution ledger",
-      "contract": "Chronological events are projected from the admitted plan and durable run/operation/step facts. This view cannot trigger or reorder work."
+      "contract": "Chronological events are projected from the admitted plan and durable run/operation/step facts. This view cannot trigger or reorder work.",
+      "search": "Search events",
+      "showing": "Showing {{from}}–{{to}} of {{total}} events ({{all}} recorded)",
+      "noMatches": "No recorded events match this search.",
+      "pagination": "Play-by-Play pages",
+      "page": "Page {{page}} of {{total}}"
     },
     "events": {
       "RUN_ADMITTED": "Run admitted",
@@ -1510,6 +1518,29 @@
       "result": "Campaign result",
       "noRuns": "No Runs were admitted for this campaign.",
       "structuredResult": "Structured campaign result"
+    },
+    "campaignOverview": {
+      "title": "Execution overview",
+      "eyebrow": "Campaign",
+      "results": {
+        "converged": "Converged",
+        "test_passed": "Test passed",
+        "failed": "Failed",
+        "incomplete": "Incomplete"
+      },
+      "recordedPhases": "Recorded phases",
+      "recordedRuns": "Recorded Runs",
+      "currentPhase": "Current phase",
+      "activeRun": "Active Run",
+      "nextPhase": "Next phase",
+      "stopReason": "Stop reason",
+      "attempt": "attempt {{attempt}}",
+      "candidates": "Candidate progression",
+      "initialCandidate": "Initial candidate",
+      "lastAdmittedCandidate": "Last admitted candidate",
+      "finalCandidate": "Final candidate",
+      "blockers": "Outstanding blockers",
+      "acceptanceRule": "A completed Run does not establish campaign acceptance. Only committed campaign decisions and the campaign result establish acceptance; full product qualification is separate and not implied here."
     }
   },
   "attention": {

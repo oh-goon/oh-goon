@@ -6,7 +6,8 @@ inputs:
 steps:
 - id: propose
   uses: agent
-  harness: provider-proposal
+  harness: selected
+  role: proposal
   task: ${{ inputs.goal }}
   requested_effects:
     recipients: [configured_model]

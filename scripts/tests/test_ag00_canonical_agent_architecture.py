@@ -451,8 +451,14 @@ def test_hosted_command_step_both_modes_delegate_one_canonical_sequence(
 
     class Sequence:
         def __init__(
-            self, repository: Path, runtime: StepRuntime, observer: object
+            self,
+            repository: Path,
+            runtime: StepRuntime,
+            observer: object,
+            *,
+            direct_artifact_retention: object = None,
         ) -> None:
+            assert direct_artifact_retention in (None, {})
             assert repository == tmp_path
             assert runtime.git is marker
             visits.append(("original_sequence", runtime.git))

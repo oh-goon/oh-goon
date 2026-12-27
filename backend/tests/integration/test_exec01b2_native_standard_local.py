@@ -10,7 +10,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import shutil
 import subprocess
 import time
 import tomllib
@@ -20,8 +19,7 @@ import pytest
 
 from oh_goon.application import ApplicationRuntime
 from oh_goon.core.product_identity import repository_id
-
-EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "standard-atomic"
+from tests.factories.fleet_plan_targets import copy_locked_standard_atomic
 
 
 def _require_native_hashmarks() -> None:
@@ -61,7 +59,7 @@ def _git(root: Path, *args: str) -> None:
 def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str | None = None) -> Path:
     repo = tmp_path / "repos" / "native"
     repo.parent.mkdir()
-    shutil.copytree(EXAMPLE, repo)
+    copy_locked_standard_atomic(repo)
     if script is not None:
         (repo / "scripts" / "hello.sh").write_text(script, encoding="utf-8")
     _git(repo, "init", "-q", "-b", "main")

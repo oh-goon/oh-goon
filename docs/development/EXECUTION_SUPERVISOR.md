@@ -5,6 +5,44 @@ Run submission is owned by `RunExecutionSupervisor`; individual native commands
 and repository qualification batches use the existing command owner. A test
 batch's process supervision is not another product FleetRun admission route.
 
+## Detached Runs and native observation
+
+Agents and operators must use these native lifecycle interfaces instead of
+shell supervision (`setsid`, background jobs, temporary result files, or
+sleep-polling):
+
+1. **Admit detached:** `oh-goon run <run.yml> --detach --no-input` admits the
+   Run under a named `systemd --user` unit (`cli_run_detach.py`) and returns immediately with the unit name, a
+   status command, a logs command, and an `observe_command` for fresh Runs. Admission
+   proves only service admission; it never claims execution success.
+   Without `systemd-run`, admission is refused fail-closed — there is no
+   foreground fallback.
+2. **Identify:** admission returns the exact canonical `fleet_run_id`
+   (allocated before launch and handed to the child through the
+   existing `--fleet-run-id` handoff). No discovery inference is
+   needed. A milestone request can reuse a previous decision. Its service
+   receipt identifies only the unit. Read the actual campaign ID and linked
+   Runs from the child result in the unit log.
+3. **Observe:** `oh-goon runs timeline <run-id> --follow` streams phase
+   progression from the canonical Journal until the Run settles.
+   `runs steps` and `runs logs` read settled state.
+4. **Recover:** an interrupted Run is reconciled with
+   `oh-goon runs reconcile <run-id>`; uncertain repository effects
+   quarantine and are inspected with `oh-goon dev effect-quarantines`.
+   Acknowledgement (`dev acknowledge-effect`) requires evidence that the
+   repository is in a known safe state and that any recovered candidate
+   was verified independently — candidate acceptance and Run outcome
+   remain separate facts.
+
+Liveness and progress are separate facts. During a native agent Step,
+liveness is process supervision (the harness process is alive); progress
+is explicitly unknown unless the harness reports tool activity, which
+arrives only as an untrusted claim (`NativeAgentObservation`). The
+timeline therefore shows advancing elapsed time and deadline remaining
+for active Steps, but never infers productive progress from CPU use or
+process presence. Native harnesses own their configuration and
+authentication; OH-Goon never reconstructs harness progress streams.
+
 ## Run submission and durable authority
 
 [`FleetRunControlPlane`](../../backend/src/oh_goon/services/fleet_run_control_plane.py)
@@ -318,3 +356,21 @@ or missing authority leaves persistence incomplete. See
 Long preparation uses fresh, read-only admitted SQLite handles at bounded observation cadence. If SQLite reports `SQLITE_NOTADB` or `SQLITE_CORRUPT` on one fresh observer open while path identity is unchanged, Oh-Goon performs at most three observation-only re-proof attempts with bounded delays. A successful later proof must re-establish schema, journal, database identity, durable revision, and `PRAGMA quick_check` before execution continues.
 
 No re-proof path creates, repairs, rewrites, resets, or replays durable state. Persistent identity failure still raises `DatabasePathIdentityLost` and stops execution.
+
+## Verification deadlines
+
+Set `execution: {purpose: verification, timeout_seconds: 120}` on the Plan.
+The Fleet admission timestamp starts the clock once for all repositories.
+The original Step supervisor enforces the remaining time. A campaign may
+supply an earlier deadline. An interrupted observer cannot remove the
+worker's deadline or grant cleanup authority. Use the original Run ID to
+inspect [bounded verification](VERIFY_UNTIL_CLEAN.md).
+
+For repair campaigns, the CLI and shared-plan API reject any Step timeout
+longer than the campaign. Equal limits are valid. Fleet checks the remaining
+time after any pause or recapture and the Step supervisor checks again at
+launch. Both use `FleetPlanRunLimits` to cap the Step at the time still
+available to its phase. Repair preserves verification and settlement time.
+Verification can spend its own reserve and preserves settlement time.
+Settlement can use the remaining campaign time. An exhausted budget starts
+no further work.

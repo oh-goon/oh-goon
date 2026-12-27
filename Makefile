@@ -47,7 +47,7 @@ CERTIFICATION_FRONTDOOR = OH_GOON_RUN_LOG_DIR="$(RUN_LOG_DIR)" bash scripts/run_
 
 .PHONY: a1-native-kernel-custody-test backend-python-capability-check python-static-sanity ruff-repair phase-evidence-convergence-check native-qualification-boundary-check candidate-convergence-preflight pre-commit pre-commit-acquire help init verify diagnostic-dependency-check backend-lock-check backend-package-build-check source-transport-clean sync venv-clean strict-executor-setup certification-preflight certification-database-preflight repository-understanding-test-batch repository-understanding-tests-batched certification-state-reset logs test-log certify-log diagnostics-log local-state-prelaunch-check local-state-reset storage-status storage-prune acceptance-release acceptance-browser-container acceptance-container acceptance-product acceptance-scale local-runtime-verification strict-local-runtime-acceptance release-locks-check release-version-set release-source-clean release-source-package-artifact frontend-install backend-dependencies-check frontend-functional-certification template-startability-certification frontend-lock start local-state-check local-state-path diagnostics-path local-state-reset dev release-accept docker-prepare docker-up docker-up-opensuse docker-down docker-accept docker-accept-opensuse lint i18n-check format format-check typecheck architecture goon-compile api-schema api-types goon-tool-authority contracts generate check-generated test test-python test-tooling test-tooling-complete test-frontend frontend-typecheck frontend-architecture frontend-build test-integration test-sqlite-real-usage test-real-lifecycle test-real-world test-real-world-parallel coverage-python coverage-report test-sqlite-coverage test-journal-coverage quality-check quality-raise check check-backend check-tooling check-frontend backend-check tooling-check frontend-check build-release assemble-release scout-load-probe scout-http-load-probe scout-network-certification scout-proxy-certification scout-overhead-certification scout-crash-restart-certification scout-failure-isolation-certification scout-corruption-recovery-certification scout-retention-checkpoint-certification diagnostic-system-check cli-install diagnostic-startup-check frontend-lock-check browser-setup browser-localhost-transport-preflight browser-preflight browser-harness-preflight browser-system-deps browser-runtime-preflight browser-targeted-certification browser-required-certification browser-test browser-check-system-chromium certification-explain repository-understanding-exam prepare-release certify test-execution-fast test-python-core-diagnostic test-python-dependency-complete test-python-complete verify-p0 verify-p1 verify-local init-doctor goon-static-admission backend-install theme-contrast test-python-profile tool-session-qualification tool-session-qualification-status recovery-status recovery-checkpoint recovery-resume qualify-native-wsl frontend-schedule-plan-input-regression
 
-.PHONY: change-check merge-check broad-diagnostic
+.PHONY: change-check merge-check broad-diagnostic check-frontend-quality
 VERIFY_BASE ?= origin/main
 VERIFY_WORKERS ?= 2
 .PHONY: release-check release-check-plan check-backend-quality check-backend-tests check-tooling-quality check-tooling-tests test-backend-integration test-cross-owner-integration
@@ -495,7 +495,7 @@ check-generated:
 # focused: semantic lock/identity/admission/schedule contracts, not release or real
 # child-process lifecycle tests.
 test-execution-fast:
-	$(DEVELOPMENT_RESOURCE_RUNNER) sh -c 'cd backend && exec "$$@"' sh .venv/bin/oh-goon-test-batches --qualified --show-output --pytest-config pyproject.toml --marker "not slow and not process and not scale" --granularity tests --workers 1 --batch-size 64 --batch-timeout 180 \
+	$(DEVELOPMENT_RESOURCE_RUNNER) sh -c 'cd backend && exec "$$@"' sh .venv/bin/oh-goon-test-batches --qualified --show-output --pytest-config pyproject.toml --marker "not slow and not process and not scale" --granularity tests --workers 1 --batch-size 64 --batch-timeout 180 $(PYTEST_REPORT_ARGUMENT) \
 		tests/unit/services/test_execution_boundary_contract.py \
 		tests/unit/services/test_execution_lock.py \
 		tests/unit/services/test_fleet_plan_preparation_no_magic.py \
@@ -816,6 +816,9 @@ check-tooling-tests:
 	@$(RUN_STEP) 'TOOLING QUALITY [4/4]' 'Owner: Oh-Goon | bounded tooling tests' -- $(MAKE) test-tooling-complete TOOLING_COMPLETE_TEST_MARKER="$(CHECK_PYTEST_MARKER)"
 
 tooling-check: check-tooling
+
+check-frontend-quality: theme-contrast
+	$(DEVELOPMENT_RESOURCE_RUNNER) sh -c 'cd frontend && exec "$$@"' sh npm run check:static
 
 check-frontend: theme-contrast
 	$(DEVELOPMENT_RESOURCE_RUNNER) sh -c 'cd frontend && exec "$$@"' sh npm run check

@@ -73,6 +73,41 @@ same-session continuation remains a separate, mode-specific capability.
 
 ## Current execution path
 
+CLI, HTTP and viewer authors start here. Choose a workflow and transport the
+resolved request. The execution order is independent of the client.
+
+```text
+run.yml / Shared Plan request
+    → FleetPlanService (run or bounded repair)
+    → FleetRunControlPlane.start_prepared_plan
+    → RunExecutionSupervisor → claimed worker → FleetPlanRunExecutor
+    → FleetPlanStepSequence → selected native tool or harness
+    → OperationReport → Journal → Game Tape and campaign projections
+    → CLI / HTTP / HTML
+```
+
+[Phase order](../../backend/src/oh_goon/core/agent_review_plan.py) and
+[successors and settlement](../../backend/src/oh_goon/core/agent_campaign_settlement.py)
+govern live advancement, Journal commits and readback. Successful child
+processes still require one matching review record per reviewer and a settled
+verification of the reviewed candidate. Change the selected harness in the
+profile, change ordered work in the Plan, and extend a recorded observation in
+its projection. The same [campaign service](../../backend/src/oh_goon/services/fleet_plans.py)
+owns linked admissions from either ingress. A new viewer consumes these facts
+without starting work or interpreting process exits.
+
+For a swappable read-only role, declare `harness: selected` on the existing
+Agent Step. [Step resolution](../../backend/src/oh_goon/services/fleet_plan_step_resolution.py)
+binds the role, implementation and recipient once before capture. Native and
+direct provider campaigns share the shipped Plan, phase imports and checks.
+Exercise both selections in tests against the same authored bytes. A test
+that rewrites the Goons to switch harnesses misses selection failures.
+
+For readback, use `FleetRunControlPlane.agent_campaign` for one decision and its
+linked Runs, `implementation_progress` for the selected declaration and candidate,
+and `run_timeline` for timeline renderers. Extend [Game Tape](GAME_TAPE.md)
+when a new observation is missing. Do not select a winning Step in a client.
+
 Repository and Skill deliveries contain the admitted public source closure.
 The canonical source-tree privacy policy omits grader-only answer subtrees before
 content acquisition, and refuses a private subtree selected as a source root.
@@ -595,8 +630,19 @@ The existing owners enforce these contracts:
   with a read-only workspace, including repository-configured fsmonitor hooks.
   The native-service profile keeps its existing trusted-local command/Git
   authority; native tool read-only policy protects its reasoning phases.
-  External linked-worktree metadata is rejected before work until the workspace
-  authority exposes a supported scoped binding.
+  External linked-worktree metadata is rejected before work. M04
+  (workspace-safety-blind-verification, revision 1) decided this as a
+  proven deferral, not a temporary gap: native Git discovery
+  (`_discover_linked_worktree` in `fleet_plan_process_isolation.py`)
+  proves genuine registered worktrees, including ones contained under
+  an authorized root, but a metadata-scoped mount of only the
+  per-worktree gitdir cannot run Git without the shared commondir, and
+  mounting the shared commondir would expose shared refs, objects,
+  config and hooks (and, writable, mutate the main repository). The
+  shared commondir is therefore never mounted; forged or unregistered
+  `.git` files are rejected by the same guard. The only admitted
+  `.git`-file shape is the `native_namespace_scope` candidate, whose
+  marker the candidate owner re-proves and the backend masks.
 - **Native configuration and tools.** Codex/OpenCode reject explicit
   `configuration_directory` inputs before resolving the path. Pi retains its public,
   non-secret configuration-directory contract. Personal native auth/config stores

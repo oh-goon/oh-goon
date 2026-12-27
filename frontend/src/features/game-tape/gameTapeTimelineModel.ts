@@ -29,8 +29,9 @@ export function gameTapeTimelineInterval(step: GameTapeStepExecution): GameTapeT
   if (!step.started_at) return null;
   const startMs = new Date(step.started_at).getTime();
   if (!Number.isFinite(startMs)) return null;
-  if (step.finished_at) {
-    const endMs = new Date(step.finished_at).getTime();
+  const observedEnd = step.finished_at ?? step.terminal_observed_at;
+  if (observedEnd) {
+    const endMs = new Date(observedEnd).getTime();
     return Number.isFinite(endMs) && endMs >= startMs ? { startMs, endMs } : null;
   }
   if (step.duration_ms !== null && step.duration_ms !== undefined && step.duration_ms >= 0) {
@@ -66,6 +67,40 @@ export function gameTapeSharedElapsedScale(values: readonly (number | null | und
   if (recorded.length === 0) return null;
   const spanMs = gameTapeNiceElapsedSpan(Math.max(1, ...recorded));
   return { spanMs, ticks: [0, 0.25, 0.5, 0.75, 1].map((fraction) => spanMs * fraction) };
+}
+
+export interface GameTapeTimelineGap {
+  /** Recorded interval between two consecutive Steps in one lane. */
+  startMs: number;
+  endMs: number;
+  beforeStepExecutionId: string;
+  afterStepExecutionId: string;
+}
+
+/**
+ * Recorded waiting gaps between consecutive Steps, in lane order.
+ * A gap exists only when both intervals are recorded and the next
+ * Step starts strictly after the previous one ended; unknown or
+ * overlapping timing never produces a fabricated gap.
+ */
+export function gameTapeTimelineGaps(steps: readonly GameTapeStepExecution[]): GameTapeTimelineGap[] {
+  const gaps: GameTapeTimelineGap[] = [];
+  let previousStep: GameTapeStepExecution | undefined;
+  let previous: GameTapeTimelineInterval | null = null;
+  for (const step of steps) {
+    const next = gameTapeTimelineInterval(step);
+    if (previousStep && previous && next && next.startMs > previous.endMs) {
+      gaps.push({
+        startMs: previous.endMs,
+        endMs: next.startMs,
+        beforeStepExecutionId: previousStep.step_execution_id,
+        afterStepExecutionId: step.step_execution_id,
+      });
+    }
+    previousStep = step;
+    previous = next;
+  }
+  return gaps;
 }
 
 export function gameTapeTimelinePosition(interval: GameTapeTimelineInterval, scale: GameTapeTimelineScale): { leftPercent: number; widthPercent: number } {

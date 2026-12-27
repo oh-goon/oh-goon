@@ -33,7 +33,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Observe existing runtime health without initializing, repairing or recovering state",
     )
+    doctor.add_argument(
+        "--native",
+        action="store_true",
+        help="Also report native-agent warmup (discovery, readiness, Hashmarks); read-only",
+    )
+    doctor.add_argument(
+        "--all",
+        action="store_true",
+        dest="all_checks",
+        help="One generic startup report: tools, local state, provider catalog, native warmup",
+    )
     doctor.add_argument("--json", action="store_true", dest="as_json")
+    _add_campaign_commands(subparsers)
     _add_agent_commands(subparsers)
     from oh_goon.cli_ai import add_ai_command
 
@@ -51,6 +63,39 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _add_campaign_commands[_Parser: argparse.ArgumentParser](
+    subparsers: argparse._SubParsersAction[_Parser],
+) -> None:
+    """Read-only inspection of structured implementation/repair plans."""
+    campaign = subparsers.add_parser(
+        "campaign", help="Inspect structured implementation and repair plans"
+    )
+    commands = campaign.add_subparsers(dest="campaign_command", required=True)
+    plan = commands.add_parser("plan", help="Validate or show one plan file")
+    actions = plan.add_subparsers(dest="plan_command", required=True)
+    validate = actions.add_parser("validate", help="Strictly validate a plan file")
+    validate.add_argument("plan_file", type=Path)
+    validate.add_argument(
+        "--require-accepted",
+        action="store_true",
+        help="Require applicable campaign evidence for the selected phase or entire plan",
+    )
+    validate.add_argument("--phase", help="Require acceptance of this phase only", default=None)
+    status = actions.add_parser(
+        "status", help="Read verified phases for a recorded campaign candidate"
+    )
+    status.add_argument("plan_file", type=Path)
+    for reader in (validate, status):
+        reader.add_argument("--campaign-id", help="Select the recorded repository and candidate")
+        reader.add_argument("--json", action="store_true", dest="as_json")
+    show = actions.add_parser("show", help="Show a validated plan file")
+    show.add_argument("plan_file", type=Path)
+    show.add_argument("--json", action="store_true", dest="as_json")
+    review = actions.add_parser("review", help="Inspect verification declarations for gaps")
+    review.add_argument("plan_file", type=Path)
+    review.add_argument("--json", action="store_true", dest="as_json")
+
+
 def _add_agent_commands[_Parser: argparse.ArgumentParser](
     subparsers: argparse._SubParsersAction[_Parser],
 ) -> None:
@@ -59,10 +104,15 @@ def _add_agent_commands[_Parser: argparse.ArgumentParser](
         "agent", help="Agent data operations, model providers and native service preparation"
     )
     commands = agent.add_subparsers(dest="agent_command", required=True)
-    from oh_goon.cli_agent_providers import add_native_setup_command, add_provider_commands
+    from oh_goon.cli_agent_providers import (
+        add_native_setup_command,
+        add_native_warmup_command,
+        add_provider_commands,
+    )
 
     add_provider_commands(commands)
     add_native_setup_command(commands)
+    add_native_warmup_command(commands)
     from oh_goon.cli_agent_services import add_service_commands
 
     add_service_commands(commands)
@@ -493,6 +543,11 @@ def _add_self_commands[_Parser: argparse.ArgumentParser](
         "--verbose",
         action="store_true",
         help="Include commands, identities, evidence and blocked transitions",
+    )
+    verify.add_argument(
+        "--authorize",
+        action="store_true",
+        help="Explicitly authorize full self-verification (broad qualification)",
     )
     certify = commands.add_parser("certify", help="Run the canonical self-certification Plan")
     certify.add_argument("--plan", action="store_true", help=argparse.SUPPRESS)

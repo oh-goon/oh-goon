@@ -33,6 +33,52 @@ def _atomic(name: str, *, run: str = "true", requirements: str = "") -> str:
     return f"""version: 1\n{requirement_block}steps:\n  - id: check\n    run: "{run}"\n"""
 
 
+def test_requires_env_declaration_compiles_with_sensitivity() -> None:
+    from oh_goon.integrations.fleet_plan_compilation import parse_goon_template
+
+    goon = parse_goon_template(
+        """version: 1
+requires:
+  env:
+    - name: DATABASE_PASSWORD
+      sensitive: true
+    - name: API_ENDPOINT
+steps:
+  - id: check
+    run: 'true'
+""",
+        expected_name="package-name",
+    )
+    assert [(item.name, item.sensitive) for item in goon.requires_env] == [
+        ("DATABASE_PASSWORD", True),
+        ("API_ENDPOINT", False),
+    ]
+
+
+@pytest.mark.parametrize(
+    "requires",
+    [
+        "requires:\n  env: []\n",
+        "requires:\n  env:\n    - name: TOKEN\n      value: secret\n",
+        "requires:\n  env:\n    - name: TOKEN\n    - name: TOKEN\n",
+        "requires:\n  env:\n    - name: TOKEN\n      sensitive: maybe\n",
+        "requires:\n  other: []\n",
+    ],
+)
+def test_requires_env_rejects_unsupported_or_duplicate_declarations(requires: str) -> None:
+    from oh_goon.integrations.fleet_plan_compilation import parse_goon_template
+
+    with pytest.raises(FleetPlanInvalid):
+        parse_goon_template(
+            f"""version: 1
+{requires}steps:
+  - id: check
+    run: 'true'
+""",
+            expected_name="package-name",
+        )
+
+
 def test_minimal_repository_goon_defaults_to_local_verification(tmp_path: Path) -> None:
     root = tmp_path / "goon.yml"
     root.write_text(

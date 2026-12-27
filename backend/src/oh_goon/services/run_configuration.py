@@ -27,6 +27,7 @@ from oh_goon.core.models.caller_input_file import CallerInputFileIdentity
 from oh_goon.core.models.execution_lock_models import ExecutionLock
 from oh_goon.core.models.fleet_plan_composition import PlanInputValue
 from oh_goon.core.models.git_sources import LockedExecutionSource
+from oh_goon.core.models.implementation_plan import ImplementationPlan, MilestoneSelection
 from oh_goon.core.models.repository import RepositoryCatalogEntry, RepositoryIdentity
 from oh_goon.core.models.run_configuration import (
     CatalogPlanSelection,
@@ -535,6 +536,35 @@ def decode_run_configuration_snapshot(payload: bytes) -> RunConfigurationSnapsho
     ):
         raise RunConfigurationInvalid("Captured run configuration bytes differ from their identity")
     return RunConfigurationSnapshot(captured.selection, content, captured.identity)
+
+
+def select_implementation_milestone(
+    snapshot: RunConfigurationSnapshot, path: Path | None, phase: str | None, allow_final: bool
+) -> MilestoneSelection | None:
+    repair = snapshot.selection.repair
+    if path is None and phase is None and repair and repair.milestone:
+        return repair.milestone.model_copy(update={"allow_final_qualification": allow_final})
+    if path is None and phase is None and not allow_final:
+        return None
+    if repair is None or repair.milestone is not None or not path or not phase:
+        raise FleetPlanInvalid(
+            "Select exactly one implementation plan and phase for a bounded campaign"
+        )
+    return MilestoneSelection(
+        plan=load_implementation_plan(path), phase_id=phase, allow_final_qualification=allow_final
+    )
+
+
+def load_implementation_plan(path: Path) -> ImplementationPlan:
+    from oh_goon.integrations.fleet_plan_compilation import parse_fleet_yaml_document
+
+    selected = path.absolute()
+    try:
+        data = read_caller_file_bytes(selected, expected=stat_caller_file(selected))
+        document = parse_fleet_yaml_document(data.decode("utf-8"), source=selected.name)
+        return ImplementationPlan.model_validate(document.payload)
+    except (OSError, ValueError, RecursionError) as error:
+        raise FleetPlanInvalid("Invalid implementation plan") from error
 
 
 def load_run_configuration(path: Path) -> RunConfigurationSnapshot:

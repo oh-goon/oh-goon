@@ -20,6 +20,7 @@ from oh_goon.core.agent_harness_contract import AgentHarnessObservation
 from oh_goon.core.errors import PiSessionRefusalCode
 from oh_goon.core.models.agent_providers import (
     AgentProviderError,
+    ProviderApi,
     ResolvedNativeAgent,
     require_pi_session_execution,
 )
@@ -31,6 +32,12 @@ from oh_goon.core.models.pi_session_storage import (
     PiSessionDirectoryPin,
     PiSessionSaveObservation,
 )
+
+OPENCODE_PACKAGES: dict[ProviderApi, str] = {
+    "openai-chat-completions": "@opencode/ai/providers/openai-compatible",
+    "openai-responses": "@opencode/ai/providers/openai-compatible/responses",
+    "anthropic-messages": "@opencode/ai/providers/anthropic-compatible",
+}
 
 _MAX_EVENT_STREAM_BYTES = 1024 * 1024
 _MAX_EVENT_RECORD_BYTES = 256 * 1024
@@ -244,6 +251,39 @@ def native_executable_sha256(path: Path) -> str:
     if identity(before) != identity(after) or identity(after) != identity(current):
         raise OSError("native executable changed during resolution")
     return digest.hexdigest()
+
+
+def native_agent_qualified_service_version(harness: str) -> str | None:
+    """The service qualification pin for a harness, or None when unpinned.
+
+    Protocol owners hold the pins; reporting and setup owners consume
+    this predicate instead of importing service modules directly.
+    """
+    if harness == "codex":
+        from oh_goon.integrations.agent_codex_service_execution import (
+            CODEX_SERVICE_QUALIFIED_VERSION,
+        )
+
+        return CODEX_SERVICE_QUALIFIED_VERSION
+    if harness == "opencode":
+        from oh_goon.integrations.agent_opencode_service import (
+            OPENCODE_SERVICE_SUPPORTED_VERSION,
+        )
+
+        return OPENCODE_SERVICE_SUPPORTED_VERSION
+    return None
+
+
+def native_agent_service_version_qualified(harness: str, version: str | None) -> bool | None:
+    """Whether an observed version matches the harness service pin.
+
+    Returns None for harnesses without a pin. Presence only; never
+    qualification of an execution mode.
+    """
+    pinned = native_agent_qualified_service_version(harness)
+    if pinned is None:
+        return None
+    return version == pinned
 
 
 def verify_native_agent_executable(selected: ResolvedNativeAgent) -> None:
@@ -660,6 +700,7 @@ class NativeAgentEventParser:
         self._failed = False
         self._assistant_failed = False
         self._event_count = 0
+        self._last_kind = "event"
         self._finished = False
         self._error: str | None = None
 
@@ -696,6 +737,10 @@ class NativeAgentEventParser:
         except AgentProviderError as error:
             self._latch_error(error)
             raise
+
+    def activity(self) -> tuple[int, str]:
+        """Bounded live activity snapshot: cumulative event count and last kind."""
+        return (self._event_count, self._last_kind)
 
     def finish(self, returncode: int | None = None) -> NativeAgentEvents:
         """Finish at the runner's physical EOF, preserving its actual exit status."""
@@ -814,6 +859,7 @@ class NativeAgentEventParser:
                 raise AgentProviderError("Invalid native Pi relay refusal") from None
             return
         self._event_count += 1
+        self._last_kind = str(event_type)
         if self._agent == "opencode":
             part = record.get("part")
             if event_type == "step_start":
@@ -839,6 +885,13 @@ class NativeAgentEventParser:
                 self._settled = True
                 self._observe("agent", "step_finish")
             elif event_type == "tool_use":
+                # Text before a tool call is commentary, not the role
+                # payload: the typed phase acceptor requires final_text to
+                # be exactly one JSON object. Keep only text emitted after
+                # the last tool call, as the Pi branch already does.
+                self._set_final_text("")
+                self._opencode_has_text = False
+                self._opencode_completed_text = False
                 self._observe(
                     "tool", "tool_use", part.get("id") if isinstance(part, dict) else None
                 )

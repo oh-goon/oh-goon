@@ -110,15 +110,8 @@ def step_status(
 def _unreported_step_status(
     *, terminal: bool, started: bool, events: tuple[object, ...]
 ) -> GameTapeStatus:
-    closed = [
-        event
-        for event in events
-        if isinstance(
-            event, (StepSucceededEvent, StepFailedEvent, StepSkippedEvent, StepCancelledEvent)
-        )
-    ]
-    if closed:
-        latest = max(closed, key=lambda event: event.sequence)
+    latest = terminal_step_event(events)
+    if latest is not None:
         if isinstance(latest, StepSucceededEvent):
             return GameTapeStatus.PASSED
         if isinstance(latest, StepFailedEvent):
@@ -137,3 +130,19 @@ def _unreported_step_status(
     if started:
         return GameTapeStatus.INTERRUPTED if terminal else GameTapeStatus.RUNNING
     return GameTapeStatus.NOT_RUN if terminal else GameTapeStatus.PLANNED
+
+
+def terminal_step_event(
+    events: tuple[object, ...],
+) -> StepSucceededEvent | StepFailedEvent | StepSkippedEvent | StepCancelledEvent | None:
+    return max(
+        (
+            event
+            for event in events
+            if isinstance(
+                event, (StepSucceededEvent, StepFailedEvent, StepSkippedEvent, StepCancelledEvent)
+            )
+        ),
+        key=lambda event: event.sequence,
+        default=None,
+    )

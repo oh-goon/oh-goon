@@ -556,6 +556,24 @@ class RepositoryEffectExecution:
 
         def settle(connection: sqlite3.Connection) -> RepositoryEffectInterruptionDisposition:
             nonlocal expected
+            # Preserve completed Step outcomes from the interrupted
+            # execution before settling: valid results from Steps that
+            # already completed must survive cancellation. The partial
+            # report is committed as evidence; interruption disposition
+            # still governs the Run's terminal state.
+            partial = error.__dict__.get("partial_operation_execution")
+            if partial is not None:
+                try:
+                    self._journal.commit_operation_in(connection, partial.report)
+                except Exception as commit_error:
+                    # Evidence preservation must not block interruption
+                    # settlement; the original execution error governs.
+                    # Preserve the failure as a note on the error so the
+                    # loss is diagnosable instead of silent.
+                    error.add_note(
+                        f"partial operation preservation failed: "
+                        f"{type(commit_error).__name__}: {commit_error}"
+                    )
             expected = self._settlement.settle_interruption_evidence_in(
                 connection,
                 operation_id,

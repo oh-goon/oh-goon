@@ -62,6 +62,11 @@ own Run. Do not introduce another scheduler or executable-recipe owner.
 
 ## Product authority
 
+Before extending a Run, follow the [execution owner map](docs/development/AGENT_RUNTIME_OWNERS.md#current-execution-path).
+CLI and HTTP submit to the same Fleet services. CLI, API and HTML read the same
+Game Tape and campaign projections. Extend the existing phase transition or
+native adapter without adding a client loop, acceptance file or second runner.
+
 Ordinary Plan/Goon execution defaults to trusted local verification and waits for
 completion. Deep custody and privileged native qualification apply only to explicitly
 selected strict execution for untrusted code or requested additional guarantees.

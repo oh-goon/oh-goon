@@ -211,6 +211,9 @@ from oh_goon.core.models.fleet_plan_values import (
     PlanStepImports as PlanStepImports,
 )
 from oh_goon.core.models.fleet_plan_values import (
+    RequiredEnvVariable as RequiredEnvVariable,
+)
+from oh_goon.core.models.fleet_plan_values import (
     ResolvedEnvironmentBinding as ResolvedEnvironmentBinding,
 )
 from oh_goon.core.models.git_sources import (
@@ -486,7 +489,10 @@ class CompiledGoonImportStep(ImmutableModel):
     """One compiled ordered Goon edge; never an authored Atomic-Goon Step."""
 
     kind: Literal["goon"] = "goon"
-    phase: Literal["review", "adjudicate", "repair", "regression", "verification"] | None = None
+    phase: (
+        Literal["implementation", "review", "adjudicate", "repair", "regression", "verification"]
+        | None
+    ) = None
     source_root: str | None = Field(default=None, min_length=1, max_length=240)
     git_source: GitSourceSelection | None = None
 
@@ -560,6 +566,7 @@ class CompiledExecutionTemplate(ImmutableModel):
     projected_inputs: tuple[str, ...] = Field(default_factory=tuple, max_length=32)
     ambiguous_inputs: tuple[str, ...] = ()
     env: tuple[PlanEnvDefinition, ...] = Field(default_factory=tuple, max_length=64)
+    requires_env: tuple[RequiredEnvVariable, ...] = Field(default_factory=tuple, max_length=64)
     outputs: tuple[GoonOutputDefinition, ...] = Field(default_factory=tuple, max_length=32)
     inclusions: tuple[PlanStepInclusion, ...] = Field(default_factory=tuple, max_length=50)
     requirements: tuple[RepositoryRequirement, ...] = Field(default_factory=tuple, max_length=64)
@@ -940,9 +947,10 @@ class ResolvedImport(ImmutableModel):
     import_id: str = Field(min_length=1, max_length=160)
     parent_import_id: str | None = Field(default=None, min_length=1, max_length=160)
     kind: Literal["goon"] = "goon"
-    phase: Literal["review", "adjudicate", "repair", "regression", "verification"] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    phase: (
+        Literal["implementation", "review", "adjudicate", "repair", "regression", "verification"]
+        | None
+    ) = Field(default=None, exclude_if=lambda value: value is None)
     name: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*$")
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     step_ids: tuple[str, ...] = Field(min_length=1, max_length=50)

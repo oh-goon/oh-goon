@@ -695,6 +695,15 @@ def test_complete_tooling_make_uses_qualified_native_case_scheduling(
 ) -> None:
     from oh_goon.repository_tooling.pytest_batch_cli import parse_batch_args
 
+    # This observation concerns Make defaults. An enclosing owner's
+    # command-line marker is inherited via MAKEFLAGS by recursive Make.
+    for name in (
+        "MAKEFLAGS",
+        "MAKEOVERRIDES",
+        "MFLAGS",
+        "TOOLING_COMPLETE_TEST_MARKER",
+    ):
+        monkeypatch.delenv(name, raising=False)
     result = subprocess.run(
         ["make", "--no-print-directory", "-n", "test-tooling-complete"],
         cwd=ROOT,
@@ -891,13 +900,19 @@ def test_daily_workflow_has_one_unfiltered_frozen_campaign_and_independent_owner
     assert workflow["on"]["schedule"] == [{"cron": "23 2 * * 0,2,5"}]
     assert set(workflow["on"]) == {"schedule", "workflow_dispatch"}
     assert workflow["concurrency"]["cancel-in-progress"] is False
-    job = workflow["jobs"]["full-regression"]
+    caller = workflow["jobs"]["full-regression"]
+    assert caller["uses"] == "./.github/workflows/portable-checks.yml"
+    assert caller["with"] == {
+        key: "${{ needs.campaign.outputs." + key + " }}"
+        for key in ("sha", "targets", "slot")
+    }
+    portable = yaml.safe_load((ROOT / caller["uses"]).read_text())
+    assert portable["on"]["workflow_call"]["inputs"]["fast"]["default"] is False
+    assert portable["permissions"] == {"contents": "read"}
+    job = portable["jobs"]["full-regression"]
     assert job["strategy"]["fail-fast"] is False
-    assert job["strategy"]["max-parallel"] == 1
-    assert (
-        job["strategy"]["matrix"]["target"]
-        == "${{ fromJSON(needs.campaign.outputs.targets) }}"
-    )
+    assert job["strategy"]["max-parallel"] == "${{ inputs.fast && 7 || 1 }}"
+    assert job["strategy"]["matrix"]["target"] == "${{ fromJSON(inputs.targets) }}"
     assert job["env"]["CHECK_PYTEST_MARKER"] == "not certification"
     assert job["env"]["PYTEST_RESUME"] == ""
     assert "maxfail" not in job["env"]["PYTEST_ADDOPTS"]
@@ -906,7 +921,7 @@ def test_daily_workflow_has_one_unfiltered_frozen_campaign_and_independent_owner
         for step in job["steps"]
         if step.get("uses", "").startswith("actions/checkout@")
     )
-    assert checkout["with"]["ref"] == "${{ needs.campaign.outputs.sha }}"
+    assert checkout["with"]["ref"] == "${{ inputs.sha }}"
     result = workflow["jobs"]["result"]
     assert result["if"].startswith("always()")
     assert "needs.full-regression.result" in json.dumps(result)
@@ -944,7 +959,7 @@ def test_campaign_uses_selected_source_and_current_catch_up_controller() -> None
 
 def test_full_workflow_prepares_node_and_frontend_packages_for_their_owners() -> None:
     workflow = yaml.safe_load(
-        (ROOT / ".github/workflows/release-validation.yml").read_text()
+        (ROOT / ".github/workflows/portable-checks.yml").read_text()
     )
     job = workflow["jobs"]["full-regression"]
     node_setup = next(
@@ -1291,7 +1306,7 @@ def test_github_shell_records_failure_and_refuses_unknown_or_changed_source(
         )
         tool.chmod(0o755)
     workflow = yaml.safe_load(
-        (ROOT / ".github/workflows/release-validation.yml").read_text()
+        (ROOT / ".github/workflows/portable-checks.yml").read_text()
     )
     script = next(
         step["run"]
@@ -1332,3 +1347,91 @@ def test_github_shell_records_failure_and_refuses_unknown_or_changed_source(
             f"--source-status {'CHANGED' if case == 'source-change' else 'VERIFIED'}"
             in trace
         )
+
+
+@pytest.mark.process
+def test_fast_gate_binds_reused_receipts_to_native_scope_and_source(
+    tmp_path: Path,
+) -> None:
+    from oh_goon.repository_tooling.release.package_slim import (
+        canonical_source_identity,
+    )
+
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    source = candidate / "README.md"
+    source.write_text("first\n")
+    target = "test-execution-fast"
+    trusted = tmp_path / "trusted-base"
+    trusted.mkdir()
+    (trusted / "Makefile").write_text(
+        f"{target}:\n\t.venv/bin/oh-goon-test-batches --marker 'not slow' test_case.py\n"
+    )
+    directory = tmp_path / "receipts" / ("fast-owner-" + target)
+    directory.mkdir(parents=True)
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    gate = workflow["jobs"]["merge-gate"]
+    step = next(
+        s for s in gate["steps"] if "TARGETS" in s.get("env", {}) and "SLOT" in s["env"]
+    )
+    assert step["if"] == "steps.route.outputs.route == 'fast'"
+    command, script = step["run"].split("<<'PY'\n", 1)
+    assert shlex.split(command)[-5:] == [
+        "--project",
+        "trusted-base/backend",
+        "python",
+        "-I",
+        "-",
+    ]
+
+    def accepted() -> bool:
+        result = subprocess.run(
+            [sys.executable, "-I", "-"],
+            input=script.removesuffix("PY\n"),
+            cwd=tmp_path,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            env={
+                **os.environ,
+                "GITHUB_SHA": SHA,
+                "GITHUB_RUN_ID": "11",
+                "GITHUB_RUN_ATTEMPT": "2",
+                "TARGETS": json.dumps([target]),
+                "SLOT": SLOT,
+            },
+        )
+        return result.returncode == 0
+
+    report = _native() | {
+        "source_identity": canonical_source_identity(candidate),
+        "marker": "not slow",
+    }
+    native = directory / "pytest.json"
+    native.write_text(json.dumps(report))
+    owner = directory / "owner.json"
+    receipt = _owner(target, report=report)
+    owner.write_text(json.dumps(receipt))
+    assert accepted()
+    mutation: dict[str, Any]
+    for mutation in (
+        {"marker": "not certification"},
+        {"native_collection": {}},
+        {"status": "FAIL"},
+    ):
+        native.write_text(json.dumps(report | mutation))
+        assert not accepted()
+    native.write_text(json.dumps(report))
+    for mutation in ({"sha": "b" * 40}, {"attempt": 3}, {"run_id": 12}):
+        owner.write_text(json.dumps(receipt | mutation))
+        assert not accepted()
+    owner.write_text(json.dumps(receipt))
+    makefile = trusted / "Makefile"
+    original = makefile.read_text()
+    makefile.write_text(
+        original.replace("test_case.py", "test_case.py test_missing.py")
+    )
+    assert not accepted()
+    makefile.write_text(original)
+    source.write_text("second\n")
+    assert not accepted()

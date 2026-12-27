@@ -273,24 +273,34 @@ def _terminate(_signum: int, _frame: FrameType | None) -> NoReturn:
 
 
 @contextmanager
-def _default_sigterm() -> Generator[None, None, None]:
-    if (
-        threading.current_thread() is not threading.main_thread()
-        or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL
-    ):
+def default_cli_signals(*, waited_run: bool = False) -> Generator[None, None, None]:
+    """Preserve caller policy and distinguish Ctrl-C from default termination."""
+    if threading.current_thread() is not threading.main_thread():
         yield
         return
-    previous = signal.signal(signal.SIGTERM, _terminate)
     reply = _REPLY.get()
-    if reply is not None:
-        reply.default_sigterm_owned = True
+    previous_term = previous_int = None
     try:
+        if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+            previous_term = signal.signal(signal.SIGTERM, _terminate)
+            if reply is not None:
+                reply.default_sigterm_owned = True
+        # A launcher can leave SIGINT ignored in its child. Waited Runs
+        # restore Python's ordinary KeyboardInterrupt and exit status 130.
+        if waited_run and signal.getsignal(signal.SIGINT) in (signal.SIG_DFL, signal.SIG_IGN):
+            previous_int = signal.signal(signal.SIGINT, signal.default_int_handler)
         yield
     finally:
-        if signal.getsignal(signal.SIGTERM) is _terminate:
-            signal.signal(signal.SIGTERM, previous)
-        if reply is not None:
-            reply.default_sigterm_owned = False
+        if (
+            previous_int is not None
+            and signal.getsignal(signal.SIGINT) is signal.default_int_handler
+        ):
+            signal.signal(signal.SIGINT, previous_int)
+        if previous_term is not None:
+            if signal.getsignal(signal.SIGTERM) is _terminate:
+                signal.signal(signal.SIGTERM, previous_term)
+            if reply is not None:
+                reply.default_sigterm_owned = False
 
 
 def invoke_cli(
@@ -303,7 +313,7 @@ def invoke_cli(
     with JsonReply(sys.stdout, possible_json) as reply:
         token = _REPLY.set(reply)
         try:
-            with redirect_stdout(reply), _default_sigterm():
+            with redirect_stdout(reply), default_cli_signals():
                 try:
                     result = command()
                 except CliUsageRejected as exc:

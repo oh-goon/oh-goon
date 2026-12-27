@@ -411,3 +411,73 @@ def test_json_and_toml_share_one_provider_contract(tmp_path):
     with pytest.raises(AgentProviderError, match="unique keys") as error:
         load_agent_providers(path)
     assert "PRIVATE_SECRET" not in str(error.value)
+
+
+def test_opencode_derivation_keeps_protocol_model_and_reference_together(tmp_path):
+    from oh_goon.runtime.agent_providers import OpenCodeSelectionError, derive_opencode_inference
+
+    home = tmp_path / "home"
+    config_path = home / ".config/opencode/opencode.json"
+    config_path.parent.mkdir(parents=True)
+    env = {"HOME": str(home), "FIXTURE_AUTH": "never-persist-this-value"}
+    settings = {
+        "settings": {"baseURL": "https://example.test/v1"},
+        "env": ["FIXTURE_AUTH"],
+        "package": "@opencode/ai/providers/openai-compatible/responses",
+        "models": {"model.1": {"modelID": "underlying.2"}},
+    }
+
+    def discover(catalog):
+        config_path.write_text(
+            json.dumps({"model": "sample/model.1", "providers": {"sample": settings}})
+        )
+        return derive_opencode_inference(catalog, environment=env)
+
+    catalog, selected = discover(AgentProvidersConfig())
+    connection = AgentConnection.select(catalog, selected)
+    assert connection.provider.api == "openai-responses"
+    assert connection.provider.api_key_env == "FIXTURE_AUTH"
+    assert connection.selection.model == "underlying.2"
+    assert env["FIXTURE_AUTH"] not in catalog.model_dump_json()
+    assert discover(catalog) == (catalog, selected)
+    for change in (
+        {"env": ["OTHER"]},
+        {"env": ["ONE", "TWO"]},
+        {"package": "@opencode/ai/providers/openai-compatible"},
+        {"package": "unknown"},
+        {"env": []},
+        {"settings": {**settings["settings"], "apiKey": "private-inline"}},
+    ):
+        original = settings
+        settings = {**original, **change}
+        with pytest.raises(OpenCodeSelectionError):
+            discover(catalog)
+        settings = original
+
+
+def test_native_default_selection_only_searches_permitted_executables(tmp_path):
+    from oh_goon.runtime.agent_providers import resolve_native_agent
+
+    config = AgentProvidersConfig.model_validate(
+        {"native_profiles": {"restricted": {"allowed_agents": ["pi", "codex"]}}}
+    )
+    for name in ("codex", "pi", "opencode"):
+        program = tmp_path / name
+        program.write_text("#!/bin/sh\nexit 0\n")
+        program.chmod(0o755)
+        selected = resolve_native_agent(
+            config, None, "local", workspace=tmp_path, environment={"PATH": str(tmp_path)}
+        )
+        assert selected.agent == name
+    selected = resolve_native_agent(
+        config, None, "restricted", workspace=tmp_path, environment={"PATH": str(tmp_path)}
+    )
+    assert selected.agent == "pi"
+    with pytest.raises(AgentProviderError, match="not allowed"):
+        resolve_native_agent(
+            config,
+            "opencode",
+            "restricted",
+            workspace=tmp_path,
+            environment={"PATH": str(tmp_path)},
+        )

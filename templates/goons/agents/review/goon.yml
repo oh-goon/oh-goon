@@ -5,7 +5,8 @@ inputs:
   skill: {type: skill_reference}
 steps:
 - uses: agent
-  harness: provider-review
+  harness: selected
+  role: review
   task: ${{ inputs.goal }}
   requested_effects:
     recipients: [configured_model]

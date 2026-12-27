@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, computed_field, model_validator
@@ -9,6 +10,10 @@ from oh_goon.core.models.agent_notes import ParallelAgentTape
 from oh_goon.core.models.agent_repair import AgentCampaignReadback
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.capability import CapabilitySnapshot
+from oh_goon.core.models.fleet_plan_execution_policy import (
+    FleetPlanRunLimits,
+    VerificationExecutionPolicy,
+)
 from oh_goon.core.models.fleet_plan_trust_receipt import RepositoryFleetPlanTrustReceipt
 from oh_goon.core.models.game_tape import (
     GameTape,
@@ -146,6 +151,19 @@ class _FleetRunStateBase(ImmutableModel):
     targets: tuple[RepositoryIdentity, ...]
     accepted_at: AwareDatetime
     progress: FleetRunProgress
+
+    @property
+    def execution_limits(self) -> FleetPlanRunLimits | None:
+        if not isinstance(self.target, FleetPlanTarget):
+            return None
+        limits = self.target.agent_repair.limits if self.target.agent_repair else None
+        policy = self.target.plan.execution
+        if not isinstance(policy, VerificationExecutionPolicy) or policy.timeout_seconds is None:
+            return limits
+        deadline = self.accepted_at + timedelta(seconds=policy.timeout_seconds)
+        if limits is not None:
+            return limits.model_copy(update={"deadline_at": min(deadline, limits.deadline_at)})
+        return FleetPlanRunLimits(deadline_at=deadline, step_timeout_seconds=policy.timeout_seconds)
 
     @property
     def action(self) -> OperationAction:

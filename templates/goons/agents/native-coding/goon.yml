@@ -7,7 +7,11 @@ steps:
 - uses: agent
   harness: native
   role: report
-  task: ${{ inputs.goal }}
+  task: >-
+    First establish from the captured repository evidence whether the
+    requested change is already present in the candidate. If it is,
+    make no edits and report that the work is already done. Otherwise
+    implement: ${{ inputs.goal }}
   requested_effects:
     repository_access: write
     recipients: [configured_model]

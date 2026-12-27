@@ -142,6 +142,10 @@ def collect_published_outputs(
             raise FleetPlanInvalid(
                 f"Fleet plan step {step.step_id} output {output.name} cannot contain NUL bytes"
             )
+        if getattr(output, "non_empty", False) and not value:
+            raise FleetPlanInvalid(
+                f"Fleet plan step {step.step_id} output {output.name} must be non-empty"
+            )
         canonical_payload = value.encode("utf-8")
         if isinstance(output, PlanStreamOutput) and output.retain:
             assert stdout_evidence is not None and physical_execution_id is not None

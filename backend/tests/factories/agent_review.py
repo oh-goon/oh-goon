@@ -1,8 +1,6 @@
 """Local synthetic Skills and source for native review/repair contract tests."""
 
-import json
 from pathlib import Path
-from shutil import copytree
 
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
@@ -57,28 +55,7 @@ def agent_review_case(
             },
         )
     )
-    templates = GoonTemplateStore()
-    if native_agent is not None:
-        native_templates = tmp_path / "native-goons"
-        copytree(templates.root / "agents", native_templates / "agents")
-        for name, harness, role in (
-            ("review", "provider-review", "review"),
-            ("adjudicate", "provider-adjudicate", "adjudication"),
-            ("repair", "provider-proposal", "proposal"),
-        ):
-            source = native_templates / "agents" / name / "goon.yml"
-            recipients = (
-                "[configured_model]"
-                if native_agent.connection is not None
-                else json.dumps(native_agent.disclosure_recipients)
-            )
-            source.write_text(
-                source.read_text()
-                .replace(f"harness: {harness}", f"harness: native\n  role: {role}")
-                .replace("recipients: [configured_model]", f"recipients: {recipients}")
-            )
-        templates = GoonTemplateStore(native_templates)
-    resolver = FleetPlanResolver(goon_templates=templates)
+    resolver = FleetPlanResolver(goon_templates=GoonTemplateStore())
     options = dict(
         inputs={
             "repo": "local:repo",

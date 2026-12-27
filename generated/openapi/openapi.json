@@ -166,6 +166,82 @@
         "title": "AdoptUvPreview",
         "type": "object"
       },
+      "AgentActivityEvent": {
+        "additionalProperties": false,
+        "description": "Bounded live heartbeat from the streaming native harness parser.\n\nObservation only: it proves the native process is consuming events\nand reports the cumulative event count and last observation kind.\nIt grants no acceptance, verdict, or execution authority.",
+        "properties": {
+          "attempt_number": {
+            "minimum": 1.0,
+            "title": "Attempt Number",
+            "type": "integer"
+          },
+          "event_count": {
+            "minimum": 1.0,
+            "title": "Event Count",
+            "type": "integer"
+          },
+          "event_type": {
+            "const": "AGENT_ACTIVITY",
+            "title": "Event Type",
+            "type": "string"
+          },
+          "fleet_run_id": {
+            "minLength": 1,
+            "title": "Fleet Run Id",
+            "type": "string"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "last_kind": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Last Kind",
+            "type": "string"
+          },
+          "operation_id": {
+            "minLength": 1,
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "repository_id": {
+            "minLength": 1,
+            "title": "Repository Id",
+            "type": "string"
+          },
+          "sequence": {
+            "minimum": 1.0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "step_id": {
+            "minLength": 1,
+            "title": "Step Id",
+            "type": "string"
+          },
+          "step_order": {
+            "minimum": 1.0,
+            "title": "Step Order",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sequence",
+          "fleet_run_id",
+          "event_type",
+          "repository_id",
+          "operation_id",
+          "step_id",
+          "step_order",
+          "attempt_number",
+          "event_count",
+          "last_kind"
+        ],
+        "title": "AgentActivityEvent",
+        "type": "object"
+      },
       "AgentAdjudicationRecord": {
         "additionalProperties": false,
         "properties": {
@@ -503,6 +579,18 @@
                 "type": "null"
               }
             ]
+          },
+          "verified_execution_digest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Execution Digest"
           }
         },
         "required": [
@@ -608,6 +696,16 @@
             "minimum": 1.0,
             "title": "Maximum Runs",
             "type": "integer"
+          },
+          "milestone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MilestoneBinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "original_execution_digest": {
             "minLength": 1,
@@ -2904,11 +3002,25 @@
       "AgentRepairBudget": {
         "additionalProperties": false,
         "properties": {
+          "diagnostic_budget_seconds": {
+            "default": 0.0,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Diagnostic Budget Seconds",
+            "type": "number"
+          },
           "max_attempts": {
             "maximum": 32.0,
             "minimum": 1.0,
             "title": "Max Attempts",
             "type": "integer"
+          },
+          "settlement_reserve_seconds": {
+            "default": 0.0,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Settlement Reserve Seconds",
+            "type": "number"
           },
           "step_timeout_seconds": {
             "exclusiveMinimum": 0.0,
@@ -2921,12 +3033,19 @@
             "maximum": 86400.0,
             "title": "Timeout Seconds",
             "type": "number"
+          },
+          "verification_reserve_seconds": {
+            "default": 0.0,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Verification Reserve Seconds",
+            "type": "number"
           }
         },
         "required": [
-          "max_attempts",
           "timeout_seconds",
-          "step_timeout_seconds"
+          "step_timeout_seconds",
+          "max_attempts"
         ],
         "title": "AgentRepairBudget",
         "type": "object"
@@ -2976,6 +3095,16 @@
             ],
             "title": "Control Revision"
           },
+          "diagnosis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosisRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "limits": {
             "$ref": "#/components/schemas/FleetPlanRunLimits"
           },
@@ -3000,6 +3129,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "implementation",
                   "review",
                   "adjudicate",
                   "repair",
@@ -8498,6 +8628,104 @@
         "title": "DetachedGitPositionEvidence",
         "type": "object"
       },
+      "DiagnosisRecord": {
+        "additionalProperties": false,
+        "description": "One strictly typed diagnosis of a failed execution.",
+        "properties": {
+          "candidate_ref": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Candidate Ref",
+            "type": "string"
+          },
+          "classification": {
+            "enum": [
+              "environment",
+              "product",
+              "verification",
+              "timeout",
+              "unknown"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "disposition": {
+            "default": "unresolved",
+            "enum": [
+              "confirmed",
+              "unresolved",
+              "blocked",
+              "rejected"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "evidence_refs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "expected_verification": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Expected Verification",
+            "type": "string"
+          },
+          "failure_ref": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Failure Ref",
+            "type": "string"
+          },
+          "proposed_scope": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Proposed Scope",
+            "type": "array"
+          },
+          "reproduction_ref": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reproduction Ref"
+          },
+          "responsible_owner": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Responsible Owner",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "oh-goon.diagnosis/v1",
+            "default": "oh-goon.diagnosis/v1",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "failure_ref",
+          "candidate_ref",
+          "classification",
+          "responsible_owner",
+          "expected_verification"
+        ],
+        "title": "DiagnosisRecord",
+        "type": "object"
+      },
       "DirectEffectOrigin": {
         "additionalProperties": false,
         "description": "One repository effect admitted outside a Fleet run.",
@@ -11562,10 +11790,24 @@
             "title": "Deadline At",
             "type": "string"
           },
+          "settlement_reserve_seconds": {
+            "default": 0.0,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Settlement Reserve Seconds",
+            "type": "number"
+          },
           "step_timeout_seconds": {
             "exclusiveMinimum": 0.0,
             "maximum": 21600.0,
             "title": "Step Timeout Seconds",
+            "type": "number"
+          },
+          "verification_reserve_seconds": {
+            "default": 0.0,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Verification Reserve Seconds",
             "type": "number"
           }
         },
@@ -12249,6 +12491,7 @@
       "FleetRunEvent": {
         "discriminator": {
           "mapping": {
+            "AGENT_ACTIVITY": "#/components/schemas/AgentActivityEvent",
             "DESCENDANTS_QUIESCENT": "#/components/schemas/DescendantsQuiescentEvent",
             "OUTPUT_ABANDONED": "#/components/schemas/OutputAbandonedEvent",
             "OUTPUT_FINALIZED": "#/components/schemas/OutputFinalizedEvent",
@@ -12307,6 +12550,9 @@
           },
           {
             "$ref": "#/components/schemas/StepAttemptCreatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/AgentActivityEvent"
           },
           {
             "$ref": "#/components/schemas/PiSessionWriterReservedEvent"
@@ -17548,6 +17794,23 @@
             "$ref": "#/components/schemas/GameTapeRetryContextSummary",
             "readOnly": true
           },
+          "review_verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "FINDING",
+                  "CLEAN",
+                  "LEAVE_ALONE",
+                  "INSUFFICIENT_EVIDENCE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Verdict"
+          },
           "settlement": {
             "$ref": "#/components/schemas/PlanStepSettlementEvidence"
           },
@@ -17595,6 +17858,30 @@
             "minLength": 1,
             "title": "Step Id",
             "type": "string"
+          },
+          "terminal_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Observed At"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
           },
           "uv": {
             "anyOf": [
@@ -18773,6 +19060,85 @@
           "ports"
         ],
         "title": "HostnamePlanEgressRule",
+        "type": "object"
+      },
+      "ImplementationPlan": {
+        "additionalProperties": false,
+        "description": "Revisioned planning artifact; never executed directly.",
+        "properties": {
+          "kind": {
+            "default": "implementation",
+            "enum": [
+              "implementation",
+              "repair"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "objective": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Objective",
+            "type": "string"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/PlanPhase"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Phases",
+            "type": "array"
+          },
+          "plan_id": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "requirements": {
+            "items": {
+              "$ref": "#/components/schemas/PlanRequirement"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Requirements",
+            "type": "array"
+          },
+          "revision": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "schema_version": {
+            "const": "oh-goon.implementation-plan/v1",
+            "default": "oh-goon.implementation-plan/v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes"
+          }
+        },
+        "required": [
+          "plan_id",
+          "revision",
+          "objective",
+          "requirements",
+          "phases"
+        ],
+        "title": "ImplementationPlan",
         "type": "object"
       },
       "IncludeRepositoryRequest": {
@@ -20730,6 +21096,73 @@
           "kind"
         ],
         "title": "MigrationTarget",
+        "type": "object"
+      },
+      "MilestoneBinding": {
+        "additionalProperties": false,
+        "description": "What a committed campaign decision may establish for a planning artifact.",
+        "properties": {
+          "declaration_digest": {
+            "title": "Declaration Digest",
+            "type": "string"
+          },
+          "outputs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Outputs",
+            "type": "array"
+          },
+          "phase_id": {
+            "title": "Phase Id",
+            "type": "string"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "prerequisite_decisions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Prerequisite Decisions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plan_id",
+          "phase_id",
+          "declaration_digest",
+          "prerequisite_decisions",
+          "outputs"
+        ],
+        "title": "MilestoneBinding",
+        "type": "object"
+      },
+      "MilestoneSelection": {
+        "additionalProperties": false,
+        "description": "Same explicit selection for run.yml and Shared Plan execution.",
+        "properties": {
+          "allow_final_qualification": {
+            "default": false,
+            "title": "Allow Final Qualification",
+            "type": "boolean"
+          },
+          "phase_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Phase Id",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/ImplementationPlan"
+          }
+        },
+        "required": [
+          "plan",
+          "phase_id"
+        ],
+        "title": "MilestoneSelection",
         "type": "object"
       },
       "MissingConfigPolicy": {
@@ -25560,6 +25993,136 @@
         "title": "PlanOutputEvidence",
         "type": "object"
       },
+      "PlanPhase": {
+        "additionalProperties": false,
+        "description": "One bounded, independently verifiable milestone.",
+        "properties": {
+          "depends_on": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Depends On",
+            "type": "array"
+          },
+          "id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "non_scope": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Non Scope",
+            "type": "array"
+          },
+          "owner": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Owner",
+            "type": "string"
+          },
+          "scope": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Scope",
+            "type": "array"
+          },
+          "stop_conditions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Stop Conditions",
+            "type": "array"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/PlanTask"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Tasks",
+            "type": "array"
+          },
+          "timeout_seconds": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 86400.0,
+            "title": "Timeout Seconds",
+            "type": "number"
+          },
+          "title": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "verification": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Verification",
+            "type": "string"
+          },
+          "verification_checks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PlanTaskExecution"
+            },
+            "maxItems": 32,
+            "title": "Verification Checks",
+            "type": "array"
+          },
+          "verification_inputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Verification Inputs",
+            "type": "array"
+          },
+          "verification_outputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Verification Outputs",
+            "type": "array"
+          },
+          "verification_scope": {
+            "default": "milestone",
+            "enum": [
+              "task",
+              "milestone",
+              "iteration",
+              "integration",
+              "final"
+            ],
+            "title": "Verification Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "owner",
+          "tasks",
+          "timeout_seconds",
+          "verification"
+        ],
+        "title": "PlanPhase",
+        "type": "object"
+      },
       "PlanPreviewDisposition": {
         "enum": [
           "READY",
@@ -25584,6 +26147,11 @@
             "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
             "title": "Name",
             "type": "string"
+          },
+          "non_empty": {
+            "default": false,
+            "title": "Non Empty",
+            "type": "boolean"
           },
           "path": {
             "maxLength": 240,
@@ -25684,6 +26252,36 @@
           "admission_id"
         ],
         "title": "PlanRepositoryAdmissionEvidence",
+        "type": "object"
+      },
+      "PlanRequirement": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptance": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Acceptance",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "statement": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Statement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "statement",
+          "acceptance"
+        ],
+        "title": "PlanRequirement",
         "type": "object"
       },
       "PlanResourceEvidence": {
@@ -26729,6 +27327,11 @@
             "title": "Name",
             "type": "string"
           },
+          "non_empty": {
+            "default": false,
+            "title": "Non Empty",
+            "type": "boolean"
+          },
           "retain": {
             "default": false,
             "title": "Retain",
@@ -26748,6 +27351,83 @@
           "stream"
         ],
         "title": "PlanStreamOutput",
+        "type": "object"
+      },
+      "PlanTask": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptance": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Acceptance",
+            "type": "string"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanTaskExecution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "requirement_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Requirement Ids",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "requirement_ids",
+          "acceptance"
+        ],
+        "title": "PlanTask",
+        "type": "object"
+      },
+      "PlanTaskExecution": {
+        "additionalProperties": false,
+        "description": "One existing executable selection for a task.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "plan",
+              "goon"
+            ],
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "PlanTaskExecution",
         "type": "object"
       },
       "PlanTemplateCatalog": {
@@ -31086,6 +31766,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "implementation",
                   "review",
                   "adjudicate",
                   "repair",
@@ -32481,6 +33162,18 @@
             "pattern": "^[A-Za-z0-9_.:-]{1,100}$",
             "title": "Finding Id",
             "type": "string"
+          },
+          "requirement_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_.:-]{1,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement Id"
           }
         },
         "required": [
@@ -34211,6 +34904,16 @@
       "RunRepairSelection": {
         "additionalProperties": false,
         "properties": {
+          "milestone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MilestoneSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "review_passes": {
             "maximum": 32.0,
             "minimum": 1.0,
@@ -34239,10 +34942,10 @@
           }
         },
         "required": [
-          "review_passes",
-          "write_roots",
           "timeout_seconds",
-          "step_timeout_seconds"
+          "step_timeout_seconds",
+          "review_passes",
+          "write_roots"
         ],
         "title": "RunRepairSelection",
         "type": "object"
@@ -34635,6 +35338,30 @@
             "format": "date-time",
             "title": "Generated At",
             "type": "string"
+          },
+          "owner_pid": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Pid"
+          },
+          "owner_process_identity": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Process Identity"
           },
           "sequence": {
             "minimum": 1.0,
@@ -39658,6 +40385,16 @@
             "title": "Returncode",
             "type": "integer"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentReviewRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sequence": {
             "minimum": 1.0,
             "title": "Sequence",
@@ -40952,6 +41689,19 @@
               }
             ],
             "title": "Repositories"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 21600.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
           }
         },
         "title": "VerificationExecutionPolicy",

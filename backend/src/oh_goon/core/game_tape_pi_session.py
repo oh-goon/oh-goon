@@ -57,6 +57,8 @@ def fleet_run_event_readback(batch: FleetRunEventBatch) -> dict[str, Any]:
     protected = {evidence.step_id}
     for item in (result["run"], *result["events"]):
         _hide_pi_task(item, protected)
+        if item.get("step_id") in protected:
+            item.pop("review", None)
     return result
 
 

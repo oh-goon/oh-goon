@@ -669,3 +669,17 @@ def test_public_capture_delivery_and_native_evidence_keep_grader_material_out(
                 assert any(row["path"] == "public.py" for row in packet["retrieval"]["results"])
                 assert public_marker in json.dumps(packet["source"])
                 assert public_marker in prompt
+
+
+def test_run_reuses_immutable_capture_but_releases_step_query(tmp_path):
+    from oh_goon.integrations.hashmarks import prepare_agent_evidence
+
+    resolver, plan, options, _, _ = _case(tmp_path)
+    handoff = resolver.prepare_agent_step_handoff(plan, **options)
+    with prepare_agent_evidence(handoff, run_directory=tmp_path) as first:
+        query = first.write_initial_task_query()
+        assert query.read_text() == handoff.task
+        tree = (first.root / "repo").stat()
+    with prepare_agent_evidence(handoff, run_directory=tmp_path) as second:
+        assert tree.st_ino == (second.root / "repo").stat().st_ino
+        assert not query.exists()

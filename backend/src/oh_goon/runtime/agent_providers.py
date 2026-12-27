@@ -1,10 +1,11 @@
-"""Read one user-selected provider catalog without probing or installing services."""
+"""Resolve and publish one provider catalog without connecting to provider services."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -12,13 +13,15 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 from pydantic import ValidationError
 
 from oh_goon.core.models.agent_providers import (
     DEFAULT_NATIVE_AGENT_PROFILE,
+    NATIVE_AGENT_PREFERENCE,
     AgentConnection,
+    AgentModel,
+    AgentProvider,
     AgentProviderError,
     AgentProvidersConfig,
     NativeAgentDefinition,
@@ -29,6 +32,7 @@ from oh_goon.core.models.agent_providers import (
     require_pi_session_execution,
 )
 from oh_goon.integrations.agent_native_execution import (
+    OPENCODE_PACKAGES,
     native_executable_sha256,
     require_codex_authentication_home_separation,
     validate_native_agent_arguments,
@@ -79,6 +83,155 @@ def _json_fields(items: list[tuple[str, object]]) -> dict[str, object]:
             raise ValueError("duplicate configuration field")
         result[name] = value
     return result
+
+
+def _opencode_global_config_paths(environment: Mapping[str, str]) -> list[Path]:
+    """Supported user-level OpenCode sources. Ambiguous selections are refused."""
+    home = Path(environment["HOME"]) if environment.get("HOME") else Path.home()
+    candidates = [home / ".opencode" / "opencode.json"]
+    config_home = environment.get("XDG_CONFIG_HOME")
+    base = Path(config_home).expanduser() if config_home else home / ".config"
+    candidates.extend([base / "opencode" / "opencode.json", base / "opencode" / "opencode.jsonc"])
+    return candidates
+
+
+def _strip_jsonc_comments(text: str) -> str:
+    """Remove JSONC comments and trailing commas outside strings."""
+    out: list[str] = []
+    index = 0
+    in_string = False
+    escaped = False
+    while index < len(text):
+        char = text[index]
+        if in_string:
+            out.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            index += 1
+            continue
+        if char == '"':
+            in_string = True
+            out.append(char)
+            index += 1
+            continue
+        if char == "/" and index + 1 < len(text) and text[index + 1] == "/":
+            while index < len(text) and text[index] != "\n":
+                index += 1
+            continue
+        if char == "/" and index + 1 < len(text) and text[index + 1] == "*":
+            index += 2
+            while index + 1 < len(text) and text[index : index + 2] != "*/":
+                index += 1
+            if index + 1 >= len(text):
+                raise ValueError("Unterminated OpenCode configuration comment")
+            index += 2
+            continue
+        if char in "}]":
+            cursor = len(out) - 1
+            while cursor >= 0 and out[cursor].isspace():
+                cursor -= 1
+            if cursor >= 0 and out[cursor] == ",":
+                out[cursor] = " "
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+class OpenCodeSelectionError(AgentProviderError):
+    """The native selection cannot be represented by one approved managed route."""
+
+    code = "OPENCODE_SELECTION_REQUIRED"
+
+
+def derive_opencode_inference(
+    config: AgentProvidersConfig, *, environment: Mapping[str, str], api_key_env: str | None = None
+) -> tuple[AgentProvidersConfig, str]:
+    """Bind one unambiguous user-level OpenCode selection at setup only.
+
+    The native session store and inline values are never imported. A managed
+    profile can transport a named credential reference to the original broker.
+    """
+    if any(
+        environment.get(key)
+        for key in ("OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR")
+    ):
+        raise OpenCodeSelectionError(
+            "Select an explicit profile for OpenCode configuration overrides"
+        )
+    sources = [p for p in _opencode_global_config_paths(environment) if p.is_file()]
+    if len(sources) != 1:
+        raise OpenCodeSelectionError("One unambiguous OpenCode source is required")
+    path = sources[0]
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(_MAX_CONFIG_BYTES + 1)
+        if len(raw) > _MAX_CONFIG_BYTES:
+            raise ValueError("Configuration exceeds the size limit")
+        text = raw.decode("utf-8")
+        data = json.loads(
+            _strip_jsonc_comments(text) if path.suffix == ".jsonc" else text,
+            object_pairs_hook=_json_fields,
+        )
+        provider_name, alias = data["model"].split("/", 1)
+        entry = data["providers"][provider_name]
+        settings = entry["settings"]
+        model = entry["models"][alias].get("modelID", alias)
+        package = entry.get("package", OPENCODE_PACKAGES["openai-chat-completions"])
+        api = next(key for key, value in OPENCODE_PACKAGES.items() if value == package)
+        names = entry.get("env", [])
+        if api_key_env is None:
+            if "apiKey" in settings or not isinstance(names, list) or len(names) > 1:
+                raise OpenCodeSelectionError("Explicit credential selection required")
+            if names:
+                api_key_env = names[0]
+                if not isinstance(api_key_env, str):
+                    raise OpenCodeSelectionError("Invalid credential reference")
+        if settings.get("headers") or entry.get("headers"):
+            raise OpenCodeSelectionError("Custom headers require explicit managed configuration")
+        provider = AgentProvider(api=api, base_url=settings["baseURL"], api_key_env=api_key_env)
+        provider.require_exportable_credentials()
+        selection = AgentModel(provider=provider_name, model=model)
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        RecursionError,
+        StopIteration,
+    ):
+        raise OpenCodeSelectionError("Cannot derive the OpenCode connection") from None
+    existing = config.providers.get(provider_name)
+    if existing is not None:
+        if (
+            existing.api != provider.api
+            or existing.base_url != provider.base_url
+            or existing.api_key_env != provider.api_key_env
+            or existing.api_key_file is not None
+            or existing.headers
+            or existing.headers_from_env
+        ):
+            raise OpenCodeSelectionError(
+                "OpenCode endpoint, protocol or credential reference changed"
+            )
+        for name, saved in config.models.items():
+            if saved.provider == provider_name and saved.model == model:
+                return config, name
+    name = re.sub(r"[^a-zA-Z0-9_-]", "-", f"{provider_name}-{alias}")[:64]
+    if name in config.models:
+        raise OpenCodeSelectionError("The derived name already exists for a different selection")
+    return AgentProvidersConfig.model_validate(
+        {
+            **config.model_dump(mode="python", by_alias=True, exclude_unset=True),
+            "providers": {**config.providers, provider_name: provider},
+            "models": {**config.models, name: selection},
+            "default_model": config.default_model or name,
+        }
+    ), name
 
 
 def _catalog_authoring_metadata(path: Path) -> os.stat_result | None:
@@ -223,8 +376,7 @@ def resolve_agent_provider_catalog(
                 if profile.codex_service is not None
                 else None,
                 "workspace_roots": tuple(
-                    str((path.parent / Path(root).expanduser()).resolve())
-                    for root in profile.workspace_roots
+                    _configuration_path(path, root) for root in profile.workspace_roots
                 ),
             }
         )
@@ -243,64 +395,16 @@ def _configuration_path(catalog: Path, value: str | None) -> str | None:
     return None if value is None else str((catalog.parent / Path(value).expanduser()).resolve())
 
 
-def resolve_native_agent(
-    config: AgentProvidersConfig,
-    agent: str,
-    profile_name: str | None,
-    *,
-    workspace: Path,
-    environment: Mapping[str, str],
-    session: PiSessionIntent | None = None,
-) -> ResolvedNativeAgent:
-    """Resolve one native program through OS lookup and explicit caller policy.
-
-    The caller loads its catalog once, or explicitly selects an empty native
-    catalog. This function never reads another catalog, native agent settings,
-    credentials, package metadata or model inventory and never installs a tool.
-    A workspace path is checked against policy, not promoted to workspace authority.
-    """
-    if agent not in ("opencode", "pi", "codex"):
-        raise AgentProviderError("Select a supported native agent: opencode, pi or codex")
-    if profile_name is None:
-        profile_name = config.default_native_profile or DEFAULT_NATIVE_AGENT_PROFILE
-    # mypy requires the cast after membership validation; ty narrows it.
-    name = cast(NativeAgentName, agent)  # ty: ignore[redundant-cast]
-    require_pi_session_execution(session, agent=name)
-    profile = config.native_profiles.get(profile_name)
-    if profile is None:
-        if profile_name == "local":
-            profile = NativeAgentProfile(backend="local")
-        elif profile_name == "isolated-offline":
-            profile = NativeAgentProfile(backend="bubblewrap")
-        elif profile_name == DEFAULT_NATIVE_AGENT_PROFILE:
-            profile = NativeAgentProfile(
-                backend="bubblewrap", inference_profile=config.default_model
-            )
-        else:
-            raise AgentProviderError("Select a configured native execution profile")
-    if name not in profile.allowed_agents:
-        raise AgentProviderError("Selected native agent is not allowed by the execution profile")
+def _require_native_policy(
+    name: NativeAgentName,
+    definition: NativeAgentDefinition,
+    profile: NativeAgentProfile,
+    session: PiSessionIntent | None,
+) -> None:
+    """Reject incompatible roles, argument overrides and private mounts before tool lookup."""
     if profile.pi_rpc and name != "pi":
         raise AgentProviderError("Pi RPC requires Pi execution")
-    definition = config.native_agents.get(name, NativeAgentDefinition())
     require_pi_session_execution(session, agent=name, profile=profile, definition=definition)
-    try:
-        selected_workspace = workspace.resolve(strict=True)
-        if not selected_workspace.is_dir():
-            raise OSError("not a directory")
-        workspace_roots = tuple(
-            _existing_native_path(root, directory=True) for root in profile.workspace_roots
-        )
-    except OSError:
-        raise AgentProviderError(
-            "Selected native workspace or policy root is unavailable"
-        ) from None
-    if workspace_roots and not any(
-        selected_workspace.is_relative_to(root) for root in workspace_roots
-    ):
-        raise AgentProviderError(
-            "Selected native workspace is outside the profile's workspace roots"
-        )
     if name in {"codex", "opencode"} and definition.configuration_directory is not None:
         raise AgentProviderError(
             "Native authentication and configuration remain service-owned; "
@@ -320,18 +424,6 @@ def resolve_native_agent(
             "Codex service requires Codex with its native tool sandbox and no login-home, "
             "broker inference or native argument/config overrides"
         )
-    service_home = None
-    if service is not None:
-        try:
-            service_home = _existing_native_path(service.home, directory=True)
-        except OSError:
-            raise AgentProviderError(
-                "Selected Codex service state directory is unavailable"
-            ) from None
-        require_codex_authentication_home_separation(service_home, (selected_workspace,))
-        profile = profile.model_copy(
-            update={"codex_service": service.model_copy(update={"home": str(service_home)})}
-        )
     login = profile.codex_login
     if login is not None:
         if (
@@ -347,6 +439,90 @@ def resolve_native_agent(
                 "Protected native sign-in requires a qualified service connection; "
                 "authentication and configuration files cannot be mounted into agent tools"
             )
+    validate_native_agent_arguments(name, definition.arguments, sandbox_owner=profile.sandbox_owner)
+
+
+def resolve_native_agent(
+    config: AgentProvidersConfig,
+    agent: str | None,
+    profile_name: str | None,
+    *,
+    workspace: Path,
+    environment: Mapping[str, str],
+    session: PiSessionIntent | None = None,
+) -> ResolvedNativeAgent:
+    """Resolve one native program through OS lookup and explicit caller policy.
+
+    The caller loads its catalog once, or explicitly selects an empty native
+    catalog. This function never reads another catalog, native agent settings,
+    credentials, package metadata or model inventory and never installs a tool.
+    A workspace path is checked against policy, not promoted to workspace authority.
+    """
+    if agent is not None and agent not in NATIVE_AGENT_PREFERENCE:
+        raise AgentProviderError("Select a supported native agent: opencode, pi or codex")
+    if profile_name is None:
+        profile_name = config.default_native_profile or DEFAULT_NATIVE_AGENT_PROFILE
+    profile = config.native_profiles.get(profile_name)
+    if profile is None:
+        if profile_name == "local":
+            profile = NativeAgentProfile(backend="local")
+        elif profile_name == "isolated-offline":
+            profile = NativeAgentProfile(backend="bubblewrap")
+        elif profile_name == DEFAULT_NATIVE_AGENT_PROFILE:
+            profile = NativeAgentProfile(
+                backend="bubblewrap", inference_profile=config.default_model
+            )
+        else:
+            raise AgentProviderError("Select a configured native execution profile")
+    # Resolve before admission. A missing executable can affect discovery,
+    # but a failed invocation never changes the selected harness.
+    if agent is None and session is not None:
+        agent = "pi"
+    choices = (agent,) if agent is not None else NATIVE_AGENT_PREFERENCE
+    if not any(choice in profile.allowed_agents for choice in choices):
+        raise AgentProviderError("Selected native agent is not allowed by the execution profile")
+    try:
+        selected_workspace = workspace.resolve(strict=True)
+        if not selected_workspace.is_dir():
+            raise OSError("not a directory")
+        workspace_roots = tuple(
+            _existing_native_path(root, directory=True) for root in profile.workspace_roots
+        )
+    except OSError:
+        raise AgentProviderError(
+            "Selected native workspace or policy root is unavailable"
+        ) from None
+    if workspace_roots and not any(
+        selected_workspace.is_relative_to(root) for root in workspace_roots
+    ):
+        raise AgentProviderError(
+            "Selected native workspace is outside the profile's workspace roots"
+        )
+    for name in choices:
+        if name not in profile.allowed_agents:
+            continue
+        definition = config.native_agents.get(name, NativeAgentDefinition())
+        _require_native_policy(name, definition, profile, session)
+        executable = definition.executable or shutil.which(name, path=environment.get("PATH", ""))
+        if executable is not None:
+            break
+    else:
+        raise AgentProviderError("Selected native agent is not installed on the supplied PATH")
+    service = profile.codex_service
+    service_home = None
+    if service is not None:
+        try:
+            service_home = _existing_native_path(service.home, directory=True)
+        except OSError:
+            raise AgentProviderError(
+                "Selected Codex service state directory is unavailable"
+            ) from None
+        require_codex_authentication_home_separation(service_home, (selected_workspace,))
+        profile = profile.model_copy(
+            update={"codex_service": service.model_copy(update={"home": str(service_home)})}
+        )
+    login = profile.codex_login
+    if login is not None:
         try:
             native_home = _existing_native_path(login.home, directory=True)
         except OSError:
@@ -360,12 +536,6 @@ def resolve_native_agent(
         profile = profile.model_copy(
             update={"codex_login": login.model_copy(update={"home": str(native_home)})}
         )
-    validate_native_agent_arguments(name, definition.arguments, sandbox_owner=profile.sandbox_owner)
-    executable = definition.executable
-    if executable is None:
-        executable = shutil.which(name, path=environment.get("PATH", ""))
-        if executable is None:
-            raise AgentProviderError("Selected native agent is not installed on the supplied PATH")
     try:
         selected_executable = _existing_native_path(executable, directory=False)
         runtime_roots = tuple(_existing_native_path(root) for root in definition.runtime_roots)
@@ -423,6 +593,141 @@ def _existing_native_path(value: str, *, directory: bool | None = None) -> Path:
     if directory is None and not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
         raise OSError("not a native file or directory")
     return path
+
+
+def observe_native_version(executable: Path, harness: NativeAgentName) -> str:
+    from oh_goon.engine.command import (
+        CommandCancelledError,
+        CommandOutputLimitExceeded,
+        CommandSupervisionTerminated,
+        CommandTimeoutExpired,
+        run_command,
+    )
+
+    try:
+        result = run_command(
+            str(executable),
+            "--version",
+            timeout=10,
+            env=dict(os.environ),
+            require_process_group_quiescence=True,
+            parent_death_signal=True,
+            max_capture_bytes_per_stream=4096,
+        )
+    except (
+        CommandCancelledError,
+        CommandOutputLimitExceeded,
+        CommandSupervisionTerminated,
+        CommandTimeoutExpired,
+        OSError,
+    ):
+        raise AgentProviderError("Native executable version observation did not complete") from None
+    prefix = {"codex": r"(?:codex-cli )?", "pi": r"(?:pi )?", "opencode": r"(?:opencode )?"}
+    version = re.fullmatch(
+        prefix[harness] + r"v?(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)", result.stdout.strip()
+    )
+    if (
+        result.returncode != 0
+        or not result.supervisor.final_process_group_quiescent
+        or result.stdout_truncated
+        or version is None
+    ):
+        raise AgentProviderError("Native executable did not report a bounded version observation")
+    return version.group(1)
+
+
+def require_setup_catalog_separation(home: str | None, requested: Path, resolved: Path) -> None:
+    paths = (
+        requested,
+        requested.with_suffix(".schema.json"),
+        resolved,
+        resolved.with_suffix(".schema.json"),
+    )
+    if home is not None:
+        require_codex_authentication_home_separation(Path(home), paths)
+    require_agent_provider_authoring_paths(paths)
+
+
+def publish_native_profile(
+    config: AgentProvidersConfig,
+    *,
+    expected_revision: str | None,
+    requested_path: Path,
+    path: Path,
+    harness: NativeAgentName,
+    profile_name: str,
+    roots: tuple[str, ...],
+    profile: NativeAgentProfile | None,
+    definition: NativeAgentDefinition | None,
+    make_default: bool,
+) -> tuple[ResolvedNativeAgent, str, tuple[str, ...]]:
+    """One validation, executable observation and compare-and-swap for setup and extension."""
+    from oh_goon.integrations.agent_native_execution import native_agent_qualified_service_version
+    from oh_goon.integrations.fleet_plan_native_steps import require_native_agent_compatibility
+    from oh_goon.integrations.fleet_plan_process_isolation import require_native_workspace_scope
+    from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
+
+    existing = config.native_profiles.get(profile_name)
+    added: tuple[str, ...] = ()
+    extending = profile is None
+    if not roots:
+        raise AgentProviderError("Native setup requires at least one approved workspace")
+    if profile is None:
+        if existing is None or make_default or definition is not None:
+            raise AgentProviderError("Workspace extension requires the original native profile")
+        # Resolve relative catalog paths at their authoring origin.
+        original = {_configuration_path(path, root) for root in existing.workspace_roots}
+        added = tuple(dict.fromkeys(root for root in roots if root not in original))
+        profile = existing.model_copy(
+            update={"workspace_roots": (*existing.workspace_roots, *added)}
+        )
+        profile = NativeAgentProfile.model_validate(profile.model_dump())
+    elif existing is not None:
+        raise AgentProviderError("Native profile already exists; select a new --profile name")
+    definitions = config.native_agents
+    if definition is not None:
+        if harness in definitions:
+            raise AgentProviderError("Reuse the existing native executable definition")
+        definitions = {**definitions, harness: definition}
+    candidate = AgentProvidersConfig.model_validate(
+        {
+            **config.model_dump(mode="python", by_alias=True, exclude_unset=True),
+            "native_agents": definitions,
+            "native_profiles": {**config.native_profiles, profile_name: profile},
+            "default_native_profile": profile_name
+            if make_default
+            else config.default_native_profile,
+        }
+    )
+    resolved = resolve_agent_provider_catalog(candidate, path)
+    selected = resolve_native_agent(
+        resolved, harness, profile_name, workspace=Path(roots[0]), environment=os.environ
+    )
+    require_native_workspace_scope(Path(roots[0]), selected)
+    require_native_agent_compatibility(selected)
+    assert selected.definition.executable is not None
+    program = Path(selected.definition.executable)
+    connection = selected.profile.codex_service or selected.profile.codex_login
+    home = connection.home if connection is not None else None
+    require_loaded_hashmarks_runtime()
+    require_setup_catalog_separation(home, requested_path, path)
+    version = observe_native_version(program, harness)
+    if native_executable_sha256(program) != selected.executable_sha256:
+        raise AgentProviderError("Selected native executable changed during setup")
+    if selected.profile.backend == "bubblewrap" and shutil.which("bwrap") is None:
+        raise AgentProviderError("Managed native setup requires a bubblewrap executable")
+    if (
+        selected.profile.codex_service is not None
+        and version != native_agent_qualified_service_version("codex")
+    ):
+        raise AgentProviderError("Codex service setup requires the qualified native build")
+    if not extending and harness not in config.native_agents:
+        candidate = candidate.model_copy(
+            update={"native_agents": {**config.native_agents, harness: selected.definition}}
+        )
+    require_setup_catalog_separation(home, requested_path, path)
+    save_agent_provider_catalog(path, candidate, expected_revision=expected_revision)
+    return selected, version, added
 
 
 def create_agent_providers(path: Path, config: AgentProvidersConfig) -> Path:

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from typing import TypedDict
 
+from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.fleet_plan_evidence import PlanStepCancellationEvidence
 from oh_goon.core.models.run_events import (
+    AgentActivityEvent,
     DescendantsQuiescentEvent,
     FleetRunEvent,
     OutputAbandonedEvent,
@@ -72,6 +74,8 @@ def _execution_lifecycle_event(
     output_count: int | None = None,
     cancellation: PlanStepCancellationEvidence | None = None,
     workspace_materialization_id: str | None = None,
+    review_record: AgentReviewRecord | None = None,
+    activity: tuple[int, str] | None = None,
 ) -> FleetRunEvent:
     if cancellation is not None:
         if event_type is not FleetRunEventType.STEP_CANCELLED:
@@ -86,7 +90,9 @@ def _execution_lifecycle_event(
     if event_type is FleetRunEventType.REPOSITORY_STARTED:
         return RepositoryStartedEvent(event_type=event_type, **common)
     step_common: _StepFields = {**common, "step_id": step_id or "", "step_order": step_order or 0}
-    step_event = _step_event(event_type, step_common, attempt_number, returncode)
+    step_event = _step_event(
+        event_type, step_common, attempt_number, returncode, review_record, activity
+    )
     if step_event is not None:
         return step_event
     if any(value is not None for value in (step_id, step_order, attempt_number)):
@@ -115,7 +121,19 @@ def _step_event(
     common: _StepFields,
     attempt_number: int | None,
     returncode: int | None,
+    review_record: AgentReviewRecord | None = None,
+    activity: tuple[int, str] | None = None,
 ) -> FleetRunEvent | None:
+    if event_type is FleetRunEventType.AGENT_ACTIVITY:
+        if attempt_number is None or activity is None:
+            raise ValueError("AGENT_ACTIVITY requires attempt_number and activity")
+        return AgentActivityEvent(
+            event_type=event_type,
+            attempt_number=attempt_number,
+            event_count=activity[0],
+            last_kind=activity[1],
+            **common,
+        )
     if event_type is FleetRunEventType.STEP_REACHED:
         return StepReachedEvent(event_type=event_type, **common)
     if event_type is FleetRunEventType.STEP_STARTED:
@@ -137,17 +155,22 @@ def _step_event(
         FleetRunEventType.STEP_SKIPPED,
         FleetRunEventType.STEP_CANCELLED,
     }:
-        return _step_terminal(event_type, common, returncode)
+        return _step_terminal(event_type, common, returncode, review_record)
     return None
 
 
 def _step_terminal(
-    event_type: FleetRunEventType, common: _StepFields, returncode: int | None
+    event_type: FleetRunEventType,
+    common: _StepFields,
+    returncode: int | None,
+    review_record: AgentReviewRecord | None = None,
 ) -> FleetRunEvent:
     if event_type is FleetRunEventType.STEP_SUCCEEDED:
         if returncode is None:
             raise ValueError("STEP_SUCCEEDED requires returncode")
-        return StepSucceededEvent(event_type=event_type, returncode=returncode, **common)
+        return StepSucceededEvent(
+            event_type=event_type, returncode=returncode, review=review_record, **common
+        )
     if event_type is FleetRunEventType.STEP_FAILED:
         if returncode is None:
             raise ValueError("STEP_FAILED requires returncode")
@@ -250,6 +273,14 @@ def _started_process_event(
 
 
 def _execution_lifecycle_identity(event: FleetRunEvent) -> tuple[object, ...] | None:
+    if isinstance(event, AgentActivityEvent):
+        return (
+            event.event_type,
+            event.operation_id,
+            event.step_id,
+            event.attempt_number,
+            event.event_count,
+        )
     if isinstance(event, RepositoryStartedEvent):
         return (event.event_type, event.operation_id)
     if isinstance(event, (StepReachedEvent, StepStartedEvent)):

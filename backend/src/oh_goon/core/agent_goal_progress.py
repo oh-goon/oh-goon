@@ -107,11 +107,7 @@ def require_goal_proposal(
     if proposal is None or any(item.goal_proposal is not None for item in reviews[1:]):
         raise FleetPlanInvalid("Only the designated goal reviewer must propose a milestone")
     if proposal.action == "repair":
-        if (
-            reviews[0].verdict != "FINDING"
-            or any(r.verdict not in {"FINDING", "CLEAN"} for r in reviews)
-            or not set(proposal.check_ids) <= set(progress.unmet)
-        ):
+        if reviews[0].verdict != "FINDING" or not set(proposal.check_ids) <= set(progress.unmet):
             raise FleetPlanInvalid(
                 "Select a repair for a measured unmet check and a current finding"
             )

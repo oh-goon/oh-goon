@@ -9,7 +9,10 @@ from oh_goon.core.models.effect_attempt import ClaimedRepositoryEffectAttempt
 from oh_goon.core.models.fleet_plan_evidence import PlanIsolationBackendEvidence
 from oh_goon.core.models.operation import OperationExecution
 from oh_goon.core.models.run import FleetRunDetail
-from oh_goon.core.models.run_admission import PlanRepositoryAdmissionEvidence
+from oh_goon.core.models.run_admission import (
+    DirectFleetExecutionAdmission,
+    PlanRepositoryAdmissionEvidence,
+)
 from oh_goon.core.models.target import FleetPlanTarget, OperationTarget
 from oh_goon.core.models.termination import TerminationSignal
 from oh_goon.core.ports.agent_notes import AgentNotesForStep
@@ -69,7 +72,10 @@ class CapabilityExecutionRequest:
             or self.attempt.fleet_run_id is None
             or self.repository_admission is None
             or self.isolation_backend is not None
-            or self.admitted_run is not None
+            or (
+                self.admitted_run is not None
+                and not isinstance(self.admitted_run.execution, DirectFleetExecutionAdmission)
+            )
         ):
             raise ValueError("Pi writer custody requires a direct admitted Fleet repository")
         if self.agent_notes_for_step is not None and (

@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
 from oh_goon.core.agent_harness_contract import captured_task_readback
+from oh_goon.core.agent_review_plan import PROVIDER_HARNESSES
 from oh_goon.core.errors import FleetExtensionInvalid, FleetPlanInvalid
 from oh_goon.core.fleet_plan_git import resolve_git_step
 from oh_goon.core.fleet_plan_values import PipelineValueCompiler
@@ -53,10 +54,23 @@ if TYPE_CHECKING:
     from oh_goon.core.models.agent_source import FrozenAgentStepHandoff
 
 
-def bind_native_agent_effects(
+def bind_agent_selection(
     step: AgentPlanStep, native_agent: ResolvedNativeAgent | None
 ) -> AgentPlanStep:
-    """Bind the existing provider marker once before freezing native Step meaning."""
+    """Bind an authored role and its sole selected recipient before source capture."""
+    if step.harness == "selected":
+        if (
+            step.role not in PROVIDER_HARNESSES
+            or step.requested_effects.repository_access != "read_only"
+        ):
+            raise FleetPlanInvalid(
+                "Selected campaign roles require read-only review, adjudication or proposal"
+            )
+        step = step.model_copy(
+            update={
+                "harness": "native" if native_agent is not None else PROVIDER_HARNESSES[step.role]
+            }
+        )
     if step.harness != "native" or native_agent is None:
         return step
     expected = native_agent.disclosure_recipients
@@ -372,18 +386,18 @@ def resolve_delivered_agent_step(
             workload=ResolvedNativeAgentWorkload(role=role, native_agent=native_agent),
         )
     if (
-        handoff.harness
-        not in (
-            "local-search",
-            "local-model-search",
-            "local-model-review",
-            "local-model-tools",
-            "local-model-files",
-            "local-model-skill-resources",
-            "local-model-proposal",
-            "provider-review",
-            "provider-adjudicate",
-            "provider-proposal",
+        (
+            handoff.harness not in PROVIDER_HARNESSES.values()
+            and handoff.harness
+            not in (
+                "local-search",
+                "local-model-search",
+                "local-model-review",
+                "local-model-tools",
+                "local-model-files",
+                "local-model-skill-resources",
+                "local-model-proposal",
+            )
         )
         or requested.repository_access != "read_only"
         or requested.capabilities.egress.mode != "none"

@@ -165,7 +165,7 @@ def test_candidate_host_metadata_is_not_rebound_into_git_masked_payload(candidat
 
 def test_linked_workspace_cannot_borrow_an_unbound_native_runner(candidate):
     path, _descriptor, _materialization, selected, backend = candidate
-    with pytest.raises(FleetPlanInvalid, match="external linked-worktree"):
+    with pytest.raises(FleetPlanInvalid, match="genuine registered linked worktree"):
         native_profile_command_runner(
             path, selected, backend, RepositoryWorkspaceAuthority.pin_repository_subject
         )
