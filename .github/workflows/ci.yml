@@ -38,7 +38,6 @@ jobs:
     outputs:
       eligibility: ${{ steps.eligibility.outputs.state }}
       route: ${{ steps.route.outputs.route }}
-      targets: ${{ steps.portfolio.outputs.targets }}
       slot: ${{ steps.route.outputs.slot }}
       plan_artifact_id: ${{ steps.plan-proof.outputs.artifact-id }}
       static_project: ${{ steps.selection.outputs.static_project }}
@@ -106,12 +105,6 @@ jobs:
           if (( paths >= FAST_SUITE_MIN_PATHS )); then route=fast; fi
           printf 'route=%s\nslot=%s\n' "$route" "$(git show -s --format=%cs HEAD)" >> "$GITHUB_OUTPUT"
           printf 'Verification scope **%s** for %s paths outside Markdown and generated files (threshold %s).\n' "$route" "$paths" "$FAST_SUITE_MIN_PATHS" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Freeze the portable Make owners
-        id: portfolio
-        if: steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'fast'
-        run: |
-          targets=$(make --no-print-directory -s release-check-plan)
-          printf 'targets=%s\n' "$targets" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         if: steps.eligibility.outputs.state == 'verify' && steps.route.outputs.route == 'selected'
         with:
@@ -180,7 +173,7 @@ jobs:
     uses: ./.github/workflows/portable-checks.yml
     with:
       sha: ${{ github.sha }}
-      targets: ${{ needs.admit.outputs.targets }}
+      targets: &fast_targets '["test-execution-fast","check-backend-quality","check-tooling-quality","check-frontend-quality","architecture","check-generated","release-locks-check"]'
       slot: ${{ needs.admit.outputs.slot }}
       fast: true
   static:
@@ -547,18 +540,13 @@ jobs:
         working-directory: candidate
         shell: bash
         run: *route
-      - name: Require agreement on scope and frozen owners
+      - name: Require agreement on scope and base
         env:
           ADMITTED: ${{ needs.admit.outputs.route }}
           OBSERVED: ${{ steps.route.outputs.route }}
-          TARGETS: ${{ needs.admit.outputs.targets }}
         run: |
           test "$(git -C trusted-base rev-parse HEAD)" = "$BASE_SHA"
           test "$ADMITTED" = "$OBSERVED"
-          if [ "$OBSERVED" = fast ]; then
-            expected=$(make -C trusted-base --no-print-directory -s release-check-plan)
-            test "$TARGETS" = "$expected"
-          fi
       - name: Require reviewed bootstrap controls
         run: |
           test -f trusted-base/backend/src/oh_goon/repository_tooling/verification_gate_control.py || {
@@ -628,20 +616,29 @@ jobs:
       - name: Check the portable jobs against the immutable base
         if: steps.route.outputs.route == 'fast'
         env:
-          TARGETS: ${{ needs.admit.outputs.targets }}
+          TARGETS: *fast_targets
           SLOT: ${{ steps.route.outputs.slot }}
         run: |
           uv run --offline --frozen --no-sync --project trusted-base/backend python -I - <<'PY'
-          import json, os
+          import json, os, shlex, subprocess, sys
           from pathlib import Path
           from oh_goon.repository_tooling import daily_regression as receipts
-          from oh_goon.repository_tooling.development_verification import _MERGE_MARKER
+          from oh_goon.repository_tooling.pytest_batch_cli import parse_batch_args
           from oh_goon.repository_tooling.release.package_slim import canonical_source_identity
           from oh_goon.repository_tooling.verification_gate_control import require_native_pytest_pass
 
+          command = subprocess.check_output(
+              ["make", "--no-print-directory", "--dry-run", "test-execution-fast"],
+              cwd="trusted-base", text=True, timeout=10,
+          )
+          words = shlex.split(command.replace("\\\n", " "))
+          sys.argv = words[words.index(".venv/bin/oh-goon-test-batches"):]
+          _, expected = parse_batch_args()
           source = canonical_source_identity(Path("candidate").resolve())
           targets = json.loads(os.environ["TARGETS"])
           root = Path("receipts")
+          if targets.count("test-execution-fast") != 1 or len(targets) != len(set(targets)):
+              raise SystemExit("Missing or repeated execution proof")
           if {p.name for p in root.iterdir()} != {"fast-owner-" + t for t in targets}:
               raise SystemExit("Portable owner artifacts differ from the frozen Make plan")
           for target in targets:
@@ -652,18 +649,14 @@ jobs:
                   raise SystemExit("Invalid producing attempt")
               identity = dict(sha=os.environ["GITHUB_SHA"], slot=os.environ["SLOT"],
                               run_id=int(os.environ["GITHUB_RUN_ID"]), attempt=attempt)
-              native = behavior = None
-              if target in {"check-backend-tests", "check-tooling-tests", "test-backend-integration", "test-cross-owner-integration"}:
+              native = None
+              if target == "test-execution-fast":
                   native = receipts._read(directory / "pytest.json")
-                  if native["marker"] != _MERGE_MARKER:
-                      raise SystemExit("Unexpected fast test scope")
-                  require_native_pytest_pass(native, expected_source=source)
-              elif target == "frontend-check":
-                  behavior = receipts.frontend_test_evidence(directory / "vitest.json")
-              elif target == "test-python-projects":
-                  behavior = receipts.project_test_evidence(directory / "projects/summary.json")
+                  files = require_native_pytest_pass(native, expected_source=source)
+                  if native["marker"] != expected.marker or files != set(map(str, expected.paths)):
+                      raise SystemExit("Execution tests differ from the trusted Make target")
               verified = receipts.owner_result(target=target, **identity, exit_code=0,
-                  native_report=native, requires_native_report=native is not None, behavioral_evidence=behavior)
+                  native_report=native, requires_native_report=target == "test-execution-fast")
               if row != verified or not verified["satisfied"]:
                   raise SystemExit(f"Unverified portable job: {target}")
               print(target, verified["membership"] or "passed")

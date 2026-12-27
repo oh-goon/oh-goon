@@ -21,12 +21,12 @@ permissions:
 
 jobs:
   full-regression:
-    name: ${{ inputs.fast && 'fast' || 'full' }} / ${{ matrix.target }}
+    name: ${{ matrix.target }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.fast && 10 || 120 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ inputs.fast && 4 || 1 }}
+      max-parallel: ${{ inputs.fast && 7 || 1 }}
       matrix:
         target: ${{ fromJSON(inputs.targets) }}
     defaults:
@@ -35,12 +35,12 @@ jobs:
           ${{ (matrix.target == 'check-backend-tests' || matrix.target == 'check-tooling-tests' || matrix.target == 'test-backend-integration' || matrix.target == 'test-cross-owner-integration') && 'bash scripts/ci_native_runtime.sh --native-resources-needed true -- bash --noprofile --norc -e -o pipefail {0}' || 'bash --noprofile --norc -e -o pipefail {0}' }}
     env:
       UV_PYTHON: '3.12'
-      CHECK_PYTEST_MARKER: ${{ inputs.fast && 'not certification and not slow and not daily' || 'not certification' }}
+      CHECK_PYTEST_MARKER: not certification
       BACKEND_CHECK_TEST_ROOTS: tests/unit tests/dependency_complete
       BACKEND_CHECK_TEST_WORKERS: '2'
       INTEGRATION_TEST_WORKERS: '2'
       INSTALL_FRONTEND: >-
-        ${{ contains(fromJSON('["frontend-check","check-tooling-tests","test-cross-owner-integration"]'), matrix.target) }}
+        ${{ contains(fromJSON('["frontend-check","check-frontend-quality","check-tooling-tests","test-cross-owner-integration"]'), matrix.target) }}
       OH_GOON_TEST_CPUS: ${{ vars.OH_GOON_TEST_CPUS || '0' }}
       OH_GOON_NATIVE_QUALIFICATION_PROFILE: shared-user-manager
       OH_GOON_REQUIRE_NATIVE_ISOLATION: '1'
@@ -119,15 +119,15 @@ jobs:
           evidence="$FULL_OWNER_EVIDENCE"
           report_args=()
           case "$FULL_TARGET" in
-            check-backend-tests|check-tooling-tests|test-backend-integration|test-cross-owner-integration)
+            test-execution-fast|check-backend-tests|check-tooling-tests|test-backend-integration|test-cross-owner-integration)
               report_args=(--requires-native-report --native-report "$evidence/pytest.json") ;;
             test-python-projects)
               report_args=(--project-report "$evidence/projects/summary.json") ;;
             frontend-check)
               export OH_GOON_VITEST_JSON_REPORT="$evidence/vitest.json"
               report_args=(--vitest-report "$evidence/vitest.json") ;;
-            check-backend-quality|check-tooling-quality|architecture|check-generated|release-locks-check) ;;
-            *) printf 'Unclassified full owner: %s\n' "$FULL_TARGET" >&2; exit 2 ;;
+            check-backend-quality|check-tooling-quality|check-frontend-quality|architecture|check-generated|release-locks-check) ;;
+            *) printf 'Unclassified portable owner: %s\n' "$FULL_TARGET" >&2; exit 2 ;;
           esac
           owner_status=0
           OH_GOON_PYTEST_REPORT_PATH="$evidence/pytest.json" OH_GOON_PYTHON_PROJECT_REPORT_DIRECTORY="$evidence/projects" make "$FULL_TARGET" || owner_status=$?

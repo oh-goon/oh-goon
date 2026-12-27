@@ -911,14 +911,9 @@ def test_daily_workflow_has_one_unfiltered_frozen_campaign_and_independent_owner
     assert portable["permissions"] == {"contents": "read"}
     job = portable["jobs"]["full-regression"]
     assert job["strategy"]["fail-fast"] is False
-    assert job["strategy"]["max-parallel"] == "${{ inputs.fast && 4 || 1 }}"
+    assert job["strategy"]["max-parallel"] == "${{ inputs.fast && 7 || 1 }}"
     assert job["strategy"]["matrix"]["target"] == "${{ fromJSON(inputs.targets) }}"
-    from oh_goon.repository_tooling.development_verification import _MERGE_MARKER
-
-    assert (
-        job["env"]["CHECK_PYTEST_MARKER"]
-        == "${{ inputs.fast && '" + _MERGE_MARKER + "' || 'not certification' }}"
-    )
+    assert job["env"]["CHECK_PYTEST_MARKER"] == "not certification"
     assert job["env"]["PYTEST_RESUME"] == ""
     assert "maxfail" not in job["env"]["PYTEST_ADDOPTS"]
     checkout = next(
@@ -1358,7 +1353,6 @@ def test_github_shell_records_failure_and_refuses_unknown_or_changed_source(
 def test_fast_gate_binds_reused_receipts_to_native_scope_and_source(
     tmp_path: Path,
 ) -> None:
-    from oh_goon.repository_tooling.development_verification import _MERGE_MARKER
     from oh_goon.repository_tooling.release.package_slim import (
         canonical_source_identity,
     )
@@ -1367,7 +1361,12 @@ def test_fast_gate_binds_reused_receipts_to_native_scope_and_source(
     candidate.mkdir()
     source = candidate / "README.md"
     source.write_text("first\n")
-    target = "check-backend-tests"
+    target = "test-execution-fast"
+    trusted = tmp_path / "trusted-base"
+    trusted.mkdir()
+    (trusted / "Makefile").write_text(
+        f"{target}:\n\t.venv/bin/oh-goon-test-batches --marker 'not slow' test_case.py\n"
+    )
     directory = tmp_path / "receipts" / ("fast-owner-" + target)
     directory.mkdir(parents=True)
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
@@ -1406,7 +1405,7 @@ def test_fast_gate_binds_reused_receipts_to_native_scope_and_source(
 
     report = _native() | {
         "source_identity": canonical_source_identity(candidate),
-        "marker": _MERGE_MARKER,
+        "marker": "not slow",
     }
     native = directory / "pytest.json"
     native.write_text(json.dumps(report))
@@ -1427,5 +1426,12 @@ def test_fast_gate_binds_reused_receipts_to_native_scope_and_source(
         owner.write_text(json.dumps(receipt | mutation))
         assert not accepted()
     owner.write_text(json.dumps(receipt))
+    makefile = trusted / "Makefile"
+    original = makefile.read_text()
+    makefile.write_text(
+        original.replace("test_case.py", "test_case.py test_missing.py")
+    )
+    assert not accepted()
+    makefile.write_text(original)
     source.write_text("second\n")
     assert not accepted()

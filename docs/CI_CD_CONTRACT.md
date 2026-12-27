@@ -28,21 +28,29 @@ certification remain Oh-Goon-owned.
 installing tools. Git counts paths between the actual base and checkout, excluding
 Markdown and `generated/`. A rename counts both the old and new names.
 
-At **128 paths or more**, GitHub runs the complete fast portable suite. It
-skips per-file impact analysis. The [shared jobs](../.github/workflows/portable-checks.yml)
-consume the same `make release-check-plan` targets as scheduled regression.
-Up to four owners run concurrently. Pytest uses the ordinary merge marker
-`not certification and not slow and not daily`, including process and scale
-tests. The native project, frontend, static, contract and lock checks retain
-their normal scope. No coverage beyond those owners is implied.
+At **128 paths or more**, GitHub skips per-file impact analysis. The
+[portable jobs](../.github/workflows/portable-checks.yml) run six static checks
+and `make test-execution-fast` in parallel. The five-minute target covers
+admission through the independent gate. Each of the seven parallel jobs
+has a ten-minute limit. A timeout blocks the merge.
 
-The independent gate recomputes the route and checks the owner list against
-the base Makefile. It uses the immutable base’s receipt readers to validate
-the raw reports for this run and candidate, including the fast marker, source
-identity and exact pytest outcomes. Only this readback omits the unused
-Hashmarks installation. Test jobs install the complete frozen environment.
-A failed job can be retried without replaying successful owners from the same
-run. A missing, stale or failed receipt blocks the gate.
+- Backend and repository tooling check lint, formatting and types. Frontend
+  checks types, lint, dependency boundaries, theme, translations and quality
+  floors. Architecture, generated contract freshness and release locks retain
+  their own checks.
+- The existing execution target covers locks, Fleet admission, scheduling,
+  worker settlement, cancellation and SQLite. Its Make recipe owns the test
+  files and marker. Scheduled regression retains the complete portable
+  portfolios, including frontend behavior and real process journeys.
+
+The independent gate recomputes the route and requires every scheduled job.
+It reads the original execution target from the base Makefile using a dry run.
+The base batch parser supplies the expected test files and marker. The base
+receipt readers check the original candidate, scope, membership and native
+outcomes. Only this readback omits the unused Hashmarks installation. Test
+jobs install the complete frozen environment. A failed job can be retried
+without replaying successful owners from the same run. Missing, stale or
+failed receipts block the gate.
 
 Smaller updates use targeted selection. A selection error cannot switch routes.
 Hashmarks supplies a bounded pair of its selected and source-reference verifiers,

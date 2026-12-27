@@ -2169,7 +2169,22 @@ def test_hosted_scope_uses_git_before_selection_and_refuses_unknown_sources(
         next(s for s in jobs["merge-gate"]["steps"] if s.get("id") == "route")["run"]
         == routing["run"]
     )
-    assert jobs["fast"]["with"]["targets"] == "${{ needs.admit.outputs.targets }}"
+    owners = json.loads(jobs["fast"]["with"]["targets"])
+    assert sorted(owners) == sorted(
+        [
+            "check-backend-quality",
+            "check-tooling-quality",
+            "check-frontend-quality",
+            "architecture",
+            "release-locks-check",
+            "check-generated",
+            "test-execution-fast",
+        ]
+    )
+    gate = next(
+        step for step in jobs["merge-gate"]["steps"] if "TARGETS" in step.get("env", {})
+    )
+    assert json.loads(gate["env"]["TARGETS"]) == owners
     root, base, candidate = candidate_checkout
 
     def route(expected: str | None, threshold: int, head: str = base) -> None:
