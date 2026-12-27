@@ -1,6 +1,7 @@
 """Native navigation evidence and the Step result it actually establishes."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -8,8 +9,8 @@ from oh_goon.repository_tooling.navigation_check import main, navigation_report
 
 
 def test_native_navigation_reports_parse_errors_omitted_from_overlap(
-    tmp_path, monkeypatch, capsys
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "source.py").write_text("def example(): return 42\n")
     assert main([]) == 0
@@ -27,7 +28,9 @@ def test_native_navigation_reports_parse_errors_omitted_from_overlap(
 @pytest.mark.parametrize(
     "change", [{"files_skipped": 1}, {"files_observed": 0}, {"more_files": True}]
 )
-def test_bounded_or_empty_sample_stays_incomplete(change):
+def test_bounded_or_empty_sample_stays_incomplete(
+    change: dict[str, int | bool],
+) -> None:
     overlap = {"files_skipped": 0, "files_observed": 1, "more_files": False}
     packet = {
         "profile": {
@@ -44,7 +47,7 @@ def test_bounded_or_empty_sample_stays_incomplete(change):
 
 
 @pytest.mark.parametrize("bad", [None, -1, "0", False])
-def test_malformed_accounting_cannot_pass(bad):
+def test_malformed_accounting_cannot_pass(bad: object) -> None:
     packet = {
         "profile": {
             "overlap": {"files_observed": 1, "files_skipped": bad, "more_files": False}

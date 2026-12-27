@@ -11,39 +11,9 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-COLLECTORS = {
-    "backend/src/oh_goon/cli_agent_providers.py": "collect_native_agent_warmup",
-    "backend/src/oh_goon/cli_runtime_state.py": "collect_startup_report",
-}
-PRESENTERS = {
-    "backend/src/oh_goon/cli_agent_providers.py": (
-        "run_native_warmup_command",
-        "collect_native_agent_warmup",
-    ),
-    "backend/src/oh_goon/cli_runtime_state.py": (
-        "run_startup_doctor",
-        "collect_startup_report",
-    ),
-}
-
-
-def _functions(path: Path) -> dict[str, ast.FunctionDef]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    return {
-        node.name: node
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
-
-
-def _calls_print(node: ast.AST) -> bool:
-    return any(
-        isinstance(call, ast.Call)
-        and isinstance(call.func, ast.Name)
-        and call.func.id == "print"
-        for call in ast.walk(node)
-    )
 
 
 def _calls_name(node: ast.AST, name: str) -> bool:
@@ -55,17 +25,35 @@ def _calls_name(node: ast.AST, name: str) -> bool:
     )
 
 
-def test_collectors_return_mappings_and_never_print() -> None:
-    for relative, name in COLLECTORS.items():
-        function = _functions(REPO_ROOT / relative)[name]
-        assert not _calls_print(function), f"{name} must not print; presenters print"
-        annotation = ast.unparse(function.returns) if function.returns else ""
-        assert "dict" in annotation, f"{name} must return a mapping, got {annotation!r}"
-
-
-def test_presenters_delegate_to_their_collector() -> None:
-    for relative, (presenter, collector) in PRESENTERS.items():
-        function = _functions(REPO_ROOT / relative)[presenter]
-        assert _calls_name(function, collector), (
-            f"{presenter} must delegate to {collector} instead of re-implementing probes"
-        )
+@pytest.mark.parametrize(
+    ("module", "presenter", "collector"),
+    [
+        (
+            "cli_agent_providers",
+            "run_native_warmup_command",
+            "collect_native_agent_warmup",
+        ),
+        ("cli_runtime_state", "run_startup_doctor", "collect_startup_report"),
+    ],
+)
+def test_presenters_delegate_to_silent_mapping_collectors(
+    module: str, presenter: str, collector: str
+) -> None:
+    source = REPO_ROOT / "backend/src/oh_goon" / f"{module}.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    function = functions[collector]
+    assert not _calls_name(function, "print"), (
+        f"{collector} must leave output to the presenter"
+    )
+    annotation = ast.unparse(function.returns) if function.returns else ""
+    assert "dict" in annotation, (
+        f"{collector} must return a mapping, got {annotation!r}"
+    )
+    assert _calls_name(functions[presenter], collector), (
+        f"{presenter} must delegate to {collector} instead of re-implementing probes"
+    )
