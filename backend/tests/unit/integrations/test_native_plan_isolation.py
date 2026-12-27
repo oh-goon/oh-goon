@@ -1055,3 +1055,96 @@ def test_native_runner_cannot_receive_file_credentials_or_host_network(
     else:
         with pytest.raises(FleetPlanInvalid, match="supported admitted service transport"):
             runner("/usr/bin/true", host_network=True)
+
+
+@pytest.mark.parametrize("harness", ("opencode", "pi"))
+def test_native_catalog_egress_requires_the_exact_isolated_submission(
+    tmp_path: Path,
+    harness: str,
+) -> None:
+    from oh_goon.integrations.agent_native_execution import native_catalog_command
+    from oh_goon.integrations.fleet_plan_process_isolation import native_catalog_mount
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    executable = tmp_path / harness
+    executable.touch()
+    selected = ResolvedNativeAgent(
+        agent=harness,
+        profile_name="native",
+        profile=NativeAgentProfile(
+            backend="bubblewrap", allowed_agents=(harness,), native_model="opencode/fixture-free"
+        ),
+        definition=NativeAgentDefinition(executable=str(executable)),
+        executable_sha256="a" * 64,
+        backend_configuration_id="frozen",
+    )
+    command = native_catalog_command(selected)
+    request = StandardIsolatedProcessRequest(
+        workspace=repo,
+        cwd=repo,
+        argv=command.argv,
+        env=dict(command.environment),
+        require_workspace_current=lambda: None,
+        read_only_workspace=True,
+        protected_execution=True,
+        backend_configuration_id="frozen",
+        input_data=b"captured public input",
+        host_network=True,
+        catalog_agent=selected,
+        read_only_mounts=(native_catalog_mount(selected),),
+    )
+    assert request.argv[request.argv.index("--model") + 1] == "opencode/fixture-free"
+    if harness == "opencode":
+        assert "--standalone" in request.argv
+        config = json.loads(request.env["OPENCODE_CONFIG_CONTENT"])
+        assert "providers" not in config
+        assert config["agents"]["reviewer"]["permissions"] == [
+            {"action": "*", "resource": "*", "effect": "deny"}
+        ]
+    else:
+        assert {"--no-tools", "--no-extensions", "--no-session", "--offline"} <= set(request.argv)
+    for attack in (
+        {"catalog_agent": None},
+        {"host_network": False},
+        {"protected_execution": False},
+        {"read_only_workspace": False},
+        {"argv": command.argv + ("--auto",)},
+        {"env": {**request.env, "SECRET": "must stay out"}},
+        {
+            "read_only_mounts": request.read_only_mounts
+            + (StandardReadOnlyMount(repo, PurePosixPath("/other")),)
+        },
+        {"allowed_write_roots": (repo / "src",)},
+        {"broker_directory": tmp_path},
+        {"private_configuration_directory": tmp_path},
+    ):
+        with pytest.raises(FleetPlanInvalid):
+            replace(request, **attack)
+    for invalid in ("default", "opencode/paid-model", "other/fixture-free"):
+        bad = replace(
+            selected, profile=selected.profile.model_copy(update={"native_model": invalid})
+        )
+        with pytest.raises(AgentProviderError):
+            native_catalog_command(bad)
+
+
+def test_native_pi_mount_rejects_an_ancestor_of_its_public_release(tmp_path: Path) -> None:
+    from oh_goon.integrations.agent_native_execution import native_catalog_command
+
+    release = tmp_path / "public"
+    executable = release / "dist/bundle/cli.js"
+    selected = ResolvedNativeAgent(
+        agent="pi",
+        profile_name="native",
+        profile=NativeAgentProfile(
+            backend="bubblewrap", allowed_agents=("pi",), native_model="opencode/fixture-free"
+        ),
+        definition=NativeAgentDefinition(executable=str(executable), runtime_roots=(str(release),)),
+        executable_sha256="a" * 64,
+    )
+    assert native_catalog_command(selected).argv[0] == str(executable)
+    for root in (tmp_path, release / "dist"):
+        unsafe = selected.definition.model_copy(update={"runtime_roots": (str(root),)})
+        with pytest.raises(AgentProviderError):
+            native_catalog_command(replace(selected, definition=unsafe))

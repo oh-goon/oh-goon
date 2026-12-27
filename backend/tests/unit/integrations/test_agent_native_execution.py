@@ -1374,3 +1374,25 @@ def test_service_recipe_accepts_printable_bounded_paths_without_resolving() -> N
     socket = Path("/operator/printed æ socket")
     recipe = prepare_native_service_setup("codex", executable=program, socket_path=socket)
     assert recipe["connect_argv"] == [str(program), "app-server", "proxy", "--sock", str(socket)]
+
+
+def test_native_free_limit_is_observable_without_disclosing_error_body():
+    parser = NativeAgentEventParser("opencode")
+    parser.feed(
+        json.dumps(
+            {
+                "type": "error",
+                "error": {
+                    "type": "provider.free-limit",
+                    "status": 429,
+                    "message": "private-canary",
+                    "response": {"body": "private-canary"},
+                },
+            }
+        )
+        + "\n"
+    )
+    result = parser.finish(returncode=1)
+    assert result.failed and not result.settled and not result.final_text
+    assert "provider.free-limit" in result.observations[0].summary
+    assert "private-canary" not in repr(result)

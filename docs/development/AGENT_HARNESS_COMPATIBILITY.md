@@ -27,6 +27,22 @@ SQLite claim; HUG-181/HUG-183 retain broader qualification.
 The historical installed observations below do not qualify the worker cutover
 or create a CLI/service compatibility route around its required atomic claim.
 
+## Native catalog review · 2026-12-27
+
+**Retain** CLI selection, structured terminal parsing, physical exit checks
+and Step supervision. OpenCode 2.1.2 and 2.6.7 accepted the standalone CLI
+invocation with denied tools and reported a free-limit refusal. Pi 1.4.0
+requires its complete public release for the isolated bundled entrypoint.
+Its version probe succeeded and its submission exited without an accepted
+result. These observations qualify neither successful model delivery nor
+authentication, ongoing sessions, a new build or a different environment.
+
+**Simplify** setup by leaving the provider protocol to each selected CLI
+for [native structured review](../AGENT_PROVIDERS.md#opencode-and-pi-review-defaults).
+**Retain** the managed broker for explicit managed connections. A refusal
+cannot switch between these modes. The [isolation tests](../../backend/tests/unit/integrations/test_native_plan_isolation.py)
+cover the exact command, mounts and environment required for submission.
+
 ## Supervised rollout · HUG-217 package 08
 
 The initial combined qualification is serial managed Pi 1.3.0 CLI on Linux

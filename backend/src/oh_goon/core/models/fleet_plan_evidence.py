@@ -582,7 +582,9 @@ class PlanStepCancellationEvidence(ImmutableModel):
         return self
 
 
-type PlanStepFailureKind = Literal["model_output_truncated"] | PiSessionRefusalCode
+type PlanStepFailureKind = (
+    Literal["model_output_truncated", "native_free_limit_reported"] | PiSessionRefusalCode
+)
 
 
 class _PlanStepExecutionBase(ImmutableModel):

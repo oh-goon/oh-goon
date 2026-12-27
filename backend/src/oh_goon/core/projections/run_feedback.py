@@ -95,6 +95,14 @@ def _diagnostic(
         classification = "timed_out"
     elif settlement.reason == "FAILED_TO_START":
         classification = "environment_or_launch_failure"
+    elif failure_kind == "native_free_limit_reported" and step.failure is not None:
+        # A harness report can explain a failed exit, never authorize retry,
+        # classify the defect as code, or establish a provider disposition.
+        return RunFeedbackDiagnostic(
+            classification="unknown_execution",
+            owner="fleet_step_settlement",
+            reason=step.failure.reason_code or settlement.reason,
+        )
     elif failure_kind == "model_output_truncated":
         classification = "model_output_truncated"
     elif failure_kind == "verification_unavailable":

@@ -162,7 +162,14 @@ def supervised_preview(
         elif isinstance(step.workload, ResolvedNativeAgentWorkload):
             native = step.workload.native_agent
             if native.connection is None:
-                return summary, step.task_sha256, (native.agent,)
+                label: str = native.agent
+                if native.profile.native_model is not None:
+                    label = (
+                        native.profile.native_model
+                        if native.agent == "opencode"
+                        else f"{native.agent}:{native.profile.native_model}"
+                    )
+                return summary, step.task_sha256, (label,)
             routes = (native.connection,)
     labels = tuple(redact_diagnostic_text(f"{r.provider_name}:{r.profile}")[:144] for r in routes)
     return summary, step.task_sha256, labels

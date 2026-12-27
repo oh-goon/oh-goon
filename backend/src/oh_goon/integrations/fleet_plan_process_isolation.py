@@ -69,6 +69,15 @@ class StandardReadOnlyMount:
         object.__setattr__(self, "source", self.source.resolve(strict=True))
 
 
+def native_catalog_mount(selected: ResolvedNativeAgent) -> StandardReadOnlyMount:
+    """Expose the single selected public executable or its containing Pi release."""
+    definition = selected.definition
+    if not definition.executable:
+        raise FleetPlanInvalid("Native catalog requires a bound executable")
+    root = Path(definition.runtime_roots[0] if definition.runtime_roots else definition.executable)
+    return StandardReadOnlyMount(root, PurePosixPath("/opt/native") / selected.agent)
+
+
 @dataclass(frozen=True, slots=True)
 class StandardIsolatedProcessRequest:
     """Ordinary admitted host workload with concrete filesystem/IP restrictions.
@@ -94,6 +103,7 @@ class StandardIsolatedProcessRequest:
     read_only_workspace: bool = False
     allowed_write_roots: tuple[Path, ...] = ()
     host_network: bool = False
+    catalog_agent: ResolvedNativeAgent | None = None
     protected_execution: bool = False
     retain_output_tail: bool = False
     preserve_stdout_whitespace: bool = False
@@ -104,6 +114,35 @@ class StandardIsolatedProcessRequest:
     workspace_directory_fd: int | None = field(default=None, repr=False)
     pi_session_directory: PiSessionDirectoryPin | None = field(default=None, repr=False)
     read_only_mount_cwd: PurePosixPath | None = None
+
+    def require_catalog_submission(self) -> None:
+        """A networked CLI submission is never a general-purpose command grant."""
+        from oh_goon.integrations.agent_native_execution import native_catalog_command
+
+        selected = self.catalog_agent
+        if (
+            selected is None
+            or not self.host_network
+            or not self.protected_execution
+            or not self.read_only_workspace
+            or self.workspace_materialization is not None
+            or self.backend_configuration_id != selected.backend_configuration_id
+            or self.read_only_mounts != (native_catalog_mount(selected),)
+            or self.broker_directory is not None
+            or self.allowed_write_roots
+            or self.terminal is not None
+            or self.private_configuration_directory is not None
+            or self.pi_session_directory is not None
+            or self.read_only_mount_cwd is not None
+            or self.input_source is not None
+            or self.cwd != self.workspace
+        ):
+            raise FleetPlanInvalid(
+                "Native catalog execution requires isolated stdin without workspace or mounts"
+            )
+        command = native_catalog_command(selected)
+        if self.argv != command.argv or dict(self.env) != dict(command.environment):
+            raise FleetPlanInvalid("Native catalog command differs from its admitted selection")
 
     def __post_init__(self) -> None:
         if (self.workspace_materialization is None) != (self.workspace_directory_fd is None):
@@ -160,7 +199,9 @@ class StandardIsolatedProcessRequest:
             raise FleetPlanInvalid("Standard sandbox input must be bounded bytes")
         if any(type(name) is not str or type(value) is not str for name, value in self.env.items()):
             raise FleetPlanInvalid("Standard sandbox environment requires resolved strings")
-        if self.host_network:
+        if self.catalog_agent is not None:
+            self.require_catalog_submission()
+        elif self.host_network:
             raise FleetPlanInvalid(
                 "Native host networking requires a supported admitted service transport"
             )
@@ -295,8 +336,10 @@ class NativeProfileCommandRunner:
         # A harness owns its own reasoning sandbox. It cannot police a separate
         # Fleet verifier or apply process. Enforce the phase boundary on those
         # commands even when the native profile retains harness ownership.
-        protected = native_agent.profile.sandbox_owner == "execution_backend" or (
-            sandboxed and repair_context is not None and repair_context.phase is not None
+        protected = (
+            native_agent.profile.native_model is not None
+            or native_agent.profile.sandbox_owner == "execution_backend"
+            or (sandboxed and repair_context is not None and repair_context.phase is not None)
         )
         admitted_roots = (
             tuple(workspace / root for root in repair_context.write_roots)
@@ -373,7 +416,7 @@ class NativeProfileCommandRunner:
         if protected:
             allowed_write_roots = () if read_only_workspace else admitted_roots
             read_only_workspace = True
-        if host_network:
+        if host_network and native_agent.profile.native_model is None:
             raise FleetPlanInvalid(
                 "Native host networking requires a supported admitted service transport"
             )
@@ -429,7 +472,10 @@ class NativeProfileCommandRunner:
                 else direct_plan_environment((), host_environment=os.environ),
                 backend_configuration_id=native_agent.backend_configuration_id or "",
                 require_workspace_current=require_bound_current,
-                read_only_mounts=_combine_native_mounts(common_mounts, read_only_mounts),
+                catalog_agent=native_agent if host_network else None,
+                read_only_mounts=(native_catalog_mount(native_agent), *read_only_mounts)
+                if host_network
+                else _combine_native_mounts(common_mounts, read_only_mounts),
                 broker_directory=broker_directory,
                 private_configuration_directory=private_configuration_directory,
                 terminal=terminal,

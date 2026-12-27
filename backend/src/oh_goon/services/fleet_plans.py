@@ -873,6 +873,7 @@ class FleetPlanService:
         from oh_goon.integrations.fleet_plan_process_isolation import (
             NativeProfileCommandRunner,
             StandardIsolatedProcessRequest,
+            native_catalog_mount,
             native_runtime_read_only_mounts,
         )
         from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
@@ -987,6 +988,24 @@ class FleetPlanService:
                 )
                 try:
                     backend.require_standard_available(request)
+                    if selected.profile.native_model is not None:
+                        from oh_goon.integrations.agent_native_execution import (
+                            native_catalog_command,
+                        )
+
+                        command = native_catalog_command(selected)
+                        backend.require_standard_available(
+                            replace(
+                                request,
+                                catalog_agent=selected,
+                                argv=command.argv,
+                                env=dict(command.environment),
+                                host_network=True,
+                                read_only_workspace=True,
+                                protected_execution=True,
+                                read_only_mounts=(native_catalog_mount(selected),),
+                            )
+                        )
                 except BubblewrapMountPreflightUnavailable as exc:
                     if not selected.uses_persistent_pi_session:
                         raise

@@ -5,6 +5,19 @@ Run submission is owned by `RunExecutionSupervisor`; individual native commands
 and repository qualification batches use the existing command owner. A test
 batch's process supervision is not another product FleetRun admission route.
 
+## Native CLI review submissions
+
+The same Run worker and Step command owner supervise OpenCode and Pi
+catalog submissions. The runtime probe runs the selected executable with
+`--version` in the minimal filesystem without network or task input. Only
+the admitted headless submission receives host networking
+(`host_unrestricted`). This does not restrict traffic to a destination
+allowlist. The process receives a disposable home, the public runtime,
+a fixed tool policy and the captured input over stdin. No checkout,
+personal configuration or authentication store is mounted. Apply and
+verification retain their own existing network and workspace boundaries.
+A model response cannot settle the Step without exit and cleanup evidence.
+
 ## Detached Runs and native observation
 
 Agents and operators must use these native lifecycle interfaces instead of

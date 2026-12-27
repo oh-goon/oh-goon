@@ -109,7 +109,7 @@ def test_native_run_history_requires_selected_model_permission_and_provider_scop
                     with urllib.request.urlopen(request,timeout=45) as response:
                         reply=json.load(response)
                 except urllib.error.HTTPError as error:
-                    assert phase in ('B','D') and error.code==(400 if phase=='B' else 502)
+                    assert phase in ('B','D') and error.code==(400 if phase=='B' else 403)
                     refusal=json.load(error)
                     assert refusal['error']['type']=='inference_boundary'
                     assert isinstance(refusal['error']['message'],str) and refusal['error']['message']

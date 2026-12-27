@@ -23,7 +23,10 @@ from oh_goon.core.errors import (
     RunResourceScopeUnavailable,
     RuntimeSafetyBlocked,
 )
-from oh_goon.core.models.agent_providers import PiSessionHostPreflightUnavailable
+from oh_goon.core.models.agent_providers import (
+    AgentProviderError,
+    PiSessionHostPreflightUnavailable,
+)
 
 _SCHEMA = "oh-goon.plan-validation-diagnostic/v1"
 _PI_HANDOFF = "Inspect the original Run with 'oh-goon runs handoff RUN_ID --json'."
@@ -193,6 +196,14 @@ def safe_plan_diagnostic(exc: Exception) -> SafePlanValidationDiagnostic:
             "Use the original managed backend, or remove inherited OH_GOON_LAUNCH_ID, "
             "OH_GOON_LAUNCH_OWNER_GENERATION and OH_GOON_LAUNCH_BACKEND_GENERATION from "
             "the new CLI environment before requesting a fresh Run. Inspect existing Runs first."
+        )
+    elif isinstance(exc, AgentProviderError):
+        code = exc.code
+        inputs = []
+        stage = "plan_resolution"
+        action = (
+            "Inspect the selected native profile with 'oh-goon agent warmup --json'. "
+            "Check the harness, model and workspace scope before preparing a new lock."
         )
     elif isinstance(exc, (DurableStateBusy, ExecutionBusy)):
         execution_busy = isinstance(exc, ExecutionBusy)

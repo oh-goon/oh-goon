@@ -13,12 +13,15 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
 from oh_goon.core.models.agent_providers import (
+    DEFAULT_NATIVE_AGENT,
     DEFAULT_NATIVE_AGENT_PROFILE,
     NATIVE_AGENT_PREFERENCE,
+    NATIVE_FREE_MODEL,
     AgentConnection,
     AgentModel,
     AgentProvider,
@@ -33,6 +36,8 @@ from oh_goon.core.models.agent_providers import (
 )
 from oh_goon.integrations.agent_native_execution import (
     OPENCODE_PACKAGES,
+    native_catalog_version_supported,
+    native_cli_version,
     native_executable_sha256,
     require_codex_authentication_home_separation,
     validate_native_agent_arguments,
@@ -147,14 +152,8 @@ class OpenCodeSelectionError(AgentProviderError):
     code = "OPENCODE_SELECTION_REQUIRED"
 
 
-def derive_opencode_inference(
-    config: AgentProvidersConfig, *, environment: Mapping[str, str], api_key_env: str | None = None
-) -> tuple[AgentProvidersConfig, str]:
-    """Bind one unambiguous user-level OpenCode selection at setup only.
-
-    The native session store and inline values are never imported. A managed
-    profile can transport a named credential reference to the original broker.
-    """
+def _opencode_config(environment: Mapping[str, str]) -> dict[str, Any]:
+    """Read the unique supported native source, never the authentication store."""
     if any(
         environment.get(key)
         for key in ("OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR")
@@ -176,6 +175,91 @@ def derive_opencode_inference(
             _strip_jsonc_comments(text) if path.suffix == ".jsonc" else text,
             object_pairs_hook=_json_fields,
         )
+        if not isinstance(data, dict):
+            raise ValueError("invalid native configuration")
+        return data
+    except (OSError, ValueError, TypeError, RecursionError):
+        raise OpenCodeSelectionError("Cannot read the native OpenCode configuration") from None
+
+
+class NativeModelSelectionError(AgentProviderError):
+    code = "NATIVE_MODEL_SELECTION_REQUIRED"
+
+
+def native_draft_selection(environment: Mapping[str, str]) -> tuple[NativeAgentName, str]:
+    """Project only a saved profile choice. Drafts never discover credentials or admit work."""
+    catalog = read_agent_provider_catalog(agent_providers_path(environment), missing_ok=True).config
+    name = catalog.default_native_profile
+    if name is None:
+        return DEFAULT_NATIVE_AGENT, DEFAULT_NATIVE_AGENT_PROFILE
+    profile = catalog.native_profiles[name]
+    for agent in NATIVE_AGENT_PREFERENCE:
+        if agent in profile.allowed_agents:
+            return agent, name
+    raise AgentProviderError("The configured native default allows no harness")
+
+
+def native_default_model(harness: NativeAgentName, environment: Mapping[str, str]) -> str:
+    """Resolve the operator's public selection for a fresh admission. Do not copy native configuration."""
+    if harness == "opencode":
+        try:
+            data = _opencode_config(environment)
+        except OpenCodeSelectionError:
+            raise NativeModelSelectionError("No unambiguous native default") from None
+        providers = data.get("providers", {})
+        if not isinstance(providers, dict) or "opencode" in providers:
+            raise NativeModelSelectionError(
+                "Custom OpenCode provider settings require an explicit managed profile"
+            )
+        model = data.get("model")
+    elif harness == "pi":
+        home = environment.get("PI_CODING_AGENT_DIR")
+        directory = (
+            Path(home) if home else Path(environment.get("HOME") or Path.home()) / ".pi/agent"
+        )
+        try:
+            with (directory / "settings.json").open("rb") as stream:
+                raw = stream.read(_MAX_CONFIG_BYTES + 1)
+            if len(raw) > _MAX_CONFIG_BYTES:
+                raise ValueError("oversized settings")
+            settings = json.loads(raw, object_pairs_hook=_json_fields)
+            provider, name = settings["defaultProvider"], settings["defaultModel"]
+            if not isinstance(provider, str) or not isinstance(name, str):
+                raise ValueError("missing model")
+            model = f"{provider}/{name}"
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            raise NativeModelSelectionError(
+                "Select a model in Pi or pass an explicit --model"
+            ) from None
+    else:
+        raise NativeModelSelectionError("Native catalog selection requires OpenCode or Pi")
+    if not isinstance(model, str) or not model:
+        raise NativeModelSelectionError("Set the native default or supply --model")
+    return model
+
+
+def bind_native_model(
+    profile: NativeAgentProfile, environment: Mapping[str, str]
+) -> NativeAgentProfile:
+    """Freeze a native default for this admission without storing a second model setting."""
+    if profile.native_model != "default":
+        return profile
+    model = native_default_model(profile.allowed_agents[0], environment)
+    if not NATIVE_FREE_MODEL.fullmatch(model):
+        raise NativeModelSelectionError("Select an explicit free OpenCode model for native review")
+    return profile.model_copy(update={"native_model": model})
+
+
+def derive_opencode_inference(
+    config: AgentProvidersConfig, *, environment: Mapping[str, str], api_key_env: str | None = None
+) -> tuple[AgentProvidersConfig, str]:
+    """Bind one unambiguous user-level OpenCode selection at setup only.
+
+    The native session store and inline values are never imported. A managed
+    profile can transport a named credential reference to the original broker.
+    """
+    data = _opencode_config(environment)
+    try:
         provider_name, alias = data["model"].split("/", 1)
         entry = data["providers"][provider_name]
         settings = entry["settings"]
@@ -454,8 +538,8 @@ def resolve_native_agent(
     """Resolve one native program through OS lookup and explicit caller policy.
 
     The caller loads its catalog once, or explicitly selects an empty native
-    catalog. This function never reads another catalog, native agent settings,
-    credentials, package metadata or model inventory and never installs a tool.
+    catalog. Only a native default selection reads the harness model setting.
+    Resolution never imports an account, queries model inventory or installs a tool.
     A workspace path is checked against policy, not promoted to workspace authority.
     """
     if agent is not None and agent not in NATIVE_AGENT_PREFERENCE:
@@ -474,6 +558,7 @@ def resolve_native_agent(
             )
         else:
             raise AgentProviderError("Select a configured native execution profile")
+    profile = bind_native_model(profile, environment)
     # Resolve before admission. A missing executable can affect discovery,
     # but a failed invocation never changes the selected harness.
     if agent is None and session is not None:
@@ -622,10 +707,7 @@ def observe_native_version(executable: Path, harness: NativeAgentName) -> str:
         OSError,
     ):
         raise AgentProviderError("Native executable version observation did not complete") from None
-    prefix = {"codex": r"(?:codex-cli )?", "pi": r"(?:pi )?", "opencode": r"(?:opencode )?"}
-    version = re.fullmatch(
-        prefix[harness] + r"v?(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)", result.stdout.strip()
-    )
+    version = native_cli_version(harness, result.stdout)
     if (
         result.returncode != 0
         or not result.supervisor.final_process_group_quiescent
@@ -633,7 +715,7 @@ def observe_native_version(executable: Path, harness: NativeAgentName) -> str:
         or version is None
     ):
         raise AgentProviderError("Native executable did not report a bounded version observation")
-    return version.group(1)
+    return version
 
 
 def require_setup_catalog_separation(home: str | None, requested: Path, resolved: Path) -> None:
@@ -715,7 +797,11 @@ def publish_native_profile(
     if native_executable_sha256(program) != selected.executable_sha256:
         raise AgentProviderError("Selected native executable changed during setup")
     if selected.profile.backend == "bubblewrap" and shutil.which("bwrap") is None:
-        raise AgentProviderError("Managed native setup requires a bubblewrap executable")
+        raise AgentProviderError("Isolated native setup requires a bubblewrap executable")
+    if selected.profile.native_model is not None and not native_catalog_version_supported(
+        harness, version
+    ):
+        raise AgentProviderError("Unsupported native catalog CLI version")
     if (
         selected.profile.codex_service is not None
         and version != native_agent_qualified_service_version("codex")

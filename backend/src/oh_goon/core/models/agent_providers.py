@@ -469,6 +469,9 @@ class CodexServiceConnection(ImmutableModel):
         return value
 
 
+NATIVE_FREE_MODEL = re.compile(r"opencode/[a-z0-9][a-z0-9.-]{0,100}-free")
+
+
 class NativeAgentProfile(ImmutableModel):
     """Existing backend and resource policy selected for one native workload."""
 
@@ -481,14 +484,47 @@ class NativeAgentProfile(ImmutableModel):
     timeout_seconds: float = Field(default=7200.0, gt=0, le=21600, allow_inf_nan=False, strict=True)
     resources: CicdResourcePolicy = Field(default_factory=CicdResourcePolicy)
     inference_profile: str | None = None
+    native_model: str | None = Field(
+        default=None,
+        pattern=rf"^(default|{NATIVE_FREE_MODEL.pattern})$",
+        exclude_if=lambda value: value is None,
+    )
     pi_rpc: bool = Field(default=False, exclude_if=lambda value: value is False)
     codex_login: CodexLoginConnection | None = None
     codex_service: CodexServiceConnection | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
+    @property
+    def native_model_selection(self) -> Literal["harness_default", "explicit"] | None:
+        if self.native_model is None:
+            return None
+        return "harness_default" if self.native_model == "default" else "explicit"
+
+    @property
+    def connection_mode(self) -> str:
+        if self.native_model is not None:
+            return "native"
+        if self.codex_service is not None:
+            return "codex-service"
+        if self.codex_login is not None:
+            return "codex-login"
+        return "managed" if self.inference_profile else "unconfigured"
+
     @model_validator(mode="after")
     def native_login_boundary(self) -> NativeAgentProfile:
+        if self.native_model is not None and (
+            self.backend != "bubblewrap"
+            or self.sandbox_owner != "harness"
+            or self.allowed_agents not in {("opencode",), ("pi",)}
+            or self.inference_profile is not None
+            or self.codex_login is not None
+            or self.codex_service is not None
+            or self.pi_rpc
+        ):
+            raise ValueError(
+                "Native catalog execution requires its own protected profile without a managed connection"
+            )
         if self.pi_rpc and (
             self.backend != "bubblewrap"
             or self.allowed_agents != ("pi",)
@@ -719,6 +755,8 @@ class ResolvedNativeAgent:
 
     @property
     def disclosure_recipients(self) -> tuple[str, ...]:
+        if self.profile.native_model is not None:
+            return (self.profile.native_model.partition("/")[0],)
         if self.profile.codex_login is not None or self.profile.codex_service is not None:
             return ("codex",)
         return (self.connection.provider_name,) if self.connection is not None else ()

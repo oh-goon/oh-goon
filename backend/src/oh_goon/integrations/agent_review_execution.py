@@ -195,14 +195,17 @@ def _prompt_member(member: FrozenSourceMember, *, prefix: str, remaining: int) -
 class _ProviderPrompt:
     """Accumulate compact UTF-8 prompt JSON within its enclosing byte budget."""
 
-    def __init__(self, remaining: int) -> None:
+    def __init__(self, remaining: int, *, nested: bool) -> None:
         self.remaining = remaining
+        self.nested = nested
         self.parts: list[str] = []
 
     def append(self, fragment: str) -> None:
         # The outer request stores this UTF-8 JSON as a string. Every quote and
         # backslash needs one extra byte in the outer encoding.
-        size = len(fragment.encode("utf-8")) + fragment.count('"') + fragment.count("\\")
+        size = len(fragment.encode("utf-8"))
+        if self.nested:
+            size += fragment.count('"') + fragment.count("\\")
         if size > self.remaining:
             raise FleetPlanInvalid(_REQUEST_BUDGET_ERROR)
         self.remaining -= size
@@ -241,18 +244,10 @@ def provider_agent_request(
     repository_evidence: str,
 ) -> dict[str, Any]:
     """Use the complete captured closure; oversize input fails rather than truncating it."""
-    from oh_goon.core.models.agent_review import decode_agent_record, review_scope
-
     if not isinstance(step.workload, ResolvedProviderAgentWorkload):
         raise FleetPlanInvalid("provider Agent lacks its frozen connection")
     if type(repository_evidence) is not str or not repository_evidence.strip():
         raise FleetPlanInvalid("provider Agent requires initial Hashmarks repository evidence")
-    identity = {
-        "reviewer": step.step_id,
-        "candidate_identity": handoff.source.repository.content_identity,
-        "scope_identity": review_scope(handoff),
-        "skill_identity": handoff.source.skill.content_identity,
-    }
     request: dict[str, Any] = {
         "connection": step.workload.connection.model_dump(mode="json"),
         "messages": [
@@ -273,7 +268,30 @@ def provider_agent_request(
         remaining -= len(fragment.encode("utf-8"))
         if remaining < 0:
             raise FleetPlanInvalid(_REQUEST_BUDGET_ERROR)
-    prompt = _ProviderPrompt(remaining)
+    request["messages"][1]["content"] = captured_phase_prompt(
+        step, handoff, repository_evidence, remaining, nested=True
+    )
+    return request
+
+
+def captured_phase_prompt(
+    step: ResolvedAgentStep,
+    handoff: FrozenAgentStepHandoff,
+    repository_evidence: str,
+    remaining: int,
+    *,
+    nested: bool,
+) -> str:
+    """Deliver the same complete frozen members to every tool-free phase."""
+    from oh_goon.core.models.agent_review import decode_agent_record, review_scope
+
+    identity = {
+        "reviewer": step.step_id,
+        "candidate_identity": handoff.source.repository.content_identity,
+        "scope_identity": review_scope(handoff),
+        "skill_identity": handoff.source.skill.content_identity,
+    }
+    prompt = _ProviderPrompt(remaining, nested=nested)
     prompt.append('{"repository_evidence":')
     prompt.append_string(repository_evidence)
     prompt.append(',"identity":')
@@ -287,8 +305,7 @@ def provider_agent_request(
     prompt.append(',"context":')
     prompt.append_json(decode_agent_record(step.review_context or "{}"))
     prompt.append("}")
-    request["messages"][1]["content"] = "".join(prompt.parts)
-    return request
+    return "".join(prompt.parts)
 
 
 def goal_planner(step: ResolvedAgentStep) -> bool:

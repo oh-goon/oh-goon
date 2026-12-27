@@ -1,4 +1,4 @@
-// OPENAPI_SHA256: 1bae080ed2711757f4676b5ccf629dee7fb9b1c52e961f2084cfcd3fea47ce02
+// OPENAPI_SHA256: 412aaa45349fe7a9b3b39d10bbee09d2715ddc41dd5fc0f8d4053d3f35bd18db
 // AUTO-GENERATED static runtime validators compiled from FastAPI/OpenAPI.
 // Component validators live in deterministic internal shards; transport consumes this facade only.
 // This file executes schema-specific checks; it does not interpret JSON Schema at runtime.

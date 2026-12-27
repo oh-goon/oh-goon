@@ -16,6 +16,7 @@ from oh_goon.core.models.agent_repair import (
     AgentRepairBudget,
     AgentRepairContext,
 )
+from oh_goon.core.models.explanation import ReasonCode
 from oh_goon.core.models.fleet_plan import ResolvedAgentStep, ResolvedCommandStep, ResolvedFleetPlan
 from oh_goon.core.models.fleet_plan_evidence import (
     CompletedPlanStepExecution,
@@ -272,6 +273,7 @@ def _detail(
         OperationAction.EXECUTE_PLAN,
         target=target,
         verdict=Verdict.FAILED if failed else Verdict.READY,
+        reason_code=ReasonCode.OPERATION_FAILED if failed else ReasonCode.READY,
         returncode=failed_exit if failed else 0,
         fleet_run_id=run.fleet_run_id,
         evidence=FleetPlanOperationEvidence(
@@ -445,6 +447,21 @@ def test_unverified_cleanup_and_unbound_attempts_cannot_gain_provider_authority(
     assert "provider_failure" not in foreign.model_dump_json()
     with pytest.raises(ValueError, match="requires an Agent attempt"):
         _detail(provider_failure=observation)
+
+
+def test_native_free_limit_explains_only_a_bound_failed_step_and_never_grants_retry():
+    from oh_goon.core.projections.run_timeline import project_run_timeline
+
+    detail = _detail(failure_kind="native_free_limit_reported", failed_exit=1)
+    tape_step = detail.game_tape.repositories[0].steps[0]
+    assert tape_step.settlement.reason == "FAILED_EXIT"
+    assert tape_step.failure is not None
+    assert tape_step.failure.reason_code == "NATIVE_REPORTED_FREE_LIMIT"
+    assert detail.feedback.diagnostic.reason == tape_step.failure.reason_code
+    assert project_run_timeline(detail, [])["steps"][0]["reason"] == tape_step.failure.reason_code
+    assert detail.feedback.diagnostic.classification == "unknown_execution"
+    assert _detail(failed_exit=1).feedback.diagnostic.reason == "FAILED_EXIT"
+    assert detail.feedback.recovery_action == _detail(failed_exit=1).feedback.recovery_action
 
 
 def test_typed_model_truncation_does_not_reclassify_plain_exit_three():

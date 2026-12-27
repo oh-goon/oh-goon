@@ -1149,3 +1149,98 @@ def test_profile_extension_preserves_catalog_relative_roots(tmp_path, monkeypatc
     assert json.loads(catalog.read_text())["native_profiles"]["opencode-managed"][
         "workspace_roots"
     ] == [first.name, str(second)]
+
+
+@pytest.mark.parametrize("harness", ["opencode", "pi"])
+def test_setup_uses_the_harness_default_without_republishing_or_freezing_an_account(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    no_runtime: None,
+    harness: str,
+) -> None:
+    from oh_goon.runtime.agent_providers import load_agent_providers, resolve_native_agent
+
+    _stub_setup_preflights(monkeypatch)
+    executable = tmp_path / harness
+    version = "opencode v2.6.7" if harness == "opencode" else "1.4.0"
+    executable.write_text(f"#!/bin/sh\necho '{version}'\n")
+    executable.chmod(0o755)
+    home = tmp_path / "home"
+    for key in (
+        "OPENCODE_CONFIG_CONTENT",
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+        "PI_CODING_AGENT_DIR",
+        "XDG_CONFIG_HOME",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    settings = home / (
+        ".opencode/opencode.json" if harness == "opencode" else ".pi/agent/settings.json"
+    )
+    settings.parent.mkdir(parents=True)
+
+    def select(model: str) -> None:
+        selection = (
+            {"model": "opencode/" + model}
+            if harness == "opencode"
+            else {"defaultProvider": "opencode", "defaultModel": model}
+        )
+        settings.write_text(json.dumps({**selection, "unrelated": "private-canary"}))
+
+    select("first-free")
+    root = tmp_path / "workspace"
+    root.mkdir()
+    catalog = tmp_path / "providers.json"
+    assert (
+        main(
+            [
+                "agent",
+                "setup",
+                harness,
+                "--executable",
+                str(executable),
+                "--workspace-root",
+                str(root),
+                "--config",
+                str(catalog),
+                "--make-default",
+                "--json",
+                "--no-input",
+            ]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert result["mode"] == "native" and result["inference_source"] == "native"
+    assert result["model"] == "opencode/first-free"
+    assert result["model_selection"] == "harness_default"
+    assert result["model_availability"] == "unverified"
+    assert not result["execution_admitted"]
+    assert "private-canary" not in catalog.read_text() and "first-free" not in catalog.read_text()
+    frozen = load_agent_providers(catalog)
+    assert not frozen.models and not frozen.providers
+
+    def resolve():
+        return resolve_native_agent(
+            frozen, None, None, workspace=root, environment={"HOME": str(home)}
+        )
+
+    first = resolve()
+    assert first.agent == harness and first.connection is None
+    assert first.disclosure_recipients == ("opencode",)
+    select("second-free")
+    assert resolve().profile.native_model == "opencode/second-free"
+    assert first.profile.native_model == "opencode/first-free"
+    select("not-paid-by-default")
+    with pytest.raises(AgentProviderError):
+        resolve()
+    assert main(["agent", "providers", "list", "--config", str(catalog), "--json"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed["native_profiles"][first.profile_name] == {
+        "mode": "native",
+        "allowed_agents": [harness],
+        "native_model": "default",
+        "model_selection": "harness_default",
+    }

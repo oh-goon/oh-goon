@@ -21838,6 +21838,18 @@
             ],
             "title": "Inference Profile"
           },
+          "native_model": {
+            "anyOf": [
+              {
+                "pattern": "^(default|opencode/[a-z0-9][a-z0-9.-]{0,100}-free)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Native Model"
+          },
           "pi_rpc": {
             "default": false,
             "title": "Pi Rpc",
@@ -27092,7 +27104,10 @@
       "PlanStepFailureKind": {
         "anyOf": [
           {
-            "const": "model_output_truncated",
+            "enum": [
+              "model_output_truncated",
+              "native_free_limit_reported"
+            ],
             "type": "string"
           },
           {

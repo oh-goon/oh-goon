@@ -13,6 +13,9 @@ oh-goon init --template agents/agentic-review-repair-loop --kind plan --output .
   --repository /absolute/path/to/registered-repository
 ```
 
+For a new draft, [configure an OpenCode or Pi review profile](../../docs/AGENT_PROVIDERS.md#opencode-and-pi-review-defaults)
+with `--make-default` to start with that harness and profile. The native
+model must be available to the isolated CLI without personal credentials.
 The initializer writes the Skill registry, local phase Skills and an
 unlocked workflow. Choose the [native selection](run.yml) or one explicit
 managed model profile, then set the check paths and write roots. Keep

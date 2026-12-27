@@ -358,7 +358,12 @@ def resolve_delivered_agent_step(
             raise FleetPlanInvalid("native phase results require read-only proposal/review effects")
         if role != "report" and native_agent.interactive:
             raise FleetPlanInvalid("native phase results require headless structured output")
-        if native_agent.profile.codex_service is not None:
+        if native_agent.profile.native_model is not None and role == "report":
+            raise FleetPlanInvalid("Native catalog selection requires a read-only campaign role")
+        if (
+            native_agent.profile.codex_service is not None
+            or native_agent.profile.native_model is not None
+        ):
             from oh_goon.integrations.fleet_plan_native_steps import (
                 require_native_agent_compatibility,
             )

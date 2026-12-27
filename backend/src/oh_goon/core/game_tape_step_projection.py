@@ -295,11 +295,18 @@ def _failure_fingerprint(
     if returncode is None:
         return None
     teardown = execution.teardown
-    effective_reason_code = (
-        f"STEP_TEARDOWN_{teardown.reason_code}"
-        if isinstance(teardown, FailedPlanStepTeardownEvidence)
-        else operation_reason_code
-    )
+    effective_reason_code = operation_reason_code
+    if isinstance(teardown, FailedPlanStepTeardownEvidence):
+        effective_reason_code = f"STEP_TEARDOWN_{teardown.reason_code}"
+    elif (
+        execution.failure_kind == "native_free_limit_reported"
+        and execution.settlement.reason == "FAILED_EXIT"
+        and execution.settlement.cleanup == "VERIFIED"
+        and operation_reason_code in (None, "OPERATION_FAILED")
+    ):
+        # Keep the physical settlement intact. All readbacks share the same
+        # bounded explanation of this exit, without parsing provider output.
+        effective_reason_code = "NATIVE_REPORTED_FREE_LIMIT"
     attempt = execution.attempts[-1] if execution.attempts else None
     stdout = attempt.stdout_evidence if attempt is not None else execution.stdout_evidence
     stderr = attempt.stderr_evidence if attempt is not None else execution.stderr_evidence

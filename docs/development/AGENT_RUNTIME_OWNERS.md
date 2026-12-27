@@ -650,6 +650,13 @@ The existing owners enforce these contracts:
   execution scratch; native service configuration remains native-owned. Native process path semantics, shebangs, model settings,
   tool behavior and configuration precedence retain their native owners.
   Model/destination conflicts fail; there is no fallback provider or profile.
+- **Native catalog review.** The provider resolver binds `native_model` once
+  for admission, using the explicit ID or the supported harness default.
+  The Step supplies the captured scope, qualified evidence and Skill through
+  the [isolated CLI](EXECUTION_SUPERVISOR.md#native-cli-review-submissions).
+  The harness owns its model protocol. A reported free-limit refusal
+  (`NATIVE_REPORTED_FREE_LIMIT`) is an observation under unknown execution.
+  It cannot authorize retry, switch providers or establish billing or acceptance.
 - **Mandatory frozen context.** For broker-managed native modes, the receiver supplies the original frozen
   task, complete selected Skill and exact qualified Hashmarks presentation to the
   existing broker. Every admitted model request receives those three inputs in a

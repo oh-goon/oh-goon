@@ -5,6 +5,8 @@ the preference is OpenCode, Pi, then Codex. An explicit selection or a profile
 limited to one harness takes precedence. Selection happens once before execution.
 Changing a harness requires a fresh admission.
 
+OpenCode and Pi setup default to their own CLI for structured review and repair.
+The CLI selects the provider from its built-in catalog and handles the request.
 A native executable, its login and an HTTP provider are separate choices.
 A managed profile uses the connection selected in the provider catalog. A
 [Codex sign-in profile](#use-an-existing-codex-sign-in) uses Codex-owned
@@ -39,7 +41,7 @@ One catalog holds separate selections:
 | `ai --profile NAME` or `agent setup --profile NAME` | A native execution policy in `native_profiles`; setup creates that entry. |
 | A native profile's `inference_profile` or setup's `--inference-profile NAME` | A managed HTTP connection in `models`, whose `provider` names an entry in `providers`. |
 | `agent providers request --model NAME` | An existing `models` entry. |
-| Setup's `--model MODEL_ID` | The actual native Codex model ID for login/service setup, or the provider model ID for `agent providers setup`. |
+| Setup's `--model MODEL_ID` | An explicit free OpenCode model ID for native OpenCode or Pi, a Codex model ID for login/service setup, or the provider model ID for `agent providers setup`. |
 
 `default_native_profile` selects only native execution; `default_model` selects
 only a managed model connection. A model profile name is not automatically a
@@ -57,7 +59,7 @@ oh-goon agent warmup --json
 It reports, for each of `codex`, `pi` and `opencode`: the executable
 (catalog definition first, then `PATH`), a bounded `--version`
 observation, configured profiles, and whether `bwrap` supports
-`--overlay-src` (required for every sandboxed native run). It also
+`--overlay-src` (overlay capability only). It also
 reports the configured defaults (`default_model` resolved to its
 provider and base URL, `default_native_profile`), per-profile auth
 *presence* — credential references (env var set, key file exists)
@@ -117,10 +119,56 @@ its qualified service version and grants when a Run is admitted. Setup retains
 the current native model/configuration contract; it does not read settings to
 guess these protected connection choices.
 
-### OpenCode model selection
+### OpenCode and Pi review defaults
 
-For a supported OpenCode global configuration, use the installed executable
-and the existing managed broker.
+Use the installed CLI for `agents/agentic-review-repair-loop`. Choose one
+profile as the default for new drafts. Run these examples independently.
+
+```sh
+oh-goon agent setup opencode --profile local-review --make-default \
+  --workspace-root /approved/repositories --no-input
+```
+
+For Pi, select the public package containing the CLI and its runtime
+resources. Keep personal configuration and session directories outside it.
+
+```sh
+oh-goon agent setup pi --profile pi-review --make-default \
+  --executable /public/pi-coding-agent/dist/bundle/cli.js \
+  --runtime-root /public/pi-coding-agent \
+  --workspace-root /approved/repositories --no-input
+```
+
+Omit `--model` to follow a supported harness default. The profile stores
+`native_model: default`. Setup checks the choice and each fresh admission
+freezes its own selection. OpenCode uses the `model` in one global configuration
+file. Pi uses `defaultProvider` and `defaultModel` in its user `settings.json`.
+Use `oh-goon agent providers list` to see the saved mode and selection
+without reading the harness account. Use `oh-goon agent warmup` to see
+which model the default currently selects. An ambiguous or unsupported
+default stops selection. To pin a free model
+instead, pass `--model opencode/<model-id-ending-in-free>` with the exact ID
+from the harness. Only the built-in `opencode/` namespace and IDs ending in
+`-free` are admitted. A model name alone cannot establish availability,
+quota or billing. Reprepare a changed workflow before a new admission.
+
+This mode reuses the model selection only. The CLI runs with an empty
+home and no tools, extensions supplied by the user, personal login or API
+key. A provider requiring a credential may refuse the request. Warmup can
+report the owner and selection offline. Authentication and availability stay
+unverified. Neither a refusal nor an empty quota selects another model.
+
+The CLI receives the captured phase scope, Skill and qualified Hashmarks
+evidence over stdin. The submission process has host networking and no
+checkout mount. Review, adjudication and proposal are read-only. Oh-Goon
+controls apply, verification, recovery and acceptance. Use a compatible
+separate profile for interactive work, general `ai` tasks or Pi RPC.
+
+### Managed OpenCode model selection
+
+Select `--mode managed` to use the broker. The connection options
+`--inference-profile`, `--api-key-env` and `--pi-rpc` also select managed
+setup when the mode is omitted. They cannot be combined with `--mode native`.
 
 ```sh
 oh-goon agent setup opencode --profile review --mode managed \
@@ -158,9 +206,8 @@ oh-goon agent setup pi --config managed-providers.json --profile company-pi \
 ```
 
 Managed setup uses the existing Bubblewrap profile and supported provider wire
-protocols, and preflights Bubblewrap `--overlay-src` support before writing
-the catalog — an old bubblewrap (e.g. 0.9.0) is refused here instead of
-failing at Run time. `codex-service` setup likewise refuses any build
+protocols. Setup checks for Bubblewrap. Execution admission tests the actual
+mounts and runtime. `codex-service` setup likewise refuses any build
 other than the qualified `codex-cli 0.164.0`. `--runtime-root` explicitly selects public runtime dependencies when
 needed. Omit `--executable` to reuse the catalog's selection or native PATH lookup.
 Existing native definitions are reused without replacement; select a new profile
@@ -191,8 +238,7 @@ text or imply qualification from an installed executable.
 
 Compatibility disposition: retain `NATIVE-CLI-SELECTION` and
 `CODEX-SERVICE-PROTOCOL` from the [harness inventory](development/AGENT_HARNESS_COMPATIBILITY.md).
-Setup delegates selection to those owners; native argument, session, tool,
-terminal and settlement mappings are unchanged. Their installed qualifications
+The inventory distinguishes CLI review from managed inference and service transports. Their installed qualifications
 do not transfer to a newly authored profile.
 
 ## Run a native coding agent
@@ -213,7 +259,8 @@ oh-goon ai --agent pi --config managed-providers.json --profile company-pi --pro
 the built-in `isolated-managed` profile uses the catalog's default managed
 model. An explicit `--agent` must be allowed by the selected profile.
 Pi session and candidate operations require Pi. New native workflow drafts
-select OpenCode with `isolated-managed`. Existing workflows keep their
+use the saved default profile and its preferred allowed harness. With no
+saved selection, drafts show OpenCode and `isolated-managed`. Existing workflows keep their
 explicit choices. A failed request never selects a different recipient.
 
 For a read-only review, use an explicitly configured managed review profile and

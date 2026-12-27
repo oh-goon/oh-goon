@@ -693,3 +693,36 @@ def test_implementation_draft_requires_authorized_scope_for_the_single_writer(tm
     assert "write_roots" not in request["repair"]
     assert "repair.write_roots" in result.required_fields
     assert request["agent"]["implementation"] == "opencode"
+
+
+def test_review_draft_keeps_the_operator_selected_native_harness_without_account_discovery(
+    tmp_path, monkeypatch
+):
+    import json
+
+    import yaml
+
+    catalog = tmp_path / "providers.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "default_native_profile": "pi-review",
+                "native_profiles": {
+                    "pi-review": {
+                        "backend": "bubblewrap",
+                        "allowed_agents": ["pi"],
+                        "native_model": "default",
+                    }
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("OH_GOON_PROVIDERS_FILE", str(catalog))
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "absent"))
+    result = initialize_draft(
+        "agents/agentic-review-repair-loop", tmp_path / "selected", kind="plan"
+    )
+    agent = yaml.safe_load(result.path.read_text())["agent"]
+    assert (agent["implementation"], agent["profile"]) == ("pi", "pi-review")
+    assert "model_profile" not in agent
+    assert not (result.path.parent / "goon.lock").exists()
