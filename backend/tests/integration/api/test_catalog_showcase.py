@@ -445,7 +445,7 @@ def test_guided_empty_denied_and_private_validation_states(catalog_case: Catalog
     assert not case.runtime.runs.history().items
 
 
-def test_navigation_profile_preserves_native_bounds_and_unreported_capabilities(
+def test_navigation_profile_preserves_native_bounds_and_capability_limits(
     catalog_case: CatalogCase,
 ) -> None:
     case = catalog_case
@@ -466,9 +466,11 @@ def test_navigation_profile_preserves_native_bounds_and_unreported_capabilities(
     frontend = _navigation_profile(case, path="web")
     target = frontend["targets"][0]
     assert target["target"].startswith("web/client.ts::")
-    assert target["language"] is None
-    assert target["call_analysis"] is None
-    assert frontend["coverage"] is None
+    native_frontend = frontend["technical_evidence"]["profile"]
+    original = native_frontend["targets"][0]
+    assert target["language"] == original["language"] == "typescript"
+    assert target["call_analysis"] == original["coverage"]["call_analysis"] == "unavailable"
+    assert frontend["coverage"] == native_frontend["coverage"]
     assert target["verification_paths"] == []
     assert frontend["negative_evidence_admissible"] is False
     assert not (case.repository / ".hashmarks").exists()

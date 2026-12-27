@@ -66,7 +66,7 @@ def test_native_profiles_bind_scope_symbols_and_preserve_source(
     assert before == {path.name: path.read_bytes() for path in root.iterdir()}
 
 
-def test_typescript_preserves_unreported_capabilities_and_unknown_negative_evidence(
+def test_typescript_preserves_native_capability_limits_and_unknown_negative_evidence(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "repo"
@@ -78,9 +78,10 @@ def test_typescript_preserves_unreported_capabilities_and_unknown_negative_evide
     assert profile["selection"]["limit"] == 8
     assert [row["target"] for row in profile["targets"]] == ["view.ts::render"]
     assert profile["targets"][0]["dimensions"]["verifier_file_count"] == 0
-    # These are absent from this released packet; the consumer supplies no inferred capability.
-    assert "language" not in profile["targets"][0]
-    assert "call_analysis" not in profile["targets"][0]["coverage"]
+    target = profile["targets"][0]
+    assert target["language"] == "typescript"
+    assert target["coverage"]["call_analysis"] == "unavailable"
+    assert profile["coverage"]["languages"][0]["builtin_call_extraction"] == "not-emitted"
     assert profile["negative_evidence_admissible"] is False
     assert observed["presentation"] == present_repository_evidence(profile, format="compact")
 

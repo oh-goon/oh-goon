@@ -10,6 +10,7 @@ import pytest
 from hashmarks import CodeMap
 
 from oh_goon.integrations.hashmarks import nominate_changed_verification
+from oh_goon.integrations.hashmarks.repository_scope import repository_evidence_scope
 
 
 @pytest.fixture
@@ -229,8 +230,9 @@ def test_public_nominations_keep_native_bounded_verifiers_and_residual_qualifica
             f"from sample.feature import answer\ndef test_{suffix}():\n    assert answer() == 42\n",
             encoding="utf-8",
         )
-    with CodeMap(nested_repository) as native:
-        expected = cast(dict[str, Any], native.verification.changed_set((source,), limit=2))
+    # The producer binds its generation to the admitted visibility policy.
+    with repository_evidence_scope(nested_repository) as scope:
+        expected = cast(dict[str, Any], scope.native.verification.changed_set((source,), limit=2))
     assert expected["truncated"] is True
     assert expected["changes"][0]["consumer_scope"]["omitted_reference_candidates"] > 0
     packet = nominate_changed_verification(nested_repository, (source,))
@@ -283,8 +285,8 @@ def test_changed_verifier_keeps_its_own_nomination_when_consumers_fill_the_packe
     )
 
     # A required policy check for this same file shares the one direct lookup.
-    with CodeMap(nested_repository) as native, monkeypatch.context() as patch:
-        observed = Mock(wraps=native, workspace=native.workspace)
+    with repository_evidence_scope(nested_repository) as scope, monkeypatch.context() as patch:
+        observed = Mock(wraps=scope.native, workspace=scope.native.workspace)
         patch.setattr("hashmarks.CodeMap", lambda *_args, **_kwargs: nullcontext(observed))
         overlap = nominate_changed_verification(nested_repository, (shared,), required=(shared,))
         observed.verification.nomination.assert_called_once_with(shared)
@@ -294,8 +296,8 @@ def test_changed_verifier_keeps_its_own_nomination_when_consumers_fill_the_packe
     # A valid nomination from before an edit cannot qualify the new source.
     member = nested_repository / shared
     member.write_text(member.read_text().replace("17", "18"))
-    with CodeMap(nested_repository) as native:
-        observed = Mock(wraps=native, workspace=native.workspace)
+    with repository_evidence_scope(nested_repository) as scope:
+        observed = Mock(wraps=scope.native, workspace=scope.native.workspace)
         observed.verification.nomination.return_value = own
         monkeypatch.setattr("hashmarks.CodeMap", lambda *_args, **_kwargs: nullcontext(observed))
         with pytest.raises(ValueError, match="changed verifier nomination"):
