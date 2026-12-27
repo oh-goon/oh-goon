@@ -3,16 +3,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import signal
 import sys
-import threading
 import time
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import nullcontext
 from contextvars import ContextVar
 from pathlib import Path
-from types import FrameType
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from oh_goon.application import ApplicationRuntime
 from oh_goon.cli_agent_providers import agent_connection_from_args
@@ -24,7 +21,7 @@ from oh_goon.cli_plan_run_readback import (
     run_plan_readback,
 )
 from oh_goon.cli_plan_summary import captured_workflow_summary
-from oh_goon.cli_result import CliTermination
+from oh_goon.cli_result import CliTermination, default_cli_signals
 from oh_goon.core.errors import FleetDomainError, FleetPlanInvalid, StateConflict
 from oh_goon.core.models.agent_goal import AgentGoalPolicy
 from oh_goon.core.models.agent_providers import AgentConnection, ResolvedNativeAgent
@@ -215,34 +212,8 @@ def _run_result(
     }
 
 
-def _request_cli_run_termination(_signum: int, _frame: FrameType | None) -> None:
-    raise CliTermination
-
-
-@contextmanager
-def _waited_run_sigterm(wait: bool) -> Generator[None, None, None]:
-    # Embedding threads and explicit caller signal handlers retain their native
-    # authority. Only the ordinary executable's default or inherited-ignored
-    # SIGINT/SIGTERM are adapted; supervisors such as `uv run` leave SIGINT
-    # ignored in children, which would silently defeat Ctrl-C cancellation.
-    if not wait or threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    previous: dict[signal.Signals, Any] = {}
-    for number in (signal.SIGTERM, signal.SIGINT):
-        current = signal.getsignal(number)
-        if current in (signal.SIG_DFL, signal.SIG_IGN):
-            previous[number] = signal.signal(number, _request_cli_run_termination)
-    try:
-        yield
-    finally:
-        for number, handler in previous.items():
-            if signal.getsignal(number) is _request_cli_run_termination:
-                signal.signal(number, handler)
-
-
 def _run(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
-    with _waited_run_sigterm(args.wait):
+    with default_cli_signals(waited_run=True) if args.wait else nullcontext():
         return _run_selected(runtime, args)
 
 

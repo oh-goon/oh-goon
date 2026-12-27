@@ -86,6 +86,8 @@ def test_warmup_lists_catalog_profiles_without_admitting(
             "inference_profile": "glimmer",
             "auth": {
                 "kind": "inference",
+                "owner": "managed_provider",
+                "authentication": "unverified",
                 "model": "glimmer",
                 "credential": {"kind": "none", "reference": None, "present": True},
             },

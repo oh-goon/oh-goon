@@ -141,3 +141,22 @@ def test_later_explicit_caller_handler_is_not_overwritten(capsys):
         capsys.readouterr()
     finally:
         signal.signal(signal.SIGTERM, original)
+
+
+@pytest.mark.parametrize("inherited", [signal.SIG_DFL, signal.SIG_IGN])
+def test_waited_interrupt_keeps_ctrl_c_status_and_restores_inherited_policy(capsys, inherited):
+    def interrupt(_run_id):
+        signal.raise_signal(signal.SIGINT)
+        pytest.fail("A waited Run did not receive Ctrl-C")
+
+    runtime = cast(
+        ApplicationRuntime,
+        SimpleNamespace(plans=SimpleNamespace(require_cli_plan_preparation=interrupt)),
+    )
+    original = signal.signal(signal.SIGINT, inherited)
+    try:
+        assert _run(runtime, _args()) == 130
+        assert signal.getsignal(signal.SIGINT) is inherited
+        assert json.loads(capsys.readouterr().out)["status"] == "interrupted"
+    finally:
+        signal.signal(signal.SIGINT, original)

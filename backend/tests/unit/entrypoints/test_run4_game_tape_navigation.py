@@ -45,6 +45,10 @@ class _Tape:
         step = SimpleNamespace(
             reason="Recorded native failure",
             step_execution_id="step-run-a",
+            started_at=None,
+            exit_code=7,
+            attempt_count=1,
+            review_verdict=None,
             step_id="verify",
             order=2,
             status=SimpleNamespace(value="FAILED"),
@@ -65,6 +69,10 @@ class _Tape:
         untouched = SimpleNamespace(
             reason=None,
             step_execution_id="step-run-b",
+            started_at=None,
+            exit_code=None,
+            attempt_count=0,
+            review_verdict=None,
             step_id="package",
             order=3,
             status=SimpleNamespace(value="NOT_RUN"),

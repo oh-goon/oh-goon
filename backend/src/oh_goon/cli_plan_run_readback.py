@@ -45,6 +45,7 @@ from oh_goon.core.models.run_admission import (
 )
 from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.projections.run_handoff import (
+    failed_run_steps,
     recorded_run_lineage,
     run_handoff_projection,
 )
@@ -258,17 +259,13 @@ def print_run_completion(detail: FleetRunDetail) -> None:
     if tape.why_not is not None:
         print(f"Failure: {tape.why_not.code}: {tape.why_not.message}")
         print(f"Next action: {tape.why_not.safe_next_action}")
-    # Same durable failure facts as the JSON projection: failed and
-    # cancelled steps with recorded exit codes and reason codes.
-    failed = run_handoff_projection(detail)["failed_steps"]
-    for failed_step in islice(failed, 8):
-        exit_code = (
-            f" (exit {failed_step['exit_code']})" if failed_step["exit_code"] is not None else ""
-        )
-        print(f"Failed Step: {failed_step['step_id']}{exit_code}")
-        if failed_step["reason"] is not None:
-            print(f"  Recorded reason: {failed_step['reason']}")
-    if len(failed) > 8:
+    failed = failed_run_steps(tape)
+    for repository, step in islice(failed, 8):
+        exit_code = f" (exit {step.exit_code})" if step.exit_code is not None else ""
+        print(f"Failed Step: {repository.repository.name}/{step.step_id}{exit_code}")
+        if step.reason is not None:
+            print(f"  Recorded reason: {step.reason}")
+    if next(failed, None) is not None:
         print("More failed Steps are recorded; inspect the Run below.")
     _print_completion_outputs(tape, fleet_run_id=detail.run.fleet_run_id)
     for label, command in (
@@ -747,9 +744,9 @@ def _print_log_batch(batch: GameTapeLiveOutputBatch) -> None:
 def _explain(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     """Explain one original read cut, preserving settlement and unknown evidence."""
     detail = runtime.runs.get(args.fleet_run_id)
-    result = run_handoff_projection(detail)
-    result["schema"] = "oh-goon.run-explanation/v1"
     if args.as_json:
+        result = run_handoff_projection(detail)
+        result["schema"] = "oh-goon.run-explanation/v1"
         _print_json(result)
     else:
         print(f"Fleet Run ID: {detail.run.fleet_run_id}")
@@ -805,21 +802,21 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     # stable execution IDs and already projected reason/why/evidence. Do not
     # reconstruct status, progress, or failure links from events.
     tape = runtime.runs.get(args.fleet_run_id).game_tape
-    result = {
-        "schema": "oh-goon.plan-run-steps/v1",
-        "fleet_run_id": tape.fleet_run_id,
-        "issue_focus": [focus.model_dump(mode="json") for focus in tape.issue_focus],
-        "repositories": [
-            {
-                "repository_execution_id": repo.repository_execution_id,
-                "repository": repo.repository.model_dump(mode="json"),
-                "status": repo.status.value,
-                "steps": [step.model_dump(mode="json") for step in repo.steps],
-            }
-            for repo in tape.repositories
-        ],
-    }
     if args.as_json:
+        result = {
+            "schema": "oh-goon.plan-run-steps/v1",
+            "fleet_run_id": tape.fleet_run_id,
+            "issue_focus": [focus.model_dump(mode="json") for focus in tape.issue_focus],
+            "repositories": [
+                {
+                    "repository_execution_id": repo.repository_execution_id,
+                    "repository": repo.repository.model_dump(mode="json"),
+                    "status": repo.status.value,
+                    "steps": [step.model_dump(mode="json") for step in repo.steps],
+                }
+                for repo in tape.repositories
+            ],
+        }
         _print_json(result)
     else:
         from datetime import UTC, datetime

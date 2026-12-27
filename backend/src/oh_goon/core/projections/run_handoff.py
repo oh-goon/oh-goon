@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 from oh_goon.core.errors import FleetPlanInvalid
-from oh_goon.core.models.game_tape import GameTape, GameTapeStepExecution
+from oh_goon.core.models.game_tape import (
+    GameTape,
+    GameTapeRepositoryExecution,
+    GameTapeStepExecution,
+)
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_admission import (
     FleetExecutionAdmission,
@@ -184,6 +189,16 @@ def _readback_references(fleet_run_id: str) -> dict[str, dict[str, object]]:
     return views
 
 
+def failed_run_steps(
+    tape: GameTape,
+) -> Iterator[tuple[GameTapeRepositoryExecution, GameTapeStepExecution]]:
+    """Retain the original repository and Step for each recorded failure or cancellation."""
+    for repository in tape.repositories:
+        for step in repository.steps:
+            if step.status.value in {"FAILED", "CANCELLED"}:
+                yield repository, step
+
+
 def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
     """Project ONE supplied canonical read cut; retain uncertainty and omission facts."""
     tape = detail.game_tape
@@ -223,9 +238,7 @@ def run_handoff_projection(detail: FleetRunDetail) -> dict[str, Any]:
                 "exit_code": step.exit_code,
                 "reason": (step.failure.reason_code if step.failure is not None else None),
             }
-            for repository in tape.repositories
-            for step in repository.steps
-            if step.status.value in {"FAILED", "CANCELLED"}
+            for _, step in failed_run_steps(tape)
         ],
         "enforcer_receipt_available": tape.enforcer_receipt_available,
         "observability": tape.observability.model_dump(mode="json"),
