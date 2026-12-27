@@ -1255,8 +1255,8 @@ Run each controller in a fresh process and scope with `OH_GOON_TEST_CPUS=2` thro
 [`development_test_resources.sh`](../../scripts/development_test_resources.sh).
 Check the effective quota and membership. Keep the synthetic provider
 outside the measured scope. Resolve each selection with the review role.
-Use the same [Fleet service](../../backend/src/oh_goon/services/fleet_plans.py)
-and original claimed worker for all Runs, as in the [read-only test][pis-D].
+Submit each Run through the same [Fleet service](../../backend/src/oh_goon/services/fleet_plans.py)
+with a fresh claimed worker, as in the [read-only test][pis-D].
 The public `ai --review` command requires a fresh session and cannot
 reproduce all three conditions.
 
@@ -1309,7 +1309,9 @@ observation.
 
 #### Regression controls
 
-Hold production code at [the merged #337 source](https://github.com/oh-goon/oh-goon/commit/612b2550a140e9f35ae9c6b9ffc28f38178018ed).
+Use [the merged #372 revision](https://github.com/oh-goon/oh-goon/commit/d836d2373e81d7847f9a402bf748e9a477868894)
+and its committed backend lock for both test sets. Keep the production
+code and dependencies fixed when substituting earlier tests.
 In a disposable copy compare the [command input][pis-I], [RPC control][pis-R]
 and [installed duplex][pis-Q] tests from [before managed session intent](https://github.com/oh-goon/oh-goon/commit/4d1541d7abef8ab3e059c6c5131c83ab58843f2f)
 with the current cases. Include the current [storage][pis-S] and
