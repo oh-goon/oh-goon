@@ -50,6 +50,11 @@ broker for explicit managed connections. A refusal never changes modes.
 The [isolation tests](../../backend/tests/unit/integrations/test_native_plan_isolation.py)
 cover the exact command, mounts and environment required for submission.
 
+**Remove** the host `/usr/bin/node` assumption for native Pi. Resolve Node
+through the operator’s `PATH` and transport its executable identity to
+Bubblewrap. The [process proof](../../backend/tests/dependency_complete/test_fleet_plan_native_steps.py)
+uses a dedicated toolchain directory. The receiver refuses changed binaries.
+
 **Retain** structured free-limit reporting for OpenCode 2.6.7. A live
 review-only continuation retained the original successful implementation
 and verification and stopped when both approved models refused. A separate

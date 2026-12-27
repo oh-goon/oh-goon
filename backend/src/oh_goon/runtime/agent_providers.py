@@ -257,8 +257,18 @@ def _native_cli_state(
                     metadata.st_mtime_ns,
                 )
             )
+    node_runtime = None
+    if harness == "pi" and environment.get("PATH"):
+        program = shutil.which("node", path=environment["PATH"])
+        if program is not None:
+            node = _existing_native_path(program, directory=False)
+            if workspace is not None and node.is_relative_to(workspace):
+                raise AgentProviderError("Pi's Node runtime cannot come from the target workspace")
+            node_runtime = (str(node), native_executable_sha256(node))
     return NativeCLIState(
-        configuration=tuple(files), account=str(account) if account.exists() else None
+        configuration=tuple(files),
+        account=str(account) if account.exists() else None,
+        node_runtime=node_runtime,
     )
 
 

@@ -132,6 +132,9 @@ oh-goon agent setup opencode --profile local-review --make-default \
 
 For Pi, select the public package containing the CLI and its runtime
 resources. Keep personal configuration and session directories outside it.
+The resolver binds Node from the caller’s `PATH` at admission. The worker
+verifies the selected executable and mounts it at the CLI’s interpreter
+path. A Node installation under the target workspace is ineligible.
 
 ```sh
 oh-goon agent setup pi --profile pi-review --make-default \

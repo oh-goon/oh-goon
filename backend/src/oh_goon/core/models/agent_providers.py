@@ -479,6 +479,9 @@ class NativeCLIState(ImmutableModel):
 
     configuration: tuple[tuple[str, int, int, int, int], ...] = Field(default=(), max_length=3)
     account: str | None = Field(default=None, max_length=4096)
+    node_runtime: tuple[str, str] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class NativeAgentProfile(ImmutableModel):

@@ -550,11 +550,11 @@ class BubblewrapProcessIsolation:
             request.require_catalog_submission()
             verify_native_agent_executable(request.catalog_agent)
             installation = request.read_only_mounts[0].source
-            if (
-                installation.is_relative_to(request.workspace)
-                or request.workspace.is_relative_to(installation)
-                or not Path(request.argv[0]).resolve(strict=True).is_relative_to(installation)
-            ):
+            if any(
+                m.source.is_relative_to(request.workspace)
+                or request.workspace.is_relative_to(m.source)
+                for m in request.read_only_mounts
+            ) or not Path(request.argv[0]).resolve(strict=True).is_relative_to(installation):
                 raise FleetPlanInvalid("The native executable must be outside the repository")
         elif request.host_network:
             raise FleetPlanInvalid(
@@ -1018,7 +1018,7 @@ class BubblewrapProcessIsolation:
                 if request.catalog_agent is not None:
                     # The native program receives stdin, not a mounted checkout,
                     # configuration directory, credential store or inference proxy.
-                    (installation,) = request.read_only_mounts
+                    installation = request.read_only_mounts[0]
                     program = str(
                         installation.target / Path(request.argv[0]).relative_to(installation.source)
                     )
@@ -1026,10 +1026,7 @@ class BubblewrapProcessIsolation:
                     if request.catalog_agent.agent == "pi":
                         if Path("/usr/share/nodejs").is_dir():
                             args.extend(("--ro-bind", "/usr/share/nodejs", "/usr/share/nodejs"))
-                        for binary in ("/usr/bin/env", "/usr/bin/node"):
-                            args.extend(
-                                ("--ro-bind", str(Path(binary).resolve(strict=True)), binary)
-                            )
+                        args.extend(("--ro-bind", "/usr/bin/env", "/usr/bin/env"))
                     for runtime_path in (
                         "/usr/lib",
                         "/lib",

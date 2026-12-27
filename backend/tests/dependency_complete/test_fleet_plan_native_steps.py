@@ -336,6 +336,31 @@ steps:
         connection=None if catalog else connection,
         backend_configuration_id=backend.configuration_identity() if backend is not None else None,
     )
+    if catalog:
+        from oh_goon.runtime.agent_providers import resolve_native_agent
+
+        # Use the same selection as the worker even when Node is installed
+        # only in a toolchain directory on PATH.
+        node = shutil.which("node")
+        assert node, "Pi's native process proof requires Node on PATH"
+        toolchain = tmp_path / "toolchain"
+        toolchain.mkdir()
+        (toolchain / "node").symlink_to(Path(node).resolve())
+        selected = replace(
+            resolve_native_agent(
+                AgentProvidersConfig(
+                    native_agents={"pi": selected.definition},
+                    native_profiles={"test": selected.profile},
+                ),
+                "pi",
+                "test",
+                workspace=repository,
+                environment={"HOME": str(tmp_path / "operator"), "PATH": str(toolchain)},
+            ),
+            backend_configuration_id=selected.backend_configuration_id,
+        )
+        assert selected.cli_state is not None and selected.cli_state.node_runtime is not None
+        assert selected.cli_state.node_runtime[0] == str(Path(node).resolve())
     role: AgentResultRole = pi_role or ("review" if read_only else "report")
     step = resolve_delivered_agent_step(handoff, native_agent=selected, role=role)
     packet = handoff.encode_prework_delivery()
@@ -509,8 +534,6 @@ def test_native_catalog_uses_only_captured_stdin_and_requires_a_tool_free_review
     model_transport: list[dict[str, Any]],
     tool_activity: bool,
 ) -> None:
-    if not Path("/usr/bin/node").is_file():
-        pytest.skip("Pi public runtime requires Node")
     repository, _, step, runtime = _case(
         tmp_path,
         mode="review",

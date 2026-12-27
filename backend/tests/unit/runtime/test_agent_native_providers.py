@@ -879,3 +879,39 @@ def test_approved_native_review_keeps_the_builtin_provider_and_actual_model_ids(
     else:
         with pytest.raises(AgentProviderError):
             require_native_review_catalog(native, ("opencode/second-free",))
+
+
+def test_native_pi_binds_the_selected_node_and_rejects_replacement(tmp_path: Path) -> None:
+    tools = tmp_path / "toolchain"
+    repo = tmp_path / "repo"
+    tools.mkdir()
+    repo.mkdir()
+    executable(tools / "pi")
+    node = executable(tools / "node")
+    catalog = AgentProvidersConfig(
+        native_profiles={
+            "selected": NativeAgentProfile(
+                backend="bubblewrap", allowed_agents=("pi",), native_model="fixture/model"
+            )
+        }
+    )
+    env = {"PATH": str(tools), "HOME": str(tmp_path / "operator")}
+    selected = resolve_native_agent(catalog, "pi", "selected", workspace=repo, environment=env)
+    assert selected.cli_state is not None
+    assert selected.cli_state.node_runtime == (
+        str(node),
+        hashlib.sha256(node.read_bytes()).hexdigest(),
+    )
+    verify_native_agent_executable(selected)
+    node.write_bytes(b"#!/bin/sh\nexit 12\n")
+    with pytest.raises(AgentProviderError, match="resolved identity"):
+        verify_native_agent_executable(selected)
+    executable(repo / "node")
+    with pytest.raises(AgentProviderError, match="workspace"):
+        resolve_native_agent(
+            catalog,
+            "pi",
+            "selected",
+            workspace=repo,
+            environment={**env, "PATH": os.pathsep.join((str(repo), str(tools)))},
+        )

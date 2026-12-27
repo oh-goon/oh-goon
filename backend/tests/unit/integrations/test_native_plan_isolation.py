@@ -1063,7 +1063,7 @@ def test_native_catalog_egress_requires_the_exact_isolated_submission(
     harness: Literal["opencode", "pi"],
 ) -> None:
     from oh_goon.integrations.agent_native_execution import native_catalog_command
-    from oh_goon.integrations.fleet_plan_process_isolation import native_catalog_mount
+    from oh_goon.integrations.fleet_plan_process_isolation import native_catalog_mounts
 
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -1092,7 +1092,7 @@ def test_native_catalog_egress_requires_the_exact_isolated_submission(
         input_data=b"captured public input",
         host_network=True,
         catalog_agent=selected,
-        read_only_mounts=(native_catalog_mount(selected),),
+        read_only_mounts=native_catalog_mounts(selected),
     )
     assert request.argv[request.argv.index("--model") + 1] == "opencode/fixture-free"
     if harness == "opencode":
@@ -1201,7 +1201,7 @@ def test_account_isolation_rejects_workspace_overlap_and_changed_configuration_b
     agent: Literal["opencode", "pi"],
 ) -> None:
     from oh_goon.integrations.agent_native_execution import native_catalog_command
-    from oh_goon.integrations.fleet_plan_process_isolation import native_catalog_mount
+    from oh_goon.integrations.fleet_plan_process_isolation import native_catalog_mounts
     from oh_goon.runtime.agent_providers import resolve_native_agent
 
     home = tmp_path / "home"
@@ -1259,7 +1259,7 @@ def test_account_isolation_rejects_workspace_overlap_and_changed_configuration_b
         backend_configuration_id=backend.configuration_identity(),
         host_network=True,
         catalog_agent=selected,
-        read_only_mounts=(native_catalog_mount(selected),),
+        read_only_mounts=native_catalog_mounts(selected),
     )
     file.write_text('{"model":"other/replacement"}')
     with pytest.raises(FleetPlanInvalid, match="configuration changed"):

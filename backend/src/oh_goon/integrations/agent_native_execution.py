@@ -296,6 +296,10 @@ def verify_native_agent_executable(selected: ResolvedNativeAgent) -> None:
         digest = native_executable_sha256(Path(selected.definition.executable))
         if digest != selected.executable_sha256:
             raise OSError("native executable changed")
+        if selected.cli_state is not None and selected.cli_state.node_runtime is not None:
+            node, expected = selected.cli_state.node_runtime
+            if selected.agent != "pi" or native_executable_sha256(Path(node)) != expected:
+                raise OSError("Pi's selected Node runtime changed")
     except OSError:
         raise AgentProviderError(
             "Selected native executable no longer matches its resolved identity"

@@ -69,13 +69,17 @@ class StandardReadOnlyMount:
         object.__setattr__(self, "source", self.source.resolve(strict=True))
 
 
-def native_catalog_mount(selected: ResolvedNativeAgent) -> StandardReadOnlyMount:
-    """Expose the single selected public executable or its containing Pi release."""
+def native_catalog_mounts(selected: ResolvedNativeAgent) -> tuple[StandardReadOnlyMount, ...]:
+    """Expose the selected CLI release and its admission-bound interpreter only."""
     definition = selected.definition
     if not definition.executable:
         raise FleetPlanInvalid("Native catalog requires a bound executable")
     root = Path(definition.runtime_roots[0] if definition.runtime_roots else definition.executable)
-    return StandardReadOnlyMount(root, PurePosixPath("/opt/native") / selected.agent)
+    program = StandardReadOnlyMount(root, PurePosixPath("/opt/native") / selected.agent)
+    if selected.cli_state is not None and selected.cli_state.node_runtime is not None:
+        node, _digest = selected.cli_state.node_runtime
+        return program, StandardReadOnlyMount(Path(node), PurePosixPath("/usr/bin/node"))
+    return (program,)
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +149,7 @@ class StandardIsolatedProcessRequest:
             or not self.read_only_workspace
             or self.workspace_materialization is not None
             or self.backend_configuration_id != selected.backend_configuration_id
-            or self.read_only_mounts != (native_catalog_mount(selected),)
+            or self.read_only_mounts != native_catalog_mounts(selected)
             or self.broker_directory is not None
             or (self.allowed_write_roots and authority is None)
             or self.terminal is not None
@@ -492,7 +496,7 @@ class NativeProfileCommandRunner:
                 require_workspace_current=require_bound_current,
                 catalog_agent=native_agent if host_network else None,
                 catalog_write=self.repair_context if host_network and allowed_write_roots else None,
-                read_only_mounts=(native_catalog_mount(native_agent), *read_only_mounts)
+                read_only_mounts=(*native_catalog_mounts(native_agent), *read_only_mounts)
                 if host_network
                 else _combine_native_mounts(common_mounts, read_only_mounts),
                 broker_directory=broker_directory,

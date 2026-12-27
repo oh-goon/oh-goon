@@ -22041,6 +22041,27 @@
             "maxItems": 3,
             "title": "Configuration",
             "type": "array"
+          },
+          "node_runtime": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Runtime"
           }
         },
         "title": "NativeCLIState",

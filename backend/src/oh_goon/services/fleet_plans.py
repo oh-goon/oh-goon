@@ -882,7 +882,7 @@ class FleetPlanService:
         from oh_goon.integrations.fleet_plan_process_isolation import (
             NativeProfileCommandRunner,
             StandardIsolatedProcessRequest,
-            native_catalog_mount,
+            native_catalog_mounts,
             native_runtime_read_only_mounts,
         )
         from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
@@ -1012,7 +1012,7 @@ class FleetPlanService:
                                 host_network=True,
                                 read_only_workspace=True,
                                 protected_execution=True,
-                                read_only_mounts=(native_catalog_mount(selected),),
+                                read_only_mounts=native_catalog_mounts(selected),
                             )
                         )
                 except BubblewrapMountPreflightUnavailable as exc:
