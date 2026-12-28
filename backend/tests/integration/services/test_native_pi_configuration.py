@@ -33,6 +33,7 @@ from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.path_layouts import ApplicationStatePathLayout
 from oh_goon.core.vocabulary import FleetRunOutcome
 from oh_goon.integrations.hashmarks.runtime_contract import require_loaded_hashmarks_runtime
+from oh_goon.runtime.agent_providers import observe_native_version
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.journal import Journal
 from tests.fakes.native_lifetime import NativeDescendant, bind_native_descendant
@@ -744,6 +745,9 @@ def test_installed_pi_continuation_enforces_current_native_policy(
             assert prior_isolation is not None and not prior_isolation.workspace_read_only
             prior_session = prior.game_tape.pi_session
             assert prior_session is not None and prior_session.native is not None
+            assert prior_session.pi_runtime == original.pi_runtime
+            assert prior_session.pi_runtime is not None
+            assert prior_session.pi_runtime.version == observe_native_version(program, "pi")
             assert prior_session.save_verification == "pi_rpc_synced"
         finally:
             prior_runtime.shutdown(wait_for_runs=True)
@@ -858,6 +862,30 @@ def test_installed_pi_continuation_enforces_current_native_policy(
             assert database.durable_revision() == revision
             assert_no_inference()
 
+        # A different entrypoint reports the same release. Conversely, an
+        # unchanged launcher can sit over a different runtime. Neither may
+        # disclose history or allocate a writer for an unqualified reopen.
+        alternate = program.with_name("cli-runtime.js" if program.name == "cli.js" else "cli.js")
+        assert observe_native_version(alternate, "pi") == prior_session.pi_runtime.version
+        changed = tmp_path / "changed-release"
+        copied = changed / "dist/bundle"
+        shutil.copytree(
+            program.parent, copied, symlinks=True, ignore=shutil.ignore_patterns(alternate.name)
+        )
+        shutil.copyfile(program.parents[2] / "package.json", changed / "package.json")
+        (copied / alternate.name).write_text('throw new Error("unselected runtime");')
+        assert (copied / program.name).read_bytes() == program.read_bytes()
+        for candidate, root in ((alternate, public_runtime), (copied / program.name, changed)):
+            catalog.write_text(_catalog(repository, candidate, root, url))
+            refused = reopen()
+            assert refused.returncode == 2
+            refusal = json.loads(refused.stdout)
+            assert refusal["code"] == PiSessionRefusalCode.NATIVE_CONFIGURATION_MISMATCH
+            assert refusal["prior_run_id"] == prior_id
+            assert database.durable_revision() == revision
+            assert session_file.stat() == prior_file_stat
+            assert_no_inference()
+
         catalog.write_text(_catalog(repository, program, public_runtime, blocked_url))
         refused = reopen()
         assert refused.returncode == 2, (refused.stdout, refused.stderr)
@@ -929,6 +957,7 @@ def test_installed_pi_continuation_enforces_current_native_policy(
             assert evidence.persistence == "observed" and evidence.native is not None
             assert evidence.save_verification == "pi_rpc_synced"
             assert evidence.native.session_id == prior_session.native.session_id
+            assert evidence.pi_runtime == prior_session.pi_runtime
             assert evidence.native.leaf_id != prior_session.native.leaf_id
             (continued_reservation,) = (
                 event

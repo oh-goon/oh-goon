@@ -166,7 +166,7 @@ def _provider(
             )
             stages = len(requests)
             phase = min(max(stages - 1, 0), 3)
-            if continuation_result == "retry" and stages == 3:
+            if continuation_result is not None and stages >= 2:
                 phase = 1
             unrelated = _UNRELATED_TASK in privileged
             assert stages < (7 if unrelated else 6), "Unexpected broker inference"
@@ -193,9 +193,6 @@ def _provider(
                 assert task in instructions.replace(_REOPENED_SKILL, "")
                 assert seed_evidence is not None and seed_evidence not in privileged
                 assert evidence["capture_identity"] != source_digests[0]
-                assert (Path(payload["captured_repository"]) / "source.py").read_bytes() == (
-                    _REOPENED_SOURCE
-                )
                 if reopened_evidence is None:
                     reopened_evidence = packet
                 assert reopened_evidence == packet
@@ -203,9 +200,6 @@ def _provider(
                 assert _SEED_SKILL in instructions
                 if continuation_result is not None:
                     assert payload["skill_instructions"] == _SEED_SKILL
-                    assert (Path(payload["captured_repository"]) / "source.py").read_bytes() == (
-                        _SEED_SOURCE
-                    )
                     seed_evidence = packet
             if unrelated:
                 assert _UNRELATED_TASK not in requests
@@ -227,6 +221,10 @@ def _provider(
                 cross_harness_handoffs.append((handoff, json.dumps(messages)))
                 return {"role": "assistant", "content": "The separate handoff is complete."}, "stop"
             if stages == 0:
+                command = initial_tool_command or f"printf %s {shlex.quote(_PRIVATE_TOOL_OUTPUT)}"
+                if continuation_result is not None:
+                    source = Path(payload["captured_repository"]) / "source.py"
+                    command = f"cat {shlex.quote(str(source))} && {command}"
                 return (
                     {
                         "role": "assistant",
@@ -237,12 +235,7 @@ def _provider(
                                 "type": "function",
                                 "function": {
                                     "name": "bash",
-                                    "arguments": json.dumps(
-                                        {
-                                            "command": initial_tool_command
-                                            or f"printf %s {shlex.quote(_PRIVATE_TOOL_OUTPUT)}"
-                                        }
-                                    ),
+                                    "arguments": json.dumps({"command": command}),
                                 },
                             }
                         ],
@@ -254,6 +247,12 @@ def _provider(
                 for message in messages
                 if message["role"] == "tool"
             ), "Pi forgot the first Run's private native conversation"
+            if continuation_result is not None:
+                assert any(
+                    _SEED_SOURCE.decode() + _PRIVATE_TOOL_OUTPUT in _message_text(message)
+                    for message in messages
+                    if message["role"] == "tool"
+                )
             for historical_task in _TASKS[:phase]:
                 assert historical_task in users and historical_task not in privileged
             if phase > 0:
@@ -264,6 +263,33 @@ def _provider(
                     "ls",
                 }
             if phase == 1 and continuation_result is not None:
+                # Only the managed child can read its guest capture. The
+                # test provider must never interpret a guest path on the host.
+                if stages == 2:
+                    return (
+                        {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "read-current-source",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "read",
+                                        "arguments": json.dumps(
+                                            {"path": payload["captured_repository"] + "/source.py"}
+                                        ),
+                                    },
+                                }
+                            ],
+                        },
+                        "tool_calls",
+                    )
+                assert any(
+                    _REOPENED_SOURCE.decode().strip() in _message_text(message)
+                    for message in messages
+                    if message.get("tool_call_id") == "read-current-source"
+                )
                 identity = payload["identity"]
                 scope = 17 if continuation_result == "malformed" else identity["scope_identity"]
                 if continuation_result == "stale":
@@ -272,14 +298,14 @@ def _provider(
                     "schema": "oh-goon.agent-review/v1",
                     **identity,
                     "verdict": "CLEAN",
-                    "summary": _INTERRUPTED_REVIEW if stages == 2 else _RECOVERED_REVIEW,
+                    "summary": _INTERRUPTED_REVIEW if stages == 3 else _RECOVERED_REVIEW,
                     "reviewed_paths": {"complete_scope": scope},
                     "findings": [],
                 }
                 return (
                     {"role": "assistant", "content": json.dumps(review)},
                     continuation_result
-                    if stages == 2
+                    if stages == 3
                     and continuation_result not in {"malformed", "stale", "failed-exit"}
                     else "stop",
                 )
@@ -1062,26 +1088,31 @@ def _held_pi_journey(
         # Run the installed entrypoint in this same Node process. Change the
         # explicit native shutdown code only when opening the seed's saved file.
         launcher_root = tmp_path / "pi-exit-fixture"
-        launcher_root.mkdir()
-        launcher = launcher_root / "pi.mjs"
+        bundle = launcher_root / "dist/bundle"
+        shutil.copytree(
+            program.parent, bundle, symlinks=True, ignore=shutil.ignore_patterns("cli.js")
+        )
+        shutil.copyfile(program.parents[2] / "package.json", launcher_root / "package.json")
+        # Pi loads the fixed session guard with the installed extension loader.
+        shutil.copytree(
+            public_runtime / "node_modules/jiti", launcher_root / "node_modules/jiti", symlinks=True
+        )
+        launcher = bundle / "cli.js"
         launcher.write_text(
             f"""#!/usr/bin/env node
 import {{ existsSync }} from "node:fs";
-import {{ pathToFileURL }} from "node:url";
-const [node, , ...args] = process.argv;
+const args = process.argv.slice(2);
 const session = args[args.indexOf("--session") + 1];
 if (args.includes("--session") && existsSync(session)) {{
   const exit = process.exit.bind(process);
   process.exit = (status) => exit(status === 0 ? {_PI_REOPEN_EXIT_CODE} : status);
 }}
-const entry = {json.dumps(str(program))};
-process.argv = [node, entry, ...args];
-await import(pathToFileURL(entry).href);
+await import("./cli-runtime.js");
 """
         )
         launcher.chmod(0o755)
         program = launcher
-        runtime_roots.append(str(launcher_root))
+        runtime_roots = [str(launcher_root)]
     repository = tmp_path / "repository"
     repository.mkdir()
     subprocess.run(("git", "init", "-q", str(repository)), check=True, timeout=10)
@@ -2112,8 +2143,11 @@ def test_installed_pi_resumed_turn_keeps_native_and_step_results_independent(
         expected_reasons = [result] if result in {"error", "length"} else ["stop"]
         if recovering:
             expected_reasons = ["error", "stop"]
-        assert [message["stopReason"] for message in assistant_messages] == expected_reasons
-        assert _INTERRUPTED_REVIEW in _message_text(assistant_messages[0])
+        assert [message["stopReason"] for message in assistant_messages] == [
+            "toolUse",
+            *expected_reasons,
+        ]
+        assert _INTERRUPTED_REVIEW in _message_text(assistant_messages[1])
         kinds = [record["type"] for record in records]
         assert kinds.count("agent_settled") == 1
         assert kinds.index("agent_end") < kinds.index("agent_settled")
@@ -2229,7 +2263,7 @@ def test_installed_pi_resumed_turn_keeps_native_and_step_results_independent(
                 value not in fresh.stdout + fresh.stderr
                 for value in (_INTERRUPTED_REVIEW, _PRIVATE_TOOL_OUTPUT, _SECRET)
             )
-        expected_requests = [_TASKS[0], _TASKS[0], _TASKS[1]]
+        expected_requests = [_TASKS[0], _TASKS[0], _TASKS[1], _TASKS[1]]
         assert journey.requests == (
             expected_requests + [_TASKS[1]] if recovering else expected_requests
         )

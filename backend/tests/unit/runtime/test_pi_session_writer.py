@@ -32,6 +32,7 @@ from oh_goon.core.models.agent_providers import (
     NativeAgentDefinition,
     NativeAgentProfile,
     NoPersistentPiSession,
+    PiRuntimeIdentity,
     PiSessionCleanupUnverified,
     PiSessionHistoryUnqualified,
     PiSessionIntent,
@@ -122,6 +123,7 @@ def _pi_target(
     prior_run_id: str | None = None,
     *,
     executable_sha256: str = "b" * 64,
+    pi_runtime: PiRuntimeIdentity | None = None,
     following_steps: tuple[ResolvedCommandStep, ...] = (),
     role: Literal["report", "review"] = "report",
 ) -> FleetPlanTarget:
@@ -139,6 +141,7 @@ def _pi_target(
             backend="bubblewrap", allowed_agents=("pi",), inference_profile="fixture", pi_rpc=True
         ),
         executable_sha256=executable_sha256,
+        pi_runtime=pi_runtime,
         connection=connection,
         backend_configuration_id="fixture-bubblewrap",
         session=PiSessionIntent(
@@ -231,6 +234,7 @@ def _claim_attempt(
     repo_name: str = "repo",
     repository_path: Path | None = None,
     executable_sha256: str = "b" * 64,
+    pi_runtime: PiRuntimeIdentity | None = None,
     following_steps: tuple[ResolvedCommandStep, ...] = (),
     role: Literal["report", "review"] = "report",
 ) -> _ClaimedPiAttempt:
@@ -242,6 +246,7 @@ def _claim_attempt(
     target = _pi_target(
         prior_run_id,
         executable_sha256=executable_sha256,
+        pi_runtime=pi_runtime,
         following_steps=following_steps,
         role=role,
     )
@@ -855,6 +860,30 @@ def test_pi_continuation_admission_refuses_unknown_or_foreign_prior_before_work(
     assert after.revision == before.revision
     assert after.run_detail("refused") is None
     assert ExecutionCoordinator(database).active_lease() is None
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pi_reopen_requires_original_bundle_even_when_launcher_is_identical(
+    tmp_path: Path, legacy: bool
+) -> None:
+    database = LocalDatabase(tmp_path / "state.db")
+    bundle = PiRuntimeIdentity(entrypoint="cli.js", version="1.4.0", bundle_sha256="1" * 64)
+    original = _claim_attempt(database, "seed", pi_runtime=None if legacy else bundle)
+    writer = original.reserve()
+    _observe_pi_file(original, writer, sha256="a" * 64, leaf_id="original")
+    _accepted_pi_result(original)
+    reopened = LocalDatabase(database.path)
+    journal = Journal(reopened)
+    before = journal.run_events("seed")
+    assert before.pi_session is not None
+    assert before.pi_session.pi_runtime == (None if legacy else bundle)
+    replacement = bundle.model_copy(update={"bundle_sha256": "2" * 64})
+    with pytest.raises(PiSessionUnavailable, match="different native implementation") as refused:
+        _claim_attempt(reopened, "changed", prior_run_id="seed", pi_runtime=replacement)
+    assert refused.value.code == PiSessionRefusalCode.NATIVE_CONFIGURATION_MISMATCH
+    assert journal.run_events("seed") == before
+    assert journal.read_view().run_detail("changed") is None
+    assert ExecutionCoordinator(reopened).active_lease() is None
 
 
 def test_pi_busy_refusal_requires_an_active_writer_of_the_requested_lineage(tmp_path: Path) -> None:

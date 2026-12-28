@@ -22,6 +22,7 @@ from oh_goon.core.errors import PiSessionRefusalCode
 from oh_goon.core.models.agent_providers import (
     NATIVE_MODEL,
     AgentProviderError,
+    PiNativeConfigurationMismatch,
     ProviderApi,
     ResolvedNativeAgent,
     require_pi_session_execution,
@@ -34,6 +35,7 @@ from oh_goon.core.models.pi_session_storage import (
     PiSessionDirectoryPin,
     PiSessionSaveObservation,
 )
+from oh_goon.integrations.agent_pi_runtime import pi_runtime_identity
 
 OPENCODE_PACKAGES: dict[ProviderApi, str] = {
     "openai-chat-completions": "@opencode/ai/providers/openai-compatible",
@@ -296,6 +298,10 @@ def verify_native_agent_executable(selected: ResolvedNativeAgent) -> None:
         digest = native_executable_sha256(Path(selected.definition.executable))
         if digest != selected.executable_sha256:
             raise OSError("native executable changed")
+        if selected.uses_persistent_pi_session and selected.pi_runtime != pi_runtime_identity(
+            Path(selected.definition.executable), selected.definition.runtime_roots, digest
+        ):
+            raise PiNativeConfigurationMismatch("Selected Pi release bundle changed")
         if selected.cli_state is not None and selected.cli_state.node_runtime is not None:
             node, expected = selected.cli_state.node_runtime
             if selected.agent != "pi" or native_executable_sha256(Path(node)) != expected:

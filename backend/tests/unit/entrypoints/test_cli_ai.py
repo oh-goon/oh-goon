@@ -47,6 +47,7 @@ from oh_goon.integrations.fleet_plan_process_isolation import (
     StandardIsolatedProcessRequest,
 )
 from oh_goon.services.execution_lock_persistence import load_execution_lock
+from tests.factories.pi_release import pi_release
 
 
 def _catalog_reads(monkeypatch: pytest.MonkeyPatch, selected: Path) -> Mock:
@@ -1149,14 +1150,23 @@ def test_ai_exact_pi_refusal_reports_an_original_run_reference_without_private_d
     native_cli.build.assert_not_called()
 
 
+def _persistent_pi_catalog(native_cli: SimpleNamespace) -> dict[str, Any]:
+    """Keep the CLI double behind the same package boundary as managed Pi."""
+    catalog = json.loads(native_cli.config.read_text())
+    catalog["native_profiles"]["isolated"].update({"allowed_agents": ["pi"], "pi_rpc": True})
+    package = native_cli.executable.parent / "public-release"
+    program = pi_release(package)
+    catalog["native_agents"]["pi"].update(executable=str(program), runtime_roots=[str(package)])
+    return catalog
+
+
 def test_ai_pi_host_preflight_reports_native_prerequisite_without_child_detail(
     native_cli: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     private = "PRIVATE_NATIVE_PREFLIGHT_OUTPUT"
-    catalog = json.loads(native_cli.config.read_text())
-    catalog["native_profiles"]["isolated"].update({"allowed_agents": ["pi"], "pi_rpc": True})
+    catalog = _persistent_pi_catalog(native_cli)
     native_cli.config.write_text(json.dumps(catalog))
     probe = Mock(side_effect=BubblewrapMountPreflightUnavailable(private))
     monkeypatch.setattr(native_cli.backend, "execute", probe)
@@ -1329,8 +1339,7 @@ def test_configured_pi_run_refusal_consistently_reports_prior_readback(
     stage: str,
     host_preflight: bool,
 ) -> None:
-    catalog = json.loads(native_cli.config.read_text())
-    catalog["native_profiles"]["isolated"].update({"allowed_agents": ["pi"], "pi_rpc": True})
+    catalog = _persistent_pi_catalog(native_cli)
     native_cli.config.write_text(json.dumps(catalog))
     goon = native_cli.workspace / "goon.yml"
     goon.write_text(
@@ -1388,8 +1397,7 @@ def test_pi_persistent_profile_refuses_native_overrides_before_run_or_lock_publi
     selector: str,
     override: str,
 ) -> None:
-    catalog = json.loads(native_cli.config.read_text())
-    catalog["native_profiles"]["isolated"].update({"allowed_agents": ["pi"], "pi_rpc": True})
+    catalog = _persistent_pi_catalog(native_cli)
     native_cli.config.write_text(json.dumps(catalog))
     intent = PiSessionIntent.from_selector(selector)
     lock = native_run_configuration.parent / "goon.lock"

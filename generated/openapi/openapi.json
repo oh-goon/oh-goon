@@ -16223,6 +16223,16 @@
             "title": "Persistence",
             "type": "string"
           },
+          "pi_runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PiRuntimeIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "prior_run_id": {
             "anyOf": [
               {
@@ -24034,6 +24044,38 @@
           "path"
         ],
         "title": "PathMissingCondition",
+        "type": "object"
+      },
+      "PiRuntimeIdentity": {
+        "additionalProperties": false,
+        "description": "Public package metadata and content of the selected managed RPC bundle.",
+        "properties": {
+          "bundle_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Bundle Sha256",
+            "type": "string"
+          },
+          "entrypoint": {
+            "enum": [
+              "cli.js",
+              "cli-runtime.js"
+            ],
+            "title": "Entrypoint",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 80,
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entrypoint",
+          "version",
+          "bundle_sha256"
+        ],
+        "title": "PiRuntimeIdentity",
         "type": "object"
       },
       "PiSessionContinuationOrigin": {
@@ -32510,6 +32552,16 @@
             "default": false,
             "title": "Interactive",
             "type": "boolean"
+          },
+          "pi_runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PiRuntimeIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "profile": {
             "$ref": "#/components/schemas/NativeAgentProfile"

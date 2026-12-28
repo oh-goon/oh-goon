@@ -752,6 +752,14 @@ class AgentConnection(ImmutableModel):
         ).resolve(self.profile, environment=environment, file_api_key=file_api_key)
 
 
+class PiRuntimeIdentity(ImmutableModel):
+    """Public package metadata and content of the selected managed RPC bundle."""
+
+    entrypoint: Literal["cli.js", "cli-runtime.js"]
+    version: str = Field(max_length=80, pattern=r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$")
+    bundle_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedNativeAgent:
     """Resolved host facts transported unchanged to the existing execution owner."""
@@ -775,6 +783,9 @@ class ResolvedNativeAgent:
     # selection so a later re-resolution from a changed catalog is visible.
     providers_catalog_sha256: Annotated[
         str | None, Field(exclude_if=lambda value: value is None)
+    ] = None
+    pi_runtime: Annotated[
+        PiRuntimeIdentity | None, Field(exclude_if=lambda value: value is None)
     ] = None
 
     @property

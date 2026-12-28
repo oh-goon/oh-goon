@@ -1218,7 +1218,7 @@ substitute for the related Run. A named issue is a follow-up, never evidence.
 | T33 | P1 | PASS | children, startup | Stalled startup is reaped. See [delayed Pi work](#delayed-pi-work-after-cancellation) for the separate detached-child and restart proof. |
 | T34 | P1 | UNSUPPORTED | fork | Native clone cannot substitute for explicit product fork. |
 | T35 | P1 | PASS | lease, retire | Live retirement refused. Interrupted retirement converges. |
-| T36 | P1 | INCONCLUSIVE | lease, gate | Changed executable identity refuses. The two versions share a launcher hash. Full upgrade behavior remains open in [#318](https://github.com/oh-goon/oh-goon/issues/318). |
+| T36 | P1 | PASS | lease, gate, restore | Changed launcher or installed bundle refuses. See [Pi release identity](#pi-release-identity). |
 | T37 | P0 | PASS | privacy, journey, results, fresh | Synthetic private markers excluded from public history and diagnostics. |
 | T38 | P0 RPC | PASS | wire, duplex, journey | Correlated acknowledgement, native settlement and physical exit remain distinct. |
 | T39 | P0 RPC | PASS | wire, flow, duplex | Malformed and delayed controls tested separately from installed short writes and child loss. |
@@ -1261,8 +1261,8 @@ substitute for the related Run. A named issue is a follow-up, never evidence.
 | PA-T04 | P0 | PASS | paths, drift | On-branch edits invalidate certification despite unchanged native ID. |
 | PA-05 | P0 | PASS | wire, guard, busy, restore | Keep one session throughout the original turn. |
 | PA-T05 | P0 | PASS | wire, guard, gate, busy | Live mutation controls and delayed switch refuse. Absent guard withholds prompt. |
-| PA-06 | P1 | NOT_RUN | — | No transitive runtime guarantee from the entrypoint hash ([#318](https://github.com/oh-goon/oh-goon/issues/318)). |
-| PA-T06 | P1 | NOT_RUN | — | Same-launcher module substitution qualification outstanding ([#318](https://github.com/oh-goon/oh-goon/issues/318)). |
+| PA-06 | P1 | PASS | restore | Managed RPC binds the selected package manifest and JS bundle. External dependencies remain outside this result. |
+| PA-T06 | P1 | PASS | restore, lease | Same-launcher module replacement refuses before history delivery. |
 | PA-07 | P1 | NOT_RUN | — | No sustained history-growth budget ([#326](https://github.com/oh-goon/oh-goon/issues/326)). |
 | PA-T07 | P1 | NOT_RUN | — | Disk failure evidence does not measure large-history scaling ([#326](https://github.com/oh-goon/oh-goon/issues/326)). |
 | PA-08 | P0 RPC | PASS | wire, flow, duplex, journey | Exact-open RPC activates supervised stream qualification. |
@@ -1951,6 +1951,36 @@ fails the Agent Step before the verifier is started. The evidence is for
 Pi 1.3.0, managed RPC, Bubblewrap 0.11.1, and synthetic inference on native
 Linux. Explicit manual compaction through Oh-Goon remains unsupported in
 this mode. Provider-hosted history qualification remains HUG-106.
+
+### Pi release identity
+
+[Issue #318](https://github.com/oh-goon/oh-goon/issues/318) compared the public
+Linux installs of Pi 1.4.0 and 1.12.0 with Node 22.22.1 and Bubblewrap 0.11.1.
+The two `cli.js` launchers were byte-identical. Their `cli-runtime.js` files
+and reported versions differed. Before the fix a synthetic session created
+with 1.4.0 reopened on 1.12.0 and sent history to the loopback provider.
+The alternate 1.4.0 entrypoint reported the same version but had a different
+launcher digest and refused.
+
+**Retain** the exact launcher check and bind the selected release at
+[resolution and Step verification](../../backend/src/oh_goon/integrations/agent_pi_runtime.py).
+The public package manifest and regular JavaScript files in `dist/bundle`
+and its `chunks` directory contribute relative names and content digests.
+The manifest is bounded to 128 KiB and the observation to 256 files and
+64 MiB. The recorded version comes from the manifest. The test observes
+the native version separately. The [Journal](../../backend/src/oh_goon/runtime/journal_index.py)
+requires matching evidence before admitting another writer. Old launcher-only
+records retain historical readback.
+
+**PASS** for the selected managed RPC scope. Both changes now refuse before
+another provider request. The [installed configuration journey][pi-native-config-tests]
+also checks unchanged history, the original writer and successful same-bundle
+continuation. [Selection tests](../../backend/tests/unit/runtime/test_agent_native_providers.py)
+cover in-place changes to the runtime, a chunk and the manifest, missing files
+and a linked module. Remove this binding only after the installed native
+protocol supplies equivalent release identity and passes these controls.
+This is a bounded observation. It does not seal a live filesystem, attest
+the Node binary or cover external dependencies, other hosts or migration.
 
 ### Effective Pi policy after exact reopen — HUG-78
 
