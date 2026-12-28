@@ -160,7 +160,13 @@ def is_transient_source_path(
         return True
     if not TRANSIENT_RELATIVE_PATHS.isdisjoint(ancestry):
         return True
-    if any(part in TRANSIENT_DIRECTORY_NAMES for part in relative.parts):
+    # Generated Python environments use the `.venv` / `*-venv` name
+    # convention (`.venv`, `.ruff-venv`, `tools/.venv`): never authored
+    # source, and their interpreter symlinks must not fail source capture.
+    if any(
+        part in TRANSIENT_DIRECTORY_NAMES or (part.startswith(".") and part.endswith("-venv"))
+        for part in relative.parts
+    ):
         return True
     if any(part.endswith(PYTHON_DISTRIBUTION_METADATA_SUFFIXES) for part in relative.parts):
         return True

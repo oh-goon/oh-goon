@@ -268,10 +268,16 @@ def initialize_draft(key: str, output: Path, **kwargs: Any) -> InitializedRunCon
 
 
 @pytest.mark.parametrize("kind", ["plan", "goon"])
-def test_reviewer_authoring_preserves_order_companions_and_compiler_contract(tmp_path, kind):
+def test_reviewer_authoring_preserves_order_companions_and_compiler_contract(
+    tmp_path: Path, kind: Literal["plan", "goon"], monkeypatch: pytest.MonkeyPatch
+) -> None:
     import yaml
 
     from tests.factories.agent_review import agent_review_case
+
+    # Draft defaults project the operator's saved native profile; isolate
+    # the ambient providers catalog so the built-in default is observed.
+    monkeypatch.setenv("OH_GOON_PROVIDERS_FILE", str(tmp_path / "providers.json"))
 
     requested = (
         ("consumer", "local:skills/canonical-consumer-contract-review"),
@@ -366,10 +372,18 @@ def test_reviewer_authoring_refuses_other_plans_and_existing_destination(tmp_pat
 )
 @pytest.mark.parametrize("kind", ["plan", "goon"])
 def test_draft_agent_defaults_follow_compiled_harness_without_fabricating_required_values(
-    tmp_path, key, native, repair, kind
-):
+    tmp_path: Path,
+    key: str,
+    native: bool,
+    repair: bool,
+    kind: Literal["plan", "goon"],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import yaml
 
+    # See test_reviewer_authoring_preserves_order_companions_and_compiler_contract:
+    # isolate the ambient providers catalog for the built-in default.
+    monkeypatch.setenv("OH_GOON_PROVIDERS_FILE", str(tmp_path / "providers.json"))
     result = initialize_draft(key, tmp_path / "workflow", kind=kind)
     selected = yaml.safe_load(result.path.read_text())
     assert selected["source"]["kind"] == ("catalog-plan" if kind == "plan" else "file-plan")
@@ -457,7 +471,7 @@ def test_ready_initializer_rejects_native_arguments_before_registration(
     from oh_goon.application import ApplicationRuntime
     from oh_goon.cli import main
     from oh_goon.engine.git import GitService
-    from oh_goon.runtime.agent_providers import load_agent_providers
+    from oh_goon.runtime.agent_providers import resolved_provider_catalog
     from oh_goon.runtime.league_folders import LeagueFolderStore
     from oh_goon.services import fleet_plans
     from oh_goon.services.agent_authoring_sources import capture_agent_sources
@@ -488,11 +502,11 @@ def test_ready_initializer_rejects_native_arguments_before_registration(
     monkeypatch.setenv("OH_GOON_DB", str(database))
     monkeypatch.setenv("OH_GOON_PROVIDERS_FILE", str(providers))
     build_registration = Mock(wraps=ApplicationRuntime.build_registration_service)
-    load = Mock(wraps=load_agent_providers)
+    load = Mock(wraps=resolved_provider_catalog)
     capture = Mock(wraps=capture_agent_sources)
     publish = Mock(wraps=write_execution_lock)
     monkeypatch.setattr(ApplicationRuntime, "build_registration_service", build_registration)
-    monkeypatch.setattr(cli_ai, "load_agent_providers", load)
+    monkeypatch.setattr(cli_ai, "resolved_provider_catalog", load)
     monkeypatch.setattr("oh_goon.services.agent_authoring_sources.capture_agent_sources", capture)
     monkeypatch.setattr("oh_goon.services.execution_lock_persistence.write_execution_lock", publish)
     monkeypatch.setattr(fleet_plans, "write_execution_lock", publish)
@@ -515,7 +529,7 @@ def test_ready_initializer_rejects_native_arguments_before_registration(
     report = json.loads(rendered.out)
     assert "PRIVATE_NATIVE_CONTROL" not in rendered.out + rendered.err
     if native_invalid:
-        load.assert_called_once_with(providers)
+        load.assert_called_once_with(providers, missing_ok=True)
         build_registration.assert_not_called()
         capture.assert_not_called()
         publish.assert_not_called()

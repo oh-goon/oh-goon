@@ -251,6 +251,7 @@ def attempt_evidence(
     )
     return PlanStepAttemptEvidence(
         attempt=attempt,
+        failure_kind=outcome.failure_kind,
         physical_execution_id=outcome.physical_execution_id,
         argv=canonical_argv(step, outcome),
         returncode=outcome.returncode,

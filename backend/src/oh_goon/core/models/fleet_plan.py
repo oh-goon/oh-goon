@@ -397,11 +397,19 @@ class AgentPlanStep(ImmutableModel):
     when: StepCondition | None = None
     timeout_seconds: float = Field(default=3600, gt=0, le=21600)
     requested_effects: AgentStepRequestedEffects = Field(default_factory=AgentStepRequestedEffects)
+    retry: StepRetryPolicy = Field(default_factory=StepRetryPolicy)
 
     @model_validator(mode="after")
     def validate_session_harness(self) -> Self:
         if self.session is not None and self.harness != "native":
             raise ValueError("Pi session intent requires a native Agent Step")
+        if self.retry.max_attempts != 1:
+            # Replaying an Agent Step is only replay-safe when it cannot
+            # change the repository or continue a persisted session.
+            if self.requested_effects.repository_access != "read_only":
+                raise ValueError("Agent Step retry requires read-only repository access")
+            if self.session is not None:
+                raise ValueError("Agent Step retry is incompatible with a persisted session")
         return self
 
     @field_validator("harness")

@@ -415,8 +415,12 @@ class FleetPlanRunExecutor:
                     project_workspaces=workspaces,
                     on_unsettled_run_process=retain_unsettled_package_scratch,
                 )
+            from oh_goon.integrations.fleet_plan_step_execution import agent_scratch_parent
+
             with (
-                TemporaryDirectory(prefix="oh-goon-agent-evidence-")
+                TemporaryDirectory(
+                    prefix="oh-goon-agent-evidence-", dir=agent_scratch_parent(repository)
+                )
                 if runtime.agent_delivery_for is not None
                 else nullcontext(None)
             ) as evidence_directory:

@@ -310,7 +310,7 @@ must not create extra merge prerequisites when an existing bounded proof route
 applies. Use ordinary review for this principle; do not add another checklist,
 approval step, gate or classification framework to enforce it.
 
-Constrained agent/tool sessions follow [Tool-session qualification](docs/development/TOOL_SESSION_QUALIFICATION.md): start known-large pytest surfaces in the existing resume-safe batch runner; already bounded owner files may run directly.
+Constrained agent/tool sessions follow [Tool-session qualification](docs/development/TOOL_SESSION_QUALIFICATION.md): start known-large pytest surfaces in the existing resume-safe batch runner; already bounded owner files may run directly. Long runs launch detached with a recorded PID (never wrapped in `timeout`), and are stopped only by PIDs they launched — never pattern-kill on a shared host, which takes out every agent's work at once.
 For chat resets, use the [session continuation guide](docs/development/CHATGPT_ITERATION.md) to recover the current task and evidence through existing owners.
 
 | Changed boundary | Applicable pre-merge proof |

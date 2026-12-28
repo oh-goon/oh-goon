@@ -31,3 +31,9 @@ and the [single review Plan](../../../plans/agents/native-review/README.md).
 
 This Goon is one review occurrence. Existing phased campaigns retain their
 original controller and budgets; this package introduces no repair loop.
+
+A read-only review can retry an interrupted native process within the
+original deadline and declared attempt budget. A repeat requires verified
+cleanup and unchanged repository state. Invalid output, authentication
+failure and operator cancellation do not authorize a retry. Each attempt
+can submit another model request to the same approved recipient.

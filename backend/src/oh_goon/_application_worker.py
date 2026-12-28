@@ -34,7 +34,7 @@ from oh_goon.engine.atomic_execution_bytes import (
     verify_sealed_execution_descriptor,
 )
 from oh_goon.engine.command import bind_process_child_custody, native_child_custody_supported
-from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
+from oh_goon.integrations.hashmarks import require_hashmarks_environment
 from oh_goon.runtime.database import DatabasePathIdentityLost, LocalDatabase, WorkerDatabaseContext
 from oh_goon.runtime.execution import ExecutionCoordinator, ExecutionTicket
 from oh_goon.runtime.execution.run_supervisor import RunWorkerLaunch, RunWorkerPreparation
@@ -384,7 +384,7 @@ def execute_handoff(header: str) -> int:
             handoff.configuration.fleet_run_id, handoff.observations_descriptor
         )
         failure_cut = RunWorkerExitCode.RUNTIME_IDENTITY_REFUSED
-        require_loaded_hashmarks_runtime(
+        require_hashmarks_environment(
             expected_implementation_identity=handoff.configuration.hashmarks_implementation_identity
         )
         worker_envelope: RunResourceEnvelopeEvidence | None = None

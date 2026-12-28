@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from oh_goon.core.agent_campaign_attempts import authorized_attempts
 from oh_goon.core.errors import FleetDomainError, FleetPlanInvalid, RunNotFound, StateConflict
 from oh_goon.core.models.agent_continuation import (
     AgentContinuationInspection,
@@ -17,7 +18,7 @@ from oh_goon.core.models.agent_continuation import (
     AgentContinuationReview,
     AgentContinuationSelection,
 )
-from oh_goon.core.models.agent_providers import AgentProvidersConfig, ResolvedNativeAgent
+from oh_goon.core.models.agent_providers import AgentProviderError, ResolvedNativeAgent
 from oh_goon.core.models.agent_repair import AgentCampaignReadback, AgentRepairStopReason
 from oh_goon.core.models.fleet_plan import ResolvedCommandStep
 from oh_goon.core.models.fleet_plan_evidence import FailedPlanStepTeardownEvidence
@@ -31,8 +32,8 @@ from oh_goon.core.projections.run_handoff import handoff_feedback
 from oh_goon.integrations.fleet_plan_native_steps import require_native_agent_compatibility
 from oh_goon.runtime.agent_providers import (
     agent_providers_path,
-    load_agent_providers,
     resolve_native_agent,
+    resolved_provider_catalog,
 )
 from oh_goon.services.fleet_plan_continuation_inspection import inspect_continuation_source
 
@@ -87,13 +88,14 @@ def _stopped_campaign(
             != tuple((step.step_id, step.kind) for step in target.plan.steps)
         ):
             raise StateConflict("Campaign execution or resource settlement is unresolved")
-        for step in evidence.plan.steps:
+        for declared, step in zip(target.plan.steps, evidence.plan.steps, strict=True):
             if step.status == "SKIPPED" and not step.attempts:
                 continue
             if (
                 step.settlement.cleanup != "VERIFIED"
                 or isinstance(step.teardown, FailedPlanStepTeardownEvidence)
                 or not step.attempts
+                or not authorized_attempts(declared, step)
                 or any(
                     attempt.supervisor is None
                     or attempt.supervisor.final_process_group_quiescent is not True
@@ -241,7 +243,24 @@ def _selection_identity(selected: ResolvedNativeAgent) -> str:
             if selected.connection is not None
             else None,
             "interactive": selected.interactive,
+            "cli_state": selected.cli_state.model_dump(mode="json") if selected.cli_state else None,
+            "session": selected.session.model_dump(mode="json") if selected.session else None,
+            "catalog_revision": selected.providers_catalog_sha256,
         },
+    )
+
+
+def _prior_selection(
+    details: tuple[FleetRunDetail, ...],
+) -> ResolvedNativeAgent | None:
+    return next(
+        (
+            detail.run.target.plan.native_agent
+            for detail in reversed(details)
+            if isinstance(detail.run.target, FleetPlanTarget)
+            and detail.run.target.plan.native_agent is not None
+        ),
+        None,
     )
 
 
@@ -253,15 +272,7 @@ def _resolve_selection(
     profile: str | None,
     config_file: str | None,
 ) -> ResolvedNativeAgent:
-    prior = next(
-        (
-            detail.run.target.plan.native_agent
-            for detail in reversed(details)
-            if isinstance(detail.run.target, FleetPlanTarget)
-            and detail.run.target.plan.native_agent is not None
-        ),
-        None,
-    )
+    prior = _prior_selection(details)
     if implementation is None:
         implementation = prior.agent if prior is not None else None
     if profile is None and prior is not None:
@@ -269,14 +280,28 @@ def _resolve_selection(
     if implementation is None:
         raise FleetPlanInvalid("Select the native implementation and profile for the fresh Run")
     path = agent_providers_path(os.environ, Path(config_file) if config_file is not None else None)
-    config = (
-        load_agent_providers(path)
-        if config_file is not None or path.exists()
-        else AgentProvidersConfig()
-    )
+    catalog = resolved_provider_catalog(path, missing_ok=config_file is None)
     selected = resolve_native_agent(
-        config, implementation, profile, workspace=workspace, environment=os.environ
+        catalog.config,
+        implementation,
+        profile,
+        workspace=workspace,
+        environment=os.environ,
+        providers_catalog_sha256=catalog.revision,
     )
+    if (
+        prior is not None
+        and config_file is None
+        and (_selection_identity(selected) != _selection_identity(prior))
+    ):
+        # The profile definition was re-read from the ambient host catalog.
+        # A continuation must not silently adopt a different harness, model,
+        # executable or connection than the Run it continues; only an
+        # explicitly pinned catalog file may change the selection.
+        raise FleetPlanInvalid(
+            "Native selection differs from the original Run under the ambient "
+            "providers catalog; pin the catalog with --config or admit a fresh Run"
+        )
     return selected
 
 
@@ -325,13 +350,25 @@ def inspect_agent_continuation(
     target = previous.run.target
     assert isinstance(target, FleetPlanTarget)
     repository = service._repositories.require_included(campaign.intent.repository_id)
-    selected = _resolve_selection(
-        details,
-        repository.path,
-        implementation=implementation,
-        profile=profile,
-        config_file=config_file,
-    )
+    resolution_failure: tuple[str, ...] = ()
+    try:
+        selected = _resolve_selection(
+            details,
+            repository.path,
+            implementation=implementation,
+            profile=profile,
+            config_file=config_file,
+        )
+    except (FleetPlanInvalid, AgentProviderError) as error:
+        prior = _prior_selection(details)
+        if prior is None:
+            raise
+        selected = prior
+        resolution_failure = (
+            str(error)
+            if isinstance(error, FleetPlanInvalid)
+            else "The selected native configuration is unavailable",
+        )
     baseline = next(
         (
             detail
@@ -350,7 +387,7 @@ def inspect_agent_continuation(
         git_service=service._git_service,
     )
     commands, timeouts, reason = _verification(details)
-    refusals = _selection_refusals(service, selected)
+    refusals = resolution_failure or _selection_refusals(service, selected)
     identity = _selection_identity(selected)
     review = AgentContinuationReview(
         campaign_id=campaign.campaign_id,
@@ -369,7 +406,9 @@ def inspect_agent_continuation(
         verification_timeouts=timeouts,
     )
     return AgentContinuationInspection(
-        state="verified_success"
+        state="stopped"
+        if resolution_failure
+        else "verified_success"
         if campaign.terminal_decision.stop_reason is AgentRepairStopReason.CONVERGED
         else "needs_review"
         if campaign.terminal_decision.stop_reason

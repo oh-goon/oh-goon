@@ -27,3 +27,28 @@ Large pytest surfaces remain delegated to `oh-goon-test-batches --resume`; alrea
 This is the required qualification style for constrained tool sessions. Do not first run
 a known-large combined command and split it only after an outer timeout; start with the
 resume-safe owner batches instead.
+
+## Background work guard
+
+Long runs must be launched detached, never wrapped:
+
+- Launch with `nohup <command> > <log> 2>&1 &` and record the PID from
+  `$!`. The harness moves over-long foreground calls to the background
+  itself; a `timeout` wrapper around a long run only SIGTERMs it and
+  produces a misleading `CLI_INTERRUPTED`/`124` instead of a real
+  result. The batch runner's own `--batch-timeout`/`--suite-timeout`
+  are the only timeouts a pytest surface should have.
+- Stop work by recorded PID or process group only — and only PIDs
+  you launched yourself. Never `pkill`/`killall` by pattern on a
+  shared host: a pattern matches every agent's pytest, uv and MCP
+  processes, so one kill takes out all agents' work at once and
+  nothing produces anything. If a process is not yours, report it;
+  do not touch it. If a pattern lookup is unavoidable, use the
+  bracket trick (`pgrep -f '[p]ytest'`) so the pattern cannot match
+  its own process, and verify ownership (parent/session) before
+  killing anything it finds.
+- Worker counts come from the Makefile targets, which encode the
+  policy per surface (unit vs process-heavy integration). Hand-rolled
+  batch invocations stay at `--workers 1`–`2` for process-heavy
+  surfaces; four workers on integration batches starves them into
+  timeouts that pass alone.

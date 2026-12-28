@@ -25,7 +25,6 @@ from oh_goon.core.errors import FleetDomainError, RepositoryEffectQuarantined
 from oh_goon.core.models.agent_providers import (
     NATIVE_AGENT_PREFERENCE,
     AgentProviderError,
-    AgentProvidersConfig,
     PiSessionHostPreflightUnavailable,
     PiSessionIntent,
     PiSessionSelectionError,
@@ -36,8 +35,8 @@ from oh_goon.core.plan_validation_diagnostics import pi_session_safe_next_action
 from oh_goon.core.vocabulary import FleetRunOutcome, GameTapeStatus
 from oh_goon.runtime.agent_providers import (
     agent_providers_path,
-    load_agent_providers,
     resolve_native_agent,
+    resolved_provider_catalog,
 )
 
 if TYPE_CHECKING:
@@ -262,19 +261,16 @@ def resolve_native_cli_selection(
     from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
 
     config_path = agent_providers_path(os.environ, config_file)
-    config = (
-        load_agent_providers(config_path)
-        if config_file is not None or config_path.exists()
-        else AgentProvidersConfig()
-    )
+    catalog = resolved_provider_catalog(config_path, missing_ok=config_file is None)
     selected = resolve_native_agent(
-        config,
+        catalog.config,
         agent,
         profile,
         workspace=workspace,
         environment=os.environ,
         session=session,
         native_model=native_model,
+        providers_catalog_sha256=catalog.revision,
     )
     if interactive is None:
         interactive = (

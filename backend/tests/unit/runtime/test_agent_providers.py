@@ -455,6 +455,93 @@ def test_opencode_derivation_keeps_protocol_model_and_reference_together(tmp_pat
         settings = original
 
 
+def test_opencode_config_observation_names_ambiguous_sources(tmp_path: Path) -> None:
+    from oh_goon.runtime.agent_providers import (
+        OpenCodeSelectionError,
+        _opencode_source,
+        opencode_config_observation,
+    )
+
+    home = tmp_path / "home"
+    legacy = home / ".opencode/opencode.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("{}")
+    xdg = home / ".config/opencode/opencode.jsonc"
+    xdg.parent.mkdir(parents=True)
+    xdg.write_text("{}")
+    env = {"HOME": str(home)}
+
+    observation = opencode_config_observation(env)
+    assert observation["sources"] == [str(legacy), str(xdg)]
+    assert observation["selected"] is None
+    assert observation["ambiguous"] is True
+    assert observation["override"] is False
+    with pytest.raises(
+        OpenCodeSelectionError, match="Multiple user-level OpenCode configurations"
+    ) as error:
+        _opencode_source(env)
+    assert str(legacy) in str(error.value) and str(xdg) in str(error.value)
+    assert "~/.opencode/opencode.json" in str(error.value)
+
+
+def test_opencode_config_observation_single_source_and_override(tmp_path: Path) -> None:
+    from oh_goon.runtime.agent_providers import _opencode_source, opencode_config_observation
+
+    home = tmp_path / "home"
+    only = home / ".opencode/opencode.json"
+    only.parent.mkdir(parents=True)
+    only.write_text("{}")
+    env = {"HOME": str(home)}
+
+    assert opencode_config_observation(env) == {
+        "sources": [str(only)],
+        "selected": str(only),
+        "ambiguous": False,
+        "override": False,
+    }
+    assert _opencode_source(env) == only
+    overridden = opencode_config_observation(
+        {**env, "OPENCODE_CONFIG_DIR": str(tmp_path / "elsewhere")}
+    )
+    assert overridden == {"sources": [], "selected": None, "ambiguous": False, "override": True}
+
+
+def test_resolved_selection_records_providers_catalog_digest(tmp_path: Path) -> None:
+    import hashlib
+
+    from oh_goon.runtime.agent_providers import resolve_native_agent, resolved_provider_catalog
+
+    catalog = tmp_path / "providers.json"
+    catalog.write_text('{"native_profiles": {}}', encoding="utf-8")
+    program = tmp_path / "opencode"
+    program.write_text("#!/bin/sh\nexit 0\n")
+    program.chmod(0o755)
+    config = AgentProvidersConfig.model_validate({"native_profiles": {}})
+    selected = resolve_native_agent(
+        config,
+        "opencode",
+        "local",
+        workspace=tmp_path,
+        environment={"PATH": str(tmp_path)},
+        providers_catalog_sha256=resolved_provider_catalog(catalog).revision,
+    )
+    assert selected.providers_catalog_sha256 == hashlib.sha256(catalog.read_bytes()).hexdigest()
+    assert resolved_provider_catalog(tmp_path / "absent.json", missing_ok=True).revision is None
+    # Unset provenance is omitted from serialized selections.
+    from oh_goon.core.models.fleet_plan import ResolvedCommandStep
+
+    plan = ResolvedFleetPlan.create(
+        name="x",
+        description="",
+        execution=MaintenanceExecutionPolicy(),
+        steps=(ResolvedCommandStep(step_id="check", argv=("check",)),),
+        native_agent=resolve_native_agent(
+            config, "opencode", "local", workspace=tmp_path, environment={"PATH": str(tmp_path)}
+        ),
+    )
+    assert "providers_catalog_sha256" not in plan.model_dump(mode="json")["native_agent"]
+
+
 def test_native_default_selection_only_searches_permitted_executables(tmp_path):
     from oh_goon.runtime.agent_providers import resolve_native_agent
 

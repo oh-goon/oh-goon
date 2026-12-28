@@ -478,6 +478,15 @@ class NativeCLIState(ImmutableModel):
     """Native file references frozen at resolution. No account data is serialized."""
 
     configuration: tuple[tuple[str, int, int, int, int], ...] = Field(default=(), max_length=3)
+    # Credential files referenced by `{file:...}` in a configuration file.
+    # Each entry is (host_path, sandbox_target, dev, ino, size, mtime_ns);
+    # the harness opens them itself, Oh-Goon only binds their identity.
+    credentials: tuple[tuple[str, str, int, int, int, int], ...] = Field(
+        default=(), max_length=8, exclude_if=lambda value: not value
+    )
+    account_identity: tuple[int, int, int, int] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     account: str | None = Field(default=None, max_length=4096)
     node_runtime: tuple[str, str] | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -760,6 +769,13 @@ class ResolvedNativeAgent:
     cli_state: Annotated[NativeCLIState | None, Field(exclude_if=lambda value: value is None)] = (
         None
     )
+    # Digest of the providers catalog file this selection was resolved
+    # from, or None when resolved from an in-memory/empty catalog.
+    # Provenance only: it records which host catalog produced the frozen
+    # selection so a later re-resolution from a changed catalog is visible.
+    providers_catalog_sha256: Annotated[
+        str | None, Field(exclude_if=lambda value: value is None)
+    ] = None
 
     @property
     def uses_persistent_pi_session(self) -> bool:
@@ -772,11 +788,12 @@ class ResolvedNativeAgent:
     @property
     def native_account_access(
         self,
-    ) -> Literal["none", "pi_native_auth_read_only", "opencode_native_data_read_write"]:
-        if self.cli_state is None or self.cli_state.account is None:
+    ) -> Literal["none", "pi_native_auth_read_only", "opencode_native_auth_read_only"]:
+        state = self.cli_state
+        if state is None or not (state.account or state.credentials or state.configuration):
             return "none"
         return (
-            "pi_native_auth_read_only" if self.agent == "pi" else "opencode_native_data_read_write"
+            "pi_native_auth_read_only" if self.agent == "pi" else "opencode_native_auth_read_only"
         )
 
     @property

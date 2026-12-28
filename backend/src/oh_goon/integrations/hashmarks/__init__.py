@@ -120,6 +120,9 @@ if TYPE_CHECKING:
         native_producer_implementation_identity as native_producer_implementation_identity,
     )
     from .runtime_contract import (
+        require_hashmarks_environment as require_hashmarks_environment,
+    )
+    from .runtime_contract import (
         require_loaded_hashmarks_runtime as require_loaded_hashmarks_runtime,
     )
     from .source_facts import (
@@ -205,6 +208,7 @@ _EXPORTS = {
     "loaded_hashmarks_producer_provenance": "runtime_contract",
     "loaded_hashmarks_version": "runtime_contract",
     "native_producer_implementation_identity": "runtime_contract",
+    "require_hashmarks_environment": "runtime_contract",
     "require_loaded_hashmarks_runtime": "runtime_contract",
     "HashmarksSourceEvidence": "source_facts",
     "HashmarksSourceInputError": "source_facts",

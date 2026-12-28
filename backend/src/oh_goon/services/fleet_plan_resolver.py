@@ -266,11 +266,17 @@ class FleetPlanResolver:
                 raise FleetPlanInvalid(
                     "Native Agent capture requires its explicit repository workspace"
                 )
-        private_native_roots = (
+        private_native_roots: tuple[Path, ...] = (
             (Path(native_agent.profile.codex_service.home),)
             if native_agent is not None and native_agent.profile.codex_service is not None
             else ()
         )
+        if native_agent and native_agent.cli_state:
+            state = native_agent.cli_state
+            private_native_roots += tuple(Path(item[0]) for item in state.configuration)
+            private_native_roots += tuple(Path(item[0]) for item in state.credentials)
+            if state.account:
+                private_native_roots += (Path(state.account).parent,)
         if source_graph is not None and source_graph.root.path != navigation_path(plan_path):
             raise FleetPlanInvalid("Captured source graph differs from the selected Plan")
         with ExitStack() as owned_sources:

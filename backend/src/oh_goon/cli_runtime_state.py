@@ -29,9 +29,9 @@ _PRESERVE_STATE_ACTION = (
 
 def existing_run_database_path() -> Path:
     """Check the selected local state without booting or recovering an application."""
-    from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
+    from oh_goon.integrations.hashmarks import require_hashmarks_environment
 
-    require_loaded_hashmarks_runtime()
+    require_hashmarks_environment()
     path = default_database_path()
     if not path.is_file():
         raise StateConflict("This operation requires existing selected runtime state")
@@ -223,6 +223,8 @@ def run_basic_doctor(args: argparse.Namespace) -> int:
                 f" daemon={native['hashmarks']['daemon']['status']}"
                 f" codemap={native['hashmarks']['codemap']}"
             )
+            if native["hashmarks"].get("remedy"):
+                print(f"  {native['hashmarks']['remedy']}")
             if native["hashmarks"]["missing_capabilities"]:
                 print(
                     f"  missing (daemon down): {', '.join(native['hashmarks']['missing_capabilities'])}"

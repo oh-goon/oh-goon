@@ -69,6 +69,8 @@ from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
 from oh_goon.services.fleet_plan_step_resolution import resolve_delivered_agent_step
 
+ROOT = Path(__file__).resolve().parents[3]
+
 _STUB = r"""#!/usr/bin/python3
 import json, os, pathlib, signal, sys, urllib.request, time
 mode = sys.argv[sys.argv.index('--fixture-mode') + 1]
@@ -80,7 +82,16 @@ assert pathlib.Path(prompt['captured_skill'], 'SKILL.md').read_text().startswith
 working = prompt['working_workspace']
 assert pathlib.Path(working['root']) == pathlib.Path.cwd()
 assert working['root'] != prompt['captured_repository']
-assert working['repository_access'] == ('read_only' if mode in {'review', 'wrong-review'} else 'write')
+assert working['repository_access'] == ('read_only' if mode in {'review', 'wrong-review', 'recover'} else 'write')
+if mode == "isolation":
+    assert working["root"] == "/workspace"
+    assert not pathlib.Path("CONTROLLER_PATH").exists()
+    assert not pathlib.Path("SIBLING_PATH").exists()
+    assert not pathlib.Path(".hashmarks/host-state").exists()
+    assert pathlib.Path("ignored.bin").read_bytes() == b""
+    assert "private-host-value" not in json.dumps(prompt)
+    assert "HOST_PREFIX" not in json.dumps(prompt)
+    assert "PRIVATE_NATIVE_KEY" not in os.environ
 if mode == 'helper-shadowing':
     import shlex, subprocess, tempfile
     evidence = subprocess.run(shlex.split(prompt['repository_tools']['list']), capture_output=True, text=True, check=True)
@@ -118,7 +129,14 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 request = urllib.request.Request(base + '/chat/completions', data=json.dumps({
     'model': model, 'messages': [{'role': 'user', 'content': 'Native turn'}], 'stream': True,
 }).encode(), headers={'Content-Type': 'application/json', 'Authorization': 'Bearer oh-goon-local'})
-with opener.open(request) as response: assert response.read()
+with opener.open(request) as response: reply = response.read()
+assert reply
+if mode == "recover" and b"interrupt" in reply:
+    os.kill(os.getpid(),signal.SIGTERM)
+if mode == "recover" and b"stall-now" in reply:
+    for _ in range(8):
+        print(json.dumps({"type":"retry"}), flush=True)
+    signal.pause()
 if mode == 'timeout': signal.pause()
 if mode == 'failure':
     print('native error, not JSON', flush=True)
@@ -126,7 +144,7 @@ if mode == 'failure':
 if mode == 'malformed':
     print('not native protocol', flush=True)
     sys.exit(0)
-if mode == 'review':
+if mode in ('review','recover'):
     identity = prompt['identity']
     manifest = json.loads(pathlib.Path(prompt['complete_source_manifest']).read_text())
     final = json.dumps(dict(schema='oh-goon.agent-review/v1', **identity, verdict='CLEAN',
@@ -138,6 +156,10 @@ else:
     final = 'Native work reported'
     if mode == 'secret-summary': final += ' private-host-value ' + 'x' * 7000
 print(json.dumps({'type': 'step_start'}))
+if mode == 'retry-loop':
+    for _ in range(8):
+        print(json.dumps({'type': 'retry', 'attempt': 1}), flush=True)
+    signal.pause()
 if mode == 'long':
     for index in range(6000):
         print(json.dumps({'type': 'tool_use', 'part': {'id': str(index), 'state': {'status': 'completed'}, 'raw_tool_payload': 'x' * 256}}))
@@ -223,7 +245,9 @@ def _case(
     sandboxed: bool = True,
     repository_files: dict[str, str] | None = None,
     skill_instructions: str = "# Native fixture\nInspect complete captured source.\n",
-    timeout_seconds: float = 10.0,
+    # Cold Hashmarks evidence sync plus namespace setup can exceed a
+    # tight budget on loaded hosts; deadline-specific cases override.
+    timeout_seconds: float = 60.0,
     pi_role: Literal["adjudication", "proposal"] | None = None,
 ) -> tuple[Path, FrozenAgentStepHandoff, ResolvedAgentStep, StepRuntime]:
     repository = tmp_path / "repos/team/project"
@@ -247,7 +271,7 @@ def _case(
     package = tmp_path / "goons/agents/native"
     package.mkdir(parents=True)
     (package / "README.md").write_text("# agents/native\n")
-    read_only = pi_role is not None or mode in {"review", "wrong-review"}
+    read_only = pi_role is not None or mode in {"review", "wrong-review", "recover"}
     (package / "goon.yml").write_text(
         """inputs:
   repo: {type: repository_reference}
@@ -283,7 +307,13 @@ steps:
     )
     executable = tmp_path / "native-fixture"
     executable.write_text(
-        _CATALOG_REVIEW if catalog else _PI_TYPED_STUB if pi_role is not None else _STUB
+        _CATALOG_REVIEW
+        if catalog
+        else _PI_TYPED_STUB
+        if pi_role is not None
+        else _STUB.replace("CONTROLLER_PATH", str(Path(__file__).parents[2] / "src/oh_goon"))
+        .replace("SIBLING_PATH", str(tmp_path / "sibling"))
+        .replace("HOST_PREFIX", str(tmp_path))
     )
     executable.chmod(0o755)
     connection = AgentConnection.select(
@@ -506,6 +536,29 @@ def test_long_native_protocol_stream_keeps_bounded_claims_and_original_final_acc
     assert observation.settled and not observation.failed
     assert "raw_tool_payload" not in observation.model_dump_json()
     assert len(model_transport) == 1
+
+
+@pytest.mark.process
+def test_native_retry_loop_stops_fast_instead_of_waiting_out_the_deadline(
+    tmp_path: Path, model_transport: list[dict[str, Any]]
+) -> None:
+    """A provider retry storm (e.g. ECONNRESET mid-stream) stops in seconds.
+
+    The stub emits eight consecutive retry events and then hangs. The
+    Step owner must stop the attempt on the retry streak, settle the
+    process group, and report the retry-loop failure kind instead of
+    burning the whole Step deadline waiting for a completed turn.
+    """
+    import time as _time
+
+    repository, _, step, runtime = _case(tmp_path, mode="retry-loop", timeout_seconds=120.0)
+    started = _time.monotonic()
+    outcome = execute_direct_step(repository, step, runtime, step_order=1)
+    assert _time.monotonic() - started < 60.0, outcome.stderr
+    assert outcome.returncode == PLAN_CONTRACT_RETURN_CODE, outcome.stderr
+    assert outcome.failure_kind == "native_retry_loop", outcome.stderr
+    assert "retry loop" in outcome.stderr
+    assert outcome.supervisor is not None and outcome.supervisor.final_process_group_quiescent
 
 
 @pytest.mark.process
@@ -858,7 +911,7 @@ def test_initial_evidence_uses_private_query_file_and_spends_the_same_step_deadl
     from oh_goon.integrations import fleet_plan_native_steps as native_steps
     from oh_goon.integrations import fleet_plan_step_execution as module
 
-    repository, handoff, step, runtime = _case(tmp_path)
+    repository, handoff, step, runtime = _case(tmp_path, timeout_seconds=10.0)
     original_factory = native_profile_command_runner
     timeouts: list[float] = []
     query_files: list[Path] = []
@@ -1190,7 +1243,7 @@ def test_native_timeout_retains_physical_failure_evidence_without_accepting_comp
     selected = replace(
         step.workload.native_agent,
         # Keep headroom for producer/namespace setup before the real child blocks
-        # after approved inference; shared happy-path cases use a 10-second budget.
+        # after approved inference; shared happy-path cases use a 60-second budget.
         profile=step.workload.native_agent.profile.model_copy(update={"timeout_seconds": 15.0}),
     )
     step = step.model_copy(
@@ -1209,8 +1262,10 @@ def test_native_timeout_retains_physical_failure_evidence_without_accepting_comp
     assert "timed out" in outcome.stderr
     assert not any(isinstance(item, NativeAgentObservation) for item in outcome.observations)
     # Killing the native monitor can prevent its final successful-exec status.
-    # The Plan still retains selected profile intent; no receipt is synthesized.
-    assert outcome.standard_isolation is None
+    # Filesystem disposal is observed independently and cannot prove exec.
+    assert outcome.standard_isolation is not None
+    assert outcome.standard_isolation.preflight == "not_recorded"
+    assert outcome.standard_isolation.filesystem_cleanup == "verified"
 
 
 def test_unsupported_backend_sandbox_harness_rejects_before_producer(tmp_path: Path) -> None:
@@ -1559,3 +1614,163 @@ def test_native_final_summary_is_redacted_bounded_and_retained_as_untrusted_data
     assert "private-host-value" not in observation.model_dump_json()
     assert observation.source_identity and observation.input_identity
     assert observation.authority == "UNTRUSTED_HARNESS_CLAIM"
+
+
+@pytest.mark.process
+def test_managed_agent_sees_only_guest_paths_and_authorized_edit(
+    tmp_path: Path, model_transport: list[dict[str, Any]]
+) -> None:
+    (tmp_path / "sibling").write_text("sibling-canary")
+    repo, _, step, runtime = _case(
+        tmp_path,
+        mode="isolation",
+        repository_files={".hashmarks/host-state": "private-state-canary"},
+        timeout_seconds=30,
+    )
+
+    (repo / "ignored.bin").write_text("private-state-canary")
+
+    def contents() -> dict[str, bytes]:
+        return {
+            p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file()
+        }
+
+    before = contents()
+    outcome = execute_direct_step(repo, step, runtime, step_order=1)
+    assert outcome.returncode == 0, outcome.stderr
+    assert contents() == {**before, "native-write.txt": b"owned edit"}
+    assert len(model_transport) == 1
+    for private in (str(tmp_path), "private-host-value", "private-state-canary", "sibling-canary"):
+        assert private not in json.dumps(model_transport) + outcome.stdout + outcome.stderr
+
+
+@pytest.mark.process
+@pytest.mark.parametrize(
+    ("cause", "expected"),
+    [(b"stall-now", "native_retry_loop"), (b"interrupt", "native_interrupted")],
+)
+def test_retry_stops_only_its_own_agent_and_resumes_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: bytes, expected: str
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from time import monotonic
+
+    from oh_goon.core.agent_campaign_attempts import retryable_agent_attempt
+    from oh_goon.core.models.fleet_plan import AgentPlanStep
+    from oh_goon.integrations._fleet_plan_step_retry import execute_direct_with_retries
+    from oh_goon.integrations.fleet_plan_compilation import parse_goon_template
+
+    peer, _, other, other_runtime = _case(tmp_path / "peer", mode="review", timeout_seconds=45)
+    repo, _, step, runtime = _case(tmp_path / "subject", mode="recover", timeout_seconds=30)
+    # Exercise the shipped policy on both native failure paths. A synthetic
+    # retry policy would miss changes to the accepted exit codes and delays.
+    authored = (ROOT / "templates/goons/agents/native-review/goon.yml").read_text(encoding="utf-8")
+    (review,) = parse_goon_template(authored, expected_name="native-review").steps
+    assert isinstance(review, AgentPlanStep) and review.role == "review"
+    assert review.requested_effects.repository_access == "read_only"
+    step = step.model_copy(update={"retry": review.retry})
+    normal_client = httpx2.AsyncClient
+    monkeypatch.setenv("PRIVATE_NATIVE_KEY", "synthetic-token")
+    contacted, release = Event(), Event()
+    calls: list[int] = []
+    times: list[float] = []
+    lifecycle: list[tuple[str, int, str | None, float]] = []
+
+    def observe(step_id: str, step_order: int, event_type: str, **facts: Any) -> None:
+        lifecycle.append(
+            (event_type, facts["attempt_number"], facts.get("physical_execution_id"), monotonic())
+        )
+
+    runtime = replace(runtime, lifecycle_observer=observe)
+
+    def provider(request: httpx2.Request) -> httpx2.Response:
+        calls.append(len(calls) + 1)
+        ordinal = calls[-1]
+        if ordinal == 1:
+            contacted.set()
+            assert release.wait(35)
+
+        class Stream(httpx2.AsyncByteStream):
+            async def __aiter__(self) -> AsyncIterator[bytes]:
+                if ordinal > 1:
+                    times.append(monotonic())
+                yield cause if ordinal == 2 else b"continue"
+
+        return httpx2.Response(200, stream=Stream())
+
+    def client(**options: Any) -> httpx2.AsyncClient:
+        options["transport"] = httpx2.MockTransport(provider)
+        return normal_client(**options)
+
+    monkeypatch.setattr(httpx2, "AsyncClient", client)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        sibling = pool.submit(execute_direct_step, peer, other, other_runtime, step_order=1)
+        try:
+            assert contacted.wait(15)
+            result = execute_direct_with_retries(
+                repo, step, step, runtime, runtime.git.observe(repo), step_order=1
+            )
+            assert result.outcome.returncode == 0, result.outcome.stderr
+            assert not sibling.done()
+            first, second = result.attempts
+            assert first.physical_execution_id and second.physical_execution_id
+            assert first.physical_execution_id != second.physical_execution_id
+            assert first.supervisor and first.supervisor.final_process_group_quiescent
+            assert (
+                first.standard_isolation
+                and first.standard_isolation.filesystem_cleanup == "verified"
+            )
+            assert first.failure_kind == expected
+            assert first.retry and first.retry.disposition == "SCHEDULED"
+            assert retryable_agent_attempt(step, first)
+            for unsafe in (
+                {"standard_isolation": None},
+                {
+                    "standard_isolation": first.standard_isolation.model_copy(
+                        update={"filesystem_cleanup": "unverified"}
+                    )
+                },
+                {"failure_kind": None},
+                {"repository_state_after": "different"},
+                {
+                    "supervisor": first.supervisor.model_copy(
+                        update={"final_process_group_quiescent": False}
+                    )
+                },
+            ):
+                assert not retryable_agent_attempt(step, first.model_copy(update=unsafe))
+            quiet = next(
+                when
+                for event, num, ident, when in lifecycle
+                if event == "DESCENDANTS_QUIESCENT"
+                and ident == first.physical_execution_id
+                and num == 1
+            )
+            restart = next(
+                when
+                for event, num, _, when in lifecycle
+                if event == "STEP_ATTEMPT_CREATED" and num == 2
+            )
+            assert 0 <= quiet - times[0] < 2
+            assert quiet <= restart < times[1]
+            assert times[1] - quiet < 5, "eligible native retry exceeded its restart budget"
+            assert second.retry is None
+            assert calls == [1, 2, 3]
+        finally:
+            release.set()
+        assert sibling.result(timeout=10).returncode == 0
+
+
+def test_temporary_agent_scratch_cannot_overlap_target_even_by_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    repo, _, step, runtime = _case(tmp_path, mode="review")
+    alias = tmp_path / "alias"
+    alias.symlink_to(repo, target_is_directory=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(alias))
+    with pytest.raises(FleetPlanInvalid, match="scratch"):
+        execute_direct_step(repo, step, runtime, step_order=1)
+    assert sorted(p.name for p in repo.iterdir()) == ["main.py"]

@@ -1439,6 +1439,32 @@ def test_native_limit_is_only_retryable_before_other_native_activity(
     assert "secret text" not in repr(result)
 
 
+def test_retry_streak_counts_retries_since_last_progress() -> None:
+    """A harness retrying the same request makes no forward progress.
+
+    OpenCode emits `step_start` before every retry attempt, so only
+    completed tools and step finishes count as progress. The Step owner stops a
+    retry loop from this streak instead of waiting for the process
+    deadline after the provider has already failed repeatedly.
+    """
+    parser = NativeAgentEventParser("opencode")
+    parser.feed(json.dumps({"type": "step_start"}) + "\n")
+    assert parser.retry_streak == 0
+    for _ in range(3):
+        parser.feed(json.dumps({"type": "step_start"}) + "\n")
+        parser.feed(json.dumps({"type": "retry", "attempt": 1}) + "\n")
+    assert parser.retry_streak == 3
+    # Streamed text inside a failing attempt is not progress.
+    parser.feed(json.dumps({"type": "text", "part": {"text": "partial"}}) + "\n")
+    assert parser.retry_streak == 3
+    parser.feed(json.dumps({"type": "step_finish"}) + "\n")
+    assert parser.retry_streak == 0
+    parser.feed(json.dumps({"type": "retry"}) + "\n")
+    assert parser.retry_streak == 1
+    parser.feed(json.dumps({"type": "step_start"}) + "\n")
+    assert parser.retry_streak == 1
+
+
 @pytest.mark.parametrize("delay", [-1, True, 1.5, "12", 99999999999])
 def test_invalid_native_backoff_never_falls_through_to_an_immediate_retry(delay: object) -> None:
     parser = NativeAgentEventParser("opencode")
@@ -1452,3 +1478,27 @@ def test_invalid_native_backoff_never_falls_through_to_an_immediate_retry(delay:
     )
     parser.finish(returncode=1)
     assert not parser.reported_free_limit and parser.retry_after_ms is None
+
+
+@pytest.mark.parametrize(
+    ("agent", "progress"),
+    [
+        ("pi", {"type": "tool_execution_end", "isError": False}),
+        ("codex", {"type": "turn.completed"}),
+        ("opencode", {"type": "tool_use", "part": {"state": {"status": "completed"}}}),
+    ],
+)
+def test_native_progress_is_protocol_specific(
+    agent: NativeAgentName, progress: dict[str, object]
+) -> None:
+    parser = NativeAgentEventParser(agent)
+    parser.feed('{"type":"step_start"}\n{"type":"text"}\n')
+    assert parser.progress_count == 0
+    parser.feed(json.dumps(progress) + "\n")
+    assert parser.progress_count == 1
+
+
+def test_pi_retry_storm_survives_a_late_progress_record_in_the_same_chunk() -> None:
+    parser = NativeAgentEventParser("pi")
+    parser.feed('{"type":"auto_retry_start"}\n' * 8 + '{"type":"tool_execution_end"}\n')
+    assert parser.retry_streak == 0 and parser.peak_retry_streak == 8

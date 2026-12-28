@@ -325,7 +325,8 @@ class PlanStandardIsolationEvidence(ImmutableModel):
         "none",
         "codex_auth_file_read_write",
         "pi_native_auth_read_only",
-        "opencode_native_data_read_write",
+        "opencode_native_data_read_write",  # Historical receipts only.
+        "opencode_native_auth_read_only",
     ] = "none"
     preflight: Literal["verified", "not_recorded"] = "not_recorded"
     filesystem_cleanup: Literal["verified", "unverified", "not_recorded"] = "not_recorded"
@@ -440,7 +441,22 @@ class PlanUvPreparationEvidence(ImmutableModel):
         return self
 
 
+type PlanStepFailureKind = (
+    Literal[
+        "model_output_truncated",
+        "native_free_limit_reported",
+        "native_retry_loop",
+        "native_stalled",
+        "native_interrupted",
+    ]
+    | PiSessionRefusalCode
+)
+
+
 class PlanStepAttemptEvidence(ImmutableModel):
+    failure_kind: PlanStepFailureKind | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     attempt: int = Field(ge=1, le=5)
     physical_execution_id: str | None = Field(
         default=None, min_length=1, exclude_if=lambda value: value is None
@@ -511,6 +527,7 @@ class PlanStepSettlementEvidence(ImmutableModel):
         "FAILED_EXIT",
         "FAILED_TO_START",
         "CALLER_CANCELLED",
+        "NATIVE_STOPPED",
         "DEADLINE_EXPIRED",
         "OUTPUT_LIMIT_EXCEEDED",
         "AUTHORITY_REVOKED",
@@ -525,7 +542,7 @@ class PlanStepSettlementEvidence(ImmutableModel):
     def validate_meaning(self) -> PlanStepSettlementEvidence:
         reasons = {
             "SUCCESS": {"ACCEPTED_EXIT", "ACCEPTED_SERVICE_COMPLETION", "ACCEPTED_IN_PROCESS"},
-            "FAILED": {"FAILED_EXIT", "FAILED_TO_START"},
+            "FAILED": {"FAILED_EXIT", "FAILED_TO_START", "NATIVE_STOPPED"},
             "CANCELLED": {"CALLER_CANCELLED"},
             "TIMED_OUT": {"DEADLINE_EXPIRED"},
             "OUTPUT_LIMITED": {"OUTPUT_LIMIT_EXCEEDED"},
@@ -585,11 +602,6 @@ class PlanStepCancellationEvidence(ImmutableModel):
         ):
             raise ValueError("Cancelled Step settlement requires its original verified cleanup")
         return self
-
-
-type PlanStepFailureKind = (
-    Literal["model_output_truncated", "native_free_limit_reported"] | PiSessionRefusalCode
-)
 
 
 class _PlanStepExecutionBase(ImmutableModel):

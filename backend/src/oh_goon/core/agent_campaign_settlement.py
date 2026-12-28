@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any, Literal
 
-from oh_goon.core.agent_campaign_attempts import plan_steps, settled_attempt
+from oh_goon.core.agent_campaign_attempts import authorized_attempts, plan_steps, settled_attempt
 from oh_goon.core.agent_goal_settlement import goal_history_error
 from oh_goon.core.agent_provider_failover import (
     native_review_digest,
@@ -100,15 +100,17 @@ def completed_phase_steps(
         != tuple((s.step_id, s.kind) for s in plan.steps)
     ):
         raise FleetPlanInvalid("phase result has incomplete or different Step membership")
-    for step in evidence.steps:
+    for selected, step in zip(plan.steps, evidence.steps, strict=True):
+        attempts = step.attempts
         if (
             step.status != "COMPLETED"
-            or len(step.attempts) != 1
-            or step.attempts[0].supervisor is None
-            or step.attempts[0].supervisor.final_process_group_quiescent is not True
+            or not attempts
+            or not authorized_attempts(selected, step)
+            or attempts[-1].supervisor is None
+            or attempts[-1].supervisor.final_process_group_quiescent is not True
             or (
-                step.attempts[0].standard_isolation is not None
-                and step.attempts[0].standard_isolation.filesystem_cleanup != "verified"
+                attempts[-1].standard_isolation is not None
+                and attempts[-1].standard_isolation.filesystem_cleanup != "verified"
             )
             or isinstance(step.teardown, FailedPlanStepTeardownEvidence)
             or step.settlement.outcome != "SUCCESS"

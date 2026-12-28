@@ -104,6 +104,67 @@ def test_runtime_rejects_scratch_below_retained_pi_storage_before_preparation(
     assert transcript.read_text() == "synthetic retained Pi bytes"
 
 
+def test_startup_recovery_uses_host_git_not_selection_bound_git(
+    foundation: RuntimeFoundation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recovery settles attempts from any workspace, not only the new selection.
+
+    A selection-bound Git runner (e.g. the native profile's workspace-pinned
+    runner) must never see recovery work for a different repository: the
+    sandbox cwd fence would refuse it before admission. Startup recovery
+    uses the metadata-only host Git owner; the selection-bound Git remains
+    the execution owner.
+    """
+    import subprocess
+
+    from oh_goon.core.models.effect_attempt import IndeterminateRepositoryEffectAttempt
+    from oh_goon.core.vocabulary import EffectBoundaryKind
+    from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
+    from tests.factories.repository_state import baseline_for
+
+    repository_a = tmp_path / "repo-a"
+    repository_a.mkdir()
+    subprocess.run(("git", "init", "-q", str(repository_a)), check=True, timeout=10)
+    (repository_a / "file.txt").write_text("attempt\n", encoding="utf-8")
+    attempts = RepositoryEffectAttemptStore(foundation.database)
+    with foundation.database.transaction(write=True) as connection:
+        claimed = attempts.begin_direct_in(
+            connection,
+            repository_a,
+            capability_snapshot(OperationAction.UPDATE),
+            target=None,
+            baseline=baseline_for(repository_a),
+            effect_boundary=EffectBoundaryKind.EXTERNAL,
+        )
+        attempts.start_effect_in(connection, claimed.operation_id)
+        attempts.mark_unknown_in(connection, claimed.operation_id, note="effect interrupted")
+    # Drift after claim so recovery reaches reconciliation (Git fingerprint),
+    # not just the interruption settlement.
+    (repository_a / "file.txt").write_text("changed after claim\n", encoding="utf-8")
+
+    def exploding(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("selection-bound Git runner used during startup recovery")
+
+    selection_git = GitService(command_runner=exploding, observation_runner=exploding)
+    recovered = build_runtime_foundation(
+        standard_local=True,
+        startup_purpose="application",
+        git_service=selection_git,
+    )
+    try:
+        # Recovery reconciled the attempt through host Git (unknown effect
+        # with a drifted baseline becomes Indeterminate/quarantined), and
+        # the selection-bound Git is still the execution owner.
+        assert recovered.git_service is selection_git
+        remaining = RepositoryEffectAttemptStore(recovered.database).all()
+        assert len(remaining) == 1
+        assert isinstance(remaining[0], IndeterminateRepositoryEffectAttempt)
+        assert remaining[0].reconciliation is not None
+    finally:
+        recovered.supervisor.shutdown(wait=True)
+        recovered.lifecycle.close()
+
+
 def test_worker_configuration_keeps_resolved_roots_and_git_authority(
     foundation: RuntimeFoundation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

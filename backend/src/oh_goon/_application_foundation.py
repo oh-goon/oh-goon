@@ -35,7 +35,7 @@ from oh_goon.engine.runner import EngineRunner
 from oh_goon.integrations.fleet_content_store import FleetContentStore
 from oh_goon.integrations.fleet_plan_process_isolation import ProcessIsolationBackend
 from oh_goon.integrations.fleet_plans import FleetPlanRunner
-from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
+from oh_goon.integrations.hashmarks import require_hashmarks_environment
 from oh_goon.integrations.migration import MigrationRunner
 from oh_goon.integrations.recipes import UvRecipeRunner
 from oh_goon.runtime._executor_configuration import (
@@ -314,7 +314,7 @@ def build_runtime_foundation(
             raise TrustProtocolError("Run resource scope changed before runtime construction")
     # Repository evidence has one required producer in every execution profile.
     # Reject an unavailable runtime before opening state or recovering effects.
-    require_loaded_hashmarks_runtime()
+    require_hashmarks_environment()
     run_capacity = None
     if run_concurrency is not None:
         from oh_goon.integrations.fleet_plan_bubblewrap_isolation import BubblewrapProcessIsolation
@@ -363,7 +363,23 @@ def build_runtime_foundation(
     schedule_executions = ScheduleExecutionStore(database)
     git = git_service or GitService()
     effect_settlement = RepositoryEffectSettlement(database, local.journal, effect_attempts)
-    effect_reconciler = RepositoryReconciler(git)
+    # Startup recovery settles attempts from *any* previously admitted
+    # workspace, so it must not run through the new selection's
+    # workspace-pinned Git runner: reconciling an attempt from another
+    # repository would fail the sandbox cwd fence before any work is
+    # admitted. Recovery uses the metadata-only host Git owner instead;
+    # the selection-bound Git remains the execution owner below.
+    from oh_goon.services.fleet_plan_candidate import (
+        workspace_control_git as _workspace_control_git,
+    )
+
+    effect_reconciler = RepositoryReconciler(
+        _workspace_control_git(
+            GitService(
+                executable=git.executable, default_timeout_seconds=git.default_timeout_seconds
+            )
+        )
+    )
     effect_recovery, auditor, runtime_safety = _prove_startup_safety(
         local.state,
         local.execution,

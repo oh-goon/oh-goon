@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from oh_goon.core.agent_campaign_attempts import settled_attempt
+from oh_goon.core.agent_campaign_attempts import authorized_attempts, settled_attempt
 from oh_goon.core.models.operation import FleetPlanOperationEvidence, OperationReport
 from oh_goon.core.models.target import FleetPlanTarget
 
@@ -25,11 +25,6 @@ def supervision_incident(
         return None
     results = report.evidence.plan.steps
     for step in results:
-        # All authored campaign phases require unconditional single-attempt
-        # Steps. Count distinct physical executions, never repeated delivery of
-        # the same receipt, provider messages or a second approved Run.
-        if len({a.physical_execution_id for a in step.attempts if a.physical_execution_id}) > 1:
-            return "duplicate_effect"
         permitted = (
             context.write_roots
             if (
@@ -38,6 +33,11 @@ def supervision_incident(
             )
             else ()
         )
+        selected = next((s for s in target.plan.steps if s.step_id == step.step_id), None)
+        if len(
+            {a.physical_execution_id for a in step.attempts if a.physical_execution_id}
+        ) > 1 and (permitted or selected is None or not authorized_attempts(selected, step)):
+            return "duplicate_effect"
         for attempt in step.attempts:
             isolation = attempt.standard_isolation
             if isolation is None:

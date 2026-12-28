@@ -36,7 +36,6 @@ from oh_goon.core.models.agent_campaign_control import AgentCampaignControlRecei
 from oh_goon.core.models.agent_goal import AgentGoalPolicy
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
-    AgentProvidersConfig,
     PiSessionHostPreflightUnavailable,
     PiSessionIntent,
     PiSessionUnavailable,
@@ -1041,6 +1040,7 @@ class FleetPlanService:
             agent_providers_path,
             load_agent_providers,
             resolve_native_agent,
+            resolved_provider_catalog,
         )
 
         if not self._standard_local_fleet or self._content_store is None:
@@ -1080,20 +1080,17 @@ class FleetPlanService:
         connection = None
         if selection.implementation is not None:
             config_path = agent_providers_path(os.environ)
-            config = (
-                load_agent_providers(config_path)
-                if config_path.exists()
-                else AgentProvidersConfig()
-            )
+            catalog = resolved_provider_catalog(config_path, missing_ok=True)
             assert selection.profile is not None
             native = resolve_native_agent(
-                config,
+                catalog.config,
                 selection.implementation,
                 selection.profile,
                 native_model=selection.native_model,
                 workspace=repository,
                 environment=os.environ,
                 session=session,
+                providers_catalog_sha256=catalog.revision,
             )
             read_only_workspace = all(
                 step.requested_effects.repository_access == "read_only"

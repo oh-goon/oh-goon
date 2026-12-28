@@ -27,6 +27,22 @@ SQLite claim; HUG-181/HUG-183 retain broader qualification.
 The historical installed observations below do not qualify the worker cutover
 or create a CLI/service compatibility route around its required atomic claim.
 
+## Native isolation and retries
+
+**Retain** the existing command supervisor, native terminal parsing,
+independent verification and approved model routes. **Remove** the
+writable OpenCode personal data mount. Use read-only native inputs and a
+disposable session store. **Simplify** startup by keeping the explicit
+readiness command and omitting per-attempt model probes.
+
+For managed Bubblewrap execution the inference relay runs outside the
+agent's child mount and PID namespaces. The child sees guest paths and
+the frozen capture. Hashmarks follow-up requests use a bounded channel
+to that same capture. A missing namespace capability fails the workload.
+The [process fixtures](../../backend/tests/dependency_complete/test_fleet_plan_native_steps.py)
+exercise peer survival and retry. Installed harness versions, authenticated
+external traffic and other execution modes require their own qualification.
+
 ## Native CLI campaigns · 2026-12-27
 
 **Retain** CLI selection, structured terminal parsing, physical exit

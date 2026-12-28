@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from oh_goon.core.agent_campaign_attempts import retryable_agent_attempt
 from oh_goon.core.fleet_plan_retry import retry_decision
 from oh_goon.core.models.fleet_plan import ResolvedCommandStep, ResolvedPlanStep
 from oh_goon.core.models.fleet_plan_evidence import (
@@ -82,6 +84,18 @@ def execute_direct_with_retries(
     step_order: int,
 ) -> RetryExecutionResult:
     """Run retries against the live repository using direct host execution only."""
+    if step.kind == "agent" and step.workload.harness == "native" and step.retry.max_attempts > 1:
+        duration = min(step.timeout_seconds, step.workload.native_agent.profile.timeout_seconds)
+        if runtime.execution_limits is not None:
+            from oh_goon.core.time import utc_now
+
+            duration = min(
+                duration,
+                runtime.execution_limits.available_step_seconds(
+                    runtime.repair_context.phase if runtime.repair_context else None, now=utc_now()
+                ),
+            )
+        runtime = replace(runtime, native_step_deadline=time.monotonic() + duration)
 
     def execute_attempt(attempt_number: int, previous: GitObservation) -> _PhysicalAttemptResult:
         outcome = execute_direct_step(
@@ -222,10 +236,27 @@ def _execute_with_retries(
         succeeded = step_succeeded(step, outcome)
         decision: PlanRetryDecisionEvidence | None = None
         cleanup_failed = process_boundary_settled(outcome) is not True
-        if not outcome.skipped and not succeeded and not cleanup_failed:
+        if (
+            not outcome.skipped
+            and not succeeded
+            and not cleanup_failed
+            and (
+                step.kind != "agent"
+                or (
+                    physical.evidence is not None
+                    and retryable_agent_attempt(step, physical.evidence)
+                )
+            )
+        ):
             decision = retry_decision(
                 policy, attempt_number=attempt_number, exit_code=outcome.returncode
             )
+        if (
+            isinstance(decision, ScheduledPlanRetryDecisionEvidence)
+            and runtime.native_step_deadline is not None
+            and time.monotonic() + decision.delay_seconds >= runtime.native_step_deadline
+        ):
+            decision = None
         if physical.evidence is not None:
             attempts.append(physical.evidence.model_copy(update={"retry": decision}))
         if outcome.skipped or succeeded or cleanup_failed:

@@ -829,8 +829,33 @@ class NativeAgentEventParser:
         self._assistant_failed = False
         self._event_count = 0
         self._last_kind = "event"
+        self._retry_streak = 0
+        self._progress_count = 0
+        self.peak_retry_streak = 0
         self._finished = False
         self._error: str | None = None
+
+    @property
+    def progress_count(self) -> int:
+        """Completed protocol-specific turns and tool calls.
+
+        Streamed `text` deltas and `step_start` do not count: both
+        appear inside failing attempts. The Step owner uses changes
+        in this count as the liveness signal for stall detection.
+        """
+        return self._progress_count
+
+    @property
+    def retry_streak(self) -> int:
+        """Provider `retry` events since the last completed turn.
+
+        A harness retrying the same request makes no forward progress;
+        the Step owner uses this to stop a retry loop instead of waiting
+        for the process deadline. `step_start` and streamed `text`
+        deltas do not count as progress: OpenCode emits them inside
+        every retry attempt, including failing ones.
+        """
+        return self._retry_streak
 
     def feed(self, text: str) -> None:
         """Consume decoded text; only LF frames records, including across chunks."""
@@ -958,6 +983,10 @@ class NativeAgentEventParser:
         self._final_text = self._final_text + separator + text if append else text
         self._final_text_bytes = size
 
+    def _progress(self) -> None:
+        self._retry_streak = 0
+        self._progress_count += 1
+
     def _consume_line(self, line: str) -> None:
         if not line.strip():
             return
@@ -993,6 +1022,12 @@ class NativeAgentEventParser:
         self.retry_after_ms = None
         self._event_count += 1
         self._last_kind = str(event_type)
+        retry = (self._agent == "opencode" and event_type == "retry") or (
+            self._agent == "pi" and event_type == "auto_retry_start"
+        )
+        if retry:
+            self._retry_streak += 1
+            self.peak_retry_streak = max(self.peak_retry_streak, self._retry_streak)
         if self._agent == "opencode":
             part = record.get("part")
             if event_type == "step_start":
@@ -1015,6 +1050,7 @@ class NativeAgentEventParser:
                     self._opencode_completed_text = completed
                     self._opencode_unfinished_part |= not completed
             elif event_type == "step_finish":
+                self._progress()
                 self._settled = True
                 self._observe("agent", "step_finish")
             elif event_type == "tool_use":
@@ -1031,6 +1067,8 @@ class NativeAgentEventParser:
                 state = part.get("state") if isinstance(part, dict) else None
                 # Native JSON CLI emits terminal tools only. An observed
                 # pending/streaming tool cannot support a completion claim.
+                if isinstance(state, dict) and state.get("status") == "completed":
+                    self._progress()
                 self._opencode_unfinished_part |= not isinstance(state, dict) or state.get(
                     "status"
                 ) not in ("completed", "error")
@@ -1098,6 +1136,8 @@ class NativeAgentEventParser:
                         "aborted",
                         "length",
                     )
+                    if not self._assistant_failed:
+                        self._progress()
                     if self._assistant_failed:
                         self._observe("agent", f"stop_reason={message['stopReason']}")
             elif event_type == "agent_settled":
@@ -1108,6 +1148,8 @@ class NativeAgentEventParser:
                 self._failed |= self._assistant_failed or aborted
                 self._observe("agent", "agent_settled")
             elif event_type in ("tool_execution_start", "tool_execution_end"):
+                if event_type == "tool_execution_end" and not record.get("isError"):
+                    self._progress()
                 self._observe("tool", event_type, record.get("toolCallId"))
             elif event_type in ("compaction_start", "compaction_end"):
                 self._observe("context", event_type)
@@ -1123,6 +1165,7 @@ class NativeAgentEventParser:
                 self._set_final_text("")
                 self._observe("agent", "turn.started")
             elif event_type == "turn.completed":
+                self._progress()
                 self._settled = True
                 self._observe("agent", "turn.completed")
             elif event_type == "turn.failed":
@@ -1135,6 +1178,12 @@ class NativeAgentEventParser:
             elif event_type == "item.completed":
                 item = record.get("item")
                 if isinstance(item, dict):
+                    if item.get("status") == "completed" and item.get("type") in (
+                        "command_execution",
+                        "mcp_tool_call",
+                        "file_change",
+                    ):
+                        self._progress()
                     if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
                         self._set_final_text(item["text"])
                     elif item.get("type") == "error":

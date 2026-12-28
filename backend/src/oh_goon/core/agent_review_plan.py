@@ -55,6 +55,22 @@ def agent_phase_role(step: PlanStep | ResolvedPlanStep) -> AgentResultRole | Non
     return next((role for role, name in PROVIDER_HARNESSES.items() if name == harness), None)
 
 
+def retry_safe_agent_step(step: object) -> bool:
+    """Only physically confined read-only roles can repeat a native attempt."""
+    if not isinstance(step, ResolvedAgentStep):
+        return False
+    workload = step.workload
+    if workload.harness != "native":
+        return False
+    native = workload.native_agent
+    return (
+        workload.role in REVIEW_PHASE_ROLES.values()
+        and native.session is None
+        and not native.interactive
+        and native.profile.backend == "bubblewrap"
+    )
+
+
 def agent_review_phases(plan: ResolvedFleetPlan) -> dict[str, tuple[str, ...]]:
     labeled = [edge for edge in plan.imports if edge.phase is not None]
     if not labeled:
@@ -130,13 +146,11 @@ def validate_agent_phase_steps(
     for step_id, step in steps.items():
         assert not isinstance(step, CompiledGoonImportStep)
         if isinstance(step, AgentPlanStep):
-            # Authored Agent intent has no retry/lifecycle/cache/workspace fields;
-            # the existing resolver owns those fixed execution facts.
             invalid = step.when is not None
         else:
             invalid = (
                 step.when is not None
-                or step.retry.max_attempts != 1
+                or (step.retry.max_attempts != 1 and not retry_safe_agent_step(step))
                 or step.lifecycle.value != "normal"
                 or (
                     step.on_failure.value != "stop"
@@ -151,6 +165,6 @@ def validate_agent_phase_steps(
             )
         if invalid:
             raise FleetPlanInvalid(
-                "Agent loop phases require unconditional single-attempt Steps with native stop-on-failure"
+                "Agent loop phases require unconditional Steps with native stop-on-failure and safe retries"
             )
     return {phase: tuple(ids) for phase, ids in selected.items()}

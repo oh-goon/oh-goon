@@ -282,6 +282,14 @@ def settle_step_execution(
         case "none" | "output_cleanup":
             pass
         case "cancel":
+            if outcome.failure_kind in ("native_retry_loop", "native_stalled"):
+                if closure is not True:
+                    return PlanStepSettlementEvidence(
+                        outcome="INCOMPLETE", reason="CLEANUP_UNVERIFIED", **common
+                    )
+                return PlanStepSettlementEvidence(
+                    outcome="FAILED", reason="NATIVE_STOPPED", **common
+                )
             if outcome.completion != "service_shutdown":
                 return PlanStepSettlementEvidence(
                     outcome="CANCELLED", reason="CALLER_CANCELLED", **common

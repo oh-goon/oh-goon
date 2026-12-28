@@ -1,4 +1,4 @@
-// OPENAPI_SHA256: d664ee367d83abcd8117a8b4bb081e76b961e21c9279aa06558682db06db87fc
+// OPENAPI_SHA256: 3b0738f202d4a38ce5b082a95c4e80e7f28e8a8efbf7ed8484346199f1932305
 // AUTO-GENERATED static runtime validators compiled from FastAPI/OpenAPI.
 // Component validators live in deterministic internal shards; transport consumes this facade only.
 // This file executes schema-specific checks; it does not interpret JSON Schema at runtime.
@@ -30,14 +30,15 @@ import { validateGameTapeRunDiff } from "@generated/validatorParts/validatorPart
 import { validateIncludeRepositoryRequest, validateIncludedRepositoryCatalogEntry } from "@generated/validatorParts/validatorPart032";
 import { validateLeagueLineupCatalog, validateLeagueLineupDocument, validateLeagueLineupInspection, validateLeagueLineupSaveRequest, validateLeagueMap, validateLocationRequest, validateLocationsResponse } from "@generated/validatorParts/validatorPart034";
 import { validatePlacementQueueSnapshot } from "@generated/validatorParts/validatorPart040";
-import { validatePlanTemplateCatalog, validatePrivacyResponse } from "@generated/validatorParts/validatorPart046";
+import { validatePlanTemplateCatalog } from "@generated/validatorParts/validatorPart046";
+import { validatePrivacyResponse } from "@generated/validatorParts/validatorPart047";
 import { validateQueueCancelRequest, validateQueueReprioritizeRequest } from "@generated/validatorParts/validatorPart048";
 import { validateRecoveryAcknowledgeRequest, validateRecoveryReconcileRequest, validateRecoveryStatus, validateRemoveLocationRequest } from "@generated/validatorParts/validatorPart049";
 import { validateRepositoryCatalogEntry, validateRepositoryDependencyPage } from "@generated/validatorParts/validatorPart050";
-import { validateRetainedReviewScheduleCreateRequest, validateRunArtifactExport } from "@generated/validatorParts/validatorPart055";
-import { validateRunArtifactExportRequest, validateRunFeedback } from "@generated/validatorParts/validatorPart056";
-import { validateScheduleCatalog, validateScheduleDefinition, validateScheduleDeleteRequest, validateScheduleOccurrence, validateScheduleOccurrenceRepositoryPage, validateScheduleReplace } from "@generated/validatorParts/validatorPart059";
-import { validateScheduleRunRequest } from "@generated/validatorParts/validatorPart060";
+import { validateRetainedReviewScheduleCreateRequest } from "@generated/validatorParts/validatorPart055";
+import { validateRunArtifactExport, validateRunArtifactExportRequest, validateRunFeedback } from "@generated/validatorParts/validatorPart056";
+import { validateScheduleCatalog, validateScheduleDefinition, validateScheduleDeleteRequest, validateScheduleOccurrence, validateScheduleOccurrenceRepositoryPage } from "@generated/validatorParts/validatorPart059";
+import { validateScheduleReplace, validateScheduleRunRequest } from "@generated/validatorParts/validatorPart060";
 import { validateScoutFindingsPage, validateScoutGoonDetail, validateScoutGoonLeadersPage } from "@generated/validatorParts/validatorPart061";
 import { validateScoutHealth, validateScoutMetricDictionary, validateScoutOverview, validateScoutPlanDetail } from "@generated/validatorParts/validatorPart062";
 import { validateScoutRepositoryDetail, validateScoutRunEvidence } from "@generated/validatorParts/validatorPart063";
