@@ -239,7 +239,28 @@ Supported Make validation entrypoints impose no additional CPU-time ceiling by d
 
 The `check`, `test`, `verify` and `certify` frontdoors budget their complete original command. A standalone owner gate establishes a scope for its test/check commands; nested commands reuse a sufficient inherited quota. Recursive Make still owns its jobserver and ordering. Independently parallel Make goals or separate terminal invocations can have separate quotas, so run major gates sequentially when measuring the combined workstation load. Direct `uv run ... pytest` and frontend `npm` commands remain native and do not acquire this Make-owned scope automatically. Native acceptance, container and Scout performance/load-probe targets retain their own launch and resource authority. Vitest and Playwright retain their existing isolation, coverage, worker configurations and browser matrix.
 
-Hosted GitHub workflows default to the runner's native CPU capacity. Set the repository Actions variable `OH_GOON_TEST_CPUS` to a positive integer to opt into the same native limit; only then do jobs prepare the systemd user manager and export its runtime-directory and D-Bus connection. Their existing matrix still owns job scheduling.
+Hosted GitHub workflows default to the runner's native CPU capacity. Set the
+repository Actions variable `OH_GOON_TEST_CPUS` to a positive integer to opt
+into the same native limit. Jobs that require native resource tests also
+prepare the systemd user manager independently of this setting.
+
+For fast feedback under a two-CPU ceiling use `OH_GOON_TEST_CPUS=2 make check`.
+For a complete ordinary backend integration pass under the same ceiling use
+`OH_GOON_TEST_CPUS=2 INTEGRATION_TEST_WORKERS=2 make test-backend-integration`.
+The second command uses the local marker selection. The scheduled job also
+includes slow cases. Worker count alone does not enforce a CPU quota.
+
+The [Linux check for #327](https://github.com/oh-goon/oh-goon/issues/327)
+used `make check-backend-tests` with a disposable pytest member on tmpfs.
+Python, its Node child and a Python grandchild shared one cgroup with
+`cpu.max` set to `200000 100000`. The transient scope disappeared after
+exit. With explicit zero the same chain stayed in the caller's scope.
+Both receipts recorded the selected member exactly once. The
+[resource tests](../scripts/tests/test_development_test_resources.py)
+exercise refusal with a missing controller fixture. The
+[batch tests](../scripts/tests/test_test_batches_process.py) exercise timeout
+refinement and exact resume. WSL2 and Windows-mounted checkouts remain
+unqualified by this Linux check.
 
 The wrapper supports the conventional unified `/sys/fs/cgroup` layout only after proving that the mapped leaf contains its own PID. It reuses an inherited CPU limit that is already sufficient, carries observed PID ceilings into a new scope, and refuses scope movement when private memory limits cannot be preserved. Carrying a numeric PID ceiling is not proof that a sibling scope preserves the caller's shared aggregate process boundary. Those memory limits include finite `memory.max`, `memory.high`, `memory.swap.max`, `memory.swap.high` and `memory.zswap.max` controls, when the kernel exposes them. Limits inherited from the shared `app.slice` ancestry remain in place. A quota covers ordinary descendants in that scope; work launched by an external daemon retains that daemon's resource authority. The profile does not change system-wide power or thermal settings.
 

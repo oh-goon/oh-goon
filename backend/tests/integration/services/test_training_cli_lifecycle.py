@@ -20,6 +20,9 @@ import yaml
 
 from oh_goon.core.models.fleet_plan_isolation import CicdResourcePolicy
 from oh_goon.core.process_birth import ProcessBirthIdentity, observe_process_birth
+from oh_goon.core.vocabulary import FleetRunStatus
+from oh_goon.runtime.database import LocalDatabase
+from oh_goon.runtime.journal import Journal
 from tests.factories.run_resources import require_native_run_resource_context
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -128,6 +131,14 @@ def _workflow(tmp_path: Path, *, resources: CicdResourcePolicy | None = None) ->
     }
     if resources is not None:
         selected["resources"] = resources.model_dump(exclude_none=True)
+        # The CLI's ambient thread settings do not reach isolated Steps.
+        # Bind the small fit's worker pools explicitly in the fixture only.
+        goon = package / "goon.yml"
+        document = yaml.safe_load(goon.read_text())
+        pools = ["OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"]
+        document["env"] = {name: {"value": "1"} for name in pools}
+        document["steps"][0]["imports"] = {"env": pools}
+        goon.write_text(yaml.safe_dump(document, sort_keys=False))
     selection.write_text(yaml.safe_dump(selected, sort_keys=False))
     environment = {
         key: value for key, value in os.environ.items() if not key.startswith("OH_GOON_")
@@ -144,9 +155,6 @@ def _workflow(tmp_path: Path, *, resources: CicdResourcePolicy | None = None) ->
         GIT_TERMINAL_PROMPT="0",
         UV_PYTHON=sys.executable,
         UV_PYTHON_DOWNLOADS="never",
-        OPENBLAS_NUM_THREADS="1",
-        OMP_NUM_THREADS="1",
-        MKL_NUM_THREADS="1",
     )
     return TrainingWorkflow(tmp_path, repository, package, selection, environment)
 
@@ -223,6 +231,7 @@ def _native_timeout_workflow(workflow: TrainingWorkflow) -> TrainingWorkflow:
         yaml.safe_dump(
             {
                 "uv": {"project": ".", "lock_mode": "frozen"},
+                "env": source["env"],
                 "inputs": source["inputs"],
                 "steps": [step],
             },
@@ -455,6 +464,10 @@ def test_budgeted_training_progress_precedes_signal_or_deadline_settlement(
     assert not (workflow.repository / "ml-output").exists()
     rounds = 1000 if stop == "complete" else 10000
     workflow.prepare(training_rounds=rounds)
+    # Two cold CLI observers can outlive the eight-second native timeout.
+    # Sample the original Journal while the unit is live, then compare it
+    # with a fresh CLI readback after settlement.
+    journal = Journal(LocalDatabase(Path(workflow.environment["OH_GOON_DB"]), read_only=True))
     run_id: str | None = None
     handles: list[int] = []
     envelope: dict[str, Any] | None = None
@@ -470,20 +483,27 @@ def test_budgeted_training_progress_precedes_signal_or_deadline_settlement(
             start_new_session=True,
         )
         try:
-            deadline = time.monotonic() + 40
+            deadline = invocation_started + 40
             while True:
-                history = workflow.cli("runs", "list")[0]["items"]
-                running = [row for row in history if row["status"] == "RUNNING"]
-                if running:
-                    assert len(running) == 1
-                    run_id = running[0]["fleet_run_id"]
-                    break
+                new_runs = [
+                    detail
+                    for detail in journal.read_view().run_details()
+                    if detail.run.fleet_run_id != control["fleet_run_id"]
+                ]
+                if new_runs:
+                    (detail,) = new_runs
+                    assert not detail.run.status.terminal, "training settled before live sampling"
+                    if detail.run.status is FleetRunStatus.RUNNING:
+                        run_id = detail.run.fleet_run_id
+                        break
                 assert process.poll() is None
                 assert time.monotonic() < deadline, "original Run did not reach admission"
-            envelope, handles = _active_resource_processes(workflow.tape(run_id), run_id, resources)
+                time.sleep(0.05)
+            envelope, handles = _active_resource_processes(
+                detail.game_tape.model_dump(mode="json"), run_id, resources
+            )
             while True:
-                stderr.seek(0)
-                progress = stderr.read(128 * 1024 + 1)
+                progress = os.pread(stderr.fileno(), 128 * 1024 + 1, 0)
                 assert len(progress) <= 128 * 1024
                 if (
                     f"IRIS_TRAINING_STARTED rounds={rounds}".encode() in progress
@@ -529,6 +549,7 @@ def test_budgeted_training_progress_precedes_signal_or_deadline_settlement(
             assert retired_facts["ActiveState"] in ("inactive", "failed")
             assert retired_facts["ControlGroup"] == ""
             tape = workflow.tape(run_id)
+            assert tape["execution"]["resource_envelope"] == envelope
             step = _training_step(tape)
             assert step["settlement"]["cleanup"] == "VERIFIED"
             assert (

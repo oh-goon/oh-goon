@@ -1007,7 +1007,7 @@ def test_complete_release_check_executes_each_native_surface_once() -> None:
     assert tooling.pytest_arg == [] and tooling.exclude == []
     for options, configuration, batch_size in (
         (backend, Path("pyproject.toml"), 64),
-        (backend_integration, Path("pyproject.toml"), 8),
+        (backend_integration, Path("pyproject.toml"), 2),
         (cross_owner, Path("backend/pyproject.toml"), 8),
     ):
         assert options.qualified and options.show_output

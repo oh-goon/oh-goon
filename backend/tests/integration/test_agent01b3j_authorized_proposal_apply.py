@@ -251,7 +251,7 @@ def test_real_sequential_propose_apply_test_and_reopen_original_game_tape(tmp_pa
     from oh_goon.application import ApplicationRuntime
 
     plan, repo, opts, frozen, handoff, run = _sequential_case(tmp_path, monkeypatch)
-    result = run(plan, repo, opts, fleet_run_id="agent01b3j-e2e")
+    result = run(plan, repo, opts, fleet_run_id="agent01b3j-e2e", terminal_timeout=90)
     assert result.game_tape.status.value == "PASSED"
     assert result.outcome.value == "SUCCESS"
     steps = result.operations[0].evidence.plan.steps
@@ -279,7 +279,7 @@ def test_stale_source_fails_native_apply_and_skips_following_test(tmp_path, monk
     plan, repo, opts, frozen, handoff, run = _sequential_case(
         tmp_path, monkeypatch, insert_stale=True
     )
-    result = run(plan, repo, opts, fleet_run_id="agent01b3j-stale")
+    result = run(plan, repo, opts, fleet_run_id="agent01b3j-stale", terminal_timeout=90)
     assert result.game_tape.status.value != "PASSED"
     steps = result.operations[0].evidence.plan.steps
     assert steps[0].returncode == 0  # proposal was safely published

@@ -106,6 +106,8 @@ _CAMPAIGN_PROCESS_SUITES = frozenset(
         "backend/tests/integration/services/test_cli_campaign_control.py",
         "backend/tests/integration/services/test_cli_goal_milestones.py",
         "backend/tests/integration/services/test_cli_workflow_lifecycle.py",
+        "backend/tests/integration/services/test_training_cli_lifecycle.py",
+        "backend/tests/integration/test_agent_bounded_repair.py",
         _NATIVE_RECOVERY_SUITE,
     }
 )
