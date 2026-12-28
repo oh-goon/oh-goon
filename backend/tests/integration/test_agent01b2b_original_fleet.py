@@ -112,9 +112,10 @@ def _stopped_agent_process(
     runtime: ApplicationRuntime, run_id: str, step_id: str, *, ordinal: int = 1
 ) -> Generator[tuple[ProcessStartedEvent, int], None, None]:
     """Stop only a live native process bound to the original Journal attempt."""
-    deadline = monotonic() + 12
+    deadline = monotonic() + 40
     while True:
-        events = runtime.runs.events(run_id).events
+        batch = runtime.runs.events(run_id)
+        events = batch.events
         attempts = [
             event
             for event in events
@@ -132,7 +133,7 @@ def _stopped_agent_process(
         if len(started) >= ordinal:
             target = started[ordinal - 1]
             break
-        if monotonic() >= deadline:
+        if batch.run.status.terminal or monotonic() >= deadline:
             pytest.fail("native process cut not reached in the original Journal")
         Event().wait(0.001)
 

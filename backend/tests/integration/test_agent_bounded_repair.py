@@ -111,7 +111,8 @@ def test_loop_recaptures_retests_and_preserves_original_failure(tmp_path, monkey
     runtime = ApplicationRuntime.build(standard_local=True)
     try:
         runtime.locations.add(repo.parent.parent)
-        result = _repair(runtime, plan, repo, options, fleet_run_id="bounded-repair")
+        # Two full apply/retest Runs with independent source capture and CLI startup.
+        result = _repair(runtime, plan, repo, options, timeout=90, fleet_run_id="bounded-repair")
         assert result.stop_reason.value == "test_passed", result
         assert len(result.attempts) == 2
         before, after = result.attempts

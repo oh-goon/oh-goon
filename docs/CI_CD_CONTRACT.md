@@ -713,7 +713,23 @@ the frontend tools request the npm download cache. Generated freshness uses
 the Python renderers. Release lock validation uses Node and npm for the lock
 dry run without materializing frontend dependencies.
 
-Backend integration keeps its 180-second batch deadline. The exact native-collected
+Backend integration groups two native tests per 180-second batch. The
+[December 25](https://github.com/oh-goon/oh-goon/actions/runs/51760809712)
+and [December 27](https://github.com/oh-goon/oh-goon/actions/runs/52084759513)
+campaigns repeatedly exhausted that deadline in groups of eight. Each
+budgeted Iris lifecycle case now gets its own batch under the same deadline.
+The disposable Iris fixture imports one thread per numerical library
+through the Goon's Step environment. Setting the variables on the parent
+CLI alone leaves those pools unconstrained inside the isolated Step.
+Selected PR checks also isolate the training and bounded repair suites'
+individual cases from the ordinary 64-member batches.
+The live observer reads the recorded resource envelope before the unit exits
+and checks it against fresh CLI readback after settlement. The six-phase
+review fixtures allow 120 seconds for the campaign because real worker
+startup and execution exceeded 45 seconds. The deliberate Step timeout,
+product deadlines and selected membership are unchanged.
+
+The exact native-collected
 `test_one_hundred_real_run_storage_retention` member runs alone with a 900-second
 deadline: the unchanged 100-worker journey measured 529 seconds and includes Iris,
 cancellation, live-lease pruning, retained history, exports and CLI readback.
@@ -750,8 +766,9 @@ release quality checks still invoke the complete native checker on the frozen
 source, and every other campaign owner retains its original execution.
 
 The portable environment is explicitly **Ubuntu 26.04, Python 3.12, Node
-24.19.0 and uv 0.12.5**, with two CPUs per native test scope. This campaign does
-not claim other OS/Python variants, installed models, privileged custody or
+24.19.0 and uv 0.12.5**. The complete backend and integration jobs request two
+workers. A CPU quota applies only when explicitly selected or inherited.
+This campaign does not claim other OS/Python variants, installed models, privileged custody or
 browser/APP qualification. The latter remain separately selected obligations.
 The Orders project's native pytest configuration deselects its optional
 `airflow` comparison: the separate Airflow dependency group is not selected by

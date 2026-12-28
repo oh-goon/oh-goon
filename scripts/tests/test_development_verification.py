@@ -1173,6 +1173,16 @@ def test_required_membership_cannot_be_qualified_by_pytest_exit_zero(
             "backend/tests/integration/services/test_agent_provider_failover.py::test_switch[a=b]",
             180,
         ),
+        (
+            "backend/tests/integration/services/test_training_cli_lifecycle.py"
+            "::test_budgeted_training_progress_precedes_signal_or_deadline_settlement[timeout]",
+            180,
+        ),
+        (
+            "backend/tests/integration/test_agent_bounded_repair.py"
+            "::test_loop_recaptures_retests_and_preserves_original_failure",
+            180,
+        ),
         *(
             (
                 "backend/tests/integration/services/test_native_agent_regression_recovery.py"

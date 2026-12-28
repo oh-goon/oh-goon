@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -206,7 +207,35 @@ def _observe_model_stdout(
     return read_observation
 
 
-def _run(plan, repo, opts, *, fleet_run_id="agent01b3b", before_wait=None):
+def _cancel_during_review(
+    tmp_path: Path, plan: Path, repo: Path, opts: dict[str, Any], run_id: str
+) -> None:
+    # This fixture writes the marker only after consuming the second prompt.
+    # Worker startup and the first tool invocation can exceed nine seconds.
+    started = tmp_path / "review-started"
+    assert not started.exists()
+
+    runtime = ApplicationRuntime.build(standard_local=True)
+    try:
+        runtime.locations.add(repo.parent.parent)
+        admitted = runtime.plans.run(
+            plan, repository_ids={repository_id(repo)}, fleet_run_id=run_id, **opts
+        )
+        assert admitted.fleet_run_id == run_id
+        deadline = time.monotonic() + 40
+        while not started.exists():
+            assert not runtime.runs.events(run_id).run.status.terminal, "Run ended before review"
+            assert time.monotonic() < deadline, "second model invocation did not start"
+            time.sleep(0.05)
+        assert runtime.runs.cancel(run_id).status.cancel_request_satisfied
+        terminal = runtime.runs.wait_for_terminal(run_id, timeout=30)
+        assert terminal.run.status.value == terminal.game_tape.status.value == "CANCELLED"
+        assert runtime.runs.get(run_id).game_tape.status == terminal.game_tape.status
+    finally:
+        runtime.shutdown(wait_for_runs=True)
+
+
+def _run(plan, repo, opts, *, fleet_run_id="agent01b3b", before_wait=None, terminal_timeout=30):
     runtime = ApplicationRuntime.build(standard_local=True)
     try:
         runtime.locations.add(repo.parent.parent)
@@ -215,7 +244,7 @@ def _run(plan, repo, opts, *, fleet_run_id="agent01b3b", before_wait=None):
         )
         if before_wait is not None:
             before_wait(runtime, started.fleet_run_id)
-        terminal = runtime.runs.wait_for_terminal(started.fleet_run_id, timeout=30)
+        terminal = runtime.runs.wait_for_terminal(started.fleet_run_id, timeout=terminal_timeout)
         detail = runtime.runs.get(started.fleet_run_id)
         assert detail.game_tape.status == terminal.game_tape.status
         return detail
@@ -400,23 +429,7 @@ def test_cancellation_of_review_model_is_original_run_cancellation(tmp_path, mon
         sleep_review=True,
     )
     _lock(plan, opts)
-    runtime = ApplicationRuntime.build(standard_local=True)
-    try:
-        runtime.locations.add(repo.parent.parent)
-        started = runtime.plans.run(
-            plan, repository_ids={repository_id(repo)}, fleet_run_id="agent01b3b-cancel", **opts
-        )
-        for _ in range(300):
-            if (tmp_path / "review-started").exists():
-                break
-            time.sleep(0.03)
-        assert (tmp_path / "review-started").exists()
-        runtime.runs.cancel(started.fleet_run_id)
-        ended = runtime.runs.wait_for_terminal(started.fleet_run_id, timeout=30)
-        assert ended.game_tape.status.value != "PASSED"
-        assert runtime.runs.get(started.fleet_run_id).game_tape.status.value != "PASSED"
-    finally:
-        runtime.shutdown(wait_for_runs=True)
+    _cancel_during_review(tmp_path, plan, repo, opts, "agent01b3b-cancel")
 
 
 def test_review_harness_changes_authoritative_lock_identity(tmp_path, monkeypatch):

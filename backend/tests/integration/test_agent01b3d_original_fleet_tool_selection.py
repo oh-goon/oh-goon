@@ -16,6 +16,7 @@ from oh_goon.core.agent_model_selection import (
 from oh_goon.core.errors import FleetPlanInvalid
 from tests.integration.test_agent01b2b_original_fleet import _lock
 from tests.integration.test_agent01b3b_original_fleet_model_observation import (
+    _cancel_during_review,
     _observe_model_stdout,
     _review_case,
     _run,
@@ -237,11 +238,6 @@ def test_tool_protocol_is_bounded_and_local_recipient_only():
 
 
 def test_original_step_cancellation_during_tool_review(tmp_path, monkeypatch):
-    import time
-
-    from oh_goon.application import ApplicationRuntime
-    from oh_goon.core.product_identity import repository_id
-
     plan, repo, opts = _tools_case(
         tmp_path,
         monkeypatch,
@@ -252,26 +248,7 @@ def test_original_step_cancellation_during_tool_review(tmp_path, monkeypatch):
         sleep_review=True,
     )
     _lock(plan, opts)
-    runtime = ApplicationRuntime.build(standard_local=True)
-    try:
-        runtime.locations.add(repo.parent.parent)
-        started = runtime.plans.run(
-            plan,
-            repository_ids={repository_id(repo)},
-            fleet_run_id="agent01b3d-cancel",
-            **opts,
-        )
-        for _ in range(300):
-            if (tmp_path / "review-started").exists():
-                break
-            time.sleep(0.03)
-        assert (tmp_path / "review-started").exists()
-        runtime.runs.cancel(started.fleet_run_id)
-        ended = runtime.runs.wait_for_terminal(started.fleet_run_id, timeout=30)
-        assert ended.game_tape.status.value != "PASSED"
-        assert runtime.runs.get(started.fleet_run_id).game_tape.status.value != "PASSED"
-    finally:
-        runtime.shutdown(wait_for_runs=True)
+    _cancel_during_review(tmp_path, plan, repo, opts, "agent01b3d-cancel")
 
 
 def test_physical_file_listing_failure_cannot_be_relabelled_success(tmp_path, monkeypatch):

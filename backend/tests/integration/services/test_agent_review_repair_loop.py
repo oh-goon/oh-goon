@@ -302,6 +302,9 @@ def test_native_loop_reserves_review_and_retains_each_phase(
     expected_phases,
     calls,
 ):
+    # Six separate claimed workers, including cold producer preparation,
+    # took over 45s in daily CI. Keep the deliberate Step timeout below.
+    campaign_seconds = 120 if len(expected_phases) >= 5 else 45
     observed = []
     observed_scopes = {}
     large_scope_paths: set[str] = set()
@@ -336,7 +339,12 @@ def test_native_loop_reserves_review_and_retains_each_phase(
             member = next(m for m in source["repository"] if m["path"] == "repo/code.txt")
             candidate = identity["candidate_identity"]
             if 'schema="oh-goon.agent-review/v1"' in system:
-                clean = member["content"] == "repaired\n"
+                # The incomplete cases need a dissenting verdict without
+                # any findings. A real finding would require adjudication.
+                clean = member["content"] == "repaired\n" or scenario in (
+                    "leave_alone",
+                    "insufficient",
+                )
                 record = dict(
                     schema="oh-goon.agent-review/v1",
                     **identity,
@@ -835,7 +843,7 @@ max_output_tokens = 8192
                             repair=dict(
                                 review_passes=passes,
                                 write_roots=["code.txt", "regression.txt"],
-                                timeout_seconds=45,
+                                timeout_seconds=campaign_seconds,
                                 step_timeout_seconds=10,
                             ),
                         )
@@ -860,9 +868,7 @@ max_output_tokens = 8192
                         repository_id=repository_id(repo),
                         budget=AgentRepairBudget(
                             max_attempts=passes,
-                            # This positive vector includes six claimed workers
-                            # and cold producer preparation, not a latency bound.
-                            timeout_seconds=120 if scenario == "accepted_nonzero" else 45,
+                            timeout_seconds=campaign_seconds,
                             # Exercise a stalled model request after cold producer
                             # startup, rather than racing that startup on busy hosts.
                             step_timeout_seconds=5 if scenario == "timeout" else 10,
