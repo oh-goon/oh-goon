@@ -539,3 +539,24 @@ def test_scoped_evidence_capture_rejects_scope_outside_native_workspace(
             captured={},
             expected_directory=repository,
         )
+
+
+def test_native_git_ignores_only_untracked_files_and_preserves_negations(tmp_path):
+    import subprocess
+
+    resolver, plan, options, repo, _ = _case(tmp_path)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".gitignore").write_text("dist/*\n!dist/public.txt\n*.local\n")
+    dist = repo / "dist"
+    dist.mkdir()
+    (dist / "private").write_bytes(b"synthetic-private")
+    (dist / "public.txt").write_text("public")
+    (repo / "tracked.local").write_text("authored")
+    subprocess.run(["git", "-C", str(repo), "add", "-f", "tracked.local"], check=True)
+    captured = resolver.capture_agent_sources(plan, **options)
+    assert {m.path for m in captured.repository.members} == {
+        ".gitignore",
+        "data.txt",
+        "tracked.local",
+        "dist/public.txt",
+    }

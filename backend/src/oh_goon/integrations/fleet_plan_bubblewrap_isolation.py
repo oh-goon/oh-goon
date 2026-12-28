@@ -19,6 +19,7 @@ from typing import Literal, cast
 from pydantic import ConfigDict, Field
 
 from oh_goon.core.errors import CapabilityUnavailable, FleetPlanInvalid
+from oh_goon.core.models.agent_providers import ResolvedNativeAgent
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan import ResolvedFleetPlan
 from oh_goon.core.models.fleet_plan_evidence import (
@@ -47,7 +48,12 @@ from oh_goon.core.path_layouts import (
 from oh_goon.core.ports.local_lace_allocation import LocalLaceAllocationRecorder
 from oh_goon.core.ports.local_lace_intent import LocalLaceIntentProof
 from oh_goon.core.product_identity import stable_id
-from oh_goon.core.source_tree_policy import LIVE_CHECKOUT_PROTECTED_PATHS, is_transient_source_path
+from oh_goon.core.source_tree_policy import (
+    LIVE_CHECKOUT_PROTECTED_PATHS,
+    is_grader_private_source_path,
+    is_live_dotenv_state,
+    is_transient_source_path,
+)
 from oh_goon.engine.command import (
     CommandCancelledError,
     CommandOutputLimitExceeded,
@@ -86,6 +92,7 @@ from oh_goon.integrations.fleet_plan_atomic_runtime_authority import (
 )
 from oh_goon.integrations.fleet_plan_bind_source_custody import (
     OriginalBindSourceLease,
+    pin_native_state_file,
     require_bubblewrap_fd_binding,
 )
 from oh_goon.integrations.fleet_plan_bubblewrap_lifetime import BubblewrapWriterNamespace
@@ -540,7 +547,10 @@ class BubblewrapProcessIsolation:
             self._standard_system_checked = True
 
     def _validate_standard_request(
-        self, request: StandardIsolatedProcessRequest
+        self,
+        request: StandardIsolatedProcessRequest,
+        *,
+        hidden: list[tuple[Path, bool]] | None = None,
     ) -> tuple[frozenset[tuple[int, int]], tuple[str, ...]]:
         if os.name != "posix" or not Path(self.executable).is_file():
             raise FleetPlanInvalid("Standard isolated execution requires native Bubblewrap")
@@ -589,17 +599,42 @@ class BubblewrapProcessIsolation:
                     != (dev, ino, size, modified)
                 ):
                     raise FleetPlanInvalid("Native model configuration changed after admission")
+            for host_path, guest, dev, ino, size, modified in state.credentials:
+                target = PurePosixPath(guest)
+                if (
+                    pi
+                    or ".." in target.parts
+                    or not any(
+                        target.is_relative_to(root) and target != root
+                        for root in (
+                            PurePosixPath("/config/opencode"),
+                            PurePosixPath("/home/fleet/.config/opencode"),
+                            PurePosixPath("/home/fleet/.opencode"),
+                        )
+                    )
+                    or target.name != Path(host_path).name
+                ):
+                    raise FleetPlanInvalid("Invalid native credential target")
+                path = Path(host_path)
+                metadata = path.lstat()
+                if (
+                    not stat.S_ISREG(metadata.st_mode)
+                    or metadata.st_nlink != 1
+                    or (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns)
+                    != (dev, ino, size, modified)
+                ):
+                    raise FleetPlanInvalid("Native credential file changed after admission")
             if state.account:
                 account = Path(state.account)
-                if pi:
-                    if (
-                        account.name != "auth.json"
-                        or not account.is_file()
-                        or account.stat().st_nlink != 1
-                    ):
-                        raise FleetPlanInvalid("Pi authentication file is not independent")
-                elif account.name != "opencode" or not account.is_dir():
-                    raise FleetPlanInvalid("OpenCode requires its dedicated native data directory")
+                meta = account.lstat()
+                if (
+                    account.name != "auth.json"
+                    or not stat.S_ISREG(meta.st_mode)
+                    or meta.st_nlink != 1
+                    or state.account_identity
+                    != (meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns)
+                ):
+                    raise FleetPlanInvalid("Native authentication file changed after admission")
             for source in request.native_state_paths:
                 if (
                     not source.is_absolute()
@@ -668,7 +703,10 @@ class BubblewrapProcessIsolation:
             raise FleetPlanInvalid("Cannot establish the default Pi personal store path") from None
         _require_pi_store_separation(request.workspace, pi_store)
         _require_standard_bind_structure(
-            request.workspace, private_file_identities=private_file_identities
+            request.workspace,
+            private_file_identities=private_file_identities,
+            hidden=hidden,
+            agent_files=request.agent_files,
         )
         roots = request.allowed_write_roots
         for root in roots:
@@ -1078,24 +1116,41 @@ class BubblewrapProcessIsolation:
                     (paths.config, "/config"),
                 ):
                     args.extend(("--bind", str(source), target))
+                native_input_fds: list[int] = []
                 if request.catalog_agent is not None and not _preflight:
-                    # No login is copied, parsed by the controller, or inherited by
-                    # Hashmarks, Git, apply or verification. Native settings are inputs.
                     state = request.catalog_agent.cli_state
                     if state is not None:
                         harness = request.catalog_agent.agent
-                        args.extend(("--dir", f"/config/{harness}"))
-                        for name, *_ in state.configuration:
-                            args.extend(("--ro-bind", name, f"/config/{harness}/{Path(name).name}"))
-                        if state.account is not None:
-                            if harness == "pi":
-                                args.extend(("--ro-bind", state.account, "/config/pi/auth.json"))
-                            else:
-                                # Keep the native SQLite database and its coordination
-                                # files together. Never copy or independently open them.
-                                args.extend(
-                                    ("--bind", state.account, "/home/fleet/.local/share/opencode")
+
+                        def bind_input(
+                            source: str, destination: str, identity: tuple[int, ...]
+                        ) -> None:
+                            descriptor = pin_native_state_file(source, identity)
+                            namespace_owner.callback(os.close, descriptor)
+                            native_input_fds.append(descriptor)
+                            args.extend(
+                                (
+                                    "--dir",
+                                    str(Path(destination).parent),
+                                    "--ro-bind-fd",
+                                    str(descriptor),
+                                    destination,
                                 )
+                            )
+
+                        for name, *facts in state.configuration:
+                            bind_input(name, f"/config/{harness}/{Path(name).name}", tuple(facts))
+                        for host_path, guest, *facts in state.credentials:
+                            bind_input(host_path, guest, tuple(facts))
+                        if state.account is not None:
+                            if state.account_identity is None:
+                                raise FleetPlanInvalid("Native authentication identity unavailable")
+                            auth = (
+                                "/config/pi/auth.json"
+                                if harness == "pi"
+                                else "/home/fleet/.local/share/opencode/auth.json"
+                            )
+                            bind_input(state.account, auth, state.account_identity)
                 if not catalog and str(request.workspace) != "/workspace":
                     bind_workspace(str(request.workspace))
                 for root in request.allowed_write_roots:
@@ -1249,6 +1304,29 @@ class BubblewrapProcessIsolation:
                     for name, value in environment.items():
                         args.extend(("--setenv", name, value))
                     argv = (program, "--version") if _preflight else (program, *request.argv[1:])
+                hidden: list[tuple[Path, bool]] = []
+                _, resource_scope = self._validate_standard_request(
+                    request,
+                    hidden=hidden if catalog or request.broker_directory is not None else None,
+                )
+                if hidden:
+                    empty_dir = paths.root / "private-directory"
+                    empty_dir.mkdir()
+                    empty_file = paths.root / "private-file"
+                    empty_file.touch()
+                    for relative, is_directory in hidden:
+                        if catalog and not any(
+                            (request.workspace / relative).is_relative_to(root)
+                            for root in request.allowed_write_roots
+                        ):
+                            continue
+                        args.extend(
+                            (
+                                "--ro-bind",
+                                str(empty_dir if is_directory else empty_file),
+                                str(Path("/workspace") / relative),
+                            )
+                        )
                 args.extend(
                     (
                         "--chdir",
@@ -1259,7 +1337,6 @@ class BubblewrapProcessIsolation:
                         *argv,
                     )
                 )
-                _private_file_identities, resource_scope = self._validate_standard_request(request)
                 native_observer = process_observer
                 if writer_namespace is not None:
                     original_observer = process_observer or current_command_process_observer()
@@ -1314,6 +1391,7 @@ class BubblewrapProcessIsolation:
                             status.fileno(),
                             *(writer_namespace.pass_fds if writer_namespace is not None else ()),
                             *pi_workspace_fds,
+                            *native_input_fds,
                             *((session_fd,) if session_fd is not None else ()),
                         ),
                         max_capture_bytes_per_stream=MAX_FLEET_STEP_CAPTURE_BYTES_PER_STREAM,
@@ -1372,7 +1450,13 @@ class BubblewrapProcessIsolation:
             cleanup_error is None and directory is not None and not Path(directory).exists()
         )
         if pending_error is not None:
-            if acknowledged or writer_scope is not None:
+            # Even a killed monitor can prove filesystem disposal. Preserve missing
+            # exec acknowledgement independently of the actual cleanup result.
+            if (
+                acknowledged
+                or writer_scope is not None
+                or (request.broker_directory is not None or request.catalog_agent is not None)
+            ):
                 pending_error.__dict__["standard_isolation"] = _standard_isolation_evidence(
                     request,
                     filesystem_cleanup="verified" if cleanup_verified else "unverified",
@@ -2083,6 +2167,106 @@ def _standard_workload_exec_completed(payload: bytes, returncode: int | None) ->
     )
 
 
+def managed_harness_command(
+    backend: object,
+    selected: ResolvedNativeAgent,
+    argv: tuple[str, ...],
+    *,
+    control: Path,
+    environment: Mapping[str, str],
+    read_only: bool,
+) -> tuple[str, ...]:
+    """Give the CLI a private mount and PID namespace inside the existing relay.
+
+    Share only the outer namespace's isolated network. The relay retains the
+    controller interpreter, package, host aliases, broker socket and evidence state.
+    """
+    if not isinstance(backend, BubblewrapProcessIsolation):
+        raise FleetPlanInvalid("Managed agent requires its admitted Bubblewrap backend")
+    args = [
+        backend.executable,
+        "--unshare-user",
+        "--unshare-pid",
+        "--die-with-parent",
+        "--clearenv",
+        *_standard_system_binds(),
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--ro-bind",
+        "/etc",
+        "/etc",
+        "--tmpfs",
+        "/tmp",
+        "--dir",
+        "/home/fleet",
+        "--dir",
+        "/cache",
+        "--bind",
+        "/config/native",
+        "/config/native",
+        "--ro-bind",
+        "/tmp/evidence.sock",
+        "/run/evidence.sock",
+        "--ro-bind",
+        "/run/capture",
+        "/run/capture",
+        "--ro-bind",
+        "/run/control",
+        "/run/control",
+    ]
+    if read_only:
+        args.extend(("--ro-bind", "/run/capture/repo", "/workspace"))
+    else:
+        args.extend(("--bind", "/workspace", "/workspace"))
+    if selected.uses_persistent_pi_session:
+        directory = str(PI_SESSION_SANDBOX_DIRECTORY)
+        args.extend(("--bind", directory, directory))
+    program = Path(argv[0])
+    roots = [Path(path) for path in selected.definition.runtime_roots]
+    if not any(program.is_relative_to(root) for root in roots):
+        roots.append(program)
+    executable = str(program)
+    package = Path(__file__).resolve().parents[1]
+    for index, root in enumerate(roots):
+        source = root.resolve(strict=True)
+        if any(
+            source.is_relative_to(path) or path.is_relative_to(source)
+            for path in (package, Path(sys.prefix).resolve())
+        ):
+            raise FleetPlanInvalid("Native runtime overlaps the controller installation")
+        target = Path(f"/opt/native/{index}")
+        args.extend(("--ro-bind", str(source), str(target)))
+        if program.is_relative_to(root):
+            executable = str(target / program.relative_to(root))
+    fixed = {
+        "HOME": "/home/fleet",
+        "USERPROFILE": "/home/fleet",
+        "PATH": "/usr/bin:/bin",
+        "XDG_DATA_HOME": "/home/fleet/.local/share",
+        "XDG_CONFIG_HOME": "/config",
+        "XDG_CACHE_HOME": "/cache",
+        "XDG_STATE_HOME": "/home/fleet/.local/state",
+        "TMPDIR": "/tmp",
+        "LANG": "C.UTF-8",
+    }
+    for key in (
+        "PI_CODING_AGENT_DIR",
+        "OPENCODE_CONFIG_CONTENT",
+        "OPENCODE_CONFIG_DIR",
+        "CODEX_HOME",
+        "OH_GOON_NATIVE_BROKER_KEY",
+    ):
+        if key in environment:
+            fixed[key] = environment[key].replace(str(control), "/run/control")
+    for key, value in fixed.items():
+        args.extend(("--setenv", key, value))
+    args.extend(("--chdir", "/workspace", "--", executable))
+    args.extend(value.replace(str(control), "/run/control") for value in argv[1:])
+    return tuple(args)
+
+
 def _standard_system_roots() -> tuple[Path, ...]:
     roots: list[Path] = []
     for value in _STANDARD_RUNTIME_DIRECTORIES:
@@ -2118,6 +2302,8 @@ def _require_standard_bind_structure(
     system_runtime_roots: tuple[Path, ...] = (),
     private_file_identities: frozenset[tuple[int, int]] = frozenset(),
     writable: bool = False,
+    hidden: list[tuple[Path, bool]] | None = None,
+    agent_files: frozenset[str] | None = None,
 ) -> None:
     """Reject host IPC/special objects without reading file contents or following directory links.
 
@@ -2192,6 +2378,24 @@ def _require_standard_bind_structure(
                         raise FleetPlanInvalid(
                             "Standard sandbox bind exceeds its physical entry budget"
                         )
+                    if hidden is not None:
+                        relative = Path(entry.path).relative_to(root)
+                        if (
+                            (
+                                agent_files is not None
+                                and not entry.is_dir(follow_symlinks=False)
+                                and relative.as_posix() not in agent_files
+                            )
+                            or is_transient_source_path(relative)
+                            or is_live_dotenv_state(relative)
+                            or is_grader_private_source_path(relative)
+                        ):
+                            if entry.is_symlink() or len(hidden) >= 1024:
+                                raise FleetPlanInvalid(
+                                    "Cannot isolate private native workspace paths"
+                                )
+                            hidden.append((relative, entry.is_dir(follow_symlinks=False)))
+                            continue
                     # Directory hints only queue nodes for fresh lstat above.
                     # Every other entry uses fresh pathname metadata now;
                     # unknown-type predicates can populate a DirEntry cache

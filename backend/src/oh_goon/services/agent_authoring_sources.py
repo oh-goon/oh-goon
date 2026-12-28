@@ -542,7 +542,11 @@ def _snapshot_authorized_tree(
                 # capture (and therefore from any blind snapshot built
                 # from it); never read or disclose them.
                 continue
-            if ".git" in rel.parts or (label == "repository" and is_transient_source_path(rel)):
+            if (
+                rel in ignored
+                or ".git" in rel.parts
+                or (label == "repository" and is_transient_source_path(rel))
+            ):
                 continue
             before = os.stat(entry.name, dir_fd=dir_fd, follow_symlinks=False)
             if private_native_roots and not (
@@ -640,6 +644,14 @@ def _snapshot_authorized_tree(
             if identity(next_before) != identity(os.fstat(next_fd)):
                 raise FleetPlanInvalid(f"AG-01 {label} selection changed")
             current = next_fd
+        ignored: frozenset[Path] = frozenset()
+        if label == "repository":
+            from oh_goon.services.fleet_plan_candidate import workspace_control_git
+
+            scope = root / relative
+            git_root = workspace or scope
+            if (git_root / ".git").exists():
+                ignored = workspace_control_git().ignored_source_paths(scope, cancel_requested)
         read_dir(current, Path("."), 0, root_before.st_dev)
         for index, fd in enumerate(opened_dirs):
             ancestor_now = (

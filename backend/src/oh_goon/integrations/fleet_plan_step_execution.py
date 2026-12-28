@@ -191,6 +191,7 @@ class CommandRunner(Protocol):
         preserve_native_executable_path: bool = True,
         pi_session_directory: PiSessionDirectoryPin | None = None,
         read_only_mount_cwd: PurePosixPath | None = None,
+        agent_files: frozenset[str] | None = None,
     ) -> CommandResult: ...
 
 
@@ -214,6 +215,7 @@ class _CommandRunOptions(TypedDict, total=False):
     preserve_native_executable_path: bool
     pi_session_directory: PiSessionDirectoryPin | None
     read_only_mount_cwd: PurePosixPath | None
+    agent_files: frozenset[str] | None
 
 
 class _IsolatedExecuteOptions(TypedDict, total=False):
@@ -289,6 +291,7 @@ class StepRuntime:
     workspace_pin: Callable[[Path], AbstractContextManager[Callable[[], None]]] | None = None
     evidence_directory: Path | None = None
     native_profile: ResolvedNativeAgent | None = None
+    native_step_deadline: float | None = None
     pi_session_writer: PiSessionWriter | None = None
     agent_notes_for_step: AgentNotesForStep | None = None
     workspace_materialization: ExecutionMaterialization | None = None
@@ -315,6 +318,14 @@ class _StepProcess:
     diagnostic_output: StepDiagnosticObserver | None = None
     redact_visible_output: Callable[[str], str] | None = None
     visible_output: Callable[[AgentHarnessObservation], None] | None = None
+
+
+def agent_scratch_parent(repository: Path) -> Path:
+    """Resolve the actual temporary root before writing any private Agent material."""
+    root = Path(tempfile.gettempdir()).resolve(strict=True)
+    if root.is_relative_to(repository.resolve(strict=True)):
+        raise FleetPlanInvalid("Agent scratch must be outside the target workspace")
+    return root
 
 
 def execute_direct_step(
@@ -382,8 +393,9 @@ def execute_direct_step(
 
         runner = bounded_runner
     package = isinstance(step, ResolvedCommandStep) and step.project_source is not None
+    scratch = agent_scratch_parent(repository) if isinstance(step, ResolvedAgentStep) else None
     temporary = tempfile.TemporaryDirectory(
-        prefix="oh-goon-step-", dir=repository.parent if package else None, delete=not managed_uv
+        prefix="oh-goon-step-", dir=repository.parent if package else scratch, delete=not managed_uv
     )
     with temporary as private_root:
         retain_uv_scratch = False
@@ -556,7 +568,7 @@ def _execute_typed_step(
             if step.workload.harness == "native":
                 assert step.workload.harness == "native"
                 assert step.timeout_seconds is not None
-                native_deadline = time.monotonic() + min(
+                native_deadline = runtime.native_step_deadline or time.monotonic() + min(
                     step.timeout_seconds, step.workload.native_agent.profile.timeout_seconds
                 )
             if step.step_id != step.source_step_id and not step.step_id.endswith(
@@ -1482,9 +1494,11 @@ def _direct_step_command_runner(
     preserve_stdout_whitespace: bool = False,
     pi_session_directory: PiSessionDirectoryPin | None = None,
     read_only_mount_cwd: PurePosixPath | None = None,
+    agent_files: frozenset[str] | None = None,
 ) -> CommandResult:
     if (
-        read_only_mounts
+        agent_files is not None
+        or read_only_mounts
         or broker_directory is not None
         or read_only_workspace
         or allowed_write_roots

@@ -119,6 +119,7 @@ class StandardIsolatedProcessRequest:
     workspace_directory_fd: int | None = field(default=None, repr=False)
     pi_session_directory: PiSessionDirectoryPin | None = field(default=None, repr=False)
     read_only_mount_cwd: PurePosixPath | None = None
+    agent_files: frozenset[str] | None = None
 
     @property
     def native_state_paths(self) -> tuple[Path, ...]:
@@ -127,6 +128,7 @@ class StandardIsolatedProcessRequest:
         if state is None:
             return ()
         inputs = tuple(Path(file[0]) for file in state.configuration)
+        inputs += tuple(Path(file[0]) for file in state.credentials)
         return (*inputs, Path(state.account)) if state.account else inputs
 
     def require_catalog_submission(self) -> None:
@@ -408,6 +410,7 @@ class NativeProfileCommandRunner:
         preserve_stdout_whitespace: bool = False,
         pi_session_directory: PiSessionDirectoryPin | None = None,
         read_only_mount_cwd: PurePosixPath | None = None,
+        agent_files: frozenset[str] | None = None,
     ) -> CommandResult:
         workspace = self.repository
         native_agent = self.native_agent
@@ -455,6 +458,7 @@ class NativeProfileCommandRunner:
                 or private_configuration_directory is not None
                 or pi_session_directory is not None
                 or read_only_mount_cwd is not None
+                or agent_files is not None
             ):
                 raise FleetPlanInvalid("Requested physical native guarantees require Bubblewrap")
             return run_command(
@@ -516,6 +520,7 @@ class NativeProfileCommandRunner:
                 workspace_directory_fd=self.workspace_directory_fd,
                 pi_session_directory=pi_session_directory,
                 read_only_mount_cwd=read_only_mount_cwd,
+                agent_files=agent_files,
             )
             return standard_backend.execute(
                 request,

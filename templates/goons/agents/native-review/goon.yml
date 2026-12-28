@@ -11,3 +11,9 @@ steps:
   requested_effects:
     repository_access: read_only
     recipients: [configured_model]
+  # Fleet additionally requires a typed transient failure and verified cleanup.
+  retry:
+    max_attempts: 3
+    known_transient_exit_codes: [1, 125, 137, 143, -9, -15]
+    reason: "Retry interrupted read-only reviews after verified process and sandbox cleanup"
+    delays_seconds: [0, 1]

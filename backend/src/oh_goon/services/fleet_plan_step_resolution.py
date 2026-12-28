@@ -161,6 +161,7 @@ def resolve_plan_step(
                 "source_step_id": handoff.step_id,
                 "feedback_reference": step.feedback,
                 "when": step.when,
+                "retry": step.retry,
             }
         )
     if isinstance(step, CommandPlanStep):

@@ -22014,6 +22014,33 @@
             ],
             "title": "Account"
           },
+          "account_identity": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Identity"
+          },
           "configuration": {
             "default": [],
             "items": {
@@ -22040,6 +22067,37 @@
             },
             "maxItems": 3,
             "title": "Configuration",
+            "type": "array"
+          },
+          "credentials": {
+            "default": [],
+            "items": {
+              "maxItems": 6,
+              "minItems": 6,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 8,
+            "title": "Credentials",
             "type": "array"
           },
           "node_runtime": {
@@ -26746,7 +26804,8 @@
               "none",
               "codex_auth_file_read_write",
               "pi_native_auth_read_only",
-              "opencode_native_data_read_write"
+              "opencode_native_data_read_write",
+              "opencode_native_auth_read_only"
             ],
             "title": "Credential Visibility",
             "type": "string"
@@ -26905,6 +26964,16 @@
             },
             "title": "Execution Authority Economics",
             "type": "array"
+          },
+          "failure_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanStepFailureKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_usage": {
             "anyOf": [
@@ -27314,7 +27383,10 @@
           {
             "enum": [
               "model_output_truncated",
-              "native_free_limit_reported"
+              "native_free_limit_reported",
+              "native_retry_loop",
+              "native_stalled",
+              "native_interrupted"
             ],
             "type": "string"
           },
@@ -27471,6 +27543,7 @@
               "FAILED_EXIT",
               "FAILED_TO_START",
               "CALLER_CANCELLED",
+              "NATIVE_STOPPED",
               "DEADLINE_EXPIRED",
               "OUTPUT_LIMIT_EXCEEDED",
               "AUTHORITY_REVOKED",
@@ -32444,6 +32517,17 @@
           "profile_name": {
             "title": "Profile Name",
             "type": "string"
+          },
+          "providers_catalog_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Providers Catalog Sha256"
           },
           "session": {
             "anyOf": [

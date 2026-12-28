@@ -101,10 +101,10 @@ def nominate_changed_verification(
     Keep the two-target relationship bound. A changed verifier can also need
     its own explicit nomination in the same native read scope.
     """
+    implementation = require_loaded_hashmarks_runtime()
     from hashmarks.operation_contract import validate_operation_response
     from hashmarks.verification_nomination_validation import validate_verification_nomination
 
-    implementation = require_loaded_hashmarks_runtime()
     if not set(asset_paths) <= set(paths):
         raise ValueError("Asset observation must use the admitted repository change scope")
     with repository_evidence_scope(root) as scope:

@@ -29,6 +29,7 @@ from oh_goon.integrations.hashmarks import (
     nominate_changed_verification,
     project_dependency_verification,
     require_current_dependency_environment,
+    require_hashmarks_environment,
     require_loaded_hashmarks_runtime,
     validate_required_dependency_introductions,
 )
@@ -1776,6 +1777,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"frontend={'true' if 'frontend' in required_static_obligations(paths) else 'false'}\n"
                 )
             return 0
+        require_hashmarks_environment()
         plan = (
             ChangeVerificationPlan.model_validate(_read_json(args.execute))
             if args.execute

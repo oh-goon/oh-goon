@@ -12,7 +12,7 @@ from oh_goon._application_foundation import RuntimeFoundation, _build_local_stat
 from oh_goon._application_worker import capture_run_worker_submission
 from oh_goon.integrations.gitlab_ci_component import GitLabComponentFetcher
 from oh_goon.integrations.gitlab_ci_goon import GitLabCiGoonMigrator
-from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
+from oh_goon.integrations.hashmarks import require_hashmarks_environment
 from oh_goon.runtime.dependency_observations import DependencyObservationStore
 from oh_goon.runtime.dependency_targets import DependencyTargetMaterializationStore
 from oh_goon.runtime.goon_templates import GoonTemplateStore
@@ -55,7 +55,7 @@ from oh_goon.services.target_selection import FleetTargetSelector
 
 def build_registration_service() -> LocationService:
     """Compose explicit scope mutation without application recovery or workers."""
-    require_loaded_hashmarks_runtime()
+    require_hashmarks_environment()
     return LocationService(_build_local_state_foundation(startup_purpose="workflow").state)
 
 
@@ -139,7 +139,7 @@ def _build_fleet_services(
         ),
         run_capacity=foundation.run_capacity,
         worker_exit_recovery=lambda run_id: foundation.effect_recovery.recover(
-            fleet_run_id=run_id, quiescence_timeout_seconds=0.0
+            fleet_run_id=run_id, quiescence_timeout_seconds=5.0
         ),
     )
 

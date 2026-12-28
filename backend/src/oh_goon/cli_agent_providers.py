@@ -349,6 +349,13 @@ def _warmup_blockers(
         return blockers
     for name, _profile, auth in own_profiles:
         if _profile.native_model is not None:
+            config_sources = entry.get("config_sources") or {}
+            if config_sources.get("ambiguous"):
+                blockers.append(
+                    f"profile {name} blocked: multiple user-level OpenCode configurations "
+                    f"({', '.join(config_sources['sources'])}); keep exactly one "
+                    "(for example ~/.opencode/opencode.json)"
+                )
             if auth["model"] is None:
                 blockers.append(f"profile {name} has no supported native model selected")
             if not entry["catalog_version_supported"]:
@@ -462,15 +469,20 @@ def _warmup_hashmarks_report() -> dict[str, Any]:
     report: dict[str, Any] = {"status": "unavailable"}
     try:
         from oh_goon.integrations.hashmarks import (
+            HashmarksRuntimeContractError,
             loaded_hashmarks_version,
-            require_loaded_hashmarks_runtime,
+            require_hashmarks_environment,
         )
 
+        identity = require_hashmarks_environment()
         report = {
             "status": "loaded",
             "version": loaded_hashmarks_version(),
-            "producer_identity": require_loaded_hashmarks_runtime(),
+            "producer_identity": identity,
         }
+    except HashmarksRuntimeContractError as exc:
+        report["error"] = type(exc).__name__
+        report["remedy"] = str(exc)
     except Exception as exc:
         report["error"] = type(exc).__name__
     daemon: dict[str, Any] = {"status": "unavailable"}
@@ -650,6 +662,11 @@ def collect_native_agent_warmup(config: Path | None = None) -> dict[str, Any]:
                 or (entry["catalog_version_supported"] and entry["bubblewrap_present"])
             )
         ]
+        if harness == "opencode":
+            # Startup surface for the native-catalog binding rule: more
+            # than one global OpenCode config refuses every native-model
+            # setup/admission, so name the sources before work starts.
+            entry["config_sources"] = agent_providers.opencode_config_observation(os.environ)
         entry["ready"] = entry["status"] == "present" and bool(entry["ready_profiles"])
         entry["blockers"] = _warmup_blockers(harness, entry, own_profiles)
         harnesses[harness] = entry
@@ -723,6 +740,8 @@ def run_native_warmup_command(args: argparse.Namespace) -> int:
             f" daemon={hashmarks['daemon']['status']}"
             f" codemap={hashmarks['codemap']}"
         )
+        if hashmarks.get("remedy"):
+            print(f"      {hashmarks['remedy']}")
         if hashmarks["missing_capabilities"]:
             print(f"      missing (daemon down): {', '.join(hashmarks['missing_capabilities'])}")
             print(f"      next: {hashmarks['next_step']}")

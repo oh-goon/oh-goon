@@ -170,7 +170,11 @@ def _validate_retry_safety(plan: Any, step: Any) -> None:
     policy = step.retry
     if policy.max_attempts == 1:
         return
-    if plan.execution.purpose is not ExecutionPurpose.CICD:
+    from oh_goon.core.agent_review_plan import retry_safe_agent_step
+
+    if (
+        step.kind == "agent" or plan.execution.purpose is not ExecutionPurpose.CICD
+    ) and not retry_safe_agent_step(step):
         raise ValueError(
             f"Resolved Fleet step {step.step_id} cannot use automatic retries outside strict CI/CD; "
             "outer replay requires attempt-private execution"

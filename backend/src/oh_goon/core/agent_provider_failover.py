@@ -273,17 +273,18 @@ def native_review_refusal(detail: FleetRunDetail) -> dict[str, Any] | None:
         or step.settlement.outcome != "FAILED"
         or step.settlement.reason != "FAILED_EXIT"
         or step.returncode != 1
-        or not settled_attempt(step)
+        or not settled_attempt(step, selected=target.plan.steps[0])
         or step.repository_state_before != step.repository_state_after
         or step.outputs
         or step.artifacts
         or len(step.observations) != 1
     ):
         return None
-    attempt = step.attempts[0]
+    # Earlier interruptions never supply the terminal refusal or retry delay.
+    attempt = step.attempts[-1]
     isolation = attempt.standard_isolation
     native = target.plan.native_agent
-    observed = step.observations[0]
+    observed = step.observations[-1]
     if (
         not attempt.physical_execution_id
         or attempt.provider_failure

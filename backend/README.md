@@ -18,6 +18,13 @@ Hashmarks dependency. Use root `make init` when working with both backend and
 frontend. `make -C .. diagnostic-system-check` is an optional diagnostic after
 initialization; it is not a prerequisite for installing the environment.
 
+Run `make -C .. backend-dependencies-check` to check Hashmarks without
+installing anything. Source startup asks uv for the selected interpreter's
+locked wheel offline. Installed builds use their own distribution requirements.
+Both verify the installed version, source, import path and loaded producer.
+If the manifest and lock disagree, inspect `make -C .. backend-lock-check`.
+For a stale development environment use `make -C .. init` explicitly.
+
 Before submitting a backend change, run focused owner tests and `make -C .. check`.
 The same relevant fast policy supplies hosted proof; complete backend/integration
 portfolios run on the full regression schedule. Add the smallest actual

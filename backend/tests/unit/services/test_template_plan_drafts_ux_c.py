@@ -268,10 +268,16 @@ def initialize_draft(key: str, output: Path, **kwargs: Any) -> InitializedRunCon
 
 
 @pytest.mark.parametrize("kind", ["plan", "goon"])
-def test_reviewer_authoring_preserves_order_companions_and_compiler_contract(tmp_path, kind):
+def test_reviewer_authoring_preserves_order_companions_and_compiler_contract(
+    tmp_path, kind, monkeypatch
+):
     import yaml
 
     from tests.factories.agent_review import agent_review_case
+
+    # Draft defaults project the operator's saved native profile; isolate
+    # the ambient providers catalog so the built-in default is observed.
+    monkeypatch.setenv("OH_GOON_PROVIDERS_FILE", str(tmp_path / "providers.json"))
 
     requested = (
         ("consumer", "local:skills/canonical-consumer-contract-review"),
@@ -366,10 +372,13 @@ def test_reviewer_authoring_refuses_other_plans_and_existing_destination(tmp_pat
 )
 @pytest.mark.parametrize("kind", ["plan", "goon"])
 def test_draft_agent_defaults_follow_compiled_harness_without_fabricating_required_values(
-    tmp_path, key, native, repair, kind
+    tmp_path, key, native, repair, kind, monkeypatch
 ):
     import yaml
 
+    # See test_reviewer_authoring_preserves_order_companions_and_compiler_contract:
+    # isolate the ambient providers catalog for the built-in default.
+    monkeypatch.setenv("OH_GOON_PROVIDERS_FILE", str(tmp_path / "providers.json"))
     result = initialize_draft(key, tmp_path / "workflow", kind=kind)
     selected = yaml.safe_load(result.path.read_text())
     assert selected["source"]["kind"] == ("catalog-plan" if kind == "plan" else "file-plan")

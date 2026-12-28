@@ -153,19 +153,48 @@ class OpenCodeSelectionError(AgentProviderError):
     code = "OPENCODE_SELECTION_REQUIRED"
 
 
+_OPENCODE_OVERRIDE_KEYS = ("OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR")
+
+
+def opencode_config_observation(environment: Mapping[str, str]) -> dict[str, Any]:
+    """Read-only discovery of user-level OpenCode configuration sources.
+
+    Startup diagnostics report this before admission so a host with more
+    than one global config (for example both ``~/.opencode/opencode.json``
+    and ``$XDG_CONFIG_HOME/opencode/opencode.jsonc``) fails with the
+    discovered paths instead of a bare ambiguity refusal. Configuration
+    override environment variables take precedence and are reported
+    separately; their contents are never read here.
+    """
+    override = any(environment.get(key) for key in _OPENCODE_OVERRIDE_KEYS)
+    sources = (
+        []
+        if override
+        else [str(p) for p in _opencode_global_config_paths(environment) if p.is_file()]
+    )
+    return {
+        "sources": sources,
+        "selected": sources[0] if len(sources) == 1 else None,
+        "ambiguous": len(sources) > 1,
+        "override": override,
+    }
+
+
 def _opencode_source(environment: Mapping[str, str]) -> Path | None:
     """Identify a single supported native config, never the login store."""
-    if any(
-        environment.get(key)
-        for key in ("OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR")
-    ):
+    observation = opencode_config_observation(environment)
+    if observation["override"]:
         raise OpenCodeSelectionError(
             "Select an explicit profile for OpenCode configuration overrides"
         )
-    sources = [p for p in _opencode_global_config_paths(environment) if p.is_file()]
-    if len(sources) > 1:
-        raise OpenCodeSelectionError("One unambiguous OpenCode source is required")
-    return sources[0] if sources else None
+    if observation["ambiguous"]:
+        raise OpenCodeSelectionError(
+            "Multiple user-level OpenCode configurations found: "
+            + ", ".join(observation["sources"])
+            + ". Keep exactly one user-level OpenCode configuration "
+            "(for example ~/.opencode/opencode.json); remove or move the others."
+        )
+    return Path(observation["selected"]) if observation["selected"] else None
 
 
 def _read_model_settings(path: Path) -> dict[str, Any]:
@@ -211,9 +240,14 @@ def _pi_agent_directory(environment: Mapping[str, str]) -> Path:
 
 
 def _native_cli_state(
-    harness: NativeAgentName, environment: Mapping[str, str], workspace: Path | None
-) -> NativeCLIState:
+    harness: NativeAgentName,
+    environment: Mapping[str, str],
+    workspace: Path | None,
+    *,
+    selected_model: str,
+) -> tuple[NativeCLIState, dict[str, Any]]:
     """Bind the harness's supported global sources. Only the CLI opens its account."""
+    home = Path(environment.get("HOME") or Path.home())
     if harness == "pi":
         directory = _pi_agent_directory(environment)
         settings = [directory / name for name in ("settings.json", "models.json")]
@@ -221,14 +255,18 @@ def _native_cli_state(
     else:
         try:
             source = _opencode_source(environment)
-        except OpenCodeSelectionError:
-            raise NativeModelSelectionError(
-                "Select one user-level OpenCode configuration"
-            ) from None
+        except OpenCodeSelectionError as exc:
+            # Preserve the discovered paths/remedy; a bare "select one"
+            # refusal forced operators to re-investigate the host layout.
+            raise NativeModelSelectionError(str(exc)) from None
         settings = [source] if source is not None else []
-        home = Path(environment.get("HOME") or Path.home())
         account = Path(environment.get("XDG_DATA_HOME") or home / ".local/share") / "opencode"
     files = []
+    if harness == "opencode":
+        if workspace is not None and account.is_relative_to(workspace):
+            raise AgentProviderError("Native state must be outside the selected workspace")
+        account = account / "auth.json"
+    auth_identity = None
     for path in (*settings, account):
         if not path.is_absolute() or path.is_symlink() or path.resolve() != path:
             raise AgentProviderError(
@@ -240,14 +278,17 @@ def _native_cli_state(
             raise AgentProviderError("Native state must be outside the selected workspace")
         if not path.exists():
             continue
-        if path == account and harness == "opencode":
-            if not path.is_dir():
-                raise AgentProviderError("OpenCode data directory is unavailable")
-            continue
         metadata = path.stat()
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
             raise AgentProviderError("Native state requires regular, independent files")
-        if path != account:
+        if path == account:
+            auth_identity = (
+                metadata.st_dev,
+                metadata.st_ino,
+                metadata.st_size,
+                metadata.st_mtime_ns,
+            )
+        else:
             files.append(
                 (
                     str(path),
@@ -257,6 +298,21 @@ def _native_cli_state(
                     metadata.st_mtime_ns,
                 )
             )
+    default_source = next((Path(p) for p, *_ in files if Path(p).name != "models.json"), None)
+    data = (
+        _read_model_settings(default_source)
+        if default_source and (harness == "opencode" or selected_model == "default")
+        else {}
+    )
+    effective = data.get("model") if selected_model == "default" else selected_model
+    credentials = _native_credential_references(
+        harness,
+        settings,
+        home,
+        workspace=workspace,
+        data=data,
+        provider_name=effective.partition("/")[0] if isinstance(effective, str) else "",
+    )
     node_runtime = None
     if harness == "pi" and environment.get("PATH"):
         program = shutil.which("node", path=environment["PATH"])
@@ -267,8 +323,84 @@ def _native_cli_state(
             node_runtime = (str(node), native_executable_sha256(node))
     return NativeCLIState(
         configuration=tuple(files),
-        account=str(account) if account.exists() else None,
+        credentials=credentials,
+        account=str(account) if auth_identity else None,
+        account_identity=auth_identity,
         node_runtime=node_runtime,
+    ), data
+
+
+_FILE_REFERENCE = re.compile(r"\{file:([^{}]+)\}")
+
+
+def _native_credential_references(
+    harness: NativeAgentName,
+    settings: list[Path],
+    home: Path,
+    *,
+    workspace: Path | None,
+    data: dict[str, Any],
+    provider_name: str,
+) -> tuple[tuple[str, str, int, int, int, int], ...]:
+    """Bind only native OpenCode provider key files inside its configuration roots."""
+    if harness != "opencode" or not settings:
+        return ()
+    source = settings[0]
+    providers = data.get("providers")
+    if not isinstance(providers, dict):
+        return ()
+    provider = providers.get(provider_name)
+    options = provider.get("settings") if isinstance(provider, dict) else None
+    key = options.get("apiKey") if isinstance(options, dict) else None
+    if not isinstance(key, str) or "{file:" not in key:
+        return ()
+    match = _FILE_REFERENCE.fullmatch(key)
+    if not match:
+        raise AgentProviderError("Unsupported native credential reference")
+    reference = match[1]
+    base = source.parent
+    guest = Path("/config/opencode")
+    for allowed in (".config/opencode", ".opencode"):
+        if reference.startswith(f"~/{allowed}/"):
+            base = home / allowed
+            guest = Path("/home/fleet") / allowed
+            reference = reference[len(allowed) + 3 :]
+            break
+    relative = Path(reference)
+    if (
+        not relative.parts
+        or relative.is_absolute()
+        or ".." in relative.parts
+        or reference.startswith("~")
+        or "\x00" in reference
+    ):
+        raise AgentProviderError("Unsafe native credential reference")
+    path = base / relative
+    target = guest / relative
+    try:
+        metadata = path.lstat()
+        if (
+            not path.is_absolute()
+            or path.resolve(strict=True) != path
+            or not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_nlink != 1
+            or metadata.st_size > 65536
+            or path in settings
+            or workspace is not None
+            and path.is_relative_to(workspace)
+        ):
+            raise AgentProviderError("Unsafe native credential file")
+    except (OSError, RuntimeError):
+        raise AgentProviderError("Native credential file unavailable") from None
+    return (
+        (
+            str(path),
+            str(target),
+            metadata.st_dev,
+            metadata.st_ino,
+            metadata.st_size,
+            metadata.st_mtime_ns,
+        ),
     )
 
 
@@ -282,13 +414,14 @@ def bind_native_profile(
     harness = profile.allowed_agents[0]
     if harness not in {"opencode", "pi"} or profile.native_model is None:
         raise NativeModelSelectionError("Native catalog selection requires OpenCode or Pi")
-    state = _native_cli_state(harness, environment, workspace)
+    state, data = _native_cli_state(
+        harness, environment, workspace, selected_model=profile.native_model
+    )
     if profile.native_model != "default":
         return profile, state
     source = next((Path(p) for p, *_ in state.configuration if Path(p).name != "models.json"), None)
     if source is None:
         raise NativeModelSelectionError("Set the native default or supply --model")
-    data = _read_model_settings(source)
     model = data.get("model")
     if harness == "pi":
         provider, name = data.get("defaultProvider"), data.get("defaultModel")
@@ -494,8 +627,7 @@ def read_agent_provider_catalog(
 
 
 def load_agent_providers(path: Path) -> AgentProvidersConfig:
-    path = path.expanduser().resolve()
-    return resolve_agent_provider_catalog(read_agent_provider_catalog(path).config, path)
+    return resolved_provider_catalog(path).config
 
 
 def resolve_agent_provider_catalog(
@@ -610,6 +742,15 @@ def _require_native_policy(
     validate_native_agent_arguments(name, definition.arguments, sandbox_owner=profile.sandbox_owner)
 
 
+def resolved_provider_catalog(path: Path, *, missing_ok: bool = False) -> AgentProviderCatalog:
+    """Resolve relative references and record provenance from one bounded observation."""
+    path = path.expanduser().resolve()
+    observed = read_agent_provider_catalog(path, missing_ok=missing_ok)
+    return AgentProviderCatalog(
+        resolve_agent_provider_catalog(observed.config, path), observed.revision
+    )
+
+
 def resolve_native_agent(
     config: AgentProvidersConfig,
     agent: str | None,
@@ -619,6 +760,7 @@ def resolve_native_agent(
     environment: Mapping[str, str],
     session: PiSessionIntent | None = None,
     native_model: str | None = None,
+    providers_catalog_sha256: str | None = None,
 ) -> ResolvedNativeAgent:
     """Resolve one native program through OS lookup and explicit caller policy.
 
@@ -756,6 +898,7 @@ def resolve_native_agent(
         cli_state=cli_state,
         connection=connection,
         session=session,
+        providers_catalog_sha256=providers_catalog_sha256,
     )
 
 
@@ -841,7 +984,7 @@ def publish_native_profile(
     from oh_goon.integrations.agent_native_execution import native_agent_qualified_service_version
     from oh_goon.integrations.fleet_plan_native_steps import require_native_agent_compatibility
     from oh_goon.integrations.fleet_plan_process_isolation import require_native_workspace_scope
-    from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
+    from oh_goon.integrations.hashmarks import require_hashmarks_environment
 
     existing = config.native_profiles.get(profile_name)
     added: tuple[str, ...] = ()
@@ -885,7 +1028,7 @@ def publish_native_profile(
     program = Path(selected.definition.executable)
     connection = selected.profile.codex_service or selected.profile.codex_login
     home = connection.home if connection is not None else None
-    require_loaded_hashmarks_runtime()
+    require_hashmarks_environment()
     require_setup_catalog_separation(home, requested_path, path)
     version = observe_native_version(program, harness)
     if native_executable_sha256(program) != selected.executable_sha256:

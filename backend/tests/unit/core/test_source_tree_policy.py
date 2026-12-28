@@ -82,6 +82,14 @@ def test_local_repository_catalog_is_not_a_global_execution_exclusion() -> None:
     assert not is_transient_source_path("repositories/local/README.md")
 
 
+def test_top_level_dist_is_build_output_but_nested_dist_is_source() -> None:
+    # The lexical policy keeps authored `dist/` fixtures as source; the
+    # capture walk must preserve the same source scope.
+    assert not is_transient_source_path("dist/fixture.whl")
+    assert not is_transient_source_path("packages/dist/index.ts")
+    assert not is_transient_source_path("docs/dist/overview.md")
+
+
 @pytest.mark.parametrize(
     ("path", "excluded", "expected"),
     (
@@ -119,3 +127,27 @@ def test_generated_python_distribution_metadata_is_transient(path: str) -> None:
 )
 def test_python_build_directory_names_do_not_exclude_authored_resources(path: str) -> None:
     assert not is_transient_source_path(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        ".ruff-venv/bin/python",
+        ".ruff-venv/lib/python3.14/site-packages/pkg.py",
+        "tools/.venv/bin/python",
+        "packages/api/.mypy-venv/bin/python",
+    ),
+)
+def test_named_python_environments_are_transient(path: str) -> None:
+    """Generated `*.venv` environments (e.g. a lint venv) are never source.
+
+    Their interpreter symlinks must not fail authorized-tree capture for a
+    repository that keeps a generated environment inside its tree.
+    """
+    assert is_transient_source_path(path)
+
+
+def test_venv_suffix_only_matches_environment_directories() -> None:
+    assert not is_transient_source_path("docs/venv-guide.md")
+    assert not is_transient_source_path("src/venv.py")
+    assert not is_transient_source_path("src/my.venv-notes.md")

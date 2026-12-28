@@ -525,6 +525,8 @@ _NATIVE_REVIEW = r"""
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1],"--version")) {
         puts("opencode v2.6.7");
@@ -537,6 +539,9 @@ int main(int argc, char **argv) {
     }
     static char input[1048577];
     if (!fread(input,1,sizeof(input)-1,stdin) || !strstr(input,"Hashmarks")) return 5;
+    if (access("/home/fleet/.local/share/opencode/opencode.db", F_OK)==0) return 20;
+    if (access("/home/fleet/.local/share/opencode/auth.json", R_OK)!=0 ||
+        access("/home/fleet/.local/share/opencode/auth.json", W_OK)==0) return 21;
     puts("{\"type\":\"step_start\"}");
     if (!strcmp(role,"implementer")) {
         if (strcmp(model,"opencode/first-free")) return 6;
@@ -550,6 +555,21 @@ int main(int argc, char **argv) {
         if (strcmp(model,"opencode/last-free")) {
             puts("{\"type\":\"error\",\"error\":{\"type\":\"provider.free-limit\",\"status\":429,\"retryAfterMs\":1500}}");
             return 1;
+        }
+        if (REVIEW_PORT) {
+            int fd = socket(AF_INET, SOCK_STREAM, 0);
+            struct sockaddr_in addr = {.sin_family=AF_INET, .sin_port=htons(REVIEW_PORT),
+                                       .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+            char action;
+            if (fd < 0 || connect(fd,(struct sockaddr *)&addr,sizeof(addr)) ||
+                read(fd,&action,1)!=1) return 22;
+            close(fd);
+            if (action=='R') {
+                for (int i=0;i<8;i++) puts("{\"type\":\"retry\"}");
+                fflush(stdout);
+                pause();
+                return 23;
+            }
         }
         // Echo the exact simple fixture identifiers supplied by the controller.
         const char *fields=strstr(input,"\"identity\":{");
@@ -569,6 +589,27 @@ int main(int argc, char **argv) {
 """
 
 
+@pytest.fixture
+def native_review_endpoint() -> Generator[tuple[int, list[bytes]], None, None]:
+    import socketserver
+
+    replies: list[bytes] = []
+
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            replies.append(b"R" if not replies else b"C")
+            self.request.sendall(replies[-1])
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        thread.start()
+        try:
+            yield server.server_address[1], replies
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 @pytest.mark.parametrize("mode", ["closed", "automatic", "exhausted"])
 @pytest.mark.skipif(
     not shutil.which("bwrap") or not shutil.which("cc"),
@@ -579,6 +620,7 @@ def test_native_free_review_reuses_verified_candidate_without_repeating_writes(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     mode: str,
+    native_review_endpoint: tuple[int, list[bytes]],
 ) -> None:
     from oh_goon.cli import main
 
@@ -597,10 +639,17 @@ def test_native_free_review_reuses_verified_candidate_without_repeating_writes(
         "XDG_STATE_HOME": home / "state",
     }.items():
         monkeypatch.setenv(name, str(path))
+    account = home / "data/opencode"
+    account.mkdir(parents=True)
+    (account / "auth.json").write_text("{}")
+    (account / "opencode.db").write_text("private-session-canary")
+    port, requests = native_review_endpoint
     program = tmp_path / "native-fixture"
     subprocess.run(
         ["cc", "-x", "c", "-", "-o", str(program)],
-        input=_NATIVE_REVIEW.encode(),
+        input=_NATIVE_REVIEW.replace(
+            "REVIEW_PORT", str(port if mode == "automatic" else 0)
+        ).encode(),
         check=True,
         timeout=20,
     )
@@ -706,6 +755,19 @@ def test_native_free_review_reuses_verified_candidate_without_repeating_writes(
     if mode != "exhausted":
         assert rows[-2]["outcome"] == "ATTENTION_REQUIRED"
     assert rows[-1]["outcome"] == "SUCCESS"
+    assert (account / "auth.json").read_text() == "{}"
+    assert (account / "opencode.db").read_text() == "private-session-canary"
+    if mode == "automatic":
+        assert requests == [b"R", b"C"]
+        first, second = rows[-1]["recorded_steps"][0]["attempts"]
+        assert (
+            first["failure_kind"] == "native_retry_loop"
+            and first["retry"]["disposition"] == "SCHEDULED"
+        )
+        assert first["filesystem_cleanup"] == "verified"
+        assert first["supervisor"]["final_process_group_quiescent"]
+        assert first["physical_execution_id"] != second["physical_execution_id"]
+        assert second["exit_code"] == 0 and second["retry"] is None
     assert len({row["candidate_identity"] for row in rows if row["phase"] != "implementation"}) == 1
     if resume:
         linked = data["campaign"]["review_reuse"]

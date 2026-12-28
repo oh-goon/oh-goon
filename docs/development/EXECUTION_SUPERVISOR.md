@@ -15,8 +15,9 @@ the admitted headless submission receives host networking
 allowlist. The process receives a disposable home, the public runtime,
 a fixed tool policy and the captured input over stdin. Only this process
 receives the selected CLI's own global settings and native account access.
-The recorded isolation evidence distinguishes Pi's read-only login file,
-OpenCode's writable native data directory and absence of either.
+The recorded isolation evidence identifies the selected CLI's read-only
+settings and authentication access. OpenCode session storage is disposable.
+Historical receipts retain their original writable-account designation.
 A changed configuration requires a fresh selection.
 
 A headless implementation requires the matching candidate, scope and
@@ -26,6 +27,25 @@ tool servers are excluded. Review, adjudication and proposal keep an empty
 workspace and deny tools. Apply, Git, Hashmarks and verification keep their
 own isolated filesystem and network policies without account access.
 A model response cannot settle the Step without exit and cleanup evidence.
+
+## Native attempt recovery
+
+The Step owner observes structured protocol events. Eight consecutive
+retries or 180 seconds without a completed tool call or turn stop a
+headless streaming attempt. The original command owner terminates its
+owned process group, waits for quiescence and records the physical exit.
+Caller cancellation always wins. No process-name search authorizes a signal.
+
+The admitted Step policy controls retry count and delay. A typed interruption
+or temporary failure before submission can repeat a read-only role only
+after verified cleanup and unchanged repository evidence. The original Step
+deadline includes the retries. The Journal retains each physical attempt.
+Rate limits use the separate provider policy below. An ambiguous write,
+unverified cleanup, expired authority or a persisted session stops replay.
+
+A dead Run worker is a separate failure. Scoped recovery reconciles the
+original lease and effects. Missing settlement stays unresolved. Only
+an approved campaign with complete evidence can advance to a successor.
 
 ## Review-only recovery
 

@@ -126,6 +126,22 @@ def project_agent_campaign(
                         "attempts": [
                             {
                                 "attempt": attempt.attempt,
+                                **(
+                                    {
+                                        "physical_execution_id": attempt.physical_execution_id,
+                                        "failure_kind": attempt.failure_kind,
+                                        "retry": attempt.retry.model_dump(mode="json")
+                                        if attempt.retry
+                                        else None,
+                                        "filesystem_cleanup": attempt.standard_isolation.filesystem_cleanup
+                                        if attempt.standard_isolation
+                                        else None,
+                                        "duration_ms": attempt.duration_ms,
+                                    }
+                                    if step.kind == "agent"
+                                    and (attempt.retry or len(step.attempts) > 1)
+                                    else {}
+                                ),
                                 "argv": list(attempt.argv),
                                 "exit_code": attempt.returncode,
                                 "observed_returncode": attempt.observed_returncode,

@@ -203,6 +203,35 @@ class GitService:
             full_untracked_inventory=full_untracked_inventory,
         )
 
+    def ignored_source_paths(
+        self, repository: Path, cancel_requested: Cancel = None
+    ) -> frozenset[Path]:
+        """Ask native Git for ignored, untracked names. Tracked fixtures remain source."""
+        try:
+            result = self.run(
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+                "-z",
+                "--",
+                ".",
+                cwd=repository,
+                cancel_requested=cancel_requested,
+                max_capture_bytes_per_stream=1048576,
+            )
+        except CommandOutputLimitExceeded as error:
+            raise StateConflict("Ignored source inventory exceeds capture budget") from error
+        if (
+            result.returncode
+            or result.stderr
+            or result.stdout_truncated
+            or (result.stdout and not result.stdout.endswith("\0"))
+        ):
+            raise StateConflict("Native Git ignored source inventory is incomplete")
+        return frozenset(Path(name) for name in result.stdout.split("\0") if name)
+
     def require_no_ignored_files(
         self, repository: Path, *, env: Mapping[str, str] | None = None
     ) -> None:

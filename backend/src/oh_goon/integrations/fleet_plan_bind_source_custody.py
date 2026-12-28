@@ -179,6 +179,23 @@ def require_bubblewrap_fd_binding(executable: str) -> None:
         )
 
 
+def pin_native_state_file(source: str, expected: tuple[int, ...]) -> int:
+    """Return a caller-owned O_PATH fd for the exact independently admitted input."""
+    fd = _open_absolute_no_symlinks(source)
+    try:
+        meta = os.fstat(fd)
+        if (
+            not stat.S_ISREG(meta.st_mode)
+            or meta.st_nlink != 1
+            or (meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns) != expected
+        ):
+            raise FleetPlanInvalid("Native state changed after admission")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def _open_absolute_no_symlinks(source: str) -> int:
     """Open each component with O_NOFOLLOW; reject even ancestor symlinks."""
     if (

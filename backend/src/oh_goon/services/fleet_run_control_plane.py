@@ -1815,7 +1815,8 @@ class FleetRunControlPlane:
         def observe_exit(returncode: int | None) -> None:
             # Exit is diagnostic. A committed result wins even after an abnormal
             # exit; a claimed nonterminal Run belongs to canonical recovery.
-            if self.get(fleet_run_id).run.status.terminal:
+            original = self.get(fleet_run_id).run
+            if original.status.terminal:
                 return
             try:
                 self._lifecycle.finish_admitted(
@@ -1827,8 +1828,20 @@ class FleetRunControlPlane:
                     ),
                 )
             except OwnershipLost:
-                # The exact ADMITTED_UNCLAIMED parent fence lost. Never steal
-                # claimed custody or manufacture a result from process death.
+                # A dead claimed agent worker can leave descendants and unknown
+                # effects. Only the original scoped recovery owner may settle it.
+                # Resource-bound workers first need their separate closure receipt.
+                if (
+                    returncode is not None
+                    and resource_finalizer is None
+                    and self._worker_exit_recovery is not None
+                    and isinstance(original.target, FleetPlanTarget)
+                    and (
+                        original.target.plan.native_agent is not None
+                        or original.target.agent_repair is not None
+                    )
+                ):
+                    self._worker_exit_recovery(fleet_run_id)
                 return
 
         try:

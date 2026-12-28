@@ -1122,6 +1122,11 @@ def test_native_catalog_egress_requires_the_exact_isolated_submission(
         with pytest.raises(FleetPlanInvalid):
             replace(request, **attack)
     writer = native_catalog_command(selected, write=True)
+    # A write command submitted as a read-only probe (no write authority)
+    # must be rejected: warmups carry no write authority and the boundary
+    # recomputes the read-only command for read-only submissions.
+    with pytest.raises(FleetPlanInvalid, match="differs from its admitted selection"):
+        replace(request, argv=writer.argv, env=dict(writer.environment))
     if harness == "pi":
         assert writer.argv[writer.argv.index("--tools") + 1] == "write"
         assert "--no-mcp" in writer.argv

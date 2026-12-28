@@ -654,3 +654,50 @@ def test_native_warmup_respects_selected_profile_even_when_a_different_route_is_
     assert auth["owner"] == "opencode" and auth["selection"] == "harness_default"
     assert auth["model"] == (None if defect == "missing-default" else "opencode/native-free")
     assert auth["availability"] == auth["authentication"] == "unverified"
+
+
+def test_warmup_flags_multiple_opencode_config_sources_for_native_profiles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Two global OpenCode configs refuse native binding; startup must name them."""
+    _isolate_default_catalog(tmp_path, monkeypatch)
+    for key in ("OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    _fake_executable(tmp_path, "opencode", "opencode v2.6.7")
+    _fake_executable(tmp_path, "bwrap", "bubblewrap 0.11.2")
+    home_config = tmp_path / "home/.opencode/opencode.json"
+    home_config.parent.mkdir(parents=True)
+    home_config.write_text(json.dumps({"model": "fixture/model-0"}))
+    xdg_config = tmp_path / "xdg-config/opencode/opencode.jsonc"
+    xdg_config.parent.mkdir(parents=True)
+    xdg_config.write_text("{}")
+    catalog = tmp_path / "providers.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "native_profiles": {
+                    "opencode-native": {
+                        "backend": "bubblewrap",
+                        "allowed_agents": ["opencode"],
+                        "native_model": "fixture/model-0",
+                    }
+                }
+            }
+        )
+    )
+
+    assert main(["agent", "warmup", "--config", str(catalog), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    entry = report["harnesses"]["opencode"]
+    assert entry["config_sources"]["sources"] == [str(home_config), str(xdg_config)]
+    assert entry["config_sources"]["ambiguous"] is True
+    assert entry["config_sources"]["selected"] is None
+    assert any(
+        "multiple user-level OpenCode configurations" in blocker
+        and str(home_config) in blocker
+        and str(xdg_config) in blocker
+        for blocker in entry["blockers"]
+    )

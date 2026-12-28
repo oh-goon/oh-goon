@@ -9,10 +9,12 @@ the selected code-trust boundary rather than treating this as pure inspection.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -210,3 +212,50 @@ def compare_native_uv_dependency_artifacts(
         },
         "tool": {"name": "uv", "executable": executable, "version": version},
     }
+
+
+def selected_locked_wheel(project: Path, name: str) -> tuple[str, str]:
+    """Observe exactly one direct wheel in uv's locked, current-interpreter graph."""
+    from oh_goon.engine.command import run_command
+
+    uv = os.environ.get("UV", "uv")
+    try:
+        result = run_command(
+            uv if Path(uv).is_absolute() else "uv",
+            "tree",
+            "--project",
+            str(project),
+            "--python",
+            sys.executable,
+            "--locked",
+            "--offline",
+            "--no-config",
+            "--no-cache",
+            "--no-build",
+            "--no-python-downloads",
+            "--package",
+            name,
+            "--depth",
+            "0",
+            "--format",
+            "json",
+            cwd=project,
+            timeout=10,
+            require_process_group_quiescence=True,
+            env={
+                key: value
+                for key, value in os.environ.items()
+                if key in {"PATH", "HOME", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP"}
+            },
+            max_capture_bytes_per_stream=65536,
+        )
+    except subprocess.SubprocessError as exc:
+        raise ValueError("uv selection unavailable") from exc
+    if result.returncode or result.stdout_truncated:
+        raise ValueError("Native uv could not verify the selected package")
+    tree = json.loads(result.stdout)
+    (root,) = tree["roots"]
+    package = tree["resolution"][root["id"]]
+    if package["name"] != name:
+        raise ValueError("Unexpected uv selection")
+    return package["version"], package["source"]["url"]

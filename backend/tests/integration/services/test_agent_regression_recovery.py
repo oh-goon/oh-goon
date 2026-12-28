@@ -379,7 +379,7 @@ def exercise_regression_recovery(
                             expected = (
                                 "pi_native_auth_read_only"
                                 if native_agent.agent == "pi"
-                                else "opencode_native_data_read_write"
+                                else "opencode_native_auth_read_only"
                             )
                             assert isolation.credential_visibility == expected
                             assert isolation.host_and_external_ip_networking == "host_unrestricted"

@@ -153,6 +153,13 @@ which model the default currently selects. An ambiguous or unsupported
 default stops selection. Configure a default in the harness or pin the
 exact `provider/model` with `agent setup --model`.
 
+OpenCode can use one user-level configuration source. Choose
+`~/.opencode/opencode.json` or one `opencode.json` or `opencode.jsonc`
+under the XDG configuration directory. An explicit model can run without
+a configuration file. Multiple sources block native selection. Inspect
+`harnesses.opencode.config_sources` in the local warmup report to locate
+them. The report can contain local paths and should stay private.
+
 For one invocation, `agent.native_model` in the workflow or `ai --model`
 overrides the profile’s model without changing either saved default.
 Choose an exact chat ID from the native catalog. Paid, subscription, local
@@ -174,8 +181,12 @@ agent:
   skill_root: .
 ```
 
-OpenCode loads its own global JSON or JSONC and uses its dedicated data
-directory, including its writable native account and session database.
+OpenCode uses a disposable data directory. Its selected JSON or JSONC
+configuration and optional native `auth.json` are read-only. The host
+session database, history and logs stay outside the CLI. A selected
+provider's `settings.apiKey` may reference one small independent file
+relative to the configuration or under `~/.config/opencode/` or
+`~/.opencode/`. Missing, linked or out-of-scope references block admission.
 Pi loads its user-level `settings.json`, `models.json` and `auth.json`
 from its configured agent directory. These Pi files are read-only during
 a Step. Use Pi to sign in or refresh credentials before submitting work

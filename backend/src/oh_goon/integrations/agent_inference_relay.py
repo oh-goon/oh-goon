@@ -185,8 +185,58 @@ def _interactive_terminal() -> Generator[CommandTerminal, None, None]:
         termios.tcsetattr(descriptor, termios.TCSADRAIN, attributes)
 
 
+@contextlib.contextmanager
+def _evidence_channel(identity: str | None) -> Generator[None, None, None]:
+    """Bounded guest requests can only address this Step's frozen Hashmarks capture."""
+    if identity is None:
+        yield
+        return
+    from oh_goon.integrations.hashmarks import repository_observation
+
+    capture_identity = identity
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self) -> None:
+            self.connection.settimeout(5)
+            try:
+                operation = self.rfile.readline(64).decode("ascii").strip()
+                if operation not in {
+                    "task_evidence",
+                    "search_text",
+                    "list_paths",
+                    "correlate_evidence",
+                    "navigation_profile",
+                }:
+                    return
+                data = self.rfile.read(65537)
+                if len(data) > 65536 or b"\0" in data:
+                    return
+                result = repository_observation(
+                    Path("/run/capture"),
+                    tool=operation,
+                    query=data.decode("utf-8") or None,
+                    capture_identity=capture_identity,
+                    state_directory=Path("/tmp/oh-goon-hashmarks-state"),
+                )
+                encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+                if len(encoded) <= MAX_COMMAND_INPUT_BYTES:
+                    self.wfile.write(encoded)
+            except (OSError, ValueError, RuntimeError, RecursionError):
+                return
+
+    with socketserver.UnixStreamServer("/tmp/evidence.sock", Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        thread.start()
+        try:
+            yield
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Relay only the approved local inference channel")
+    parser.add_argument("--capture-identity")
     parser.add_argument("--socket", required=True, type=Path)
     parser.add_argument("--port", type=int, default=18743)
     parser.add_argument("--interactive", action="store_true")
@@ -249,7 +299,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             _write_all(1 if stream == "stdout" else 2, text.encode("utf-8"))
 
-    with model_inference_relay(options.socket, port=options.port):
+    with (
+        model_inference_relay(options.socket, port=options.port),
+        _evidence_channel(options.capture_identity),
+    ):
         terminal = _interactive_terminal() if options.interactive else contextlib.nullcontext(None)
         with terminal as transport:
             result = run_command(

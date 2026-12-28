@@ -883,7 +883,7 @@ def test_native_account_implementation_uses_the_installed_cli(
             assert isolation["scoped_write_roots"] == ["src"]
             assert not isolation["broker_socket_mounted"]
             assert isolation["credential_visibility"] == (
-                "pi_native_auth_read_only" if agent == "pi" else "opencode_native_data_read_write"
+                "pi_native_auth_read_only" if agent == "pi" else "opencode_native_auth_read_only"
             )
         finally:
             server.shutdown()
