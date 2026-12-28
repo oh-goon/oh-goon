@@ -73,9 +73,10 @@ The existing browser owner controls fixture startup and cleanup. Browser engines
 are prepared only when the admitted plan actually contains browser cases.
 
 Targeted verification admits one immutable plan, then runs its static checks and
-selected behavioral proof in separate GitHub jobs. Each execution job has its
-own 15-minute budget; steps within a job share that budget. The behavioral job
-still uses the original native batching owner and complete selected membership.
+selected behavioral proof in separate GitHub jobs. Static checks have 15 minutes.
+The behavioral job has 30 minutes for setup, all selected tests, timeout
+refinement and receipt upload. The native batch runner retains its existing
+per-batch and per-test deadlines and complete selected membership.
 GitHub owns job scheduling, and each runner owns its own prepared environment.
 The jobs do not select work again or share mutable test infrastructure.
 

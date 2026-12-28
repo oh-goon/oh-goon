@@ -272,7 +272,7 @@ jobs:
     needs: admit
     if: github.event_name != 'push' && needs.admit.outputs.behavioral_phase == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     outputs:
       part_artifact_id: ${{ steps.part.outputs.artifact-id }}
     env:
