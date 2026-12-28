@@ -236,6 +236,7 @@ class _SessionControlTurn:
             [
                 {"id": "prompt", "type": "prompt", "message": "WP00_CONTROL WP00_HANG"},
                 {"id": "active", "type": "get_state"},
+                {"id": "reload", "type": "reload"},
                 {"id": "switch", "type": "switch_session", "sessionPath": other},
                 {"id": "new", "type": "new_session"},
                 {"id": "fork", "type": "fork", "entryId": user_entry},
@@ -286,6 +287,8 @@ class _SessionControlTurn:
                     assert event["id"] == command["id"] and event["command"] == command["type"]
                     self.replies[event["id"]] = event.get("data")
                     self._waiting = False
+                    if command["id"] == "reload" and event["success"] is False:
+                        continue
                     if not event["success"] or (event.get("data") or {}).get("cancelled") is False:
                         # End input immediately on a failed assertion path, even if
                         # replacing the session already interrupted the held turn.
@@ -355,10 +358,12 @@ class _PiProbe:
             persistent_storage.workspace if persistent_storage is not None else self.workspace
         )
         launcher: tuple[str, ...] = (str(self.program),)
-        tool_flags = ("--tools", "bash") if storage_turn is not None else ("--no-tools",)
+        tool_flags: tuple[str, ...] = (
+            ("--tools", "bash") if storage_turn is not None else ("--no-tools",)
+        )
         if controls is not None:
             assert mode == "rpc" and prompt is None and storage_turn is None and cancel_on is None
-            tool_flags = ("--tools", "read,grep,find,ls")
+            tool_flags = ("--no-approve", "--no-mcp", "--tools", "read,grep,find,ls")
             guard = config / "fixed-session.mjs"
             guard.write_text(PI_SESSION_GUARD, encoding="utf-8")
             launcher += ("--extension", str(guard))
@@ -631,6 +636,11 @@ def test_installed_pi_refuses_session_replacement_during_turn_and_after_abort(
         assert replies[key]["isStreaming"] is (key != "final")
     records = _records(result)
     assert not any(e["type"] == "extension_error" for e in records)
+    (ready,) = [e for e in records if e.get("statusKey") == "oh-goon:fixed-session"]
+    assert ready["statusText"] == state["sessionId"]
+    # Only the probe requests reload. It must not replace the active guard.
+    (reload_reply,) = [e for e in records if e.get("id") == "reload"]
+    assert reload_reply["success"] is False and "reload" in reload_reply["error"]
     (tool,) = [e for e in records if e["type"] == "tool_execution_end"]
     assert tool["toolName"] == "read" and tool["isError"] is False
     assert "selected-tool-result" in json.dumps(tool["result"])

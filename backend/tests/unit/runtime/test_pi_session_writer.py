@@ -529,33 +529,11 @@ def test_pi_observation_needs_original_process_quiescence_even_after_cancel(
     reservation = attempt.reserve()
     active = "original-writer"
     attempt.record_physical(active, quiescent=False)
-    observation = PiSessionWriterObservation(physical_execution_id=active, persistence="unknown")
-    with attempt.database.transaction(write=True) as connection:
-        attempt.coordinator.request_fleet_cancel_in(connection, "cancelled")
-        attempt.journal.request_cancel_in(connection, "cancelled")
-    before = attempt.journal.run_events("cancelled")
-    with pytest.raises(OperationCancelledError, match="fences Pi writer use"):
-        attempt.journal.require_pi_session_writer(attempt.session, reservation)
-    for value in (
-        observation,
-        observation.model_copy(update={"physical_execution_id": before_reserve}),
-    ):
-        with pytest.raises(InvalidRunTransition, match="process-tree quiescence"):
-            attempt.journal.observe_pi_session_writer(
-                attempt.session, reservation, observation=value
-            )
-    assert attempt.journal.run_events("cancelled") == before
-    attempt.journal.execution_lifecycle_observer(
+    observe = attempt.journal.execution_lifecycle_observer(
         "cancelled", attempt.repository.repository_id, attempt.operation_id
-    )(
-        "agent",
-        1,
-        "DESCENDANTS_QUIESCENT",
-        attempt_number=1,
-        physical_execution_id=active,
-        pid=100,
-        process_identity="fixture-native-process",
     )
+    observe("agent", 1, "AGENT_ACTIVITY", attempt_number=1, activity=(8, "agent_settled"))
+    observation = PiSessionWriterObservation(physical_execution_id=active, persistence="unknown")
     offered = (
         PiSessionWriterObservation(
             physical_execution_id=active,
@@ -568,6 +546,39 @@ def test_pi_observation_needs_original_process_quiescence_even_after_cancel(
         if offer_observed_file
         else observation
     )
+    # Even terminal native activity followed by process exit leaves the
+    # writer busy until the original descendant tree is known to be quiet.
+    lease = attempt.coordinator.active_lease()
+    assert lease is not None
+    delayed = attempt.coordinator.activate(ExecutionTicket(lease))
+    assert attempt.journal.inspect_pi_session("cancelled").availability == "busy"
+    with pytest.raises(InvalidRunTransition, match="process-tree quiescence"):
+        attempt.journal.observe_pi_session_writer(attempt.session, reservation, observation=offered)
+    assert attempt.coordinator.active_lease() == lease
+    with attempt.database.transaction(write=True) as connection:
+        attempt.coordinator.request_fleet_cancel_in(connection, "cancelled")
+        attempt.journal.request_cancel_in(connection, "cancelled")
+    before = attempt.journal.run_events("cancelled")
+    with pytest.raises(OperationCancelledError, match="fences Pi writer use"):
+        attempt.journal.require_pi_session_writer(attempt.session, reservation)
+    for value in (
+        offered,
+        observation.model_copy(update={"physical_execution_id": before_reserve}),
+    ):
+        with pytest.raises(InvalidRunTransition, match="process-tree quiescence"):
+            attempt.journal.observe_pi_session_writer(
+                attempt.session, reservation, observation=value
+            )
+    assert attempt.journal.run_events("cancelled") == before
+    observe(
+        "agent",
+        1,
+        "DESCENDANTS_QUIESCENT",
+        attempt_number=1,
+        physical_execution_id=active,
+        pid=100,
+        process_identity="fixture-native-process",
+    )
     attempt.journal.observe_pi_session_writer(attempt.session, reservation, observation=offered)
     verified = Journal(LocalDatabase(attempt.database.path)).run_events("cancelled").events
     receipt = verified[-1]
@@ -575,6 +586,26 @@ def test_pi_observation_needs_original_process_quiescence_even_after_cancel(
     assert receipt.reservation_sequence == reservation.sequence
     assert receipt.observation == observation
     assert isinstance(verified[receipt.quiescent_sequence - 1], DescendantsQuiescentEvent)
+    attempt.session.finish(
+        lambda connection: attempt.journal.terminalize_run_in(
+            connection, "cancelled", FleetRunTerminalIntent.CANCEL, None
+        )
+    )
+
+    restarted = LocalDatabase(attempt.database.path)
+    peer = _claim_attempt(restarted, "peer", repo_name="other")
+    current = peer.reserve()
+    before_callback = restarted.durable_revision()
+    with pytest.raises(OwnershipLost):
+        attempt.journal.observe_pi_session_writer(delayed, reservation, observation=offered)
+    assert restarted.durable_revision() == before_callback
+    peer.journal.require_pi_session_writer(peer.session, current)
+    assert peer.journal.run_events("cancelled").run.status is FleetRunStatus.CANCELLED
+    peer.session.finish(
+        lambda connection: peer.journal.terminalize_run_in(
+            connection, "peer", FleetRunTerminalIntent.CANCEL, None
+        )
+    )
 
 
 def test_continuation_retains_exact_predecessor_and_advances_only_latest_writer(

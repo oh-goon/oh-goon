@@ -84,9 +84,7 @@ uv run --offline --frozen --no-sync --project backend pytest -q -m certification
 ```
 
 The paths are public execution inputs, never credential or unrelated repository
-stores. Without an explicit selection, this optional probe skips. The former
-configured-MCP fixture used the retired `configuration_directory` route and was
-removed; it is not current MCP conformance evidence. The supported probe supplies
+stores. Without an explicit selection, this optional probe skips. The read-only probe supplies
 no native credential/configuration mount and proves no live model quality,
 complete native-store exclusion or CLI cancellation.
 
@@ -98,11 +96,21 @@ with synthetic providers from the repository root.
 uv run --offline --frozen --no-sync --project backend pytest -q -m certification \
   backend/tests/integration/services/test_native_pi_session_protocol.py::test_installed_pi_refuses_session_replacement_during_turn_and_after_abort \
   backend/tests/integration/services/test_native_pi_session_journey.py::test_installed_pi_active_continuation_fences_second_controller_through_cancel \
-  backend/tests/integration/services/test_native_pi_configuration.py::test_installed_pi_continuation_enforces_current_native_policy
+  backend/tests/integration/services/test_native_pi_session_journey.py::test_installed_pi_cancel_reaps_background_tool_without_interrupting_peer \
+  backend/tests/integration/services/test_native_pi_startup_cancellation.py \
+  backend/tests/integration/services/test_native_pi_configuration.py
 ```
 
 The first case exercises live RPC refusals and a delayed switch after abort.
-The others exercise the actual worker, Journal and managed configuration.
+The worker cases check startup cancellation and exact session readback.
+The background test starts two disposable runtimes and signals only the
+test controllers and their birth-verified children. It requires Linux pidfds.
+The ordinary writer tests exercise delayed settlement across restart in a
+single database.
+The configuration tests also exercise permitted ephemeral extensions
+and MCP. The restored turn changes the synthetic
+catalog during inference. The separate protocol probe attempts a reload
+while Pi is streaming.
 The remaining version-specific protocol tests retain their own selection.
 
 The separate OpenCode service probes use synthetic private state and no model.
