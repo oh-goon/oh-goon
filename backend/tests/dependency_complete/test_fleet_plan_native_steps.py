@@ -69,6 +69,8 @@ from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
 from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
 from oh_goon.services.fleet_plan_step_resolution import resolve_delivered_agent_step
 
+ROOT = Path(__file__).resolve().parents[3]
+
 _STUB = r"""#!/usr/bin/python3
 import json, os, pathlib, signal, sys, urllib.request, time
 mode = sys.argv[sys.argv.index('--fixture-mode') + 1]
@@ -1655,21 +1657,19 @@ def test_retry_stops_only_its_own_agent_and_resumes_once(
     from time import monotonic
 
     from oh_goon.core.agent_campaign_attempts import retryable_agent_attempt
-    from oh_goon.core.models.fleet_plan_step_primitives import StepRetryPolicy
+    from oh_goon.core.models.fleet_plan import AgentPlanStep
     from oh_goon.integrations._fleet_plan_step_retry import execute_direct_with_retries
+    from oh_goon.integrations.fleet_plan_compilation import parse_goon_template
 
     peer, _, other, other_runtime = _case(tmp_path / "peer", mode="review", timeout_seconds=45)
     repo, _, step, runtime = _case(tmp_path / "subject", mode="recover", timeout_seconds=30)
-    step = step.model_copy(
-        update={
-            "retry": StepRetryPolicy(
-                max_attempts=2,
-                known_transient_exit_codes=(125, 143),
-                reason="read-only review",
-                delays_seconds=(0,),
-            )
-        }
-    )
+    # Exercise the shipped policy on both native failure paths. A synthetic
+    # retry policy would miss changes to the accepted exit codes and delays.
+    authored = (ROOT / "templates/goons/agents/native-review/goon.yml").read_text(encoding="utf-8")
+    (review,) = parse_goon_template(authored, expected_name="native-review").steps
+    assert isinstance(review, AgentPlanStep) and review.role == "review"
+    assert review.requested_effects.repository_access == "read_only"
+    step = step.model_copy(update={"retry": review.retry})
     normal_client = httpx2.AsyncClient
     monkeypatch.setenv("PRIVATE_NATIVE_KEY", "synthetic-token")
     contacted, release = Event(), Event()
