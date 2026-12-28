@@ -20,6 +20,8 @@ from oh_goon.core.models.agent_providers import (
     AgentProviderError,
     NativeAgentDefinition,
     NativeAgentProfile,
+    PiNativeConfigurationMismatch,
+    PiRuntimeIdentity,
     PiSessionHostPreflightUnavailable,
     PiSessionIntent,
     PiSessionUnavailable,
@@ -1007,6 +1009,19 @@ def test_failed_native_host_preflight_refuses_before_plan_admission(
             mode=mode, prior_run_id="prior-run" if mode == "continue" else None
         ),
     )
+    if mode != "ephemeral":
+        with pytest.raises(PiNativeConfigurationMismatch):
+            service.run_native_agent(
+                selected=selected, workspace=workspace, skill=None, task="Inspect current source"
+            )
+        backend.require_standard_available.assert_not_called()
+        runs.start_prepared_plan.assert_not_called()
+        selected = replace(
+            selected,
+            pi_runtime=PiRuntimeIdentity(
+                entrypoint="cli.js", version="1.4.0", bundle_sha256="b" * 64
+            ),
+        )
     expected = (
         BubblewrapMountPreflightUnavailable
         if mode == "ephemeral"
