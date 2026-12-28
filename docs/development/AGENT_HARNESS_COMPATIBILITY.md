@@ -1214,7 +1214,7 @@ substitute for the related Run. A named issue is a follow-up, never evidence.
 | T29 | P0 | PASS | strict | Strict Agent execution is refused before launch. |
 | T30 | P0 | PASS | journey, shared | Initialized Plan and CLI share custody. Shared persistence refuses. |
 | T31 | P0 | PASS | handoff, cli | OpenCode gets an explicit handoff and a fresh verifier, with no Pi session authority. |
-| T32 | P1 | PASS | tools, restore | Ephemeral MCP allow and deny observed. Persistent custom tools excluded ([#321](https://github.com/oh-goon/oh-goon/issues/321)). |
+| T32 | P1 | PASS | tools, restore, guard | Ephemeral MCP allow and deny observed. Persistent custom tools excluded. See [restored policy](#effective-pi-policy-after-exact-reopen--hug-78) for the later reload check. |
 | T33 | P1 | PASS | children, startup | Stalled startup is reaped. Later arbitrary plugin work remains outside this result. |
 | T34 | P1 | UNSUPPORTED | fork | Native clone cannot substitute for explicit product fork. |
 | T35 | P1 | PASS | lease, retire | Live retirement refused. Interrupted retirement converges. |
@@ -1953,6 +1953,32 @@ Linux. Explicit manual compaction through Oh-Goon remains unsupported in
 this mode. Provider-hosted history qualification remains HUG-106.
 
 ### Effective Pi policy after exact reopen — HUG-78
+
+[Issue #321](https://github.com/oh-goon/oh-goon/issues/321) uses the dedicated
+managed RPC profile with Pi 1.4.0, Node 22.22.1 and Bubblewrap 0.11.1 on
+native Linux x86-64. The public release entrypoint `dist/bundle/cli.js`
+had SHA-256 `e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774`.
+The adjacent `cli-runtime.js` had SHA-256
+`754132d2cbb31c33fac5672366f948a7b90ba07b542dbddd20b13adcc62719bd`.
+This identifies the observation only. The launcher digest alone cannot
+qualify a package upgrade.
+
+**PASS** for this installed scope. The [configuration tests][pi-native-config-tests]
+exercise a real selected extension and MCP server in ephemeral mode and
+reject custom extension, MCP and project-trust overrides for persistence
+before writer allocation or inference. Both persistent turns explicitly
+disable project trust. During the restored turn the synthetic catalog
+changes to select another recipient and MCP. The original worker keeps
+the recorded profile and recipient, denies the historical write and shell
+tools, reads the fixture and settles both Steps with verified cleanup.
+The [wire probe][pi-session-tests] observes a refused RPC reload during
+streaming and a single guard registration. Interactive reload and persistent
+custom tools remain unsupported.
+
+**Retain** the explicit project-trust denial and discovery restrictions until
+the selected native mode independently excludes project settings and tools
+at creation and reopen. Require the same installed positive, refusal and
+in-flight checks before removing any of these restrictions.
 
 **Disposition**. Retain the dedicated managed Pi RPC profile, private broker,
 and original Bubblewrap Step. Before releasing the prompt, the RPC gate checks

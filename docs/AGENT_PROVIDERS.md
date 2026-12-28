@@ -371,6 +371,10 @@ The Run keeps its own outcome and verification results. New-session Runs require
 configuration and a serial runtime. Candidate workspaces, repair campaigns,
 Step resource caps, custom native arguments and configuration, and Run replay
 are unsupported for this mode.
+Both creation and reopen disable project trust, extension discovery and MCP.
+Changing the provider catalog during a turn cannot reload its configuration.
+Submit a new Run to select different settings. A different inference recipient
+requires a fresh session.
 Schedule creation refuses saved Plans that require original Agent admission.
 A Schedule occurrence also refuses a retained target from a persistent Pi Run.
 

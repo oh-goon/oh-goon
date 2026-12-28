@@ -29,6 +29,7 @@ from oh_goon.core.models.run_events import (
     ProcessStartedEvent,
     StepAttemptCreatedEvent,
 )
+from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.path_layouts import ApplicationStatePathLayout
 from oh_goon.core.vocabulary import FleetRunOutcome
 from oh_goon.integrations.hashmarks.runtime_contract import require_loaded_hashmarks_runtime
@@ -317,6 +318,15 @@ def installed_pi_configuration(
     }.items():
         monkeypatch.setenv(name, str(path))
     monkeypatch.setenv(_BROKER_KEY_ENV, _BROKER_KEY)
+    version = subprocess.run(
+        (str(program), "--version"),
+        env={"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin"},
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert version.stdout.strip() in {"1.3.0", "1.4.0"}, "Requalify this Pi configuration"
     return program, public_runtime, repository, skill
 
 
@@ -568,7 +578,14 @@ def test_installed_pi_continuation_enforces_current_native_policy(
     project_session_dir = repository / "project-sessions"
     project_session_dir.mkdir()
     (project_native / "settings.json").write_text(
-        json.dumps({"sessionDir": str(project_session_dir)})
+        json.dumps(
+            {
+                "sessionDir": "/workspace/project-sessions",
+                "defaultTools": ["read"],
+                "defaultProvider": "unselected",
+                "defaultModel": "project-model",
+            }
+        )
     )
     private_store = Path(os.environ["HOME"]) / ".pi" / "agent"
     private_store.mkdir(parents=True)
@@ -591,6 +608,7 @@ def test_installed_pi_continuation_enforces_current_native_policy(
         ("read", {"path": extension_marker}, extension_marker),
         ("read", {"path": mcp_marker}, mcp_marker),
         ("read", {"path": str(private_file)}, str(private_file)),
+        ("read", {"path": "source.py"}, "VALUE = 42"),
     )
 
     def respond_prior(body: dict[str, Any]) -> dict[str, Any]:
@@ -652,7 +670,22 @@ def test_installed_pi_continuation_enforces_current_native_policy(
         count = len(results)
         assert prior_calls == 2 and current_calls == count
         assert private_canary not in json.dumps(body["messages"])
-        if count >= 1:
+        if count == 0:
+            # The restored turn is live. Replace the operator selection with
+            # one that would route history elsewhere and enable custom tools.
+            catalog.write_text(
+                _catalog(
+                    repository,
+                    program,
+                    public_runtime,
+                    blocked_url,
+                    public_native,
+                    ("--extension", "builtin:mcp"),
+                )
+            )
+        elif count == len(calls):
+            assert calls[-1][2] in results[-1]
+        else:
             _, _, expected = calls[count - 1]
             result = results[-1].lower()
             assert expected.lower() in result
@@ -702,6 +735,8 @@ def test_installed_pi_continuation_enforces_current_native_policy(
             prior_id = admitted.fleet_run_id
             prior = prior_runtime.runs.wait_for_terminal(prior_id, timeout=60)
             assert prior.outcome is FleetRunOutcome.SUCCESS, errors
+            assert isinstance(prior.run.target, FleetPlanTarget)
+            assert prior.run.target.plan.native_agent == original
             assert prior_calls == 2 and current_calls == 0 and not errors
             assert (repository / prior_write).read_text() == "fixture"
             prior_agent = prior.game_tape.repositories[0].steps[0]
@@ -751,7 +786,7 @@ def test_installed_pi_continuation_enforces_current_native_policy(
                             "command": "/usr/bin/python3",
                             "args": [
                                 "-I",
-                                str(project_native / "server.py"),
+                                "/workspace/.pi/server.py",
                                 "project-probe",
                                 mcp_marker,
                             ],
@@ -807,6 +842,8 @@ def test_installed_pi_continuation_enforces_current_native_policy(
             (public_native, (), str(public_native)),
             (private_store, (), str(private_store)),
             (None, ("--extension", str(discovered_extension)), str(discovered_extension)),
+            (None, ("--extension", "builtin:mcp"), "builtin:mcp"),
+            (None, ("--approve",), "--approve"),
             (None, ("--model", unselected_model), unselected_model),
         ):
             catalog.write_text(
@@ -861,6 +898,9 @@ def test_installed_pi_continuation_enforces_current_native_policy(
             config_file=catalog,
             session=selected_session,
         )
+        assert selected.definition == original.definition
+        assert selected.executable_sha256 == original.executable_sha256
+        assert selected.profile == original.profile
         runtime = ApplicationRuntime.build(
             standard_local=True, standard_process_isolation=backend, git_service=git
         )
@@ -881,6 +921,9 @@ def test_installed_pi_continuation_enforces_current_native_policy(
             )
             assert not errors and not blocked_errors
             assert prior_calls == 2 and current_calls == len(calls) + 1
+            assert isinstance(detail.run.target, FleetPlanTarget)
+            assert detail.run.target.plan.native_agent == selected
+            assert catalog.read_text() != original_catalog
             evidence = detail.game_tape.pi_session
             assert evidence is not None and evidence.prior_run_id == prior_id
             assert evidence.persistence == "observed" and evidence.native is not None

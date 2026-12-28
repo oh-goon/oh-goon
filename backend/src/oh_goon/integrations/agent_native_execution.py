@@ -517,6 +517,7 @@ def native_agent_command(
                 str(PI_SESSION_SANDBOX_DIRECTORY),
                 "--session",
                 str(PI_SESSION_NEW_FILE),
+                "--no-approve",
                 "--no-extensions",
                 "--no-mcp",
                 "--no-skills",
@@ -530,7 +531,6 @@ def native_agent_command(
                         "Pi continuation requires its current broker selection"
                     )
                 options += (
-                    "--no-approve",
                     "--provider",
                     "oh-goon",
                     "--model",

@@ -15,8 +15,10 @@ from oh_goon.core.models.agent_providers import (
     NativeAgentDefinition,
     NativeAgentName,
     NativeAgentProfile,
+    PiSessionIntent,
     ResolvedNativeAgent,
 )
+from oh_goon.core.models.pi_session_storage import PiSessionDirectoryPin
 from oh_goon.integrations.agent_codex_service_execution import service_arguments
 from oh_goon.integrations.agent_native_execution import (
     NativeAgentEventParser,
@@ -1181,6 +1183,32 @@ def test_native_command_rejects_configuration_files_before_prepared_source_acces
             workspace=tmp_path,
             interactive=False,
         )
+
+
+def test_new_pi_session_disables_project_trust_before_the_first_turn(tmp_path: Path) -> None:
+    prompt = tmp_path / "prompt"
+    prompt.write_text("Review the selected project")
+    selected = replace(
+        selection("pi"),
+        profile=NativeAgentProfile(
+            backend="bubblewrap", allowed_agents=("pi",), inference_profile="managed", pi_rpc=True
+        ),
+        session=PiSessionIntent(mode="new"),
+    )
+    command = native_agent_command(
+        selected,
+        prompt_file=prompt,
+        workspace=tmp_path,
+        interactive=False,
+        rpc=True,
+        pi_session_directory=PiSessionDirectoryPin(
+            tmp_path / "session", -1, tmp_path, -1, -1, lambda: None
+        ),
+    )
+    assert {"--no-approve", "--no-mcp", "--no-extensions", "--no-context-files"} <= set(
+        command.argv
+    )
+    assert "--approve" not in command.argv
 
 
 def test_pi_public_configuration_stays_an_opaque_native_input(tmp_path: Path) -> None:
