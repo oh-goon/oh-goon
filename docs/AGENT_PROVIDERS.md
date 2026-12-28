@@ -405,8 +405,18 @@ Their recorded Run evidence remains readable. Start a fresh session or use
 a separately admitted bounded handoff for a different recipient.
 Provider-held history authorization remains a separate selection.
 
-Managed reopen requires the qualified version-3 Pi history format and
-the exact saved bytes. Cross-version migration remains unsupported.
+Managed creation and reopen require the public Pi package inside a declared
+`runtime_roots` directory. Select the release's `dist/bundle/cli.js` or
+`dist/bundle/cli-runtime.js`, or a symlink resolving to one of them.
+Opaque wrapper scripts are unsupported for persistent sessions.
+The Run records the launcher digest separately from `pi_session.pi_runtime`,
+which identifies the entrypoint, declared package version and bundle digest.
+Reopen requires all of them to match, along with the qualified version-3
+history format and exact saved bytes. After an upgrade, use the original
+installation or start a fresh session. Older Runs without bundle evidence
+remain readable but cannot authorize a new continuation. Re-prepare
+workflow locks with the selected installation when its identity changes.
+Cross-version migration remains unsupported.
 Pi verifies the exact native session and active leaf before receiving the
 new task. The continuing Agent has the
 built-in `read`, `grep`, `find` and `ls` tools and a read-only repository

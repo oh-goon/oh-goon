@@ -36,6 +36,7 @@ from oh_goon.core.models.agent_campaign_control import AgentCampaignControlRecei
 from oh_goon.core.models.agent_goal import AgentGoalPolicy
 from oh_goon.core.models.agent_providers import (
     AgentConnection,
+    PiNativeConfigurationMismatch,
     PiSessionHostPreflightUnavailable,
     PiSessionIntent,
     PiSessionUnavailable,
@@ -870,6 +871,10 @@ class FleetPlanService:
 
             if self._run_concurrency is not None:
                 raise PiSessionUnavailable("Persistent Pi sessions require a serial runtime")
+            if selected.pi_runtime is None:
+                raise PiNativeConfigurationMismatch(
+                    "Persistent Pi requires a resolved release bundle"
+                )
             require_pi_session_repository(workspace)
         if selected.connection is not None:
             selected.connection.selection.require_history_authorization()

@@ -203,6 +203,7 @@ def pi_session_predecessor(
         or new_target.plan.native_agent is None
         or old_target.plan.native_agent.executable_sha256
         != new_target.plan.native_agent.executable_sha256
+        or old_target.plan.native_agent.pi_runtime != new_target.plan.native_agent.pi_runtime
     ):
         raise PiNativeConfigurationMismatch(
             "Selected Pi session has a different native implementation"

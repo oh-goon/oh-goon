@@ -43,6 +43,7 @@ from oh_goon.integrations.agent_native_execution import (
     require_codex_authentication_home_separation,
     validate_native_agent_arguments,
 )
+from oh_goon.integrations.agent_pi_runtime import pi_runtime_identity
 from oh_goon.integrations.exact_file_write import (
     exact_file_write_lock,
     prepared_text_file,
@@ -895,6 +896,9 @@ def resolve_native_agent(
         definition=frozen_definition,
         profile=frozen_profile,
         executable_sha256=digest,
+        pi_runtime=pi_runtime_identity(selected_executable, frozen_definition.runtime_roots, digest)
+        if session is not None and session.persistent
+        else None,
         cli_state=cli_state,
         connection=connection,
         session=session,

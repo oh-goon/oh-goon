@@ -5,6 +5,7 @@ import shutil
 import tomllib
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,8 @@ from oh_goon.core.models.agent_providers import (
     NativeAgentDefinition,
     NativeAgentName,
     NativeAgentProfile,
+    PiNativeConfigurationMismatch,
+    PiSessionIntent,
 )
 from oh_goon.integrations.agent_native_execution import (
     codex_login_command,
@@ -29,12 +32,81 @@ from oh_goon.runtime.agent_providers import (
     load_agent_providers,
     resolve_native_agent,
 )
+from tests.factories.pi_release import pi_release
 
 
 def executable(path: Path) -> Path:
     path.write_bytes(b"#!/bin/sh\nexit 0\n")
     path.chmod(0o755)
     return path
+
+
+@pytest.mark.parametrize(
+    "changed", ["runtime", "module", "manifest", "linked", "missing", "oversized", "foreign"]
+)
+def test_persistent_pi_rechecks_the_public_bundle_behind_an_unchanged_launcher(
+    tmp_path: Path, changed: str
+) -> None:
+    package = tmp_path / "release"
+    launcher = pi_release(package)
+    runtime = launcher.with_name("cli-runtime.js")
+    module = launcher.parent / "chunks/runtime.js"
+    manifest = package / "package.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config = AgentProvidersConfig.model_validate(
+        {
+            "providers": {
+                "local": {"api": "openai-chat-completions", "base_url": "http://127.0.0.1:9/v1"}
+            },
+            "models": {"m": {"provider": "local", "model": "fixture"}},
+            "native_agents": {"pi": {"executable": str(launcher), "runtime_roots": [str(package)]}},
+            "native_profiles": {
+                "rpc": {
+                    "backend": "bubblewrap",
+                    "allowed_agents": ["pi"],
+                    "pi_rpc": True,
+                    "inference_profile": "m",
+                }
+            },
+        }
+    )
+    select = partial(
+        resolve_native_agent,
+        config,
+        "pi",
+        "rpc",
+        workspace=workspace,
+        environment={},
+        session=PiSessionIntent(mode="new"),
+    )
+    initial = select()
+    verify_native_agent_executable(initial)
+    if changed == "linked":
+        # A normal read through the symlink would see byte-identical code.
+        original = module.rename(tmp_path / "unselected")
+        module.symlink_to(original)
+    elif changed == "missing":
+        runtime.unlink()
+    elif changed == "oversized":
+        with module.open("r+b") as stream:
+            stream.truncate(128 * 1024 * 1024)
+    elif changed == "foreign":
+        manifest.write_text(json.dumps({"name": "another-package", "version": "1.4.0"}))
+    elif changed == "manifest":
+        manifest.write_text(manifest.read_text().replace("1.4.0", "1.12.0"))
+    else:
+        (module if changed == "module" else runtime).write_text("export const value = 2;")
+    with pytest.raises(PiNativeConfigurationMismatch):
+        verify_native_agent_executable(initial)
+    if changed in {"linked", "missing", "oversized", "foreign"}:
+        with pytest.raises(PiNativeConfigurationMismatch):
+            select()
+    else:
+        updated = select()
+        assert initial.executable_sha256 == updated.executable_sha256
+        assert initial.pi_runtime != updated.pi_runtime
+        verify_native_agent_executable(updated)
 
 
 @pytest.mark.parametrize(

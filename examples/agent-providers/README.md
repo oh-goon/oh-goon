@@ -37,12 +37,16 @@ the paths with your installed public Pi executable and runtime, the exact Git
 repository, and a Skill directory containing `SKILL.md`. Select the catalog
 once with `OH_GOON_PROVIDERS_FILE` so both `ai` and initialized workflows use
 it. If the catalog already selects a Pi executable and runtime, omit
-`--executable` and `--runtime-root` to reuse that selection.
+`--executable` and `--runtime-root` to reuse that selection. For persistence,
+select the packaged JavaScript entrypoint and a public release root that
+includes the package and its installed dependencies. Keep the same entrypoint
+and release bundle for the next turn.
 
 ```sh
 export OH_GOON_PROVIDERS_FILE=/absolute/path/to/providers.json
 oh-goon agent setup pi --mode managed --profile pi-rpc --pi-rpc \
-  --inference-profile approved-code --executable /public/pi/bin/pi \
+  --inference-profile approved-code \
+  --executable /public/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js \
   --runtime-root /public/pi --workspace-root /absolute/path/to/repository --no-input
 oh-goon ai --agent pi --profile pi-rpc --workspace /absolute/path/to/repository \
   --skill /absolute/path/to/skill --session new --prompt-file task.txt --verify ./verify --json

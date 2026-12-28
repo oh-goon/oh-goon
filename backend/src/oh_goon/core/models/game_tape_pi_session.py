@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from oh_goon.core.models.agent_providers import PiRuntimeIdentity
 from oh_goon.core.models.base import ImmutableModel
 from oh_goon.core.models.fleet_plan_evidence import PlanStepSettlementEvidence
 from oh_goon.core.models.pi_session_storage import (
@@ -28,6 +29,9 @@ class GameTapePiSessionEvidence(ImmutableModel):
     repository_source: RepositorySourceAuthority | None = None
     step_id: str
     implementation_identity: str = Field(pattern=r"^pi:sha256:[0-9a-f]{64}$")
+    pi_runtime: PiRuntimeIdentity | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     handoff_identity: str
     delivery_sha256: str
     skill_identity: str | None = None

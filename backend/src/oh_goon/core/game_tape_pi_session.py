@@ -320,6 +320,7 @@ def project_pi_session_evidence(detail: FleetRunDetail) -> GameTapePiSessionEvid
         repository_source=source,
         step_id=step.step_id,
         implementation_identity=f"pi:sha256:{selected.executable_sha256}",
+        pi_runtime=selected.pi_runtime,
         handoff_identity=step.handoff_identity,
         delivery_sha256=step.delivery_sha256,
         skill_identity=skill_identity,
