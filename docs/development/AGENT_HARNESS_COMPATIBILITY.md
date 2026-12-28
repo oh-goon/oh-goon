@@ -1215,7 +1215,7 @@ substitute for the related Run. A named issue is a follow-up, never evidence.
 | T30 | P0 | PASS | journey, shared | Initialized Plan and CLI share custody. Shared persistence refuses. |
 | T31 | P0 | PASS | handoff, cli | OpenCode gets an explicit handoff and a fresh verifier, with no Pi session authority. |
 | T32 | P1 | PASS | tools, restore, guard | Ephemeral MCP allow and deny observed. Persistent custom tools excluded. See [restored policy](#effective-pi-policy-after-exact-reopen--hug-78) for the later reload check. |
-| T33 | P1 | PASS | children, startup | Stalled startup is reaped. Later arbitrary plugin work remains outside this result. |
+| T33 | P1 | PASS | children, startup | Stalled startup is reaped. See [delayed Pi work](#delayed-pi-work-after-cancellation) for the separate detached-child and restart proof. |
 | T34 | P1 | UNSUPPORTED | fork | Native clone cannot substitute for explicit product fork. |
 | T35 | P1 | PASS | lease, retire | Live retirement refused. Interrupted retirement converges. |
 | T36 | P1 | INCONCLUSIVE | lease, gate | Changed executable identity refuses. The two versions share a launcher hash. Full upgrade behavior remains open in [#318](https://github.com/oh-goon/oh-goon/issues/318). |
@@ -2003,6 +2003,37 @@ and synthetic endpoints. Optional extension and MCP execution is qualified
 separately for the selected ephemeral profile. Persistent optional tools
 remain outside this configuration, and real-account identity and historical
 disclosure are separately tracked in HUG-109 and HUG-131.
+
+### Delayed Pi work after cancellation
+
+[Issue #319](https://github.com/oh-goon/oh-goon/issues/319) uses the Pi 1.4.0
+entrypoint, Linux Bubblewrap and synthetic inference described above.
+**Retain** the claimed worker, original process supervisor and Journal writer
+reservation. A native terminal message cannot release a writer. Preserve
+the following controls when changing the adapter or supervisor.
+
+- The [installed startup cases][pi-startup-cancel-tests] cancel a selected
+  ephemeral extension or MCP initializer before inference. A writable
+  extension records startup and schedules a second write after its detached
+  helper exits. The original process, extension and helper terminate and the
+  first marker remains. Custom extensions are unsupported in persistent mode.
+- The [installed background tool case](../../backend/tests/integration/services/test_native_pi_session_journey.py)
+  runs two simultaneous persistent writers in **separate runtimes**, each
+  with its own repository and database. Both tools return while their
+  detached children ignore SIGTERM and wait for a signal. Linux pidfds
+  identify each child under its own recorded Step. Cancelling one CLI
+  reaps that child. A fresh CLI refuses continuation of the quarantined
+  Run. Signalling the old handle fails. The peer receives the same signal,
+  writes its marker and finishes with a synchronized save. The cancelled
+  Run retains unknown persistence and unchanged events.
+- The [writer tests](../../backend/tests/unit/runtime/test_pi_session_writer.py)
+  use one database across restart. Terminal activity and process exit
+  still require the matching descendant cleanup event. Missing cleanup
+  blocks reopen and retirement. A delayed callback from the cancelled
+  owner cannot update the Journal or take the next writer's lease.
+
+These observations do not qualify concurrent persistent writers in one
+runtime, arbitrary plugins, external services, other hosts or other releases.
 
 ### Managed Pi session control during a Step — HUG-136
 

@@ -76,6 +76,7 @@ from oh_goon.runtime.execution.lease_environment import SystemLeaseEnvironment
 from oh_goon.runtime.execution.run_supervisor import RunExecutionSupervisor, RunWorkerLaunch
 from oh_goon.runtime.execution.sqlite_lease import ExecutionCustody
 from oh_goon.runtime.journal import Journal
+from tests.fakes.native_lifetime import bind_native_descendant
 from tests.fakes.native_protocol import observe_native_protocol
 from tests.integration.services.test_native_pi_session_protocol import _PiProbe, _state
 from tests.integration.services.test_native_pi_session_protocol import pi_probe as pi_probe
@@ -1521,6 +1522,150 @@ def test_installed_pi_worker_crash_preserves_reserved_native_bytes(
         )
         with native_file.open("rb") as stream:
             assert stream.read(before.st_size + 1) == transcript
+
+
+_DELAYED_EFFECT = """
+import os, signal, sys
+from pathlib import Path
+
+reader, writer = os.pipe()
+if os.fork():
+    os.close(writer)
+    assert os.read(reader, 1) == b"1"
+    os.close(reader)
+    print(sys.argv[2])
+    sys.exit(0)
+os.close(reader)
+os.setsid()
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
+with open(os.devnull, "r+b") as sink:
+    for fd in (0, 1, 2):
+        os.dup2(sink.fileno(), fd)
+os.write(writer, b"1")
+os.close(writer)
+if signal.sigtimedwait({signal.SIGUSR1}, 90):
+    Path("delayed-effect").write_text("delivered")
+"""
+
+
+@contextmanager
+def _background_pi(
+    root: Path, monkeypatch: pytest.MonkeyPatch, *, reply: bool
+) -> Iterator[tuple[_HeldPiJourney, subprocess.Popen[bytes]]]:
+    # Both agents intentionally use the same command and token. Only the
+    # original Journal process tree can distinguish the two children.
+    command = shlex.join(
+        ("/usr/bin/python3", "-I", "-c", _DELAYED_EFFECT, "pi-delayed-effect", _PRIVATE_TOOL_OUTPUT)
+    )
+    root.mkdir()
+    with (
+        monkeypatch.context() as environment,
+        _held_pi_journey(
+            root, environment, initial_tool_command=command, reply_after_hold=reply
+        ) as journey,
+    ):
+        (journey.repository / "delayed-effect").touch()
+        with subprocess.Popen(
+            (*journey.ai, "--prompt", _TASKS[0], "--session", "new"),
+            cwd=journey.repository,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as controller:
+            try:
+                yield journey, controller
+            finally:
+                journey.release_held_inference.set()
+                if controller.poll() is None:
+                    controller.terminate()
+                    try:
+                        controller.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        controller.kill()
+                        controller.wait(timeout=5)
+                        raise
+
+
+@pytest.mark.certification
+@pytest.mark.skipif(sys.platform != "linux", reason="Installed Linux Pi with pidfds")
+def test_installed_pi_cancel_reaps_background_tool_without_interrupting_peer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with (
+        _background_pi(tmp_path / "peer", monkeypatch, reply=True) as (peer, other),
+        _background_pi(tmp_path / "writer", monkeypatch, reply=False) as (writer, controller),
+    ):
+        # A second inference request proves the tool returned to Pi while
+        # its separate process group was still waiting for the callback.
+        assert writer.held_inference_arrived.wait(60), writer.errors
+        assert peer.held_inference_arrived.wait(60), peer.errors
+        _, live, reservation, original = _original_pi_writer(writer.database_path, controller.pid)
+        _, parallel, _, second = _original_pi_writer(peer.database_path, other.pid)
+        run_id = live.run.fleet_run_id
+        other_id = parallel.run.fleet_run_id
+        assert run_id != other_id and original.pid != second.pid
+        peer_db = LocalDatabase(peer.database_path, read_only=True)
+        peer_lease = ExecutionCoordinator(peer_db).active_lease()
+        assert peer_lease is not None and peer_lease.fleet_run_id == other_id
+        with (
+            bind_native_descendant(original, "pi-delayed-effect") as child,
+            bind_native_descendant(second, "pi-delayed-effect") as survivor,
+        ):
+            assert child.child_pgid == child.child.pid
+            assert survivor.child_pgid == survivor.child.pid != child.child.pid
+            controller.terminate()
+            assert controller.wait(timeout=30) == 143
+            handles = [child.root_fd, child.child_fd]
+            assert set(select.select(handles, [], [], 0)[0]) == set(handles)
+            assert not select.select([survivor.root_fd, survivor.child_fd], [], [], 0)[0]
+
+            restarted = LocalDatabase(writer.database_path, read_only=True)
+            journal = Journal(restarted)
+            terminal = journal.run_events(run_id)
+            assert terminal.run.status is FleetRunStatus.CANCELLED
+            assert terminal.events[: len(live.events)] == live.events
+            assert ExecutionCoordinator(restarted).active_lease() is None
+            (observed,) = (
+                e for e in terminal.events if isinstance(e, PiSessionWriterObservedEvent)
+            )
+            assert observed.reservation_sequence == reservation.sequence
+            assert observed.observation.persistence == "unknown"
+            assert observed.observation.file is None
+            quiescent = terminal.events[observed.quiescent_sequence - 1]
+            assert isinstance(quiescent, DescendantsQuiescentEvent)
+            assert quiescent.physical_execution_id == original.physical_execution_id
+            assert quiescent.sequence < observed.sequence
+            assert not any(isinstance(e, StepSucceededEvent) for e in terminal.events)
+            assert journal.inspect_pi_session(run_id).availability == "unverified"
+            refused = writer.invoke(f"run:{run_id}", _TASKS[1])
+            assert refused.returncode == 2
+            assert json.loads(refused.stdout)["code"] == "REPOSITORY_EFFECT_QUARANTINED"
+            # Startup may advance the database-wide revision. Check every
+            # field of the original Run batch independently of that counter.
+            after_restart = journal.run_events(run_id)
+            assert after_restart.journal_revision >= terminal.journal_revision
+            assert after_restart == terminal.model_copy(
+                update={"journal_revision": after_restart.journal_revision}
+            )
+            assert ExecutionCoordinator(peer_db).active_lease() == peer_lease
+            assert other.poll() is None
+            with pytest.raises(ProcessLookupError):
+                signal.pidfd_send_signal(child.child_fd, signal.SIGUSR1)
+            assert (peer.repository / "delayed-effect").read_bytes() == b""
+            signal.pidfd_send_signal(survivor.child_fd, signal.SIGUSR1)
+            assert select.select([survivor.child_fd], [], [], 5)[0]
+            assert (peer.repository / "delayed-effect").read_text() == "delivered"
+            peer.release_held_inference.set()
+            assert other.wait(timeout=40) == 0, peer.errors
+            completed = Journal(peer_db).run_events(other_id)
+            assert completed.run.status is FleetRunStatus.COMPLETED
+            assert completed.pi_session is not None
+            assert completed.pi_session.save_verification == "pi_rpc_synced"
+            assert ExecutionCoordinator(peer_db).active_lease() is None
+            assert journal.run_events(run_id) == after_restart
+            assert (writer.repository / "delayed-effect").read_bytes() == b""
+            assert peer.requests == writer.requests == [_TASKS[0], _TASKS[0]]
+            assert not writer.errors and not peer.errors
 
 
 @pytest.mark.certification

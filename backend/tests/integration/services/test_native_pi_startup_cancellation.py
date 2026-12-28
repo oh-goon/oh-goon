@@ -70,22 +70,27 @@ print(
 """
 
 
-def _slow_extension(marker: str) -> str:
+def _slow_extension(marker: str, *, detached: bool) -> str:
     return f"""\
 import {{spawn}} from "node:child_process";
+import {{writeFileSync}} from "node:fs";
 
 export default function (pi) {{
   pi.on("session_start", async () => {{
+    const detached = {json.dumps(detached)};
+    if (detached) writeFileSync("extension-effect", "started");
     await new Promise((resolve, reject) => {{
       const child = spawn(
         "/usr/bin/python3",
         ["-I", "-c", "from time import sleep; sleep(25)", {json.dumps(marker)}],
-        {{stdio: "ignore"}},
+        {{stdio: "ignore", detached}},
       );
       child.once("error", reject);
       child.once("exit", (code) => {{
-        if (code === 0) resolve();
-        else reject(new Error("Controlled startup helper stopped"));
+        if (code === 0) {{
+          if (detached) writeFileSync("extension-effect", "late callback");
+          resolve();
+        }} else reject(new Error("Controlled startup helper stopped"));
       }});
     }});
   }});
@@ -94,13 +99,15 @@ export default function (pi) {{
 
 
 @pytest.mark.certification
-@pytest.mark.parametrize("startup", ["mcp", "extension"])
+@pytest.mark.parametrize("startup", ["mcp", "extension", "detached-extension"])
 @pytest.mark.skipif(
     sys.platform != "linux" or shutil.which("bwrap") is None,
     reason="Linux Bubblewrap and pidfds required",
 )
 def test_installed_pi_cancel_retires_an_inflight_native_startup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, startup: Literal["mcp", "extension"]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    startup: Literal["mcp", "extension", "detached-extension"],
 ) -> None:
     executable = os.environ.get("OH_GOON_NATIVE_PI")
     runtime_root = os.environ.get("OH_GOON_NATIVE_PI_RUNTIME_ROOT")
@@ -117,7 +124,7 @@ def test_installed_pi_cancel_retires_an_inflight_native_startup(
     version = subprocess.run(
         (str(program), "--version"), capture_output=True, text=True, timeout=10, check=True
     ).stdout.strip()
-    assert version == "1.3.0", "Requalify extension and MCP startup for this Pi release"
+    assert version in {"1.3.0", "1.4.0"}, "Requalify extension and MCP startup for this Pi release"
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     source = workspace / "source.py"
@@ -126,6 +133,10 @@ def test_installed_pi_cancel_retires_an_inflight_native_startup(
     configuration = tmp_path / "public-pi"
     configuration.mkdir()
     marker = f"delayed-{startup}-startup-" + uuid4().hex
+    detached = startup == "detached-extension"
+    effect = workspace / "extension-effect"
+    if detached:
+        effect.touch()
     if startup == "mcp":
         (configuration / "delayed_mcp.py").write_text(_SLOW_INITIALIZE, encoding="utf-8")
         (configuration / "mcp.json").write_text(
@@ -145,7 +156,9 @@ def test_installed_pi_cancel_retires_an_inflight_native_startup(
         )
         extension = "builtin:mcp"
     else:
-        (configuration / "startup.mjs").write_text(_slow_extension(marker), encoding="utf-8")
+        (configuration / "startup.mjs").write_text(
+            _slow_extension(marker, detached=detached), encoding="utf-8"
+        )
         extension = "/config/native/startup.mjs"
     for name, payload in (
         ("settings.json", {"defaultProvider": "approved", "defaultModel": "mcp-cancel-fixture"}),
@@ -217,7 +230,7 @@ def test_installed_pi_cancel_retires_an_inflight_native_startup(
                 workspace=workspace,
                 skill=None,
                 task="Review the fixture source without changing it.",
-                role="review",
+                role="report" if detached else "review",
             )
             run_id = admitted.fleet_run_id
             assert isinstance(admitted.target, FleetPlanTarget)
@@ -235,6 +248,9 @@ def test_installed_pi_cancel_retires_an_inflight_native_startup(
                 assert lease.custody.phase == "WORKER_OWNED"
                 assert lease.custody.owner_pid != os.getpid()
                 assert process.parent.pid != process.child.pid
+                if detached:
+                    assert effect.read_text() == "started"
+                    assert process.parent_pgid != process.child_pgid == process.child.pid
                 assert not select.select([provider_listener], [], [], 0)[0]
                 cancellation = runtime.runs.cancel(run_id)
                 assert cancellation.status.cancel_request_satisfied
@@ -269,6 +285,8 @@ def test_installed_pi_cancel_retires_an_inflight_native_startup(
                 DescendantsQuiescentEvent,
             ]
             assert durable.pi_session is None
+            if detached:
+                assert effect.read_text() == "started"
             assert source.read_text(encoding="utf-8") == "VALUE = 42\n"
             assert {
                 entry.name: entry.read_bytes() for entry in configuration.iterdir()
