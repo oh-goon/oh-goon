@@ -30,7 +30,15 @@ def test_changed_manifest_with_old_lock_is_refused_without_repair(
         "__file__",
         str(tmp_path / "src/oh_goon/integrations/hashmarks/runtime_contract.py"),
     )
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("UV", raising=False)
     assert require_hashmarks_environment().startswith("sha256:")
+    lock = tmp_path / "uv.lock"
+    original_lock = lock.read_bytes()
+    lock.write_bytes(original_lock + b'\n[[package]]\nname="hashmarks"\nversion="0"\n')
+    with pytest.raises(HashmarksRuntimeContractError, match="lock"):
+        require_hashmarks_environment()
+    lock.write_bytes(original_lock)
     manifest = tmp_path / "pyproject.toml"
     manifest.write_text(
         manifest.read_text().replace(

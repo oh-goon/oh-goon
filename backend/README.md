@@ -19,8 +19,8 @@ frontend. `make -C .. diagnostic-system-check` is an optional diagnostic after
 initialization; it is not a prerequisite for installing the environment.
 
 Run `make -C .. backend-dependencies-check` to check Hashmarks without
-installing anything. Source startup asks uv for the selected interpreter's
-locked wheel offline. Installed builds use their own distribution requirements.
+installing anything. Source startup compares the declared direct wheel with the single
+Hashmarks entry in the native lock without launching uv. Installed builds use their own distribution requirements.
 Both verify the installed version, source, import path and loaded producer.
 If the manifest and lock disagree, inspect `make -C .. backend-lock-check`.
 For a stale development environment use `make -C .. init` explicitly.

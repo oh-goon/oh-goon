@@ -4,6 +4,7 @@ import importlib.metadata
 import importlib.util
 import json
 import sys
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,24 +17,47 @@ class HashmarksRuntimeContractError(ValueError):
 
 
 def _selected_hashmarks(project: Path | None) -> tuple[str | None, str]:
-    """Use uv's locked selection for a source install and wheel metadata otherwise."""
-    if project is None:
-        requirements = importlib.metadata.requires("oh-goon") or ()
+    """Observe the single direct wheel selected by Oh-Goon, without resolving a graph.
+
+    A source checkout must have one matching native lock entry. Multiple
+    candidates, markers and other selection forms cannot establish this
+    narrow identity contract. General lock validation stays with uv.
+    """
+    try:
+        if project is None:
+            requirements = importlib.metadata.requires("oh-goon") or []
+        else:
+            with (project / "pyproject.toml").open("rb") as stream:
+                requirements = tomllib.load(stream)["project"]["dependencies"]
         (url,) = (
             spec.partition("@")[2].strip()
             for spec in requirements
             if spec.partition("@")[0].strip().lower() == "hashmarks[syntax]"
         )
-        return None, url
-
-    from oh_goon.integrations.native_uv_lock import selected_locked_wheel
-
-    try:
-        return selected_locked_wheel(project, "hashmarks")
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+        if not url.endswith(".whl"):
+            raise ValueError("A direct Hashmarks wheel is required")
+        if project is None:
+            return None, url
+        with (project / "uv.lock").open("rb") as stream:
+            packages = tomllib.load(stream)["package"]
+        (locked,) = (p for p in packages if p["name"] == "hashmarks")
+        (wheel,) = locked["wheels"]
+        version = locked["version"]
+        if (
+            not isinstance(version, str)
+            or not version
+            or locked["source"].get("url") != url
+            or wheel["url"] != url
+            or locked.get("resolution-markers")
+        ):
+            raise ValueError("Ambiguous or stale wheel")
+        return version, url
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ImportError) as exc:
         raise HashmarksRuntimeContractError(
-            "Cannot verify Hashmarks against backend/pyproject.toml and uv.lock. "
-            "Check the selected uv installation and run make backend-lock-check."
+            "Cannot verify the declared Hashmarks wheel against backend/pyproject.toml and uv.lock. "
+            "Run make backend-lock-check."
+            if project
+            else "Cannot verify the installed Oh-Goon wheel requirement."
         ) from exc
 
 
