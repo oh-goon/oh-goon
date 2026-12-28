@@ -117,6 +117,7 @@ def test_startup_recovery_uses_host_git_not_selection_bound_git(
     """
     import subprocess
 
+    from oh_goon.core.models.effect_attempt import IndeterminateRepositoryEffectAttempt
     from oh_goon.core.vocabulary import EffectBoundaryKind
     from oh_goon.runtime.effect_attempts import RepositoryEffectAttemptStore
     from tests.factories.repository_state import baseline_for
@@ -157,7 +158,7 @@ def test_startup_recovery_uses_host_git_not_selection_bound_git(
         assert recovered.git_service is selection_git
         remaining = RepositoryEffectAttemptStore(recovered.database).all()
         assert len(remaining) == 1
-        assert remaining[0].status.name == "INDETERMINATE"
+        assert isinstance(remaining[0], IndeterminateRepositoryEffectAttempt)
         assert remaining[0].reconciliation is not None
     finally:
         recovered.supervisor.shutdown(wait=True)

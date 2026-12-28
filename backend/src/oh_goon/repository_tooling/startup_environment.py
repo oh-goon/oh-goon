@@ -63,7 +63,7 @@ def startup_report(
     """
 
     requested = set(components or ("Python", "uv", "node", "npm"))
-    unknown = requested - {"Python", "uv", "node", "npm"}
+    unknown = requested - {"Python", "uv", "node", "npm", "Hashmarks"}
     if unknown:
         raise ValueError(f"unknown startup component(s): {', '.join(sorted(unknown))}")
 
@@ -86,6 +86,27 @@ def startup_report(
             )
         )
 
+    if "Hashmarks" in requested:
+        from oh_goon.integrations.hashmarks import (
+            HashmarksRuntimeContractError,
+            loaded_hashmarks_version,
+            require_hashmarks_environment,
+        )
+
+        try:
+            require_hashmarks_environment()
+        except HashmarksRuntimeContractError as rejected:
+            rows.append(("Hashmarks", "unavailable", False, str(rejected)))
+        else:
+            rows.append(
+                (
+                    "Hashmarks",
+                    loaded_hashmarks_version(),
+                    True,
+                    "matches the selected backend environment",
+                )
+            )
+
     native_requirements = (
         ("uv", uv_spec, "backend/pyproject.toml [tool.uv].required-version"),
         ("node", node_spec, "frontend/package.json engines.node"),
@@ -107,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = args[0]
     if mode not in {"check", "doctor"}:
         print(
-            "usage: oh-goon-startup-environment [check|doctor] [Python|uv|node|npm ...]",
+            "usage: oh-goon-startup-environment [check|doctor] [Python|uv|node|npm|Hashmarks ...]",
             file=sys.stderr,
         )
         return 2

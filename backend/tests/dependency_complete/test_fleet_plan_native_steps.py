@@ -1677,9 +1677,9 @@ def test_retry_stops_only_its_own_agent_and_resumes_once(
     times: list[float] = []
     lifecycle: list[tuple[str, int, str | None, float]] = []
 
-    def observe(step_id: str, order: int, event: str, **facts: Any) -> None:
+    def observe(step_id: str, step_order: int, event_type: str, **facts: Any) -> None:
         lifecycle.append(
-            (event, facts["attempt_number"], facts.get("physical_execution_id"), monotonic())
+            (event_type, facts["attempt_number"], facts.get("physical_execution_id"), monotonic())
         )
 
     runtime = replace(runtime, lifecycle_observer=observe)

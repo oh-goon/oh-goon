@@ -455,7 +455,7 @@ def test_opencode_derivation_keeps_protocol_model_and_reference_together(tmp_pat
         settings = original
 
 
-def test_opencode_config_observation_names_ambiguous_sources(tmp_path):
+def test_opencode_config_observation_names_ambiguous_sources(tmp_path: Path) -> None:
     from oh_goon.runtime.agent_providers import (
         OpenCodeSelectionError,
         _opencode_source,
@@ -484,7 +484,7 @@ def test_opencode_config_observation_names_ambiguous_sources(tmp_path):
     assert "~/.opencode/opencode.json" in str(error.value)
 
 
-def test_opencode_config_observation_single_source_and_override(tmp_path):
+def test_opencode_config_observation_single_source_and_override(tmp_path: Path) -> None:
     from oh_goon.runtime.agent_providers import _opencode_source, opencode_config_observation
 
     home = tmp_path / "home"
@@ -506,7 +506,7 @@ def test_opencode_config_observation_single_source_and_override(tmp_path):
     assert overridden == {"sources": [], "selected": None, "ambiguous": False, "override": True}
 
 
-def test_resolved_selection_records_providers_catalog_digest(tmp_path):
+def test_resolved_selection_records_providers_catalog_digest(tmp_path: Path) -> None:
     import hashlib
 
     from oh_goon.runtime.agent_providers import resolve_native_agent, resolved_provider_catalog

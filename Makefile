@@ -289,7 +289,7 @@ backend-python-capability-check:
 	@backend/.venv/bin/oh-goon-project-dependency-capability
 
 backend-dependencies-check:
-	@uv run --project backend --offline --frozen --no-sync python -I -m oh_goon.integrations.hashmarks --check-environment
+	@backend/.venv/bin/oh-goon-startup-environment doctor Hashmarks
 	@backend/.venv/bin/oh-goon --help >/dev/null || { code=$$?; printf '%s\n' 'BACKEND ENVIRONMENT UNAVAILABLE' 'Native launch failed: backend/.venv/bin/oh-goon --help' 'Run: make init' >&2; exit $$code; }
 
 # Ruff remains a visible static debt signal, but it is deliberately advisory: the

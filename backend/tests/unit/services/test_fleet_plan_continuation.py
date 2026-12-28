@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, NoReturn, cast
 from unittest.mock import Mock
 
 import pytest
@@ -46,6 +47,7 @@ from oh_goon.core.models.fleet_plan_execution_policy import (
 from oh_goon.core.models.goon_plan_source import PlanFileSource
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
 from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_feedback import (
     RunFeedbackDiagnostic,
     RunFeedbackOmissions,
@@ -58,6 +60,7 @@ from oh_goon.core.projections.run_feedback import _continuation_state
 from oh_goon.core.time import utc_now
 from oh_goon.core.vocabulary import FleetRunStatus, OperationAction
 from oh_goon.services import fleet_plan_continuation as continuation
+from oh_goon.services.fleet_plans import FleetPlanService
 from tests.factories.fleet_plan_targets import (
     structural_execution_identity,
     structural_fleet_plan_target,
@@ -713,7 +716,7 @@ def _prior_selection() -> ResolvedNativeAgent:
     )
 
 
-def _details_with_prior(prior: ResolvedNativeAgent) -> tuple[object, ...]:
+def _details_with_prior(prior: ResolvedNativeAgent) -> tuple[FleetRunDetail, ...]:
     plan = ResolvedFleetPlan.create(
         name="regression",
         description="",
@@ -722,11 +725,11 @@ def _details_with_prior(prior: ResolvedNativeAgent) -> tuple[object, ...]:
         native_agent=prior,
     )
     target = structural_fleet_plan_target(plan)
-    return (SimpleNamespace(run=SimpleNamespace(target=target)),)
+    return (cast(FleetRunDetail, SimpleNamespace(run=SimpleNamespace(target=target))),)
 
 
 def test_continuation_refuses_ambient_catalog_drift_from_original_run(
-    tmp_path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An edited providers.json must not silently change a continuation.
 
@@ -752,7 +755,9 @@ def test_continuation_refuses_ambient_catalog_drift_from_original_run(
         )
 
 
-def test_continuation_accepts_matching_ambient_selection(tmp_path, monkeypatch) -> None:
+def test_continuation_accepts_matching_ambient_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     prior = _prior_selection()
     monkeypatch.setattr(continuation, "resolve_native_agent", lambda *args, **kwargs: prior)
     (tmp_path / "providers.json").write_text("{}")
@@ -769,7 +774,9 @@ def test_continuation_accepts_matching_ambient_selection(tmp_path, monkeypatch) 
     )
 
 
-def test_inspect_reports_drift_as_refusal_not_exception(case, monkeypatch) -> None:
+def test_inspect_reports_drift_as_refusal_not_exception(
+    case: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Inspection is read-only guidance: unresolvable selection is a refusal."""
     from oh_goon.core.models.agent_continuation import (
         AgentContinuationDiff,
@@ -817,7 +824,7 @@ def test_inspect_reports_drift_as_refusal_not_exception(case, monkeypatch) -> No
         lambda service, selected: (case.campaign, (detail,)),
     )
 
-    def refuse(*args, **kwargs):
+    def refuse(*args: Any, **kwargs: Any) -> NoReturn:
         raise FleetPlanInvalid("Native selection differs from the original Run")
 
     monkeypatch.setattr(continuation, "_resolve_selection", refuse)
@@ -835,12 +842,16 @@ def test_inspect_reports_drift_as_refusal_not_exception(case, monkeypatch) -> No
     monkeypatch.setattr(continuation, "_verification", lambda details: ((), (), "unavailable"))
     service = SimpleNamespace(
         _repositories=SimpleNamespace(
-            require_included=lambda repository_id: RepositoryIdentity(path=Path("/tmp"))
+            require_included=lambda repository_id: RepositoryIdentity.model_validate(
+                {"path": Path("/tmp")}
+            )
         ),
         _content_store=object(),
         _git_service=None,
     )
-    inspection = continuation.inspect_agent_continuation(service, "campaign")
+    inspection = continuation.inspect_agent_continuation(
+        cast(FleetPlanService, service), "campaign"
+    )
     assert inspection.state == "stopped"
     assert inspection.can_continue is False
     assert inspection.refusal_reasons == ("Native selection differs from the original Run",)
@@ -848,7 +859,9 @@ def test_inspect_reports_drift_as_refusal_not_exception(case, monkeypatch) -> No
     assert inspection.selection.selection_identity == continuation._selection_identity(prior)
 
 
-def test_continuation_allows_drift_only_with_explicit_catalog_pin(tmp_path, monkeypatch) -> None:
+def test_continuation_allows_drift_only_with_explicit_catalog_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     prior = _prior_selection()
     drifted = replace(prior, executable_sha256="b" * 64)
     monkeypatch.setattr(continuation, "resolve_native_agent", lambda *args, **kwargs: drifted)

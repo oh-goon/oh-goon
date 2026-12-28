@@ -541,7 +541,7 @@ def test_scoped_evidence_capture_rejects_scope_outside_native_workspace(
         )
 
 
-def test_native_git_ignores_only_untracked_files_and_preserves_negations(tmp_path):
+def test_native_git_ignores_only_untracked_files_and_preserves_negations(tmp_path: Path) -> None:
     import subprocess
 
     resolver, plan, options, repo, _ = _case(tmp_path)

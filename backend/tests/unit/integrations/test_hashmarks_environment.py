@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
 import json
 import shutil
 from pathlib import Path
@@ -71,7 +72,7 @@ def test_wheel_environment_refuses_drift_before_producer_use(
         monkeypatch.setattr(importlib.metadata, "distributions", lambda **kw: [observed])
     elif reason == "shadow":
         monkeypatch.setattr(
-            runtime_contract.importlib.util,
+            importlib.util,
             "find_spec",
             lambda name: SimpleNamespace(origin=str(tmp_path / "shadow.py")),
         )

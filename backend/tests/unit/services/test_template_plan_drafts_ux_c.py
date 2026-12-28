@@ -269,8 +269,8 @@ def initialize_draft(key: str, output: Path, **kwargs: Any) -> InitializedRunCon
 
 @pytest.mark.parametrize("kind", ["plan", "goon"])
 def test_reviewer_authoring_preserves_order_companions_and_compiler_contract(
-    tmp_path, kind, monkeypatch
-):
+    tmp_path: Path, kind: Literal["plan", "goon"], monkeypatch: pytest.MonkeyPatch
+) -> None:
     import yaml
 
     from tests.factories.agent_review import agent_review_case
@@ -372,8 +372,13 @@ def test_reviewer_authoring_refuses_other_plans_and_existing_destination(tmp_pat
 )
 @pytest.mark.parametrize("kind", ["plan", "goon"])
 def test_draft_agent_defaults_follow_compiled_harness_without_fabricating_required_values(
-    tmp_path, key, native, repair, kind, monkeypatch
-):
+    tmp_path: Path,
+    key: str,
+    native: bool,
+    repair: bool,
+    kind: Literal["plan", "goon"],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import yaml
 
     # See test_reviewer_authoring_preserves_order_companions_and_compiler_contract:
