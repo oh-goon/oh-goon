@@ -46,8 +46,21 @@ from oh_goon.integrations.fleet_plan_process_isolation import (
     IsolatedProcessRequest,
     StandardIsolatedProcessRequest,
 )
-from oh_goon.runtime.agent_providers import load_agent_providers
 from oh_goon.services.execution_lock_persistence import load_execution_lock
+
+
+def _catalog_reads(monkeypatch: pytest.MonkeyPatch, selected: Path) -> Mock:
+    """Count actual reads of this selected file, including provenance acquisition."""
+    original = Path.open
+    reads = Mock()
+
+    def observe(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == selected and "r" in (args[0] if args else kwargs.get("mode", "r")):
+            reads(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    return reads
 
 
 @pytest.fixture
@@ -392,8 +405,7 @@ def test_ai_defaults_to_codex_with_the_selected_signed_in_profile(
         },
     }
     native_cli.config.write_text(json.dumps(payload))
-    load = Mock(wraps=load_agent_providers)
-    monkeypatch.setattr(cli_ai, "load_agent_providers", load)
+    load = _catalog_reads(monkeypatch, native_cli.config)
     monkeypatch.setattr(cli_ai, "_isolation", native_cli.isolation_factory)
     terminal = Mock(side_effect=AssertionError("Headless sign-in must not acquire a terminal"))
     monkeypatch.setattr(cli_ai, "_host_terminal", terminal)
@@ -824,8 +836,7 @@ def test_isolated_resource_caps_require_native_resource_boundary_before_applicat
 def test_ai_loads_selected_catalog_once(
     native_cli: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    load = Mock(wraps=load_agent_providers)
-    monkeypatch.setattr(cli_ai, "load_agent_providers", load)
+    load = _catalog_reads(monkeypatch, native_cli.config)
     assert main(native_cli.argv) == 0
     load.assert_called_once_with(native_cli.config)
 
@@ -1069,9 +1080,11 @@ def test_ai_rejects_unavailable_or_conflicting_session_before_task_and_runtime(
     code: str,
     diagnostic: str,
 ) -> None:
-    for name in ("_task", "load_agent_providers", "resolve_native_cli_selection"):
+    reads = _catalog_reads(monkeypatch, native_cli.config)
+    for name in ("_task", "resolve_native_cli_selection"):
         monkeypatch.setattr(cli_ai, name, Mock(side_effect=AssertionError(name)))
     assert main(["ai", "--agent", agent, "--json", *options]) == 2
+    reads.assert_not_called()
     report = json.loads(capsys.readouterr().out)
     assert report["code"] == code
     assert diagnostic in report["safe_next_action"]
@@ -1178,8 +1191,7 @@ def test_native_plan_run_reuses_frozen_cli_selection_and_original_run_owner(
         "oh_goon.cli_runtime_plans._wait_for_terminal_with_progress",
         Mock(return_value=native_cli.detail),
     )
-    load = Mock(wraps=load_agent_providers)
-    monkeypatch.setattr("oh_goon.cli_ai.load_agent_providers", load)
+    load = _catalog_reads(monkeypatch, native_cli.config)
     import yaml
 
     root = native_cli.workspace.parent
@@ -1542,11 +1554,10 @@ def test_pi_registered_preparation_validates_native_selection_before_target_effe
     payload = json.loads(native_cli.config.read_text())
     payload["native_agents"]["pi"]["arguments"] = arguments
     native_cli.config.write_text(json.dumps(payload))
-    load = Mock(wraps=load_agent_providers)
+    load = _catalog_reads(monkeypatch, native_cli.config)
     build_registration = Mock(wraps=ApplicationRuntime.build_registration_service)
     capture = Mock(wraps=capture_agent_sources)
     publish = Mock(wraps=write_execution_lock)
-    monkeypatch.setattr(cli_ai, "load_agent_providers", load)
     monkeypatch.setattr(ApplicationRuntime, "build_registration_service", build_registration)
     monkeypatch.setattr("oh_goon.services.agent_authoring_sources.capture_agent_sources", capture)
     monkeypatch.setattr("oh_goon.services.execution_lock_persistence.write_execution_lock", publish)

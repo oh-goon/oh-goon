@@ -471,7 +471,7 @@ def test_ready_initializer_rejects_native_arguments_before_registration(
     from oh_goon.application import ApplicationRuntime
     from oh_goon.cli import main
     from oh_goon.engine.git import GitService
-    from oh_goon.runtime.agent_providers import load_agent_providers
+    from oh_goon.runtime.agent_providers import resolved_provider_catalog
     from oh_goon.runtime.league_folders import LeagueFolderStore
     from oh_goon.services import fleet_plans
     from oh_goon.services.agent_authoring_sources import capture_agent_sources
@@ -502,11 +502,11 @@ def test_ready_initializer_rejects_native_arguments_before_registration(
     monkeypatch.setenv("OH_GOON_DB", str(database))
     monkeypatch.setenv("OH_GOON_PROVIDERS_FILE", str(providers))
     build_registration = Mock(wraps=ApplicationRuntime.build_registration_service)
-    load = Mock(wraps=load_agent_providers)
+    load = Mock(wraps=resolved_provider_catalog)
     capture = Mock(wraps=capture_agent_sources)
     publish = Mock(wraps=write_execution_lock)
     monkeypatch.setattr(ApplicationRuntime, "build_registration_service", build_registration)
-    monkeypatch.setattr(cli_ai, "load_agent_providers", load)
+    monkeypatch.setattr(cli_ai, "resolved_provider_catalog", load)
     monkeypatch.setattr("oh_goon.services.agent_authoring_sources.capture_agent_sources", capture)
     monkeypatch.setattr("oh_goon.services.execution_lock_persistence.write_execution_lock", publish)
     monkeypatch.setattr(fleet_plans, "write_execution_lock", publish)
@@ -529,7 +529,7 @@ def test_ready_initializer_rejects_native_arguments_before_registration(
     report = json.loads(rendered.out)
     assert "PRIVATE_NATIVE_CONTROL" not in rendered.out + rendered.err
     if native_invalid:
-        load.assert_called_once_with(providers)
+        load.assert_called_once_with(providers, missing_ok=True)
         build_registration.assert_not_called()
         capture.assert_not_called()
         publish.assert_not_called()
