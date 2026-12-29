@@ -663,7 +663,9 @@ def test_integration_gates_preserve_selection_and_worker_configuration_in_both_o
         "not certification and not slow"
     ] * 2
     assert [profile.workers for profile in profiles] == [workers or 1] * 2
-    assert [profile.batch_size for profile in profiles] == [8, 8]
+    backend, cross_owner = profiles
+    assert backend.batch_size == 2
+    assert cross_owner.batch_size == 8
     assert all(
         profile.granularity == "tests" and profile.batch_timeout == 180
         for profile in profiles
