@@ -8,6 +8,7 @@ from typing import Any
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.game_tape import (
     GameTape,
+    GameTapeApplicationExecution,
     GameTapeStepExecution,
     GameTapeSubjectExecution,
 )
@@ -36,10 +37,17 @@ def _handoff_claim_excerpt(summary: str) -> dict[str, object]:
     }
 
 
-def _handoff_step(step: GameTapeStepExecution, repository_execution_id: str) -> dict[str, Any]:
+def _handoff_step(
+    step: GameTapeStepExecution, execution: GameTapeSubjectExecution
+) -> dict[str, Any]:
     observations = step.native_agent_observations
+    owner_key = (
+        "application_execution_id"
+        if isinstance(execution, GameTapeApplicationExecution)
+        else "repository_execution_id"
+    )
     return {
-        "repository_execution_id": repository_execution_id,
+        owner_key: execution.execution_id,
         "step_execution_id": step.step_execution_id,
         "step_id": step.step_id,
         "kind": step.kind,
@@ -88,13 +96,13 @@ def _handoff_step(step: GameTapeStepExecution, repository_execution_id: str) -> 
 
 
 def handoff_steps(tape: GameTape) -> dict[str, Any]:
-    count = sum(len(repository.steps) for repository in tape.executions)
+    count = sum(len(execution.steps) for execution in tape.executions)
     rows: list[dict[str, Any]] = []
-    for repository in tape.executions:
-        for step in repository.steps:
+    for execution in tape.executions:
+        for step in execution.steps:
             if len(rows) == _MAX_HANDOFF_STEPS:
                 break
-            rows.append(_handoff_step(step, repository.execution_id))
+            rows.append(_handoff_step(step, execution))
     return {
         "steps": rows,
         "omitted_steps": max(0, count - len(rows)),
@@ -102,8 +110,20 @@ def handoff_steps(tape: GameTape) -> dict[str, Any]:
     }
 
 
+def recorded_application(tape: GameTape) -> dict[str, Any]:
+    """Keep the original application identity separate from repository admissions."""
+    if tape.application is None:
+        return {}
+    return {
+        "application": tape.application.model_dump(
+            mode="json", include={"subject", "execution_id", "status"}
+        )
+    }
+
+
 def handoff_evidence(detail: FleetRunDetail) -> dict[str, Any]:
     return {
+        **recorded_application(detail.game_tape),
         "source_admissions": [
             {
                 "repository_id": item.repository_id,
@@ -116,7 +136,7 @@ def handoff_evidence(detail: FleetRunDetail) -> dict[str, Any]:
         ],
         "omitted_source_admissions": max(0, len(detail.repository_admissions) - 8),
         "source_admission_availability": "recorded"
-        if detail.repository_admissions
+        if detail.repository_admissions or detail.game_tape.application is not None
         else "unavailable",
         "recorded_steps": handoff_steps(detail.game_tape),
     }

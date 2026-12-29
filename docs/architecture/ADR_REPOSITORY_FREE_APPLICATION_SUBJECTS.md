@@ -171,7 +171,10 @@ remains separate from admission and execution.
    must fail. Prove one execution, no cross-Run access and no bypass of
    capacity limits. Require current owner and architecture checks.
 
-### [#343](https://github.com/oh-goon/oh-goon/issues/343) — BLOCKED on #339
+### [#343](https://github.com/oh-goon/oh-goon/issues/343) — recovery and historical readback
+
+The [application journeys][journeys] check that a settled Run can be read
+after its source disappears. Worker loss requires separate recovery proof.
 
 1. Run each source through fresh installed CLI processes. Move or remove the
    source after admission. Reopen the original Journal in another process

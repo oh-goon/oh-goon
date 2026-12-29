@@ -257,6 +257,8 @@ def render_timeline_html(
         f"{_esc(timeline['status'])} · {_esc(timeline.get('outcome', 'UNKNOWN'))} · {_duration(timeline['duration_seconds'])}</p>"
     )
     context = []
+    if application := timeline.get("application"):
+        context.append(f"Application {_esc(application['subject']['subject_id'])}")
     if timeline.get("campaign_id"):
         context.append(f"campaign {_esc(timeline['campaign_id'])}")
     for key, label in (
@@ -294,8 +296,12 @@ def render_timeline_html(
             except (KeyError, TypeError, ValueError):
                 return ""
 
+        # Journal events retain the original subject key in repository_id
+        # for both kinds of Run. Match the owner as well as the Step.
         anchors = {
-            (row.get("repository_id"), row["step_id"]): row.get("step_execution_id")
+            (row.get("application_id") or row.get("repository_id"), row["step_id"]): row.get(
+                "step_execution_id"
+            )
             or row["step_id"]
             for row in timeline["steps"]
         }

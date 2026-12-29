@@ -263,6 +263,29 @@ def test_html_event_history_links_attempts_to_canonical_step_anchors() -> None:
     assert "attempt 2" in document and "rc=1" in document
 
 
+def test_application_events_link_only_to_their_recorded_step_occurrence() -> None:
+    timeline = _timeline(
+        application_id="application-one",
+        application_execution_id="execution-one",
+        step_execution_id="occurrence-one",
+    )
+    timeline["application"] = {"subject": {"subject_id": "application-one"}}
+    events = [
+        {
+            "sequence": sequence,
+            "event_type": "STEP_STARTED",
+            "generated_at": "2026-12-23T10:00:10.000000Z",
+            "step_id": "verify.run",
+            "repository_id": owner,
+        }
+        for sequence, owner in enumerate(("application-one", "application-two"), 1)
+    ]
+    document = render_timeline_html(timeline, events=events)
+    assert "Application application-one" in document
+    assert document.count("<a href='#step-occurrence-one'>verify.run</a>") == 1
+    assert "href='#step-occurrence-one'" not in render_timeline_html(timeline, events=events[1:])
+
+
 def test_attempts_have_stable_canonical_anchors() -> None:
     timeline = _timeline(
         attempts=[

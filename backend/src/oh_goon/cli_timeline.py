@@ -58,6 +58,8 @@ def render_run_timeline(
         header += f" · {timeline['outcome']}"
     lines = [header]
     context: list[str] = []
+    if application := timeline.get("application"):
+        context.append(f"Application {application['subject']['subject_id']}")
     if timeline.get("campaign_id"):
         context.append(f"campaign {timeline['campaign_id']}")
     for key, label in (
