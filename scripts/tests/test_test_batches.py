@@ -88,16 +88,35 @@ def test_failure_output_bounds_a_single_line_and_keeps_decisive_tail() -> None:
     assert "diagnostic line truncated" in bounded
 
 
-@pytest.mark.parametrize("partial_option", [("--resume",), ("--batch", "1")])
+@pytest.mark.parametrize("batch", ["0", "-1"])
+def test_batch_number_must_be_positive_before_collection(
+    batch: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from oh_goon.repository_tooling.pytest_batch_cli import parse_batch_args
+
+    monkeypatch.setattr(sys, "argv", ["oh-goon-test-batches", f"--batch={batch}"])
+    with pytest.raises(SystemExit) as failure:
+        parse_batch_args()
+    assert failure.value.code == 2
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("--coverage-source=oh_goon", "--resume"),
+        ("--coverage-source=oh_goon", "--batch", "1"),
+        ("--coverage-fail-under=0", "--batch", "1"),
+    ],
+)
 def test_coverage_rejects_reuse_or_partial_batches_before_execution(
-    partial_option: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+    arguments: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from oh_goon.repository_tooling.pytest_batch_cli import parse_batch_args
 
     monkeypatch.setattr(
         sys,
         "argv",
-        ["oh-goon-test-batches", "--coverage-source=oh_goon", *partial_option],
+        ["oh-goon-test-batches", *arguments],
     )
     with pytest.raises(SystemExit) as failure:
         parse_batch_args()

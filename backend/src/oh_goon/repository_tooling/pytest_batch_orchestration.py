@@ -248,7 +248,7 @@ def _select_batches(
     batches = _chunks(members, args.batch_size, isolated=frozenset(args.member_timeouts))
     if args.batch is None:
         return batches
-    if args.batch < 1 or args.batch > len(batches):
+    if args.batch > len(batches):
         parser.error(f"batch must be between 1 and {len(batches)}")
     selected = batches[args.batch - 1]
     return (Batch(1, 1, selected.members),)
@@ -975,13 +975,7 @@ def run_batch_cli(
         parser.error(str(exc))
     with ExitStack() as owned:
         coverage_session = None
-        coverage_requested = bool(
-            args.coverage_source
-            or args.coverage_data_file is not None
-            or args.coverage_report
-            or args.coverage_fail_under is not None
-        )
-        if coverage_requested:
+        if args.coverage_requested:
             args.no_timeout_bisection = True
             args.environment_retries = 0
             print(
