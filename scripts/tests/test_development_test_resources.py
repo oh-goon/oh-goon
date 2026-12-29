@@ -8,9 +8,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
+
+from oh_goon.repository_tooling.pytest_resource_budget import (
+    resolve_pytest_resource_budget,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 WRAPPER = ROOT / "scripts/development_test_resources.sh"
@@ -73,6 +78,100 @@ def _environment(
     if path is not None:
         environment["PATH"] = str(path)
     return environment
+
+
+def _make_verification(
+    tmp_path: Path, target: str, cpus: str, workload: str
+) -> subprocess.CompletedProcess[str]:
+    # Observe the real Make recipe at its uv boundary without recursively running CI.
+    uv = tmp_path / "uv"
+    uv.write_text("#!/bin/sh\n" + workload + "\n", encoding="utf-8")
+    uv.chmod(0o755)
+    environment = _environment(None)
+    for key in ("MAKEFLAGS", "MAKEOVERRIDES", "MFLAGS", "GNUMAKEFLAGS"):
+        environment.pop(key, None)
+    environment["PATH"] = os.pathsep.join((str(tmp_path), environment["PATH"]))
+
+    return subprocess.run(
+        ["make", "-s", target, f"OH_GOON_TEST_CPUS={cpus}"],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("target", ["change-check", "merge-check"])
+def test_standalone_verification_admits_cpu_budget_before_uv(
+    tmp_path: Path, target: str
+) -> None:
+    marker = tmp_path / "uv.started"
+    workload = 'printf "%s\\n" "$OH_GOON_TEST_CPUS" >> "$0.started"'
+    control = _make_verification(tmp_path, target, "0", workload)
+    assert control.returncode == 0, control.stderr
+    assert marker.read_text().splitlines() == ["0"]
+    refused = _make_verification(tmp_path, target, "invalid", workload)
+    assert refused.returncode != 0
+    assert "TEST CPU CONFIGURATION ERROR" in refused.stderr
+    assert marker.read_text().splitlines() == ["0"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux cgroup v2")
+@pytest.mark.process
+@pytest.mark.native_resources
+@pytest.mark.no_resume
+def test_change_check_scopes_nested_python_and_node(tmp_path: Path) -> None:
+    caller = resolve_pytest_resource_budget(1)
+    assert caller.cgroups, caller.cgroup_observation_status
+    original = caller.cgroups[0].path
+    # Sample while all three processes are live. A configured worker count
+    # cannot prove kernel enforcement or membership of the two ancestors.
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        """import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from oh_goon.repository_tooling.pytest_resource_budget import resolve_pytest_resource_budget
+
+if len(sys.argv) == 1:
+    node = '''
+        const { execFileSync } = require('node:child_process');
+        const [python, script] = process.argv.slice(1);
+        execFileSync(python, ['-I', script, String(process.ppid)], {stdio: 'inherit'});
+    '''
+    subprocess.run(['node', '-e', node, sys.executable, __file__], check=True)
+else:
+    budget = resolve_pytest_resource_budget(1)
+    assert budget.cgroups, budget.cgroup_observation_status
+    leaf = Path(budget.cgroups[0].path)
+    members = set((leaf / 'cgroup.procs').read_text().split())
+    assert {str(os.getpid()), str(os.getppid()), sys.argv[1]} <= members
+    print(json.dumps([str(leaf), budget.cgroup_cpu_capacity]))
+""",
+        encoding="utf-8",
+    )
+    workload = "exec " + shlex.join([sys.executable, "-I", str(probe)])
+    control = _make_verification(tmp_path, "change-check", "0", workload)
+    assert control.returncode == 0, control.stderr
+    assert json.loads(control.stdout) == [original, caller.cgroup_cpu_capacity]
+
+    limited = _make_verification(tmp_path, "change-check", "2", workload)
+    assert limited.returncode == 0, limited.stderr
+    scope, capacity = json.loads(limited.stdout)
+    assert capacity is not None and 0 < capacity <= 2
+    assert resolve_pytest_resource_budget(1).cgroups[0].path == original
+    if caller.cgroup_cpu_capacity is not None and caller.cgroup_cpu_capacity <= 2:
+        assert scope == original
+    else:
+        assert scope != original
+        deadline = time.monotonic() + 5
+        while Path(scope).exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert not Path(scope).exists()
 
 
 def _command(cgroup: tuple[Path, Path], *arguments: str, setup: str = "") -> list[str]:

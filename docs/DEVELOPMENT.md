@@ -244,11 +244,19 @@ repository Actions variable `OH_GOON_TEST_CPUS` to a positive integer to opt
 into the same native limit. Jobs that require native resource tests also
 prepare the systemd user manager independently of this setting.
 
-For fast feedback under a two-CPU ceiling use `OH_GOON_TEST_CPUS=2 make check`.
-For a complete ordinary backend integration pass under the same ceiling use
-`OH_GOON_TEST_CPUS=2 INTEGRATION_TEST_WORKERS=2 make test-backend-integration`.
-The second command uses the local marker selection. The scheduled job also
-includes slow cases. Worker count alone does not enforce a CPU quota.
+Choose the command that matches the evidence you need. Run one at a time
+to keep their combined work within a two-CPU ceiling.
+
+| Purpose | Command |
+| --- | --- |
+| Fast feedback on local edits | `OH_GOON_TEST_CPUS=2 make check` |
+| Rehearse the selected merge checks on a committed candidate | `OH_GOON_TEST_CPUS=2 make merge-check` |
+| Run the ordinary backend integration selection | `OH_GOON_TEST_CPUS=2 INTEGRATION_TEST_WORKERS=2 make test-backend-integration` |
+
+The integration command uses the local marker selection. Scheduled verification
+also includes slow cases. Worker count alone does not enforce a CPU quota.
+The focused verifier (`make change-check`) now checks the same budget when
+invoked directly. Inside `make check` it reuses a sufficient inherited quota.
 
 The [Linux check for #327](https://github.com/oh-goon/oh-goon/issues/327)
 used `make check-backend-tests` with a disposable pytest member on tmpfs.
@@ -261,6 +269,21 @@ exercise refusal with a missing controller fixture. The
 [batch tests](../scripts/tests/test_test_batches_process.py) exercise timeout
 refinement and exact resume. WSL2 and Windows-mounted checkouts remain
 unqualified by this Linux check.
+
+To check a Linux or WSL2 checkout with a systemd user manager, delegated CPU
+control, Node and the prepared backend environment, run the focused probe
+from an ordinary terminal in that checkout.
+
+```bash
+uv run --offline --frozen --no-sync --project backend pytest -c backend/pyproject.toml \
+  scripts/tests/test_development_test_resources.py::test_change_check_scopes_nested_python_and_node
+```
+
+The probe substitutes a small workload at the verifier's uv invocation. It
+checks live Python, Node and Python grandchild membership, compares the
+effective kernel quota with the zero opt-out, and waits for any new scope to
+disappear. A caller already limited to two CPUs or fewer exercises inheritance
+only. Repeat from the mounted checkout to qualify that path separately.
 
 The wrapper supports the conventional unified `/sys/fs/cgroup` layout only after proving that the mapped leaf contains its own PID. It reuses an inherited CPU limit that is already sufficient, carries observed PID ceilings into a new scope, and refuses scope movement when private memory limits cannot be preserved. Carrying a numeric PID ceiling is not proof that a sibling scope preserves the caller's shared aggregate process boundary. Those memory limits include finite `memory.max`, `memory.high`, `memory.swap.max`, `memory.swap.high` and `memory.zswap.max` controls, when the kernel exposes them. Limits inherited from the shared `app.slice` ancestry remain in place. A quota covers ordinary descendants in that scope; work launched by an external daemon retains that daemon's resource authority. The profile does not change system-wide power or thermal settings.
 
