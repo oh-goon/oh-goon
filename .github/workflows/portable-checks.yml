@@ -104,6 +104,27 @@ jobs:
           mkdir -m 700 "$evidence"
           printf 'FULL_OWNER_EVIDENCE=%s\n' "$evidence" >> "$GITHUB_ENV"
           printf 'OH_GOON_NATIVE_QUALIFICATION_REPORT_PATH=%s/native-host.json\n' "$evidence" >> "$GITHUB_ENV"
+      - name: Verify application admission and native execution
+        if: inputs.fast && matrix.target == 'test-execution-fast'
+        shell: bash
+        run: |
+          bash scripts/development_test_resources.sh -- \
+            uv run --offline --frozen --no-sync --project backend oh-goon-test-batches \
+            --qualified --pytest-config backend/pyproject.toml --granularity tests \
+            --workers 2 --batch-size 4 --batch-timeout 270 --show-output \
+            --marker 'not certification and not slow and not daily' \
+            --report-path "$FULL_OWNER_EVIDENCE/application.json" --report-projection verification \
+            backend/tests/unit/services/test_application_sources.py \
+            backend/tests/integration/services/test_independent_application_sources.py
+      - name: Verify application history in both languages
+        if: inputs.fast && matrix.target == 'check-frontend-quality'
+        shell: bash
+        working-directory: frontend
+        run: |
+          npm run test -- src/features/history/components/RunDetail.test.tsx src/features/history/runHistoryPresentation.test.ts
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/oh-goon-playwright-browsers"
+          npm exec --offline --no -- playwright install --with-deps chromium
+          npm run browser:test -- --project=chromium --reporter=list --output="$RUNNER_TEMP/application-browser" e2e/application-run.spec.ts
       - name: Run one native owner
         id: owner
         env:

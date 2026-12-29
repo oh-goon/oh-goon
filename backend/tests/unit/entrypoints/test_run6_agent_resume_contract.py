@@ -87,12 +87,14 @@ class _Tape:
             },
         )
         repo = SimpleNamespace(
+            execution_id="repo-one",
             repository_execution_id="repo-one",
             repository=SimpleNamespace(name="repo", model_dump=lambda *, mode: {"name": "repo"}),
             status=SimpleNamespace(value="FAILED"),
             steps=(step,),
         )
-        self.repositories = (repo,)
+        self.application = None
+        self.executions = self.repositories = (repo,)
 
     def model_dump(self, *, mode: str) -> dict[str, Any]:
         assert mode == "json"

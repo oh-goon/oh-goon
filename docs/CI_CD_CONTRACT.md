@@ -28,7 +28,7 @@ certification remain Oh-Goon-owned.
 installing tools. Git counts paths between the actual base and checkout, excluding
 Markdown and `generated/`. A rename counts both the old and new names.
 
-At **128 paths or more**, GitHub skips per-file impact analysis. The
+At **64 paths or more**, GitHub skips per-file impact analysis. The
 [portable jobs](../.github/workflows/portable-checks.yml) run six static checks
 and `make test-execution-fast` in parallel. The five-minute target covers
 admission through the independent gate. Each of the seven parallel jobs
@@ -40,8 +40,11 @@ has a ten-minute limit. A timeout blocks the merge.
   their own checks.
 - The existing execution target covers locks, Fleet admission, scheduling,
   worker settlement, cancellation and SQLite. Its Make recipe owns the test
-  files and marker. Scheduled regression retains the complete portable
-  portfolios, including frontend behavior and real process journeys.
+  files and marker.
+- The execution job also runs the ordinary independent application tests
+  through the native batch runner. The frontend job checks application
+  history in Vitest and opens the same recorded Run in English and Swedish
+  in Chromium. Scheduled regression retains the complete portable portfolios.
 
 The independent gate recomputes the route and requires every scheduled job.
 It reads the original execution target from the base Makefile using a dry run.

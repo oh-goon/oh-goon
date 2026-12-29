@@ -22,6 +22,7 @@ from oh_goon.core.models.fleet_plan_evidence import (
 )
 from oh_goon.core.models.fleet_plan_execution_policy import VerificationExecutionPolicy
 from oh_goon.core.models.game_tape import GameTapeSummary, GameTapeWhyNotDiagnostic
+from oh_goon.core.models.repository import RepositoryIdentity
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.vocabulary import FleetRunOutcome, FleetRunStatus, GameTapeStatus
 from tests.factories.fleet_plan_targets import structural_fleet_plan_target
@@ -203,7 +204,7 @@ def test_waited_human_completion_shows_recorded_outputs_without_changing_outcome
             pi_session=None,
             summary=_summary(passed=1),
             why_not=None,
-            repositories=(SimpleNamespace(repository=SimpleNamespace(name="iris"), steps=(step,)),),
+            executions=(SimpleNamespace(subject=SimpleNamespace(name="iris"), steps=(step,)),),
         ),
     )
     monkeypatch.setattr(command, "_wait_for_terminal_with_progress", lambda *args, **kwargs: detail)
@@ -252,8 +253,8 @@ def test_waited_human_failure_shows_original_guidance_and_failed_step(monkeypatc
             pi_session=None,
             summary=_summary(failed=1, not_run=1),
             why_not=failure,
-            repositories=(
-                SimpleNamespace(repository=SimpleNamespace(name="iris"), steps=(step, not_run)),
+            executions=(
+                SimpleNamespace(subject=SimpleNamespace(name="iris"), steps=(step, not_run)),
             ),
         ),
     )
@@ -268,7 +269,8 @@ def test_waited_human_failure_shows_original_guidance_and_failed_step(monkeypatc
     assert "Failed Step: iris/publish" not in output
 
 
-def test_completion_preview_reports_omissions_retention_and_shell_safe_readback(capsys):
+def test_completion_preview_reports_omissions_retention_and_shell_safe_readback(capsys, tmp_path):
+    repository = RepositoryIdentity.model_validate({"path": tmp_path / "project"})
     run_id = "fleet-1; echo '$literal'"
     retained = PlanRetainedContentEvidence(
         kind="file",
@@ -276,7 +278,7 @@ def test_completion_preview_reports_omissions_retention_and_shell_safe_readback(
         byte_count=12,
         entry_count=1,
         reference_id="ref-" + "a" * 32,
-        owner_repository_id="repo-" + "b" * 20,
+        owner_repository_id=repository.repository_id,
     )
     steps = tuple(
         SimpleNamespace(
@@ -304,12 +306,7 @@ def test_completion_preview_reports_omissions_retention_and_shell_safe_readback(
             pi_session=None,
             summary=_summary(failed=9),
             why_not=None,
-            repositories=(
-                SimpleNamespace(
-                    repository=SimpleNamespace(name="project", repository_id="repo-1"),
-                    steps=steps,
-                ),
-            ),
+            executions=(SimpleNamespace(subject=repository, steps=steps),),
         ),
     )
     print_run_completion(cast(FleetRunDetail, detail))
@@ -338,7 +335,7 @@ def test_completion_preview_reports_omissions_retention_and_shell_safe_readback(
         "export-artifact",
         run_id,
         "--repository-id",
-        "repo-1",
+        repository.repository_id,
         "--step",
         "check-0",
         "--path",

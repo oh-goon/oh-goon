@@ -284,7 +284,7 @@ def test_failed_refresh_preserves_lock_and_cleans_partial_checkout(tmp_path, mon
     # The CLI uses the shipped catalogue; keep the same authored Goon locally.
     path.write_text("goons:\n- import: agent/review\n  from: goons\n  with: {skill: team/review}\n")
     product = options["repository_root"] / "product"
-    (product / ".git").mkdir()
+    git(product, "init", "-q")
     league = tmp_path / "league.yml"
     league.write_text(yaml.safe_dump({"version": 1, "folders": [str(product)]}))
     monkeypatch.setenv("OH_GOON_LEAGUE_FILE", str(league))

@@ -83,7 +83,8 @@ class _Tape:
             stderr_evidence=None,
             model_dump=lambda *, mode: {"step_execution_id": "step-run-b", "status": "NOT_RUN"},
         )
-        self.repositories = (
+        self.application = None
+        self.executions = self.repositories = (
             SimpleNamespace(
                 repository_execution_id="repo-run-a",
                 repository=_Fact(name="repo", repository_id="repo-123", path="/repo"),

@@ -318,7 +318,7 @@ def _continuation_state(
         return "awaiting_input"
     review = target.agent_continuation.review
     if (
-        len(detail.run.subjects) != 1
+        len(detail.run.targets) != 1
         or len(reports) != 1
         or len(steps) != len(target.plan.steps)
         or any(report.resource_settlement != "SETTLED" for report in reports.values())
