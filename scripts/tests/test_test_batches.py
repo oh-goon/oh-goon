@@ -328,8 +328,11 @@ def test_timeout_bisection_recovers_multi_member_batch_without_weakening_leaf_ti
     ]
 
 
+@pytest.mark.parametrize(("timeout", "probe"), [(120, 60), (15, 10), (5, 5)])
 def test_timeout_bisection_uses_probe_budgets_before_full_leaf_timeout(
     monkeypatch: pytest.MonkeyPatch,
+    timeout: int,
+    probe: int,
 ) -> None:
     import oh_goon.repository_tooling.test_batches as batches
 
@@ -343,16 +346,16 @@ def test_timeout_bisection_uses_probe_budgets_before_full_leaf_timeout(
 
     monkeypatch.setattr(batches, "_run_members", fake_run_members)
     batch = Batch(index=1, total=1, members=("a.py", "b.py", "c.py", "d.py"))
-    rc, _output, _elapsed, _events = batches._run(batch, timeout=120, marker=None)
+    rc, _output, _elapsed, _events = batches._run(batch, timeout=timeout, marker=None)
     assert rc == 0
     assert observed == [
-        (("a.py", "b.py", "c.py", "d.py"), 120),
-        (("a.py", "b.py"), 60),
-        (("a.py",), 120),
-        (("b.py",), 120),
-        (("c.py", "d.py"), 60),
-        (("c.py",), 120),
-        (("d.py",), 120),
+        (("a.py", "b.py", "c.py", "d.py"), timeout),
+        (("a.py", "b.py"), probe),
+        (("a.py",), timeout),
+        (("b.py",), timeout),
+        (("c.py", "d.py"), probe),
+        (("c.py",), timeout),
+        (("d.py",), timeout),
     ]
 
 

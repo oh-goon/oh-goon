@@ -7,10 +7,11 @@ import time
 
 
 def refinement_probe_timeout(*, leaf_timeout: int, member_count: int) -> int:
+    """Shorten multi-member probes without extending the declared batch timeout."""
     if member_count <= 1:
         return leaf_timeout
     levels = max(2, math.ceil(math.log2(member_count)) + 1)
-    return max(10, math.ceil(leaf_timeout / levels))
+    return min(leaf_timeout, max(10, math.ceil(leaf_timeout / levels)))
 
 
 def admitted_execution_timeout(

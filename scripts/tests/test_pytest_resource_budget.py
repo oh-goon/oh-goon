@@ -187,6 +187,33 @@ def test_ancestor_remaining_memory_limits_workers_without_claiming_hard_limit(
     )
 
 
+def test_worker_ceiling_uses_the_pid_bound_leaf_sample(
+    native_files: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from oh_goon.repository_tooling import pytest_resource_budget as owner
+
+    proc, cgroup = native_files
+    leaf = cgroup / "user.slice/tests.scope"
+    (leaf / "memory.max").write_text(str(4 * 1024**3), encoding="utf-8")
+    (leaf / "memory.current").write_text(str(2 * 1024**3), encoding="utf-8")
+    (leaf / "cpu.max").write_text("300000 100000\n", encoding="utf-8")
+
+    def sample_then_relax_limits(path: Path) -> owner.PytestCgroupUsageSnapshot:
+        sample = read_pytest_cgroup_usage(path)
+        (path / "memory.current").write_text("0\n", encoding="utf-8")
+        (path / "memory.max").write_text("max\n", encoding="utf-8")
+        (path / "cpu.max").write_text("max 100000\n", encoding="utf-8")
+        return sample
+
+    monkeypatch.setattr(owner, "read_pytest_cgroup_usage", sample_then_relax_limits)
+    budget = resolve_pytest_resource_budget(
+        8, environ={}, proc_root=proc, cgroup_root=cgroup
+    )
+    assert budget.cgroup_remaining_memory_bytes == 2 * 1024**3
+    assert budget.cgroup_cpu_capacity == 3
+    assert budget.worker_ceiling == 2
+
+
 def test_initial_memory_observation_keeps_one_worker_and_is_not_reread(
     native_files: tuple[Path, Path],
 ) -> None:

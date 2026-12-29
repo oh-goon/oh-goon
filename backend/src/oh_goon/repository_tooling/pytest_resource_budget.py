@@ -1,7 +1,8 @@
-"""Resolve initial pytest worker capacity from caller intent and native OS facts.
+"""Resolve initial pytest worker capacity and report batch resource usage.
 
-This is a worker ceiling for the existing batch executor, not a process-tree CPU
-limiter or a live resource controller. Native cgroups retain quota authority.
+The batch executor uses resolve_pytest_resource_budget before collection and
+compares usage samples after execution. scripts/development_test_resources.sh
+owns Make's native CPU quota enforcement.
 """
 
 from __future__ import annotations
@@ -194,6 +195,7 @@ class PytestCgroupUsageSnapshot:
     io_stat: tuple[tuple[str, tuple[tuple[str, int | str], ...]], ...] | None = None
     memory_pressure_usec: tuple[tuple[str, int], ...] | None = None
     io_pressure_usec: tuple[tuple[str, int], ...] | None = None
+    cpu_max: str | None = None
 
 
 def read_pytest_cgroup_usage(path: Path) -> PytestCgroupUsageSnapshot:
@@ -212,18 +214,15 @@ def read_pytest_cgroup_usage(path: Path) -> PytestCgroupUsageSnapshot:
         def text(name: str) -> str | None:
             return _small_text(Path(name), dir_fd=descriptor)
 
-        def member() -> bool:
+        def contains_observer() -> bool:
             processes = text("cgroup.procs")
-            return (
-                processes is not None
-                and str(pid) in processes.splitlines()
-                and all(
-                    (value := _nonnegative_integer(member)) is not None and value > 0
-                    for member in processes.splitlines()
-                )
+            members = processes.splitlines() if processes else []
+            return str(pid) in members and all(
+                (value := _nonnegative_integer(member)) is not None and value > 0
+                for member in members
             )
 
-        if not member():
+        if not contains_observer():
             return unavailable
         snapshot = PytestCgroupUsageSnapshot(
             str(path),
@@ -233,6 +232,7 @@ def read_pytest_cgroup_usage(path: Path) -> PytestCgroupUsageSnapshot:
             _nonnegative_integer(text("pids.peak")),
             directory_identity=identity,
             observed_pid=pid,
+            cpu_max=text("cpu.max"),
             memory_current_bytes=_nonnegative_integer(text("memory.current")),
             memory_high_bytes=_limit(text("memory.high")),
             memory_max_bytes=_limit(text("memory.max")),
@@ -250,7 +250,7 @@ def read_pytest_cgroup_usage(path: Path) -> PytestCgroupUsageSnapshot:
             memory_pressure_usec=_pressure_totals(text("memory.pressure")),
             io_pressure_usec=_pressure_totals(text("io.pressure")),
         )
-        if not member() or os.getpid() != pid:
+        if not contains_observer() or os.getpid() != pid:
             return unavailable
         current = path.lstat()
         if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != identity:
@@ -274,13 +274,22 @@ def _cgroup_observations(
     relative = Path(unified.removeprefix("/"))
     if not unified.startswith("/") or relative.is_absolute() or ".." in relative.parts:
         return (), "unavailable: native cgroup membership is not a contained absolute path", None
-    current = cgroup_root / relative
-    usage = read_pytest_cgroup_usage(current)
+    leaf = cgroup_root / relative
+    usage = read_pytest_cgroup_usage(leaf)
     if not usage.pid_bound:
         return (), "unavailable: mapped cgroup does not establish the current PID", None
     observations: list[PytestCgroupObservation] = []
+    current = leaf
     while True:
-        cpu_max = _small_text(current / "cpu.max")
+        if current == leaf:
+            # Keep worker selection and baseline diagnostics on the same PID-bound sample.
+            cpu_max = usage.cpu_max
+            memory_max = usage.memory_max_bytes
+            memory_current = usage.memory_current_bytes
+        else:
+            cpu_max = _small_text(current / "cpu.max")
+            memory_max = _limit(_small_text(current / "memory.max"))
+            memory_current = _nonnegative_integer(_small_text(current / "memory.current"))
         fields = cpu_max.split() if cpu_max else []
         capacity = None
         if len(fields) == 2:
@@ -293,8 +302,8 @@ def _cgroup_observations(
                 str(current),
                 cpu_max,
                 capacity,
-                _nonnegative_integer(_small_text(current / "memory.max")),
-                _nonnegative_integer(_small_text(current / "memory.current")),
+                memory_max if isinstance(memory_max, int) else None,
+                memory_current,
             )
         )
         if current == cgroup_root:
