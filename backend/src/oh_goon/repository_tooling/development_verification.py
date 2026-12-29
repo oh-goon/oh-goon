@@ -84,6 +84,7 @@ from oh_goon.repository_tooling.verification_gate_control import (
     required_static_obligations,
     static_project_candidates,
     static_project_context,
+    verification_transport_limit,
 )
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -1179,10 +1180,11 @@ def _commands(root: Path, plan: ChangeVerificationPlan) -> list[tuple[str, tuple
     return commands
 
 
-def _read_json(path: Path) -> dict[str, Any]:
+def _read_json(path: Path, *, combined: bool = False) -> dict[str, Any]:
+    limit = verification_transport_limit(combined=combined)
     with path.open("rb") as stream:
-        raw = stream.read(8 * 1024 * 1024 + 1)
-    if len(raw) > 8 * 1024 * 1024:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError("Verification evidence exceeds its transport bound")
     value = json.loads(raw)
     if not isinstance(value, dict):
@@ -1716,7 +1718,10 @@ def aggregate_change(
     }
 
 
-def _write_transport(path: Path, payload: Mapping[str, Any], root: Path) -> None:
+def _write_transport(
+    path: Path, payload: Mapping[str, Any], root: Path, *, combined: bool = False
+) -> None:
+    limit = verification_transport_limit(combined=combined)
     target = path.absolute()
     if target.is_relative_to(root) or target.parent.resolve(strict=True) != target.parent:
         raise ValueError("Verification transport must use canonical scratch outside source")
@@ -1731,7 +1736,7 @@ def _write_transport(path: Path, payload: Mapping[str, Any], root: Path) -> None
             ):
                 encoded = chunk.encode("utf-8")
                 transported_bytes += len(encoded)
-                if transported_bytes >= 8 * 1024 * 1024:
+                if transported_bytes >= limit:
                     # The final newline participates in the existing reader's
                     # byte limit. Never publish a report it cannot reopen.
                     raise ValueError("Verification evidence exceeds its transport bound")
@@ -1827,7 +1832,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         result = (
             aggregate_change(
-                root, plan, [_read_json(path) for path in args.aggregate_part], mode=args.mode
+                root,
+                plan,
+                [_read_json(path, combined=True) for path in args.aggregate_part],
+                mode=args.mode,
             )
             if aggregating
             else execute_change(root, plan, mode=args.mode, workers=args.workers, phase=args.phase)
@@ -1845,7 +1853,7 @@ def main(argv: list[str] | None = None) -> int:
                     "UNVERIFIED: independent trusted-base aggregate required"
                 )
         if args.report:
-            _write_transport(args.report, payload, root)
+            _write_transport(args.report, payload, root, combined=True)
             # The report file is the complete machine-readable proof. Printing
             # it again can stream megabytes of native pytest receipts into the
             # hosted log and make the CI transport slower than the tests.

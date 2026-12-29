@@ -2011,10 +2011,17 @@ def validate_merge_proof(
     return frozenset(executed_files), frozenset(executed_members)
 
 
-def _read(path: Path) -> dict[str, Any]:
+def verification_transport_limit(*, combined: bool) -> int:
+    """A phase or aggregate embeds the admitted plan alongside the native results."""
+    input_bytes = 8 * 1024 * 1024
+    return 2 * input_bytes if combined else input_bytes
+
+
+def _read(path: Path, *, combined: bool = False) -> dict[str, Any]:
+    limit = verification_transport_limit(combined=combined)
     with path.open("rb") as stream:
-        content = stream.read(8 * 1024 * 1024 + 1)
-    if len(content) > 8 * 1024 * 1024:
+        content = stream.read(limit + 1)
+    if len(content) > limit:
         raise ValueError("Merge proof exceeds its transport bound")
     value = json.loads(content)
     if not isinstance(value, dict):
@@ -3064,7 +3071,7 @@ def main() -> int:
         )
         executed_files, executed_members = validate_merge_proof(
             plan,
-            _read(args.result),
+            _read(args.result, combined=True),
             candidate=args.candidate,
             base=args.base,
             changed_paths=changed_paths,
@@ -3140,7 +3147,7 @@ def main() -> int:
         static_projects = admitted_static_projects(changed_paths, plan.get("evidence", {}))
         if static_projects:
             context = static_project_context(args.root, plan["source_identity"], static_projects)
-            for row in _read(args.result).get("outcomes", []):
+            for row in _read(args.result, combined=True).get("outcomes", []):
                 if row["owner"] in STATIC_PROJECT_OWNERS:
                     if row.get("static_project_context") != context:
                         raise ValueError("Static-project context changed during trusted admission")
