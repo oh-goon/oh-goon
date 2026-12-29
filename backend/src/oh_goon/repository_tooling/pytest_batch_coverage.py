@@ -116,7 +116,6 @@ class BatchCoverageSession:
         if not self._python_prefix or any("\0" in argument for argument in self._python_prefix):
             raise ValueError("coverage requires a valid resolved Python command prefix")
         self._timeout = timeout
-        self._reports = dict(options._native_reports)
         self._temporary: tempfile.TemporaryDirectory[str] | None = None
         self._attempt_directory: Path | None = None
         self._combined_data: Path | None = None
@@ -252,17 +251,17 @@ class BatchCoverageSession:
     def finish(self, *, deadline: float | None = None) -> tuple[int, str, float]:
         """Combine only this invocation, retain its data, then report/floor natively."""
         started = time.monotonic()
-        self._deadline = deadline
         try:
-            return self._finish()
+            return self._finish(deadline)
         except OSError as exc:
             return 74, f"NATIVE COVERAGE ARTIFACT FAILED: {exc}\n", time.monotonic() - started
 
-    def _finish(self) -> tuple[int, str, float]:
+    def _finish(self, deadline: float | None) -> tuple[int, str, float]:
         with self._lock:
             if self._combined_data is None or self._attempt_directory is None or self._finished:
                 raise RuntimeError("coverage finish requires an active unfinished session")
             self._finished = True
+            self._deadline = deadline
         started = time.monotonic()
         status, output = self._native(
             (
@@ -278,7 +277,7 @@ class BatchCoverageSession:
         # report command may auto-combine siblings. Old final .coverage.* files
         # therefore cannot contaminate this invocation's coverage union.
         self._promote_data()
-        reports = dict(self._reports)
+        reports = dict(self.options._native_reports)
         if "term-missing" in reports:
             if reports.get("term") == "skip-covered":
                 reports["term-missing"] = "skip-covered"
@@ -289,10 +288,16 @@ class BatchCoverageSession:
             arguments = self._report_arguments(kind, destination)
             if kind in ("markdown", "markdown-append"):
                 path = self._absolute(Path(destination or "coverage.md"))
-                with path.open(
-                    "a" if kind == "markdown-append" else "w", encoding="utf-8"
+                # Native stdout can contain a partial report even on failure.
+                with tempfile.TemporaryFile(
+                    mode="w+", encoding="utf-8", dir=self._combined_data.parent
                 ) as stream:
                     status, report_output = self._native(arguments, output=stream)
+                    if status == 0:
+                        stream.seek(0)
+                        mode = "a" if kind == "markdown-append" else "w"
+                        with path.open(mode, encoding="utf-8") as destination_file:
+                            shutil.copyfileobj(stream, destination_file)
             else:
                 status, report_output = self._native(arguments)
             output += report_output
