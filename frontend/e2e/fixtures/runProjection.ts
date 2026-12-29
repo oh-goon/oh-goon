@@ -27,6 +27,30 @@ function executionReferenceForTarget(target: FleetPlanTarget): ResolvedExecution
 
 export const FIXTURE_DIRECT_EXECUTION: DirectFleetExecutionAdmission = { kind: "direct" };
 
+export function applicationRunState(runId: string): FleetRunState {
+  const digest = `sha256:${FIXTURE_SHA}`;
+  const target: FleetPlanTarget = {
+    kind: "fleet_plan",
+    source: { kind: "plan_file", sha256: FIXTURE_SHA },
+    identity: { digest },
+    application: {
+      kind: "application", fleet_run_id: runId, subject_id: "application-" + "b".repeat(64),
+      execution_digest: digest, local_instance_id: "repo-subject-instance-" + "c".repeat(64),
+    },
+    plan: {
+      plan_id: "plan:application", name: "Application check", execution: { purpose: "verification" },
+      steps: [{
+        kind: "command", step_id: "check", argv: ["sh", "check.sh"],
+        project_source: {
+          application: { path: "/workspace/check" }, content_sha256: FIXTURE_SHA,
+          archive_sha256: "d".repeat(64), byte_count: 12, entry_count: 1,
+        },
+      }],
+    },
+  };
+  return runState(runId, FleetRunStatus.COMPLETED, [], 1, 1, target);
+}
+
 export function runState(
   runId: string,
   status: FleetRunState["status"],
@@ -38,7 +62,8 @@ export function runState(
   const common = {
     fleet_run_id: runId,
     capability: { capability_id: "fleet-plan-execute", policy_fingerprint: "fixture-policy", action: OperationAction.EXECUTE_PLAN, target_kind: "FLEET_PLAN" as const, safety: "OPAQUE_MUTATION" as const, invalidates_all: true, invalidates_capabilities: [] },
-    repository_scope: { kind: "EXPLICIT" as const, repository_ids: targets.map((item) => item.repository_id) },
+    repository_scope: target.application ? { kind: "APPLICATION" as const }
+      : { kind: "EXPLICIT" as const, repository_ids: targets.map((item) => item.repository_id) },
     target,
     targets,
     accepted_at: FIXTURE_NOW,
@@ -65,10 +90,11 @@ export function runState(
 }
 
 export function runDetail(run: FleetRunState, tapeStatus: FleetRunDetail["game_tape"]["status"], failed: boolean): FleetRunDetail {
-  if (run.targets.length === 0) throw new Error(`Fixture Run ${run.fleet_run_id} has no repository targets`);
   if (run.target?.kind !== "fleet_plan") throw new Error(`Fixture Run ${run.fleet_run_id} does not have a FleetPlanTarget`);
   const targets = run.targets;
   const runTarget = run.target;
+  const application = runTarget.application;
+  if (Boolean(application) !== (targets.length === 0)) throw new Error("Fixture Run requires one subject kind");
   const executionReference = executionReferenceForTarget(runTarget);
   const running = tapeStatus === GameTapeStatus.RUNNING;
   const sourceLong = `templates/goons/${LONG_GOON_NAME}/goon.yml`;
@@ -101,7 +127,19 @@ export function runDetail(run: FleetRunState, tapeStatus: FleetRunDetail["game_t
       steps,
     };
   });
-  const allSteps = repositoryExecutions.flatMap((repository) => repository.steps);
+  const command = runTarget.plan.steps[0];
+  const applicationExecution = application && command?.kind === "command" ? {
+    subject: application, execution_id: `${run.fleet_run_id}:application`,
+    operation_id: `operation:${run.fleet_run_id}:${application.subject_id}`,
+    status: tapeStatus, fingerprint: { plan_source_sha256: FIXTURE_SHA },
+    started_at: FIXTURE_NOW, finished_at: FIXTURE_FINISHED, duration_ms: 106000,
+    bottleneck_step_id: command.step_id, bottleneck_percent: 100,
+    steps: [{
+      ...fixtureStep(run.fleet_run_id, application.subject_id, command.step_id, 1, "goons/general/check/goon.yml", tapeStatus, false),
+      command: command.argv, project_source: command.project_source,
+    }],
+  } : null;
+  const allSteps = applicationExecution?.steps ?? repositoryExecutions.flatMap((repository) => repository.steps);
   const failureRepository = repositoryExecutions.find((repository) => repository.status === GameTapeStatus.FAILED) ?? null;
   const failureStep = failureRepository?.steps.find((step) => step.status === GameTapeStatus.FAILED) ?? null;
   const failedRepositories = repositoryExecutions.filter((repository) => repository.status === GameTapeStatus.FAILED).length;
@@ -141,7 +179,7 @@ export function runDetail(run: FleetRunState, tapeStatus: FleetRunDetail["game_t
     issue_count: failed ? 1 : 0,
     hidden_issue_count: 0,
     issue_focus: failed && failureRepository && failureTarget && failureStep ? [{ scope: "STEP" as const, repository_execution_id: failureRepository.repository_execution_id, repository_name: failureTarget.name, step_execution_id: failureStep.step_execution_id, step_id: failureStep.step_id, code: "FIXTURE_LONG_FAILURE", message: failureStep.reason ?? "Recorded Step failure", exit_code: 1 }] : [],
-    summary: { repositories: repositoryExecutions.length, passed: passedRepositories, failed: failedRepositories, attention_required: 0, not_run: 0, planned_steps: allSteps.length, executed_steps: executedSteps, passed_steps: passedSteps, failed_steps: failedSteps, skipped_steps: 0, not_run_steps: notRunSteps },
+    summary: { repositories: repositoryExecutions.length, applications: application ? 1 : 0, passed: application ? 1 : passedRepositories, failed: failedRepositories, attention_required: 0, not_run: 0, planned_steps: allSteps.length, executed_steps: executedSteps, passed_steps: passedSteps, failed_steps: failedSteps, skipped_steps: 0, not_run_steps: notRunSteps },
     receipt: { validation: "PASSED" as const, requirements_admitted: allSteps.length, accepted_at: FIXTURE_NOW, started_at: FIXTURE_NOW, finished_at: running ? null : FIXTURE_FINISHED, duration_ms: running ? null : 106000 },
     storage: { pressure: "NO_EVIDENCE" as const, maintenance_cuts: 0 },
     team: { repository_count: repositoryExecutions.length, timed_repository_count: repositoryExecutions.length, observed_peak_concurrency: repositoryExecutions.length, overlap_observed: repositoryExecutions.length > 1, overlapping_repository_execution_ids: repositoryExecutions.length > 1 ? repositoryExecutions.map((repository) => repository.repository_execution_id) : [], started_at: FIXTURE_NOW, finished_at: running ? null : FIXTURE_FINISHED, duration_ms: running ? null : 106000, status_counts: statusCounts, first_failure: failed && failureRepository && failureTarget && failureStep ? { repository_execution_id: failureRepository.repository_execution_id, repository_id: failureTarget.repository_id, repository_name: failureTarget.name, step_execution_id: failureStep.step_execution_id, step_id: failureStep.step_id, occurred_at: FIXTURE_FINISHED } : null },
@@ -149,16 +187,17 @@ export function runDetail(run: FleetRunState, tapeStatus: FleetRunDetail["game_t
     requirements: [],
     play_by_play: [],
     repositories: repositoryExecutions,
+    application: applicationExecution,
   };
-  const operations: OperationReport[] = targets.map((repositoryIdentity, index) => ({
+  const operations: OperationReport[] = (application ? [application] : targets).map((subject, index) => ({
     provenance: {
-      operation_id: `operation:${run.fleet_run_id}:${repositoryIdentity.repository_id}`,
+      operation_id: `operation:${run.fleet_run_id}:${"repository_id" in subject ? subject.repository_id : subject.subject_id}`,
       fleet_run_id: run.fleet_run_id,
       started_at: FIXTURE_NOW,
       finished_at: FIXTURE_FINISHED,
     },
     capability: run.capability,
-    repository: repositoryIdentity,
+    repository: subject,
     target: runTarget,
     outcome: failed && index === 0
       ? { state: "failed", verdict: "FAILED", returncode: 1, reason_code: "OPERATION_FAILED" }
@@ -172,7 +211,7 @@ export function runDetail(run: FleetRunState, tapeStatus: FleetRunDetail["game_t
       outcome: failed ? FleetRunOutcome.FAILED : running ? FleetRunOutcome.IN_PROGRESS : FleetRunOutcome.SUCCESS,
       terminal: "finished_at" in run,
       diagnostic: { classification: running ? "active" : failed ? "unknown_execution" : "success", owner: "fleet_run", reason: "Recorded browser fixture Run outcome; detailed Step feedback is omitted." },
-      recovery_action: running || failed ? "none" : "run-same-target",
+      recovery_action: running || failed || application ? "none" : "run-same-target",
       goals: [], campaign: null, budgets: null, sources: [], steps: [], verification: [],
       omissions: { steps: allSteps.length, goals: 0, sources: targets.length, verifications: 0, fields: [], response_limit_applied: false },
     }),
@@ -197,7 +236,7 @@ export function runDetail(run: FleetRunState, tapeStatus: FleetRunDetail["game_t
       import_applicability: [],
       active_step_ids: runTarget.plan.steps.map((step) => step.step_id),
     })),
-    rerun_supported: true,
+    rerun_supported: !application,
     operations,
   };
 }

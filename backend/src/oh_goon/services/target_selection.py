@@ -6,12 +6,12 @@ from types import MappingProxyType
 
 from oh_goon.core.capability_model import CapabilityDefinition, CapabilityTargetSelector
 from oh_goon.core.errors import TargetSelectionError
-from oh_goon.core.models.repository import IncludedRepositoryCatalogEntry
+from oh_goon.core.models.repository import ApplicationSubject, IncludedRepositoryCatalogEntry
 from oh_goon.core.models.run_admission import (
     ExplicitRepositoryScope,
     FleetRepositoryScope,
 )
-from oh_goon.core.models.target import OperationTarget
+from oh_goon.core.models.target import FleetPlanTarget, OperationTarget
 from oh_goon.core.path_authority import navigation_path
 from oh_goon.core.vocabulary import FleetScope
 from oh_goon.runtime.state import LocalStateReadView
@@ -52,6 +52,13 @@ class FleetTargetSelector:
             )
         object.__setattr__(self, "_selectors", MappingProxyType(selectors))
 
+    @staticmethod
+    def application(target: OperationTarget | None) -> ApplicationSubject:
+        if not isinstance(target, FleetPlanTarget) or target.application is None:
+            raise TargetSelectionError("Application scope requires one locked application")
+        target.require_execution_identity()
+        return target.application
+
     def select(
         self,
         capability: CapabilityDefinition,
@@ -59,6 +66,10 @@ class FleetTargetSelector:
         target: OperationTarget | None,
         repository_scope: FleetRepositoryScope,
     ) -> list[IncludedRepositoryCatalogEntry]:
+        from oh_goon.core.models.run_admission import ApplicationScope
+
+        if isinstance(repository_scope, ApplicationScope):
+            raise TargetSelectionError("An application cannot select League repositories")
         selected = self._selectors[capability.selector](state, target)
         if capability.selector is CapabilityTargetSelector.LEAGUE_TEAM and isinstance(
             repository_scope, ExplicitRepositoryScope

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -41,14 +42,31 @@ from oh_goon.integrations.fleet_plan_run import FleetPlanStepAttempt
 from oh_goon.integrations.fleet_plan_secret_redaction import redact_host_secrets
 
 
+@dataclass(frozen=True, slots=True)
+class ApplicationWorkspaceObservation:
+    """Physical attempt identity only. Application Steps have no Git state."""
+
+    workspace_id: str
+    changed_files: tuple[str, ...] = ()
+
+
+StepObservation = GitObservation | ApplicationWorkspaceObservation
+
+
+def step_state_id(observation: StepObservation) -> str:
+    if isinstance(observation, ApplicationWorkspaceObservation):
+        return observation.workspace_id
+    return observation.fingerprint.state_id
+
+
 def build_direct_attempt_evidence(
     canonical_step: ResolvedPlanStep,
     step: ResolvedPlanStep,
     attempt_number: int,
     outcome: StepOutcome,
     repository: Path,
-    before: GitObservation,
-    after: GitObservation,
+    before: StepObservation,
+    after: StepObservation,
     *,
     retry: PlanRetryDecisionEvidence | None,
 ) -> PlanStepAttemptEvidence:
@@ -56,8 +74,8 @@ def build_direct_attempt_evidence(
         step=canonical_step,
         attempt=attempt_number,
         outcome=redact_host_secrets(canonical_step, outcome, None),
-        repository_state_before=before.fingerprint.state_id,
-        repository_state_after=after.fingerprint.state_id,
+        repository_state_before=step_state_id(before),
+        repository_state_after=step_state_id(after),
         worktree_files_after=after.changed_files,
         tool=_direct_tool_evidence(step, repository, outcome),
         retry=retry,

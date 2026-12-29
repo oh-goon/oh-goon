@@ -40,6 +40,7 @@ from oh_goon.core.models.fleet_plan_trust_receipt import (
     RepositoryFleetPlanTrustReceipt,
 )
 from oh_goon.core.models.operation import FleetPlanOperationEvidence, OperationReport
+from oh_goon.core.models.repository import RepositoryIdentity
 
 
 def project_repository_fleet_plan_trust_receipts(
@@ -51,7 +52,8 @@ def project_repository_fleet_plan_trust_receipts(
             receipt=project_fleet_plan_trust_receipt(report.evidence.plan),
         )
         for report in operations
-        if isinstance(report.evidence, FleetPlanOperationEvidence)
+        if isinstance(report.repository, RepositoryIdentity)
+        and isinstance(report.evidence, FleetPlanOperationEvidence)
     )
 
 

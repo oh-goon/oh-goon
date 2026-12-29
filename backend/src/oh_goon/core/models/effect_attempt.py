@@ -18,8 +18,8 @@ from oh_goon.core.models.reconciliation import (
     PartiallyAppliedRepositoryReconciliation,
     RepositoryReconciliation,
 )
-from oh_goon.core.models.repository import RepositoryIdentity
-from oh_goon.core.models.target import OperationTarget
+from oh_goon.core.models.repository import ApplicationSubject, FleetSubject, RepositoryIdentity
+from oh_goon.core.models.target import FleetPlanTarget, OperationTarget
 from oh_goon.core.vocabulary import (
     CommandSafety,
     EffectAttemptOwner,
@@ -33,25 +33,49 @@ class _RepositoryEffectAttemptBase(ImmutableModel):
     """Shared immutable identity/provenance for unresolved external-effect coordination."""
 
     operation_id: str = Field(min_length=1)
-    repository: RepositoryIdentity
+    repository: FleetSubject
     capability: CapabilitySnapshot
     target: OperationTarget | None = None
     origin: RepositoryEffectOrigin
     status: EffectAttemptStatus
     effect_boundary: EffectBoundaryKind
     execution_input_id: str | None = Field(default=None, min_length=1)
-    baseline: RepositoryStateFingerprint
+    baseline: RepositoryStateFingerprint | None
     record_version: int = Field(default=0, ge=0)
     started_at: AwareDatetime
     updated_at: AwareDatetime
 
     @model_validator(mode="after")
     def validate_common_lineage(self) -> _RepositoryEffectAttemptBase:
+        application = self.target.application if isinstance(self.target, FleetPlanTarget) else None
+        if application is not None:
+            if (
+                self.repository != application
+                or self.fleet_run_id != application.fleet_run_id
+                or self.baseline is not None
+            ):
+                raise ValueError(
+                    "Application effect must match its original admission without a Git baseline"
+                )
+        elif isinstance(self.repository, ApplicationSubject) or self.baseline is None:
+            raise ValueError("Repository effect requires its original repository baseline")
         if not self.capability.matches_intent(self.capability.action, self.target):
             raise ValueError("Effect attempt capability snapshot must match its target kind")
         if self.updated_at < self.started_at:
             raise ValueError("Effect attempt updated_at cannot precede started_at")
         return self
+
+    @property
+    def registered_repository(self) -> RepositoryIdentity:
+        if not isinstance(self.repository, RepositoryIdentity):
+            raise ValueError("An application cannot authorize a repository operation")
+        return self.repository
+
+    @property
+    def repository_baseline(self) -> RepositoryStateFingerprint:
+        if self.baseline is None:
+            raise ValueError("An application has no repository baseline")
+        return self.baseline
 
     @property
     def identity(self) -> RepositoryEffectIdentity:

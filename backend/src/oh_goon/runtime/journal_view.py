@@ -634,7 +634,7 @@ class JournalReadView:
             failure = current_failure(
                 fleet_run_id=fleet_run_id,
                 report=current.report,
-                repository=repositories.get(current.report.repository.repository_id),
+                repository=repositories.get(current.report.repository.subject_id),
             )
             if failure is not None:
                 yield failure

@@ -76,7 +76,7 @@ export function RunsPage({
     .filter((item) => item.run.fleet_run_id !== requestedRunId && item.run.target?.kind === "fleet_plan")
     .map((item) => ({
       runId: item.run.fleet_run_id,
-      label: `${runTargetDisplay(item, t("history.repositoryCount", { count: item.run.targets.length }))} · ${t(outcomeKey(item.outcome))} · ${t(actionKey(item.run.capability.action))} · ${formatRunDate(item.run.accepted_at)}`,
+      label: `${runTargetDisplay(item, t)} · ${t(outcomeKey(item.outcome))} · ${t(actionKey(item.run.capability.action))} · ${formatRunDate(item.run.accepted_at)}`,
     }));
   const comparisonAuthorityComplete = history.status === "read-fresh" && !history.hasMore;
   // Preserve a URL-bound baseline as a presentation option only while comparison-history

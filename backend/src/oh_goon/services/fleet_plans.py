@@ -1719,6 +1719,31 @@ class FleetPlanService:
             target = target.model_copy(
                 update={"reviewed_repository_source": reviewed_repository_source}
             )
+        if source_graph is not None and source_graph.application_target:
+            from oh_goon.core.models.repository import ApplicationSubject
+
+            if (
+                not self._standard_local_fleet
+                or agent_selected
+                or repository is not None
+                or repository_ids is not None
+                or all_repositories
+                or expected_repository_instance_ids is not None
+                or caller_input_file is None
+                or source_graph.application_target != caller_input_file
+                or reviewed_repository_source is not None
+                or lock_path != caller_input_file.caller_root / LOCK_FILE_NAME
+            ):
+                raise FleetPlanInvalid("Application execution requires a manual locked local Plan")
+            fleet_run_id = fleet_run_id or new_fleet_run_id()
+            subject = ApplicationSubject(
+                subject_id=ApplicationSubject.owner_id(fleet_run_id),
+                fleet_run_id=fleet_run_id,
+                execution_digest=target.identity.digest,
+                local_instance_id=source_graph.projects()[0].local_instance_id,
+            )
+            target = target.model_copy(update={"application": subject})
+            target.require_execution_identity()
         invocation_source = target.source
         return self._runs.start_prepared_plan(
             target,

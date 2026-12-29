@@ -6,10 +6,17 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager, nullcontext
+from dataclasses import replace
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Event, Thread
 from typing import Any
 
 import pytest
@@ -122,7 +129,7 @@ def _registered_target(cli: Callable[..., str], repository: Path) -> str:
 
 
 def _workflow(
-    root: Path, target: Path, application: dict[str, str], *, lock_mode: str = "frozen"
+    root: Path, target: Path | None, application: dict[str, str], *, lock_mode: str = "frozen"
 ) -> Path:
     package = root / "goons/general/independent-orders"
     package.mkdir(parents=True)
@@ -142,7 +149,9 @@ def _workflow(
             {
                 "version": 2,
                 "source": {"kind": "file-plan", "path": "plan.yml"},
-                "target": {"repository": str(target)},
+                "target": {"repository": str(target)}
+                if target is not None
+                else {"kind": "application"},
             },
             sort_keys=False,
         )
@@ -439,6 +448,378 @@ def test_registered_filesystem_application_runs_and_exports_without_git(tmp_path
     assert destination.read_bytes() == expected
     assert exported["sha256"] == artifact["sha256"] == hashlib.sha256(expected).hexdigest()
     assert exported["repository_id"] == target
+
+
+@contextmanager
+def _public_application_origin(root: Path, repository: Path) -> Iterator[dict[str, str]]:
+    # Serve only a disposable bare origin. Git's HTTP transport fetches the real commit.
+    bare = root / "orders.git"
+    _git(root, "clone", "--bare", str(repository), str(bare))
+    _git(bare, "update-server-info")
+    with ThreadingHTTPServer(
+        ("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(bare))
+    ) as origin:
+        thread = Thread(target=origin.serve_forever)
+        thread.start()
+        try:
+            yield {"git": f"http://127.0.0.1:{origin.server_port}", "ref": "main", "path": "orders"}
+        finally:
+            origin.shutdown()
+            thread.join()
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("remote", [False, True], ids=["local", "pinned-http"])
+def test_python_application_subject_executes_and_retains_without_a_repository(
+    tmp_path: Path, remote: bool
+) -> None:
+    source = tmp_path / "source"
+    application = _orders_application(source, "orders", initialize_git=remote)
+    original_lock = (application / "uv.lock").read_bytes()
+    developer = application / ".venv"
+    developer.mkdir()
+    (developer / "marker").write_text("unchanged")
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    _git(unrelated, "init", "-q")
+    (unrelated / "keep").write_text("unchanged")
+    unrelated_head = _commit(unrelated)
+    environment = _cli_environment(tmp_path)
+    cli = _cli(unrelated, environment)
+    with (
+        _public_application_origin(tmp_path, source)
+        if remote
+        else nullcontext({"path": str(application)})
+    ) as origin:
+        if remote:
+            # A public fetch must not follow the caller's ambient URL rewrite.
+            environment.update(
+                GIT_CONFIG_COUNT="1",
+                GIT_CONFIG_KEY_0="url.file:///unavailable/.insteadOf",
+                GIT_CONFIG_VALUE_0=origin["git"],
+            )
+        selection = _workflow(tmp_path / "workflow", None, origin)
+        prepared = json.loads(cli("workflow", "prepare", str(selection), "--json"))
+        lock = yaml.safe_load(selection.with_name("goon.lock").read_text())
+        assert prepared["execution_digest"] == lock["digest"]
+        expected = origin
+        if remote:
+            expected = {
+                **origin,
+                "kind": "application",
+                "commit": _git(source, "rev-parse", "HEAD"),
+            }
+            (pin,) = lock["execution_sources"]
+            assert {k: pin[k] for k in expected} == expected
+            (application / "src/orders_pipeline/data/official.json").write_text('{"1001":5.00}\n')
+            advanced = _commit(source)
+            assert advanced != expected["commit"]
+            bare = tmp_path / "orders.git"
+            _git(source, "push", str(bare), "main")
+            _git(bare, "update-server-info")
+            # A different valid commit is still foreign to the prepared lock.
+            lock_path = selection.with_name("goon.lock")
+            original = lock_path.read_bytes()
+            substituted = original.replace(expected["commit"].encode(), advanced.encode())
+            assert substituted != original
+            lock_path.write_bytes(substituted)
+            cli("run", str(selection), "--json", expected=2)
+            assert lock_path.read_bytes() == substituted
+            lock_path.write_bytes(original)
+            shutil.rmtree(git_source_cache(environment))
+        receipt = json.loads(cli("run", str(selection), "--json"))
+    assert receipt["outcome"] == "SUCCESS"
+    run_id = receipt["fleet_run_id"]
+    tape = json.loads(cli("runs", "tape", run_id, "--json"))
+    assert tape["repositories"] == [] and tape["summary"]["applications"] == 1
+    subject = tape["application"]["subject"]
+    assert subject["fleet_run_id"] == run_id and subject["execution_digest"] == lock["digest"]
+    steps = tape["application"]["steps"]
+    assert len(steps) == 3
+    for step in steps:
+        assert step["status"] == "PASSED" and step["settlement"]["cleanup"] == "VERIFIED"
+        assert {k: step["project_source"]["application"][k] for k in expected} == expected
+    (artifact,) = steps[-1]["artifacts"]
+    assert artifact["retained_object"]["owner_application_id"] == subject["subject_id"]
+    outputs = json.loads(cli("runs", "outputs", run_id, "--json", "--observe-artifacts"))
+    assert outputs["repositories"] == []
+    assert outputs["application"]["steps"][-1]["artifacts"] == [artifact]
+    assert outputs["artifact_observation"]["observations"][0]["status"] == "AVAILABLE"
+    result = tmp_path / "result.json"
+    cli(
+        "runs",
+        "export-artifact",
+        run_id,
+        "--step",
+        steps[-1]["step_id"],
+        "--path",
+        artifact["path"],
+        "--output",
+        str(result),
+    )
+    assert json.loads(result.read_text()) == {"total_order_value": "1236.70"}
+    assert (application / "uv.lock").read_bytes() == original_lock
+    assert tuple(developer.iterdir()) == (developer / "marker",)
+    assert (developer / "marker").read_text() == "unchanged"
+    assert not (application / ".showcase").exists()
+    assert _git(unrelated, "rev-parse", "HEAD") == unrelated_head
+    assert _git(unrelated, "status", "--porcelain") == ""
+    scratch = ApplicationStatePathLayout.from_database(
+        Path(environment["OH_GOON_DB"])
+    ).run_workspaces
+    assert scratch.is_dir() and not list(scratch.iterdir())
+    assert not (tmp_path / "league.yml").exists()
+
+
+def _plain_subject(tmp_path: Path) -> tuple[Path, Path]:
+    source = tmp_path / "plain source"
+    source.mkdir()
+    (source / "check.sh").write_text("set -eu\nprintf 'captured' > result.txt\n")
+    root = tmp_path / "workflow"
+    package = root / "goons/general/check"
+    package.mkdir(parents=True)
+    (package / "README.md").write_text("# general/check\n")
+    (package / "goon.yml").write_text(
+        yaml.safe_dump(
+            {
+                "application": {"path": str(source)},
+                "steps": [{"run": "sh check.sh", "artifacts": [{"path": "result.txt"}]}],
+            }
+        )
+    )
+    (root / "plan.yml").write_text("goons:\n- import: general/check\n  from: ./goons\n")
+    selection = root / "run.yml"
+    selection.write_text(
+        "version: 2\nsource: {kind: file-plan, path: plan.yml}\ntarget: {kind: application}\n"
+    )
+    return source, selection
+
+
+@pytest.mark.process
+def test_application_subject_runs_plain_command_without_a_repository(tmp_path: Path) -> None:
+    source, selection = _plain_subject(tmp_path)
+    cli = _cli(tmp_path, _cli_environment(tmp_path))
+    cli("workflow", "prepare", str(selection), "--register-target", "--json", expected=2)
+    assert not selection.with_name("goon.lock").exists()
+    inspection = json.loads(cli("workflow", "inspect", str(selection), "--json"))
+    assert inspection["target"]["kind"] == "application"
+    assert inspection["proof"]["admission"] == "not-started"
+    prepared = json.loads(cli("workflow", "prepare", str(selection), "--json"))
+    assert prepared["target_registration"] is None
+    assert not (tmp_path / "league.yml").exists()
+    receipt = json.loads(cli("run", str(selection), "--json"))
+    assert receipt["outcome"] == "SUCCESS"
+    tape = json.loads(cli("runs", "tape", receipt["fleet_run_id"], "--json"))
+    assert tape["repositories"] == []
+    (step,) = tape["application"]["steps"]
+    assert tape["application"]["subject"]["execution_digest"] == prepared["execution_digest"]
+    (artifact,) = step["artifacts"]
+    assert artifact["path"] == "result.txt"
+    assert artifact["sha256"] == hashlib.sha256(b"captured").hexdigest()
+    assert step["status"] == "PASSED" and step["settlement"]["cleanup"] == "VERIFIED"
+    assert step["project_source"]["application"] == {"path": str(source)}
+    assert step["attempts"][0]["supervisor"]["final_process_group_quiescent"] is True
+    assert receipt["steps"]["executed"] == 1
+    assert step["uv"] is None
+    assert not (source / "result.txt").exists()
+    assert not (tmp_path / "league.yml").exists()
+
+
+@pytest.mark.process
+def test_application_subject_admission_fences_live_input_and_worker_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from oh_goon.api import dependencies
+    from oh_goon.api.app import create_app
+    from oh_goon.application import ApplicationRuntime
+    from oh_goon.core.errors import (
+        ExecutionBusy,
+        FleetPlanInvalid,
+        FleetPlanSourceStale,
+        JournalConflict,
+        RunNotFound,
+    )
+    from oh_goon.core.models.target import FleetPlanTarget
+    from oh_goon.runtime.execution.run_supervisor import RunExecutionSupervisor, RunWorkerLaunch
+    from oh_goon.services.fleet_plan_resolver import FleetPlanResolver
+    from oh_goon.services.fleet_plans import generate_execution_lock
+    from oh_goon.services.run_configuration import (
+        capture_run_configuration_source,
+        load_run_configuration,
+    )
+    from tests.integration.api.client import authenticated_api_client
+
+    source, selection = _plain_subject(tmp_path)
+    for key, value in _cli_environment(tmp_path).items():
+        if key.startswith(("OH_GOON_", "XDG_", "UV_")):
+            monkeypatch.setenv(key, value)
+    resolver = FleetPlanResolver()
+    snapshot = load_run_configuration(selection)
+    selected, graph = capture_run_configuration_source(snapshot, (), resolver, acquire=True)
+    generate_execution_lock(
+        resolver,
+        selected.plan_path,
+        extensions_path=None,
+        inputs={},
+        output=snapshot.lock_path,
+        caller_input_file=snapshot.authority(),
+        external_artifacts=snapshot.external_artifacts(),
+        source_graph=graph,
+    )
+    runtime = ApplicationRuntime.build(standard_local=True)
+    original_submit = RunExecutionSupervisor.submit
+    admitted, release = Event(), Event()
+    submitted: list[str] = []
+
+    def hold(owner: RunExecutionSupervisor, fleet_run_id: str, launch: RunWorkerLaunch) -> None:
+        submitted.append(fleet_run_id)
+        admitted.set()
+        assert release.wait(30)
+        # Both processes have the same sealed handoff. Hold the winner between
+        # its atomic claim and bootstrap until the second claim is refused.
+        claimant = """
+import socket, sys
+from oh_goon._application_worker import _restore_handoff, execute_handoff
+from oh_goon.core.errors import OwnershipLost
+from oh_goon.runtime.database import LocalDatabase
+from oh_goon.runtime.execution import ExecutionCoordinator, ExecutionTicket
+
+header, descriptor, role = sys.argv[1:]
+with socket.socket(fileno=int(descriptor)) as barrier:
+    barrier.settimeout(30)
+    if role == 'replay':
+        handoff = _restore_handoff(header)
+        worker = ExecutionCoordinator(LocalDatabase.open_worker(handoff.database))
+        ticket = ExecutionTicket.from_worker_handoff(handoff.ticket)
+        assert barrier.recv(1) == b'C'
+        try:
+            worker.claim_fleet_worker(ticket)
+        except OwnershipLost:
+            barrier.sendall(b'R')
+        else:
+            raise AssertionError('duplicate worker claimed the application')
+    else:
+        original = ExecutionCoordinator.claim_fleet_worker
+        def claim(self, ticket):
+            claimed = original(self, ticket)
+            barrier.sendall(b'C')
+            assert barrier.recv(1) == b'R'
+            return claimed
+        ExecutionCoordinator.claim_fleet_worker = claim
+        raise SystemExit(execute_handoff(header))
+"""
+        argv = (launch.argv[0], "-I", "-c", claimant, launch.argv[-1])
+        winner, replay = socket.socketpair()
+        with (
+            winner,
+            replay,
+            subprocess.Popen(
+                (*argv, str(replay.fileno()), "replay"),
+                cwd=launch.cwd,
+                env=launch.environment,
+                pass_fds=(*launch.pass_fds, replay.fileno()),
+            ) as contender,
+        ):
+            original_submit(
+                owner,
+                fleet_run_id,
+                replace(
+                    launch,
+                    argv=(*argv, str(winner.fileno()), "winner"),
+                    pass_fds=(*launch.pass_fds, winner.fileno()),
+                ),
+            )
+            assert contender.wait(timeout=45) == 0
+
+    def run(run_id: str):
+        return runtime.plans.run(
+            selected.plan_path,
+            fleet_run_id=run_id,
+            source_graph=graph,
+            caller_input_file=snapshot.authority(),
+            external_artifacts=snapshot.external_artifacts(),
+            lock_path=snapshot.lock_path,
+        )
+
+    monkeypatch.setattr(RunExecutionSupervisor, "submit", hold)
+    try:
+        script = source / "check.sh"
+        original = script.read_bytes()
+        script.write_bytes(b"exit 9\n")
+        with pytest.raises(FleetPlanSourceStale):
+            run("edited")
+        script.write_bytes(original)
+        original_lock = snapshot.lock_path.read_bytes()
+        snapshot.lock_path.write_bytes(b"{}\n")
+        with pytest.raises(FleetPlanInvalid):
+            run("unlocked")
+        snapshot.lock_path.write_bytes(original_lock)
+        source.rename(tmp_path / "prior")
+        shutil.copytree(tmp_path / "prior", source)
+        with pytest.raises(FleetPlanSourceStale):
+            run("replaced")
+        for rejected in ("edited", "replaced", "unlocked"):
+            with pytest.raises(RunNotFound):
+                runtime.runs.get(rejected)
+        assert not submitted
+
+        # A fresh capture of the exact locked bytes can select the new instance.
+        selected, graph = capture_run_configuration_source(snapshot, (), resolver)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(run, "original")
+            first.add_done_callback(lambda _: admitted.set())
+            try:
+                assert admitted.wait(30)
+                if first.done():
+                    first.result()
+                    pytest.fail("Run returned before worker submission")
+                with pytest.raises(ExecutionBusy):
+                    run("competitor")
+                with pytest.raises(RunNotFound):
+                    runtime.runs.get("competitor")
+                script.write_bytes(b"exit 13\n")
+            finally:
+                release.set()
+            state = first.result(timeout=30)
+        result = runtime.runs.wait_for_terminal(state.fleet_run_id, timeout=60)
+        assert result.outcome.value == "SUCCESS"
+        assert result.run.targets == () and len(result.operations) == 1
+        assert (
+            result.operations[0].provenance.before is result.operations[0].provenance.after is None
+        )
+        assert isinstance(result.run.target, FleetPlanTarget)
+        assert not result.rerun_supported
+        assert result.game_tape.application is not None
+        subject = result.game_tape.application.subject
+        app = create_app(local_access_token="application-subject-test")
+        app.dependency_overrides[dependencies.fleet_run_control_plane] = lambda: runtime.runs
+        with closing(authenticated_api_client(app)) as client:
+            response = client.get("/api/fleet/runs/original")
+            assert response.status_code == 200
+            detail = response.json()
+            assert detail["run"]["targets"] == [] and detail["run"]["progress"]["total"] == 1
+            assert detail["game_tape"]["application"]["subject"] == subject.model_dump(mode="json")
+            assert detail["game_tape"]["summary"]["executed_steps"] == 1
+            assert detail["operations"][0]["repository"] == subject.model_dump(mode="json")
+            assert not detail["rerun_supported"]
+        (delivery,) = result.run.target.project_deliveries
+        assert delivery.owner_id == subject.subject_id
+        foreign = delivery.model_copy(update={"owner_application_id": "application-" + "0" * 64})
+        with pytest.raises(ValueError, match="Application subject"):
+            result.run.target.model_copy(
+                update={"project_deliveries": (foreign,)}
+            ).require_execution_identity()
+        assert run("original") == result.run
+        script.write_bytes(original)
+        source.rename(tmp_path / "new-prior")
+        shutil.copytree(tmp_path / "new-prior", source)
+        selected, graph = capture_run_configuration_source(snapshot, (), resolver)
+        with pytest.raises(JournalConflict):
+            run("original")
+        assert submitted == ["original"]
+    finally:
+        release.set()
+        runtime.shutdown()
 
 
 @pytest.mark.daily

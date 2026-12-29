@@ -17,7 +17,7 @@ from oh_goon.core.models.fleet_plan_step_primitives import (
 )
 from oh_goon.core.models.game_tape import GameTapeEvent
 from oh_goon.core.models.operation import FleetPlanOperationEvidence, OperationReport
-from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.repository import FleetSubject
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_events import (
     RepositoryCompletedEvent,
@@ -78,14 +78,14 @@ def project_execution_ledger(detail: FleetRunDetail) -> tuple[GameTapeEvent, ...
     pending = lifecycle_events(detail)
     target = detail.run.target
     if isinstance(target, FleetPlanTarget):
-        reports = {report.repository.repository_id: report for report in detail.operations}
-        for index, repository in enumerate(detail.run.targets):
+        reports = {report.repository.subject_id: report for report in detail.operations}
+        for index, repository in enumerate(detail.run.subjects):
             pending.extend(
                 _repository_events(
                     detail,
                     target,
                     repository,
-                    reports.get(repository.repository_id),
+                    reports.get(repository.subject_id),
                     index,
                 )
             )
@@ -99,11 +99,11 @@ def project_execution_ledger(detail: FleetRunDetail) -> tuple[GameTapeEvent, ...
 def _repository_events(
     detail: FleetRunDetail,
     target: FleetPlanTarget,
-    repository: RepositoryIdentity,
+    repository: FleetSubject,
     report: OperationReport | None,
     repository_index: int,
 ) -> list[_PendingEvent]:
-    execution_id = repository_execution_id(detail.run.fleet_run_id, repository.repository_id)
+    execution_id = repository_execution_id(detail.run.fleet_run_id, repository.subject_id)
     result = _plan_result(report)
     if report is None:
         return _not_run_repository_events(
@@ -163,7 +163,7 @@ def _repository_events(
 def _not_run_repository_events(
     detail: FleetRunDetail,
     target: FleetPlanTarget,
-    repository: RepositoryIdentity,
+    repository: FleetSubject,
     repository_index: int,
     execution_id: str,
 ) -> list[_PendingEvent]:
@@ -180,7 +180,7 @@ def _not_run_repository_events(
     observed_steps = {
         step_id
         for event in detail.lifecycle_events
-        if getattr(event, "repository_id", None) == repository.repository_id
+        if getattr(event, "repository_id", None) == repository.subject_id
         and isinstance(step_id := getattr(event, "step_id", None), str)
     }
     events = [
@@ -201,8 +201,7 @@ def _not_run_repository_events(
         if step.step_id not in observed_steps
     ]
     if any(
-        isinstance(event, RepositoryStartedEvent)
-        and event.repository_id == repository.repository_id
+        isinstance(event, RepositoryStartedEvent) and event.repository_id == repository.subject_id
         for event in detail.lifecycle_events
     ):
         return events
@@ -224,7 +223,7 @@ def _not_run_repository_events(
 
 def _step_events(
     detail: FleetRunDetail,
-    repository: RepositoryIdentity,
+    repository: FleetSubject,
     repository_index: int,
     repository_execution_id: str,
     step_id: str,
@@ -266,7 +265,7 @@ def _step_events(
 
 def _executed_step_events(
     detail: FleetRunDetail,
-    repository: RepositoryIdentity,
+    repository: FleetSubject,
     repository_index: int,
     repository_execution_id: str,
     step_id: str,
@@ -365,7 +364,7 @@ def _materialize(fleet_run_id: str, event: _PendingEvent, sequence: int) -> Game
     repository = event.repository
     step_id = event.step_id
     step_identity = (
-        step_execution_id(fleet_run_id, repository.repository_id, step_id)
+        step_execution_id(fleet_run_id, repository.subject_id, step_id)
         if repository is not None and step_id is not None
         else None
     )
@@ -386,7 +385,7 @@ def _materialize(fleet_run_id: str, event: _PendingEvent, sequence: int) -> Game
         occurred_at=event.occurred_at,
         status=event.status,
         repository_execution_id=event.repository_execution_id,
-        repository_id=repository.repository_id if repository is not None else None,
+        repository_id=repository.subject_id if repository is not None else None,
         repository_name=repository.name if repository is not None else None,
         step_execution_id=step_identity,
         step_id=step_id,

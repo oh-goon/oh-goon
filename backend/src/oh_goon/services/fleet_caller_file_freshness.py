@@ -12,8 +12,46 @@ from pathlib import Path
 
 from oh_goon.core.errors import RunConfigurationInvalid
 from oh_goon.core.models.caller_input_file import CallerInputFileIdentity
+from oh_goon.core.models.target import FleetPlanTarget
 
 _MAX_BYTES = 65536
+
+
+def require_application_fresh(target: FleetPlanTarget) -> None:
+    """Last live source check. A claimed worker consumes only the admitted delivery."""
+    from oh_goon.core.errors import FleetPlanSourceStale
+    from oh_goon.core.execution_lock_identity import build_execution_lock, verify_execution_lock
+    from oh_goon.core.models.git_sources import LocalApplicationSource
+    from oh_goon.core.models.target import application_project
+    from oh_goon.core.product_identity import repository_subject_instance_id
+    from oh_goon.integrations.python_goon_projects import python_goon_generated_paths
+    from oh_goon.integrations.source_snapshot import source_snapshot_identity
+    from oh_goon.services.execution_lock_persistence import LOCK_FILE_NAME, load_execution_lock
+
+    subject = target.application
+    caller = target.caller_input_file
+    if subject is None or caller is None:
+        raise FleetPlanSourceStale("Application admission lacks caller authority")
+    project = application_project(target.plan)
+    if isinstance(project.application, LocalApplicationSource):
+        root = Path(project.application.path)
+        if repository_subject_instance_id(root) != subject.local_instance_id:
+            raise FleetPlanSourceStale("The captured application directory was replaced")
+        current = source_snapshot_identity(
+            root, exclude_paths=python_goon_generated_paths(target.plan), reject_dotenv_state=True
+        )
+        if (
+            current.sha256 != project.content_sha256
+            or current.entry_count != project.entry_count
+            or current.byte_count != project.byte_count
+            or repository_subject_instance_id(root) != subject.local_instance_id
+        ):
+            raise FleetPlanSourceStale("Application source changed before admission")
+    verify_execution_lock(
+        build_execution_lock(target.plan, external_identities=target.lock_artifacts),
+        load_execution_lock(caller.caller_root / LOCK_FILE_NAME),
+    )
+    require_caller_file_fresh(caller)
 
 
 def locate_caller_file(path: Path, *, root: Path) -> tuple[Path, str]:

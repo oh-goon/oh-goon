@@ -1,13 +1,16 @@
+import type { TFunction } from "i18next";
+
 import type { FleetRunHistoryItem } from "@generated/models";
 
 export function formatRunDate(value: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 }
 
-export function runTargetDisplay(item: FleetRunHistoryItem, repositoryCountLabel: string): string {
+export function runTargetDisplay(item: FleetRunHistoryItem, t: TFunction): string {
+  if (item.run.repository_scope.kind === "APPLICATION") return t("history.application");
   return item.run.targets.length === 1 && item.run.targets[0]
     ? item.run.targets[0].name
-    : repositoryCountLabel;
+    : t("history.repositoryCount", { count: item.run.targets.length });
 }
 
 export function runRecordedDurationMs(item: FleetRunHistoryItem): number | null {

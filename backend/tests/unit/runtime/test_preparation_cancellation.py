@@ -137,8 +137,9 @@ def test_repository_preparation_uses_bounded_callback_only_for_hot_prepare_loop(
     execution._attempts = object()  # type: ignore[attr-defined]
     execution._effect_fence = fence  # type: ignore[attr-defined]
 
-    prepared = execution._prepare(request, session=session)
+    prepared, bound = execution._prepare(request, session=session)
     try:
+        assert bound == request.attempt
         assert executor.request is not None
         assert executor.request.cancel_requested is bounded
         # The exact callback stays owned by the execution request; preparation owns resources only.

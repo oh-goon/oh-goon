@@ -29,6 +29,7 @@ from oh_goon.core.models.effect_origin import (
 )
 from oh_goon.core.models.provenance import RepositoryStateFingerprint
 from oh_goon.core.models.reconciliation import RepositoryReconciliation
+from oh_goon.core.models.repository import ApplicationSubject
 from oh_goon.core.models.target import OperationTarget
 from oh_goon.core.product_identity import repository_id, validate_repository_attempt_operation_id
 from oh_goon.core.time import utc_now
@@ -96,18 +97,22 @@ class RepositoryEffectAttemptStore:
     def begin_fleet_in(
         self,
         connection: sqlite3.Connection,
-        repository: Path,
+        repository: Path | ApplicationSubject,
         capability: CapabilitySnapshot,
         *,
         fleet_run_id: str,
         operation_id: str,
         target: OperationTarget | None,
-        baseline: RepositoryStateFingerprint,
+        baseline: RepositoryStateFingerprint | None,
         effect_boundary: EffectBoundaryKind,
     ) -> ClaimedRepositoryEffectAttempt:
         try:
             validate_repository_attempt_operation_id(
-                fleet_run_id, repository_id(repository), operation_id
+                fleet_run_id,
+                repository.subject_id
+                if isinstance(repository, ApplicationSubject)
+                else repository_id(repository),
+                operation_id,
             )
         except ValueError as exc:
             raise StateConflict(str(exc)) from exc
@@ -253,12 +258,12 @@ class RepositoryEffectAttemptStore:
 
 def _begin_attempt_in(
     connection: sqlite3.Connection,
-    repository: Path,
+    repository: Path | ApplicationSubject,
     capability: CapabilitySnapshot,
     *,
     origin: RepositoryEffectOrigin,
     target: OperationTarget | None,
-    baseline: RepositoryStateFingerprint,
+    baseline: RepositoryStateFingerprint | None,
     effect_boundary: EffectBoundaryKind,
     operation_id: str | None,
 ) -> ClaimedRepositoryEffectAttempt:

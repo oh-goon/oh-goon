@@ -34,8 +34,8 @@ export function OperationResultCard({ report, trustReceipt = null }: OperationRe
     <article className="operation-result-card">
       <div className="operation-result-heading">
         <div>
-          <strong>{report.repository.name}</strong>
-          <small>{report.repository.path}</small>
+          <strong>{"repository_id" in report.repository ? report.repository.name : t("history.application")}</strong>
+          <small>{"path" in report.repository ? report.repository.path : report.repository.execution_digest}</small>
         </div>
         <StatusBadge
           label={t(verdictKey(verdict))}

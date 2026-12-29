@@ -53,7 +53,7 @@ class CapabilityExecutionRequest:
             raise ValueError("Repository/Plan admission evidence is only valid for Fleet plans")
         if (
             self.repository_admission is not None
-            and self.repository_admission.repository_id != self.attempt.repository.repository_id
+            and self.repository_admission.repository_id != self.attempt.repository.subject_id
         ):
             raise ValueError(
                 "Repository/Plan admission evidence must match the execution repository"

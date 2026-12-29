@@ -1693,23 +1693,40 @@ def test_selected_proof_prepares_the_original_native_python_build_environment(
     assert execution[execution.index("--workers") + 1] == "4"
 
 
-@pytest.fixture
-def candidate_checkout(tmp_path: Path) -> tuple[Path, str, str]:
+def _candidate_git(checkout: Path, *arguments: str) -> str:
     git = shutil.which("git", path=os.defpath)
     assert git is not None
+    return subprocess.run(
+        [git, "-C", str(checkout), *arguments],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    ).stdout.strip()
+
+
+def _commit_candidate(checkout: Path) -> str:
+    _candidate_git(checkout, "add", ".")
+    _candidate_git(
+        checkout,
+        "-c",
+        "user.name=Verifier",
+        "-c",
+        "user.email=verifier@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "source fixture",
+    )
+    return _candidate_git(checkout, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def candidate_checkout(tmp_path: Path) -> tuple[Path, str, str]:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-
-    def native_git(*arguments: str) -> str:
-        return subprocess.run(
-            [git, "-C", str(checkout), *arguments],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        ).stdout.strip()
-
-    native_git("init", "-q")
+    _candidate_git(checkout, "init", "-q")
     readme = checkout / "README.md"
     for index, text in enumerate(("Original source.\n", "Candidate source.\n")):
         readme.write_text(text, encoding="utf-8")
@@ -1717,20 +1734,8 @@ def candidate_checkout(tmp_path: Path) -> tuple[Path, str, str]:
             (checkout / "generated").mkdir()
             (checkout / "generated/contract.ts").touch()
             (checkout / "name with a space.py").touch()
-        native_git("add", ".")
-        native_git(
-            "-c",
-            "user.name=Verifier",
-            "-c",
-            "user.email=verifier@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            "source fixture",
-        )
-    base = native_git("rev-parse", "HEAD^")
-    candidate = native_git("rev-parse", "HEAD")
+        candidate = _commit_candidate(checkout)
+    base = _candidate_git(checkout, "rev-parse", "HEAD^")
     return checkout, base, candidate
 
 
@@ -2214,3 +2219,13 @@ def test_hosted_scope_uses_git_before_selection_and_refuses_unknown_sources(
     route("selected", 2)
     route("fast", 1)
     route(None, 1, "f" * 40)
+
+    # One counted file already exists alongside Markdown and generated output.
+    configured = int(workflow["env"]["FAST_SUITE_MIN_PATHS"])
+    for index in range(1, 63):
+        (root / f"source-{index}.py").touch()
+    candidate = _commit_candidate(root)
+    route("selected", configured)
+    (root / "last.py").touch()
+    candidate = _commit_candidate(root)
+    route("fast", configured)

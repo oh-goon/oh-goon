@@ -28,7 +28,7 @@ from oh_goon.core.models.game_tape_observability import GameTapeObservabilityRec
 from oh_goon.core.models.game_tape_pi_session import GameTapePiSessionEvidence
 from oh_goon.core.models.game_tape_team import GameTapeTeamComposition
 from oh_goon.core.models.provenance import MAX_SOURCE_LOCATION_LENGTH
-from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.repository import ApplicationSubject, RepositoryIdentity
 from oh_goon.core.models.run_admission import FleetExecutionAdmission
 from oh_goon.core.models.run_launch import (
     ApplicationLaunchReceipt,
@@ -330,9 +330,7 @@ class GameTapeRuntimeProgress(ImmutableModel):
     termination_reason: str | None = Field(default=None, min_length=1)
 
 
-class GameTapeRepositoryExecution(ImmutableModel):
-    repository_execution_id: str = Field(min_length=1)
-    repository: RepositoryIdentity
+class _GameTapeExecution(ImmutableModel):
     status: GameTapeStatus
     operation_id: str | None = Field(default=None, min_length=1)
     started_at: AwareDatetime | None = None
@@ -370,6 +368,27 @@ class GameTapeRepositoryExecution(ImmutableModel):
 
     shard_lineage: tuple[GameTapeShardLineage, ...] = Field(default_factory=tuple)
     verification_execution: GameTapeVerificationExecutionBoundary | None = None
+
+
+class GameTapeRepositoryExecution(_GameTapeExecution):
+    repository_execution_id: str = Field(min_length=1)
+    repository: RepositoryIdentity
+
+    @property
+    def subject(self) -> RepositoryIdentity:
+        return self.repository
+
+    @property
+    def execution_id(self) -> str:
+        return self.repository_execution_id
+
+
+class GameTapeApplicationExecution(_GameTapeExecution):
+    execution_id: str = Field(min_length=1)
+    subject: ApplicationSubject
+
+
+GameTapeSubjectExecution = GameTapeRepositoryExecution | GameTapeApplicationExecution
 
 
 class GameTapeRequirementFact(ImmutableModel):
@@ -429,6 +448,7 @@ class GameTapeWhyNotDiagnostic(ImmutableModel):
 
 class GameTapeSummary(ImmutableModel):
     repositories: int = Field(ge=0)
+    applications: int = Field(default=0, ge=0, le=1, exclude_if=lambda value: value == 0)
     passed: int = Field(ge=0)
     failed: int = Field(ge=0)
     attention_required: int = Field(ge=0)
@@ -621,7 +641,14 @@ class GameTape(ImmutableModel):
 
     play_by_play: tuple[GameTapeEvent, ...] = Field(default_factory=tuple)
     repositories: tuple[GameTapeRepositoryExecution, ...]
+    application: GameTapeApplicationExecution | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     artifact_observation: GameTapeArtifactObservation | None = None
+
+    @property
+    def executions(self) -> tuple[GameTapeSubjectExecution, ...]:
+        return (self.application,) if self.application is not None else self.repositories
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -629,7 +656,7 @@ class GameTape(ImmutableModel):
         """Derive bounded run/repository/step counts from the repositories already owned by the tape."""
         from oh_goon.core.game_tape_run_facts import project_summary
 
-        return project_summary(self.repositories)
+        return project_summary(self.executions)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -671,6 +698,10 @@ class GameTape(ImmutableModel):
 
     @model_validator(mode="after")
     def validate_issue_focus_counts(self) -> GameTape:
+        if self.application is not None and (
+            self.repositories or self.application.subject.fleet_run_id != self.fleet_run_id
+        ):
+            raise ValueError("An application execution belongs only to its original Run")
         if self.issue_count < len(self.issue_focus):
             raise ValueError("Game Tape issue count cannot be smaller than visible focus")
         if self.hidden_issue_count > 0 and len(self.issue_focus) != 5:

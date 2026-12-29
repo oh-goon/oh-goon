@@ -32,7 +32,7 @@ from oh_goon.core.game_tape_pi_session import fleet_run_event_readback, private_
 from oh_goon.core.models.agent_review import AgentReviewRecord
 from oh_goon.core.models.fleet_observation import AgentReviewObservation
 from oh_goon.core.models.fleet_plan_evidence import CompletedPlanStepExecution
-from oh_goon.core.models.game_tape import GameTape
+from oh_goon.core.models.game_tape import GameTape, GameTapeApplicationExecution
 from oh_goon.core.models.game_tape_live_output import GameTapeLiveOutputBatch
 from oh_goon.core.models.game_tape_pi_session import GameTapePiSessionEvidence
 from oh_goon.core.models.operation import FleetPlanOperationEvidence
@@ -82,7 +82,7 @@ def _public_agent_reviews(
                 if isinstance(observation, AgentReviewObservation) and isinstance(
                     observation.record, AgentReviewRecord
                 ):
-                    yield operation.repository, step.step_id, observation.record
+                    yield operation.registered_repository, step.step_id, observation.record
 
 
 def print_agent_review_results(detail: FleetRunDetail) -> bool:
@@ -234,8 +234,11 @@ def _print_artifact_observation(tape: GameTape) -> None:
                         "runs",
                         "export-artifact",
                         snapshot.fleet_run_id,
-                        "--repository-id",
-                        item.repository_id,
+                        *(
+                            ("--repository-id", item.repository_id)
+                            if tape.application is None
+                            else ()
+                        ),
                         "--step",
                         item.step_id,
                         "--path",
@@ -262,7 +265,7 @@ def print_run_completion(detail: FleetRunDetail) -> None:
     failed = failed_run_steps(tape)
     for repository, step in islice(failed, 8):
         exit_code = f" (exit {step.exit_code})" if step.exit_code is not None else ""
-        print(f"Failed Step: {repository.repository.name}/{step.step_id}{exit_code}")
+        print(f"Failed Step: {repository.subject.name}/{step.step_id}{exit_code}")
         if step.reason is not None:
             print(f"  Recorded reason: {step.reason}")
     if next(failed, None) is not None:
@@ -278,8 +281,8 @@ def print_run_completion(detail: FleetRunDetail) -> None:
 
 def _print_completion_outputs(tape: GameTape, *, fleet_run_id: str) -> None:
     outputs = (
-        (repository.repository.name, step.step_id, output)
-        for repository in tape.repositories
+        (repository.subject.name, step.step_id, output)
+        for repository in tape.executions
         for step in repository.steps
         for output in step.outputs
     )
@@ -291,8 +294,8 @@ def _print_completion_outputs(tape: GameTape, *, fleet_run_id: str) -> None:
     if next(outputs, None) is not None:
         print("More output evidence is recorded; inspect outputs below.")
     artifacts = (
-        (repository.repository, step.step_id, artifact)
-        for repository in tape.repositories
+        (repository.subject, step.step_id, artifact)
+        for repository in tape.executions
         for step in repository.steps
         for artifact in step.artifacts
     )
@@ -310,8 +313,11 @@ def _print_completion_outputs(tape: GameTape, *, fleet_run_id: str) -> None:
                             "runs",
                             "export-artifact",
                             fleet_run_id,
-                            "--repository-id",
-                            repository.repository_id,
+                            *(
+                                ("--repository-id", repository.repository_id)
+                                if isinstance(repository, RepositoryIdentity)
+                                else ()
+                            ),
                             "--step",
                             step_id,
                             "--path",
@@ -356,12 +362,7 @@ def _status(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         print(f"Progress: {detail.run.progress.completed}/{detail.run.progress.total}")
         tape = getattr(detail, "game_tape", None)
         started_steps = (
-            [
-                step
-                for repo in tape.repositories
-                for step in repo.steps
-                if step.started_at is not None
-            ]
+            [step for repo in tape.executions for step in repo.steps if step.started_at is not None]
             if tape is not None
             else []
         )
@@ -781,8 +782,11 @@ def _tape(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             print(f"Failure: {tape.why_not.code} stage={tape.why_not.stage}")
             print(tape.why_not.message)
             print(f"Next action: {tape.why_not.safe_next_action}")
-        for repo in tape.repositories:
-            print(f"Repository: {repo.repository.name} ({repo.repository_execution_id})")
+        for repo in tape.executions:
+            if isinstance(repo, GameTapeApplicationExecution):
+                print(f"Application ({repo.execution_id})")
+            else:
+                print(f"Repository: {repo.repository.name} ({repo.repository_execution_id})")
             for step in repo.steps:
                 print(
                     f"  {step.order}: {step.step_id} [{step.status.value}] "
@@ -805,6 +809,15 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     if args.as_json:
         result = {
             "schema": "oh-goon.plan-run-steps/v1",
+            **(
+                {
+                    "application": tape.application.model_dump(
+                        mode="json", include={"execution_id", "subject", "status", "steps"}
+                    )
+                }
+                if tape.application is not None
+                else {}
+            ),
             "fleet_run_id": tape.fleet_run_id,
             "issue_focus": [focus.model_dump(mode="json") for focus in tape.issue_focus],
             "repositories": [
@@ -823,8 +836,11 @@ def _steps(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
 
         now = datetime.now(UTC)
         print(f"Fleet Run ID: {tape.fleet_run_id}")
-        for repo in tape.repositories:
-            print(f"Repository: {repo.repository.name} ({repo.repository_execution_id})")
+        for repo in tape.executions:
+            if isinstance(repo, GameTapeApplicationExecution):
+                print(f"Application ({repo.execution_id})")
+            else:
+                print(f"Repository: {repo.repository.name} ({repo.repository_execution_id})")
             for step in repo.steps:
                 line = (
                     f"  {step.order}: {step.step_id} [{step.status.value}] "
@@ -858,7 +874,8 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     # projection. Raw process output is transient and stays with runs logs.
     tape = _artifact_readback_detail(runtime, args).game_tape
     repositories: list[dict[str, Any]] = []
-    for repo in tape.repositories:
+    application: dict[str, Any] | None = None
+    for repo in tape.executions:
         steps: list[dict[str, Any]] = []
         for step in repo.steps:
             steps.append(
@@ -880,6 +897,13 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                     ),
                 }
             )
+        if isinstance(repo, GameTapeApplicationExecution):
+            application = {
+                "execution_id": repo.execution_id,
+                "subject": repo.subject.model_dump(mode="json"),
+                "steps": steps,
+            }
+            continue
         repositories.append(
             {
                 "repository_execution_id": repo.repository_execution_id,
@@ -889,6 +913,7 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         )
     result = {
         "schema": "oh-goon.plan-run-outputs/v1",
+        **({"application": application} if application is not None else {}),
         "fleet_run_id": tape.fleet_run_id,
         "repositories": repositories,
         **({"pi_session": tape.pi_session.model_dump(mode="json")} if tape.pi_session else {}),
@@ -903,10 +928,13 @@ def _outputs(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     else:
         print(f"Fleet Run ID: {tape.fleet_run_id}")
         print_pi_session_readback(tape.pi_session)
-        for repository_output in repositories:
-            print(
-                f"Repository: {repository_output['repository']['name']} ({repository_output['repository_execution_id']})"
-            )
+        for repository_output in [application] if application is not None else repositories:
+            if "subject" in repository_output:
+                print(f"Application ({repository_output['execution_id']})")
+            else:
+                print(
+                    f"Repository: {repository_output['repository']['name']} ({repository_output['repository_execution_id']})"
+                )
             for step_output in repository_output["steps"]:
                 print(
                     f"  {step_output['step_id']} ({step_output['step_execution_id']}): "

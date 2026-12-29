@@ -63,6 +63,7 @@ def prepare_git_source(
     cancel_requested: Callable[[], bool] | None = None,
     native_workspace: Path | None = None,
     allow_network: bool = True,
+    public_only: bool = False,
 ) -> Generator[tuple[Path, str], None, None]:
     """Fetch a selector only when authoring; locked use fetches the exact commit.
 
@@ -94,6 +95,20 @@ def prepare_git_source(
     )
     git = GitService(default_timeout_seconds=60, command_runner=native_command)
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if public_only:
+        # A public application selection grants no use of the caller's Git
+        # helpers, URL rewrites, authorization headers or home credentials.
+        environment = {
+            name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL") if name in os.environ
+        }
+        environment.update(
+            GIT_TERMINAL_PROMPT="0",
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            HOME=os.devnull,
+            XDG_CONFIG_HOME=os.devnull,
+            GIT_ALLOW_PROTOCOL="https:http:git",
+        )
     quiescent = True
 
     def run(

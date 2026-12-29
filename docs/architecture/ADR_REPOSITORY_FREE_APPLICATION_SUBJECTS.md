@@ -1,8 +1,8 @@
 # ADR — Run an independent application without a registered repository
 
-**Accepted · [#340](https://github.com/oh-goon/oh-goon/issues/340) · implementation pending.**
-The current CLI still requires a registered target. Ordinary CLI P0/P1 work
-can proceed independently.
+**Accepted · [#340](https://github.com/oh-goon/oh-goon/issues/340).**
+See [application authoring](../development/GOON_AUTHORING.md#running-without-a-registered-repository)
+for the manual CLI contract. Ordinary CLI P0/P1 work proceeds independently.
 
 ## Decision
 
@@ -11,14 +11,13 @@ manual Fleet Run**. The Atomic Goon still declares where its code comes from.
 The Run owns the execution workspace and retained references. The caller
 grants no effects on a League repository.
 
-Consider an operator who has a training project and a separate Plan. Today
-they must select a registered root even when the only result is a model.
-Once implemented, this design will let them run the captured trainer,
+Consider an operator who has a training project and a separate Plan. When
+the only result is a model, they can run the captured trainer,
 inspect the original Step and export the model without registering a directory.
 If the work needs to modify a checkout, the operator must still select that
 repository and satisfy its existing admission policy.
 
-## What ships today
+## Evidence at the time of the decision
 
 Baseline reviewed at [90f8004c](https://github.com/oh-goon/oh-goon/commit/90f8004ce764d9c57422578111a442209464725c).
 The [Python Goon ADR](ADR_PYTHON_GOON_PROJECTS.md#independent-application-binding)
@@ -34,7 +33,7 @@ registered filesystem root. Registration and subject identity still matter.
 | [#228](https://github.com/oh-goon/oh-goon/pull/228) · [live refresh][refresh] | An admitted Run keeps its Git commit during refresh. Equal output bytes can share storage while each producer retains a distinct reference. | The fixture uses a local Git origin and repository-owned references. A pinned remote without a registered target needs its own proof. |
 
 The gap extends beyond CLI validation. [`project_source_transport`][lifecycle]
-currently requires one delivery per repository ID and project digest. With
+required one delivery per repository ID and project digest at the baseline. With
 zero repositories that set is empty. The [executor][executor] still needs an
 owned delivery, and [export][retention] still needs a recorded owner. None of
 the merged journeys qualifies repository-free execution.
@@ -42,7 +41,7 @@ the merged journeys qualifies repository-free execution.
 ## Selection and compatibility
 
 Extend the v2 `run.yml` target choice with an explicit application variant.
-This is a **design example only**. The Plan still imports the Goon and the
+The Plan still imports the Goon and the
 Goon's existing `application` field is the sole source selector.
 
 ```yaml
@@ -59,7 +58,7 @@ policy across occurrences. Equal bytes from different origins do not satisfy
 that rule. Start with a local file Plan so a remote **application** and remote
 workflow authoring can be tested independently.
 
-| Selection | Current behavior | Approved first scope |
+| Selection | Baseline behavior | Approved first scope |
 | --- | --- | --- |
 | Local non-Git Python directory | Supported with a registered target | Allow a literal local application with native project metadata, lock and installed command. |
 | Pinned remote Git Python project | Git application source with a registered target | Allow a public origin, ref and contained project path with the exact commit pinned in `goon.lock`. Apply the same native Python requirements. No local target checkout or private authentication. |
@@ -155,9 +154,8 @@ disposable paths. Making repository identity optional would leave ownership
 ambiguous. A second runner or scheduler would split admission and recovery.
 
 The decision covers explicit selection, the three supported source types
-and Run ownership of effects and stored references. The registered-target
-rule remains in force until implementation. All repository-free execution
-and recovery journeys are **NOT_RUN**.
+and Run ownership of effects and stored references. Recovery qualification
+remains separate from admission and execution.
 
 ### [#339](https://github.com/oh-goon/oh-goon/issues/339) — implement admission and execution
 

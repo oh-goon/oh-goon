@@ -95,7 +95,7 @@ export function RunHistory({
                   onClick={() => onSelect(item.run.fleet_run_id)}
                 >
                   <span className="history-row-main">
-                    <strong>{runTargetDisplay(item, t("history.repositoryCount", { count: item.run.targets.length }))}</strong>
+                    <strong>{runTargetDisplay(item, t)}</strong>
                     <small>{t(actionKey(item.run.capability.action))} · {formatRunDate(item.run.accepted_at)}</small>
                     {lineage ? <small>{t(`history.lineage.${lineage.kind}`, { runId: lineage.parentRunId })}</small> : null}
                     {failure ? <small className="history-row-failure">{failure}</small> : null}
@@ -138,7 +138,7 @@ export function RunHistory({
 function RunSummaryGrid({ items, onSelect }: { items: readonly FleetRunHistoryItem[]; onSelect(runId: string): void }) {
   const { t } = useTranslation();
   return <div className="table-shell" style={{ overflowX: "auto" }}><table style={{ minWidth: "760px" }}>
-    <thead><tr><th scope="col">{t("history.runGrid.metric")}</th>{items.map((item) => <th scope="col" key={item.run.fleet_run_id}><button className="text-button" type="button" onClick={() => onSelect(item.run.fleet_run_id)}>{runTargetDisplay(item, t("history.repositoryCount", { count: item.run.targets.length }))}</button><small>{formatRunDate(item.run.accepted_at)}</small></th>)}</tr></thead>
+    <thead><tr><th scope="col">{t("history.runGrid.metric")}</th>{items.map((item) => <th scope="col" key={item.run.fleet_run_id}><button className="text-button" type="button" onClick={() => onSelect(item.run.fleet_run_id)}>{runTargetDisplay(item, t)}</button><small>{formatRunDate(item.run.accepted_at)}</small></th>)}</tr></thead>
     <tbody>
       <tr><th scope="row">{t("history.runGrid.source")}</th>{items.map((item) => { const lineage = runLineage(item.execution); return <td key={item.run.fleet_run_id}>{t(`history.sources.${item.run.source ?? "MANUAL"}`)}{lineage ? <small>{t(`history.lineage.${lineage.kind}`, { runId: lineage.parentRunId })}</small> : null}</td>; })}</tr>
       <tr><th scope="row">{t("history.runGrid.outcome")}</th>{items.map((item) => <td key={item.run.fleet_run_id}><StatusBadge label={t(outcomeKey(item.outcome))} tone={outcomeTone(item.outcome)} /></td>)}</tr>

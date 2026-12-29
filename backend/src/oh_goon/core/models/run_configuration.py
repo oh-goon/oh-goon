@@ -68,6 +68,9 @@ RunSourceSelection = Annotated[
 
 
 class RunTargetSelection(_SelectionModel):
+    kind: Literal["application"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     repository: _RepositoryPath | None = Field(default=None, exclude_if=lambda value: value is None)
     repositories: tuple[_RepositoryPath, ...] | None = Field(
         default=None, min_length=2, exclude_if=lambda value: value is None
@@ -76,11 +79,11 @@ class RunTargetSelection(_SelectionModel):
         default=None, exclude_if=lambda value: value is None
     )
 
-    @field_validator("repository", "repositories", mode="before")
+    @field_validator("repository", "repositories", "kind", mode="before")
     @classmethod
     def selected_value_cannot_be_null(cls, value: object) -> object:
         if value is None:
-            raise ValueError("A selected repository field cannot be null")
+            raise ValueError("A selected target field cannot be null")
         return value
 
     @field_validator("repositories", mode="before")
@@ -90,6 +93,10 @@ class RunTargetSelection(_SelectionModel):
 
     @model_validator(mode="after")
     def validate_selection(self) -> RunTargetSelection:
+        if self.kind == "application":
+            if self.model_fields_set != {"kind"}:
+                raise ValueError("An application cannot select a repository")
+            return self
         if (self.repository is None) == (self.repositories is None):
             raise ValueError("target requires exactly one of repository or repositories")
         if self.reviewed_source is not None and self.repository is None:
@@ -102,6 +109,8 @@ class RunTargetSelection(_SelectionModel):
         return self
 
     def selected_paths(self) -> tuple[str, ...]:
+        if self.kind == "application":
+            return ()
         if self.repository is not None:
             return (self.repository,)
         assert self.repositories is not None
@@ -208,6 +217,12 @@ class RunConfiguration(_SelectionModel):
 
     @model_validator(mode="after")
     def validate_groups(self) -> RunConfiguration:
+        if self.target.kind == "application" and (
+            not isinstance(self.source, FilePlanSelection)
+            or self.agent is not None
+            or self.repair is not None
+        ):
+            raise ValueError("An application requires a file Plan without Agent or repair work")
         inputs = self.caller_inputs()
         if self.repair is not None and self.agent is None:
             raise ValueError("repair requires an explicit agent selection")

@@ -24,7 +24,7 @@ export function RunReviewPicker({ items, selectedRunId, onSelect, onOpenHistory 
       <select value={selectedRunId ?? ""} onChange={(event) => { if (event.target.value) onSelect(event.target.value); }}>
         <option value="" disabled>{t("history.reviewPicker.chooseRun")}</option>
         {items.map((item) => {
-          const target = runTargetDisplay(item, t("history.repositoryCount", { count: item.run.targets.length }));
+          const target = runTargetDisplay(item, t);
           return <option key={item.run.fleet_run_id} value={item.run.fleet_run_id}>
             {target} · {t(outcomeKey(item.outcome))} · {t(actionKey(item.run.capability.action))} · {formatRunDate(item.run.accepted_at)}
           </option>;

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import TypedDict
 
 from oh_goon.core.capability_model import ResolvedCapabilityIntent
 from oh_goon.core.models.capability import CapabilitySnapshot
 from oh_goon.core.models.fleet_plan_evidence import PlanIsolationBackendEvidence
-from oh_goon.core.models.repository import IncludedRepositoryCatalogEntry
+from oh_goon.core.models.repository import ApplicationSubject, IncludedRepositoryCatalogEntry
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_admission import PlanRepositoryAdmissionEvidence
 from oh_goon.core.ports.local_lace_intent import LocalLaceIntentReservation
@@ -32,7 +32,7 @@ def _execute_target(
     effects: RepositoryEffectExecution,
     intent: ResolvedCapabilityIntent,
     capability: CapabilitySnapshot,
-    entry: IncludedRepositoryCatalogEntry,
+    entry: IncludedRepositoryCatalogEntry | ApplicationSubject,
     session: ExecutionSession,
     isolation_backend: PlanIsolationBackendEvidence | None,
     repository_admission: PlanRepositoryAdmissionEvidence | None,
@@ -50,14 +50,17 @@ def _execute_target(
         kwargs["local_lace_intent_for"] = local_lace_intent_for
     if admitted_run is not None:
         kwargs["admitted_run"] = admitted_run
-    _emit_activity(activity, f"Repository target worker entered for {entry.repository.path.name}")
+    kind, label = (
+        ("Application", entry.fleet_run_id)
+        if isinstance(entry, ApplicationSubject)
+        else ("Repository", entry.repository.path.name)
+    )
+    _emit_activity(activity, f"{kind} target worker entered for {label}")
     # Parallel target workers run on distinct threads. Give each thread one admitted
     # native SQLite handle while preserving transaction-scoped authority. Sequential
     # execution nests into the Fleet worker's existing connection scope.
     with session.execution_connection_scope():
-        _emit_activity(
-            activity, f"Repository execution authority ready for {entry.repository.path.name}"
-        )
+        _emit_activity(activity, f"{kind} execution authority ready for {label}")
         effects.execute_fleet_target(
             intent,
             capability,
@@ -79,7 +82,7 @@ class FleetTargetScheduler:
         self,
         intent: ResolvedCapabilityIntent,
         capability: CapabilitySnapshot,
-        targets: list[IncludedRepositoryCatalogEntry],
+        targets: Sequence[IncludedRepositoryCatalogEntry | ApplicationSubject],
         session: ExecutionSession,
         *,
         parallel_safe: bool,
@@ -93,7 +96,7 @@ class FleetTargetScheduler:
     ) -> None:
         admitted_by_repository = {item.repository_id: item for item in repository_admissions}
 
-        def execute_target(entry: IncludedRepositoryCatalogEntry) -> None:
+        def execute_target(entry: IncludedRepositoryCatalogEntry | ApplicationSubject) -> None:
             _execute_target(
                 self._effects,
                 intent,
@@ -101,7 +104,9 @@ class FleetTargetScheduler:
                 entry,
                 session,
                 isolation_backend,
-                admitted_by_repository.get(entry.repository.repository_id),
+                None
+                if isinstance(entry, ApplicationSubject)
+                else admitted_by_repository.get(entry.repository.repository_id),
                 validate_authority_in,
                 activity,
                 local_lace_intent_for,

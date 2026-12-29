@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { FleetRunDetail, FleetSummary, OperationReport } from "@generated/models";
+import type { FleetRunDetail, FleetSummary } from "@generated/models";
 import { useApiClient } from "@/app/ApiClientProvider";
 import { DownloadButton } from "@/components/common/DownloadButton";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { fleetRunFailure, fleetRunFinishedAt, fleetRunStartedAt } from "@/domain/fleet/runLifecycle";
+import { fleetRunFailure, fleetRunFinishedAt, fleetRunStartedAt, operationsByRepository } from "@/domain/fleet/runLifecycle";
 import { OperationResultCard } from "@/features/history/components/OperationResultCard";
 import { gameTapeRecoveryAction } from "@/features/game-tape/GameTapeFeature";
 import { runLineage } from "@/domain/presentation/runProvenance";
@@ -34,15 +34,11 @@ function formatDate(value: string | null | undefined): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 }
 
-function operationByRepository(detail: FleetRunDetail): Map<string, OperationReport> {
-  return new Map((detail.operations ?? []).map((report) => [report.repository.repository_id, report]));
-}
-
 export function RunDetail({ detail, summary, actionsDisabled, onRunAgain, onReadmit, onOpenRecovery }: RunDetailProps) {
   const { t } = useTranslation();
   const client = useApiClient();
   const { run } = detail;
-  const operations = operationByRepository(detail);
+  const operations = operationsByRepository(detail.operations);
   const trustReceipts = new Map(detail.plan_trust_receipts.map((item) => [item.repository_id, item.receipt]));
   const included = summary?.included ?? 0;
   const action = run.capability.action;
@@ -140,6 +136,9 @@ export function RunDetail({ detail, summary, actionsDisabled, onRunAgain, onRead
         <button className="button button--secondary button--small" type="button" disabled={safeTargetPage >= targetPageCount - 1} onClick={() => setTargetPage((current) => Math.min(targetPageCount - 1, current + 1))}>{t("common.next")}</button>
       </nav> : null}
       <div className="run-target-results">
+        {(detail.operations ?? []).map((report) => "repository_id" in report.repository ? null :
+          <OperationResultCard key={report.provenance.operation_id} report={report} />
+        )}
         {targetItems.map((target) => {
           const report = operations.get(target.repository_id);
           return report ? (

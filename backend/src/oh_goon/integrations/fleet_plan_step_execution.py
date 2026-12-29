@@ -121,6 +121,10 @@ from oh_goon.integrations.content_snapshot import SnapshotIdentity, copy_frozen_
 from oh_goon.integrations.executable_materialization_authority import (
     verify_step_executable_materialization,
 )
+from oh_goon.integrations.fleet_plan_attempt_evidence import (
+    ApplicationWorkspaceObservation,
+    StepObservation,
+)
 from oh_goon.integrations.fleet_plan_dependency_observation import execute_dependency_inventory
 from oh_goon.integrations.fleet_plan_environment import (
     direct_plan_environment,
@@ -297,11 +301,17 @@ class StepRuntime:
     workspace_materialization: ExecutionMaterialization | None = None
     workspace_directory_fd: int | None = None
     require_candidate_current: Callable[[], None] | None = None
+    observe_application: Callable[[Path], ApplicationWorkspaceObservation] | None = None
     candidate_verifier: ParallelCandidateVerifier | None = None
     candidate_baseline: SnapshotIdentity | None = None
     project_sources: Mapping[str, Path] = field(default_factory=dict)
     project_workspaces: Mapping[str, Path] = field(default_factory=dict)
     on_unsettled_run_process: Callable[[], None] | None = None
+
+    def observe_workspace(self, workspace: Path) -> StepObservation:
+        if self.observe_application is not None:
+            return self.observe_application(workspace)
+        return self.git.observe(workspace, self.cancel_requested)
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +349,8 @@ def execute_direct_step(
 ) -> StepOutcome:
     if runtime.cancel_requested is not None and runtime.cancel_requested():
         raise OperationCancelledError("Fleet Step cancelled before preparation")
+    if runtime.observe_application is not None:
+        runtime.observe_application(repository)
     physical_runner = (
         native_profile_command_runner(
             repository,

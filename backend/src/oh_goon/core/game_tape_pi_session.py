@@ -278,7 +278,7 @@ def project_pi_session_evidence(detail: FleetRunDetail) -> GameTapePiSessionEvid
     results = {
         result.step_id: result
         for report in detail.operations
-        if report.repository.repository_id == repository_id
+        if report.repository.subject_id == repository_id
         and isinstance(report.evidence, FleetPlanOperationEvidence)
         for result in report.evidence.plan.steps
     }

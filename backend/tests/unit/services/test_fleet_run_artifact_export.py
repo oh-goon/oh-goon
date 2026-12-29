@@ -125,7 +125,7 @@ def export_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamesp
         why=GameTapeWhy(declaration="train", reached=True, explanation="Declared training Step"),
     )
     recorded_repository = SimpleNamespace(
-        repository=repository, steps=(step,), repository_execution_id="recorded-repository"
+        subject=repository, steps=(step,), execution_id="recorded-repository"
     )
     target = structural_fleet_plan_target(plan)
     now = utc_now()
@@ -147,7 +147,7 @@ def export_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamesp
             run=run,
             journal_revision=17,
             game_tape=SimpleNamespace(
-                status=GameTapeStatus.PASSED, repositories=(recorded_repository,)
+                status=GameTapeStatus.PASSED, application=None, executions=(recorded_repository,)
             ),
         ),
     )
@@ -195,7 +195,7 @@ def test_export_uses_one_recorded_cut_after_original_source_disappears(
     export_case.source.unlink()
     result = _export(export_case)
     assert export_case.destination.read_bytes() == export_case.payload
-    assert result.repository_id == export_case.recorded_repository.repository.repository_id
+    assert result.repository_id == export_case.recorded_repository.subject.repository_id
     assert result.sha256 == export_case.artifact.sha256
     assert result.byte_count == export_case.artifact.byte_count
     assert result.reference_id == export_case.retained.reference_id
@@ -413,9 +413,9 @@ def test_export_rejects_unproven_or_ambiguous_recorded_artifacts_without_publica
     elif defect == "wrong-repository":
         options["repository_id"] = "repo-" + "f" * 20
     elif defect == "ambiguous":
-        case.detail.game_tape.repositories += (
+        case.detail.game_tape.executions += (
             SimpleNamespace(
-                repository=RepositoryIdentity.model_validate(
+                subject=RepositoryIdentity.model_validate(
                     {"path": case.destination.parent / "peer"}
                 ),
                 steps=(case.step,),
@@ -460,11 +460,9 @@ def test_repository_selection_resolves_shared_run_step_ambiguity(
     export_case: SimpleNamespace,
 ) -> None:
     case = export_case
-    case.detail.game_tape.repositories += (
+    case.detail.game_tape.executions += (
         SimpleNamespace(
-            repository=RepositoryIdentity.model_validate(
-                {"path": case.destination.parent / "peer"}
-            ),
+            subject=RepositoryIdentity.model_validate({"path": case.destination.parent / "peer"}),
             steps=(case.step,),
         ),
     )

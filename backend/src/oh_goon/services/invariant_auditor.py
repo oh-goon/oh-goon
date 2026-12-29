@@ -129,7 +129,7 @@ class SystemInvariantAuditor:
             or original.execution.concurrency is None
             or original.run.target != attempt.target
             or candidate.fleet_run_id != attempt.fleet_run_id
-            or candidate.workspace.repository_id != attempt.repository.repository_id
+            or candidate.workspace.repository_id != attempt.repository.subject_id
         ):
             return None
         try:
@@ -337,8 +337,8 @@ class SystemInvariantAuditor:
                 next(
                     (
                         item
-                        for item in detail.run.targets
-                        if item.repository_id == attempt.repository.repository_id
+                        for item in detail.run.subjects
+                        if item.subject_id == attempt.repository.subject_id
                     ),
                     None,
                 )
@@ -362,7 +362,7 @@ class SystemInvariantAuditor:
                 try:
                     validate_repository_attempt_operation_id(
                         attempt.fleet_run_id,
-                        attempt.repository.repository_id,
+                        attempt.repository.subject_id,
                         attempt.operation_id,
                     )
                 except ValueError:
@@ -379,7 +379,7 @@ class SystemInvariantAuditor:
                         )
                     )
             if attempt.status in LIVE_OWNED_EFFECT_STATUSES:
-                key = (attempt.fleet_run_id, attempt.repository.repository_id)
+                key = (attempt.fleet_run_id, attempt.repository.subject_id)
                 live_fleet_repositories[key] += 1
 
         for (fleet_run_id, repository_id), count in live_fleet_repositories.items():

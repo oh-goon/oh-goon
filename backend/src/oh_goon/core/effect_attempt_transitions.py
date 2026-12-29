@@ -24,7 +24,7 @@ from oh_goon.core.models.reconciliation import (
     PartiallyAppliedRepositoryReconciliation,
     RepositoryReconciliation,
 )
-from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.repository import ApplicationSubject, FleetSubject, RepositoryIdentity
 from oh_goon.core.models.target import OperationTarget
 from oh_goon.core.product_identity import new_operation_id
 from oh_goon.core.vocabulary import EffectAttemptStatus, EffectBoundaryKind
@@ -32,11 +32,11 @@ from oh_goon.core.vocabulary import EffectAttemptStatus, EffectBoundaryKind
 
 class _EffectTransitionFields(TypedDict):
     operation_id: str
-    repository: RepositoryIdentity
+    repository: FleetSubject
     capability: CapabilitySnapshot
     target: OperationTarget | None
     origin: RepositoryEffectOrigin
-    baseline: RepositoryStateFingerprint
+    baseline: RepositoryStateFingerprint | None
     effect_boundary: EffectBoundaryKind
     execution_input_id: str | None
     record_version: int
@@ -45,21 +45,25 @@ class _EffectTransitionFields(TypedDict):
 
 
 def begin_effect_attempt(
-    repository: Path,
+    repository: Path | ApplicationSubject,
     capability: CapabilitySnapshot,
     *,
     origin: RepositoryEffectOrigin,
     target: OperationTarget | None,
-    baseline: RepositoryStateFingerprint,
+    baseline: RepositoryStateFingerprint | None,
     effect_boundary: EffectBoundaryKind,
     started_at: datetime,
     operation_id: str | None = None,
 ) -> ClaimedRepositoryEffectAttempt:
-    resolved = repository.expanduser().resolve()
+    subject = (
+        repository
+        if isinstance(repository, ApplicationSubject)
+        else RepositoryIdentity.model_validate({"path": repository.expanduser().resolve()})
+    )
     return ClaimedRepositoryEffectAttempt(
         status=EffectAttemptStatus.CLAIMED,
         operation_id=operation_id or new_operation_id(),
-        repository=RepositoryIdentity.model_validate({"path": resolved}),
+        repository=subject,
         capability=capability,
         target=target,
         origin=origin,

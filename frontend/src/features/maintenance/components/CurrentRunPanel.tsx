@@ -5,7 +5,7 @@ import { Verdict as VerdictValue } from "@generated/enums";
 import type { FleetRunDetail, FleetRunState, OperationReport } from "@generated/models";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { actionKey, verdictKey, verdictTone } from "@/domain/presentation/operations";
-import { canRequestFleetRunCancel, isFleetRunCancelling } from "@/domain/fleet/runLifecycle";
+import { canRequestFleetRunCancel, isFleetRunCancelling, operationsByRepository } from "@/domain/fleet/runLifecycle";
 
 type ResultFilter = "all" | "passed" | "failed" | "attention" | "waiting";
 
@@ -35,10 +35,10 @@ export function CurrentRunPanel(props: Props) {
   const canCancel = active && canRequestFleetRunCancel(run);
   const cancelling = active && isFleetRunCancelling(run);
   const confirmCancel = canCancel && confirmCancelRunId === run.fleet_run_id;
-  const completed = useMemo(
-    () => new Map((ownedDetail?.operations ?? []).map((report) => [report.repository.repository_id, report])),
-    [ownedDetail?.operations],
-  );
+  const completed = useMemo(() => operationsByRepository(ownedDetail?.operations), [ownedDetail?.operations]);
+  const application = ownedDetail?.game_tape?.application;
+  const applicationReport = ownedDetail?.operations?.find((report) =>
+    "fleet_run_id" in report.repository && report.repository.fleet_run_id === run.fleet_run_id);
 
   useEffect(() => {
     setConfirmCancelRunId(null);
@@ -76,6 +76,12 @@ export function CurrentRunPanel(props: Props) {
 
 
     {ownedDetail === null ? <p className="muted" role="status">{t("currentRun.detailUnavailable")}</p> : <div className="current-run-list" role="list" aria-label={t("currentRun.listLabel")} data-testid="current-run-list">
+      {application && matchesResultFilter(applicationReport, filter) ? (
+        <div className="current-run-row" role="listitem">
+          <div><strong>{t("history.application")}</strong><small>{application.subject.execution_digest}</small></div>
+          <StatusBadge label={application.status} tone="neutral" />
+        </div>
+      ) : null}
       {pageTargets.map((target) => {
         const report = completed.get(target.repository_id);
         return <div className="current-run-row" role="listitem" key={target.repository_id}><div><strong>{target.name}</strong><small>{target.path}</small></div><div className="current-run-row__actions">{report ? <StatusBadge label={t(verdictKey(report.outcome.verdict ?? VerdictValue.UNKNOWN))} tone={verdictTone(report.outcome.verdict ?? VerdictValue.UNKNOWN)} /> : <StatusBadge label={active ? t("currentRun.waiting") : t("history.notCompleted")} tone="neutral" />}{onInspectRepository ? <button className="text-button" type="button" onClick={() => onInspectRepository(target.repository_id)}>{t("currentRun.openRepository")}</button> : null}</div></div>;

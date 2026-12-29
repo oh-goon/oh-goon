@@ -45,7 +45,7 @@ class _Tape:
         self.hidden_issue_count = count - len(focus)
         self.why_not = why_not
         self.enforcer_receipt_available = False
-        self.repositories = ()
+        self.executions = ()
         self.artifact_observation = None
 
 
@@ -342,7 +342,7 @@ def test_handoff_preserves_failed_verification_beside_successful_untrusted_claim
         settlement=PlanStepSettlementEvidence(),
     )
     tape = _Tape()
-    tape.repositories = (SimpleNamespace(repository_execution_id="repository-exec", steps=(step,)),)
+    tape.executions = (SimpleNamespace(execution_id="repository-exec", steps=(step,)),)
     owner = _RunOwner(tape=tape)
     assert _invoke(owner, "--json") == 0
     result = json.loads(capsys.readouterr().out)
@@ -401,7 +401,7 @@ def test_handoff_exposes_typed_advice_on_the_settled_report_event(capsys, status
         settlement=PlanStepSettlementEvidence(),
     )
     tape = _Tape()
-    tape.repositories = (SimpleNamespace(repository_execution_id="repo-exec", steps=(step,)),)
+    tape.executions = (SimpleNamespace(execution_id="repo-exec", steps=(step,)),)
     assert _invoke(_RunOwner(tape=tape), "--json") == 0
     event = json.loads(capsys.readouterr().out)["recorded_steps"]["steps"][0]["native_claims"][0][
         "events"
@@ -424,9 +424,7 @@ def test_handoff_bounds_steps_and_qualifies_absent_native_claims(capsys):
         settlement=PlanStepSettlementEvidence(),
     )
     tape = _Tape()
-    tape.repositories = (
-        SimpleNamespace(repository_execution_id="repository-exec", steps=(step,) * 33),
-    )
+    tape.executions = (SimpleNamespace(execution_id="repository-exec", steps=(step,) * 33),)
     assert _invoke(_RunOwner(tape=tape), "--json") == 0
     retained = json.loads(capsys.readouterr().out)["recorded_steps"]
     assert len(retained["steps"]) == 32 and retained["omitted_steps"] == 1
@@ -473,7 +471,7 @@ def test_handoff_claim_excerpt_retains_origin_tail_and_exact_omission_accounting
         settlement=PlanStepSettlementEvidence(),
     )
     tape = _Tape()
-    tape.repositories = (SimpleNamespace(repository_execution_id="repository-exec", steps=(step,)),)
+    tape.executions = (SimpleNamespace(execution_id="repository-exec", steps=(step,)),)
     owner = _RunOwner(
         status=FleetRunStatus.COMPLETED, outcome=FleetRunOutcome.ATTENTION_REQUIRED, tape=tape
     )

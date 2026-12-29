@@ -1,5 +1,6 @@
 import { PARALLEL_AGENT_WORK_SCENARIO } from "./parallelAgentWork";
 
+export const APPLICATION_RUN_SCENARIO = "application-run";
 export const SHARED_RUN_SUBMIT_RELEASE_EVENT = "oh-goon:e2e:release-shared-run-submit";
 export const ARTIFACT_OBSERVATION_REQUEST_EVENT = "oh-goon:e2e:artifact-observation-request";
 export const ARTIFACT_OBSERVATION_RELEASE_EVENT = "oh-goon:e2e:release-artifact-observation";
@@ -20,6 +21,7 @@ export interface BrowserFixtureScenarioDefinition {
 
 export const BROWSER_FIXTURE_SCENARIOS = {
   default: {},
+  [APPLICATION_RUN_SCENARIO]: {},
   empty: {},
   scale: {},
   blocked: { blockedRepositoryRole: "payments" },
