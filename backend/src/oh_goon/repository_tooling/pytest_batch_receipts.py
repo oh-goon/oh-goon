@@ -1,10 +1,9 @@
 """Pytest plugin that persists one atomic receipt per admitted batch member.
 
-Loaded by ``oh-goon-test-batches`` for exact execution evidence; ``--resume`` controls reuse. The runner's durable unit is its
-member: a whole test file for file granularity, or one native test selector for test
-granularity. A member receipt is written only after every collected pytest item beneath
-that member completed without a failing setup/call/teardown report. Therefore a host
-kill can lose only the currently incomplete member, not earlier siblings in the batch.
+The batch runner records execution outcomes separately from reusable passes.
+A file or test selector earns a reusable receipt only after each collected
+item passes setup, call and teardown. Earlier completed members survive
+interruption. The runner's ``--resume`` option controls reuse across runs.
 """
 
 from __future__ import annotations
@@ -130,7 +129,7 @@ def pytest_collection_finish(session: Any) -> None:
             for row in packet["selected"]
             if row["file"] in file_members or row["selector"] in node_members
         }
-        if actual != expected:
+        if len(actual) != len(session.items) or actual != expected:
             raise pytest.UsageError("Native pytest collection changed after batch admission")
     member_paths: dict[str, Path] = {}
     for item in session.items:
@@ -208,13 +207,28 @@ def pytest_runtest_logreport(report: Any) -> None:
     member = _NODE_TO_MEMBER.get(report.nodeid)
     if member is None or member not in _EXPECTED_COUNTS:
         return
+    # Only setup can introduce an item. Leave incomplete or ambiguous evidence
+    # unfinished so another report cannot turn it into a reusable pass.
+    setup_seen = report.nodeid in _ITEM_STATE
+    if report.when == "setup":
+        valid_phase = not setup_seen
+    elif report.when == "call":
+        valid_phase = setup_seen and report.nodeid not in _ITEM_OUTCOME
+    else:
+        valid_phase = report.when == "teardown" and setup_seen
+    if not valid_phase or not (report.passed or report.failed or report.skipped):
+        del _NODE_TO_MEMBER[report.nodeid]
+        return
     state = _STATE[member]
     _observe_report(report, state)
     if report.when != "teardown":
         return
-    state["pytest_outcomes"].append(
-        {"nodeid": report.nodeid, "outcome": _ITEM_OUTCOME.get(report.nodeid, "UNREPORTED")}
-    )
+    # Consume this item once, even if a hook repeats its teardown.
+    del _NODE_TO_MEMBER[report.nodeid]
+    outcome = _ITEM_OUTCOME.get(report.nodeid)
+    if outcome is None:
+        return
+    state["pytest_outcomes"].append({"nodeid": report.nodeid, "outcome": outcome})
     state["completed"] += 1
     if state["completed"] != _EXPECTED_COUNTS[member]:
         return

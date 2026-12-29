@@ -669,21 +669,35 @@ def test_pytest_receipt_plugin_persists_completed_file_member_before_later_failu
             passed=not failed and not skipped,
         )
 
-    for nodeid in ("a.py::test_one", "a.py::test_two"):
-        for when in ("setup", "call", "teardown"):
-            plugin.pytest_runtest_logreport(report(nodeid, when))
+    store = MemberReceiptStore(receipt_dir, suite_identity=suite_identity)
+    for when in ("setup", "call", "teardown", "teardown"):
+        plugin.pytest_runtest_logreport(report("a.py::test_one", when))
+    assert not store.reusable("a.py")
+    for when in ("setup", "call", "teardown"):
+        plugin.pytest_runtest_logreport(report("a.py::test_two", when))
+    assert store.reusable("a.py")
     for when in ("setup", "call", "teardown"):
         plugin.pytest_runtest_logreport(
             report("b.py::test_three", when, failed=(when == "call"))
         )
 
-    store = MemberReceiptStore(receipt_dir, suite_identity=suite_identity)
     assert store.reusable("a.py")
     assert not store.reusable("b.py")
 
 
-def test_pytest_receipt_plugin_does_not_persist_skipped_or_xfailed_member(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "case",
+    [
+        "skipped",
+        "xfailed",
+        "missing-setup",
+        "missing-call",
+        "unknown-call",
+        "duplicate-call",
+    ],
+)
+def test_pytest_receipt_plugin_requires_complete_passing_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     from types import SimpleNamespace
 
@@ -711,16 +725,20 @@ def test_pytest_receipt_plugin_does_not_persist_skipped_or_xfailed_member(
         )
     )
     for when in ("setup", "call", "teardown"):
-        plugin.pytest_runtest_logreport(
-            SimpleNamespace(
-                nodeid=member,
-                when=when,
-                failed=False,
-                skipped=(when == "call"),
-                passed=(when != "call"),
-                wasxfail=("reason" if when == "call" else None),
-            )
+        if case == f"missing-{when}":
+            continue
+        skipped = when == "call" and case in {"skipped", "xfailed"}
+        report = SimpleNamespace(
+            nodeid=member,
+            when=when,
+            failed=False,
+            skipped=skipped,
+            passed=not skipped and case != f"unknown-{when}",
+            wasxfail="reason" if skipped and case == "xfailed" else None,
         )
+        plugin.pytest_runtest_logreport(report)
+        if case == f"duplicate-{when}":
+            plugin.pytest_runtest_logreport(report)
     assert not MemberReceiptStore(receipt_dir, suite_identity=suite_identity).reusable(
         member
     )

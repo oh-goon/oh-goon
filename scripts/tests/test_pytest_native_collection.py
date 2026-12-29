@@ -921,8 +921,10 @@ def test_native_frontend_fixture_capability_does_not_execute_or_select_tests(
     assert portable_only.pytest == plan.pytest
 
 
+@pytest.mark.parametrize("change", ["added", "duplicate"])
 def test_batch_rejects_changed_native_membership_before_running_tests(
     tmp_path: Path,
+    change: str,
 ) -> None:
     path = tmp_path / "test_changed.py"
     marker = tmp_path / "executed"
@@ -930,7 +932,11 @@ def test_batch_rejects_changed_native_membership_before_running_tests(
         f"from pathlib import Path\ndef test_one(): Path({str(marker)!r}).touch()\n"
     )
     (tmp_path / "conftest.py").write_text(
-        "def pytest_sessionfinish(session):\n"
+        "def pytest_collection_modifyitems(config, items):\n"
+        "    if not config.option.collectonly:\n"
+        "        items.append(items[0])\n"
+        if change == "duplicate"
+        else "def pytest_sessionfinish(session):\n"
         "    if session.config.option.collectonly:\n"
         f"        with open({str(path)!r}, 'a') as stream:\n"
         "            stream.write('def test_added(): pass\\n')\n"
