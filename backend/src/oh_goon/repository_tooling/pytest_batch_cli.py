@@ -54,7 +54,12 @@ def parse_batch_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     parser.add_argument("--coverage-data-file", type=Path, default=None)
     parser.add_argument("--coverage-report", action="append", default=[])
     parser.add_argument("--coverage-fail-under", type=float, default=None)
-    parser.add_argument("--granularity", choices=("files", "tests"), default="files")
+    parser.add_argument(
+        "--granularity",
+        choices=("files", "tests"),
+        default="files",
+        help="Defaults to files. A pytest node ID selects test-level batching for all paths",
+    )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--workers", type=int, default=4)
@@ -64,7 +69,7 @@ def parse_batch_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
         action="append",
         default=[],
         metavar="NATIVE_SELECTOR=SECONDS",
-        help="set an exact native-collected test's positive deadline when it is selected",
+        help="set a positive timeout in seconds for an exact node ID (requires test-level batching)",
     )
     parser.add_argument(
         "--suite-timeout",
@@ -157,13 +162,15 @@ def _validate_batch_args(parser: argparse.ArgumentParser, args: argparse.Namespa
             parser.error("--focused requires a nonblank --next-check command")
     elif args.next_check is not None:
         parser.error("--next-check requires --focused")
-    coverage_requested = bool(
+    if args.batch is not None and args.batch < 1:
+        parser.error("--batch must be a positive, 1-based batch number")
+    args.coverage_requested = bool(
         args.coverage_source
         or args.coverage_data_file is not None
         or args.coverage_report
         or args.coverage_fail_under is not None
     )
-    if coverage_requested and (args.resume or args.batch is not None):
+    if args.coverage_requested and (args.resume or args.batch is not None):
         parser.error(
             "coverage requires a complete fresh run; --resume and --batch provide no admitted coverage data"
         )
