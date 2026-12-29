@@ -226,6 +226,9 @@ def test_native_coverage_commands_share_remaining_suite_budget(
     def native(*args: str, **kwargs: Any) -> CommandResult:
         observed.append(float(kwargs["timeout"]))
         if "combine" in args:
+            # A rejected second finish must not clear the active suite deadline.
+            with pytest.raises(RuntimeError):
+                session.finish()
             data = next(
                 argument.split("=", 1)[1]
                 for argument in args
@@ -250,6 +253,47 @@ def test_native_coverage_commands_share_remaining_suite_budget(
     assert status == 124
     assert "SUITE TIMEOUT" in output
     assert observed == [2.0, 1.75]
+
+
+@pytest.mark.parametrize(
+    ("kind", "returncode", "expected"),
+    [
+        ("markdown", 0, "current\n"),
+        ("markdown-append", 0, "previous\ncurrent\n"),
+        ("markdown", 19, "previous\n"),
+        ("markdown-append", 19, "previous\n"),
+    ],
+)
+def test_markdown_transfers_only_successful_native_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    returncode: int,
+    expected: str,
+) -> None:
+    report = tmp_path / "report.md"
+    report.write_text("previous\n", encoding="utf-8")
+
+    def native(*args: str, **kwargs: Any) -> CommandResult:
+        if "combine" in args:
+            data = next(
+                arg.split("=", 1)[1] for arg in args if arg.startswith("--data-file=")
+            )
+            Path(data).write_bytes(b"combined")
+        if "--format=markdown" in args:
+            kwargs["stream_output"]("stdout", "current\n")
+            return CommandResult(returncode=returncode, stdout="", stderr="")
+        return CommandResult(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(coverage_batches, "run_command", native)
+    with BatchCoverageSession(
+        CoverageOptions(data_file=Path(".coverage"), reports=(f"{kind}:report.md",)),
+        cwd=tmp_path,
+        config_file=_configuration(tmp_path),
+    ) as session:
+        status, _, _ = session.finish()
+    assert status == returncode
+    assert report.read_text(encoding="utf-8") == expected
 
 
 @pytest.mark.parametrize("returncode", [124, 1], ids=["timeout", "resource-pressure"])
