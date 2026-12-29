@@ -143,6 +143,14 @@ recorded Steps. The `repositories` list is empty. Export a retained file
 by its original Run, Step and declared path without a repository selector.
 Each new Run gets a separate owner even when the file bytes are identical.
 
+After a Run finishes, keep its state database and retained content together.
+You can move the workflow and application directories or take the Git
+origin offline. Use `oh-goon runs list --json` to find the original Run ID.
+The history entry identifies the application in `application.subject`.
+`runs timeline RUN_ID --all --json` and `runs handoff RUN_ID --json` carry
+the same subject and execution ID. Timeline rows link to the original
+Step executions. Export still requires the retained file to be available.
+
 This mode uses trusted local execution. Private working copies do not
 isolate hostile commands. Repository registration, source review, Shared
 Runs, Schedules, Agents, repair, strict deployment and replay are unsupported

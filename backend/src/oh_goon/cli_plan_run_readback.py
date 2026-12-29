@@ -405,6 +405,11 @@ def _history(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
                 "status": run.status.value,
                 "outcome": item.outcome.value,
                 "progress": run.progress.model_dump(mode="json"),
+                **(
+                    {"application": {"subject": target.application.model_dump(mode="json")}}
+                    if isinstance(target, FleetPlanTarget) and target.application is not None
+                    else {}
+                ),
                 "targets": [repository.model_dump(mode="json") for repository in run.targets],
                 "accepted_at": run.accepted_at.isoformat(),
                 "failure_identity": item.failure_identity.model_dump(mode="json")
@@ -433,6 +438,10 @@ def _history(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             if row["plan_id"] is not None:
                 print(f"  Plan ID: {row['plan_id']}")
             _print_run_lineage(item.execution)
+            target = item.run.target
+            if isinstance(target, FleetPlanTarget) and target.application is not None:
+                print(f"  Application: {target.application.subject_id}")
+                continue
             print(
                 "  Repositories: "
                 + ", ".join(

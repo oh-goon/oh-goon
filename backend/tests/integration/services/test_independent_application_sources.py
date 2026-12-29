@@ -471,7 +471,7 @@ def _public_application_origin(root: Path, repository: Path) -> Iterator[dict[st
 @pytest.mark.process
 @pytest.mark.parametrize("remote", [False, True], ids=["local", "pinned-http"])
 def test_python_application_subject_executes_and_retains_without_a_repository(
-    tmp_path: Path, remote: bool
+    tmp_path: Path, remote: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = tmp_path / "source"
     application = _orders_application(source, "orders", initialize_git=remote)
@@ -541,23 +541,6 @@ def test_python_application_subject_executes_and_retains_without_a_repository(
         assert {k: step["project_source"]["application"][k] for k in expected} == expected
     (artifact,) = steps[-1]["artifacts"]
     assert artifact["retained_object"]["owner_application_id"] == subject["subject_id"]
-    outputs = json.loads(cli("runs", "outputs", run_id, "--json", "--observe-artifacts"))
-    assert outputs["repositories"] == []
-    assert outputs["application"]["steps"][-1]["artifacts"] == [artifact]
-    assert outputs["artifact_observation"]["observations"][0]["status"] == "AVAILABLE"
-    result = tmp_path / "result.json"
-    cli(
-        "runs",
-        "export-artifact",
-        run_id,
-        "--step",
-        steps[-1]["step_id"],
-        "--path",
-        artifact["path"],
-        "--output",
-        str(result),
-    )
-    assert json.loads(result.read_text()) == {"total_order_value": "1236.70"}
     assert (application / "uv.lock").read_bytes() == original_lock
     assert tuple(developer.iterdir()) == (developer / "marker",)
     assert (developer / "marker").read_text() == "unchanged"
@@ -569,6 +552,140 @@ def test_python_application_subject_executes_and_retains_without_a_repository(
     ).run_workspaces
     assert scratch.is_dir() and not list(scratch.iterdir())
     assert not (tmp_path / "league.yml").exists()
+    retired = (source, selection.parent)
+    if remote:
+        retired += (tmp_path / "orders.git", git_source_cache(environment))
+    exported = _reopen_application(cli, environment, monkeypatch, tape, retired)
+    assert json.loads(exported) == {"total_order_value": "1236.70"}
+
+
+def _reopen_application(
+    cli: Callable[..., str],
+    environment: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tape: dict[str, Any],
+    retire: tuple[Path, ...],
+) -> bytes:
+    """Reopen the original Journal after the caller, lock and source have gone."""
+    from oh_goon.api import dependencies
+    from oh_goon.api.app import create_app
+    from oh_goon.application import ApplicationRuntime
+    from tests.integration.api.client import authenticated_api_client
+
+    run_id = tape["fleet_run_id"]
+    app = tape["application"]
+    subject = app["subject"]
+    steps = app["steps"]
+    events = json.loads(cli("runs", "events", run_id, "--json"))
+    assert not events["has_more"]
+    assert events["events"][0]["event_type"] == "RUN_ADMITTED"
+    assert events["events"][-1]["event_type"] == "RUN_COMPLETED"
+    assert events["events"][0]["target"]["application"] == subject
+    for kind in ("STEP_STARTED", "STEP_SUCCEEDED"):
+        observed = [event for event in events["events"] if event["event_type"] == kind]
+        assert [event["step_id"] for event in observed] == [step["step_id"] for step in steps]
+        assert all(event["operation_id"] == app["operation_id"] for event in observed)
+        assert all(event["repository_id"] == subject["subject_id"] for event in observed)
+    for path in retire:
+        path.rename(path.with_name(path.name + "-moved"))
+
+    timeline = json.loads(cli("runs", "timeline", run_id, "--all", "--json"))
+    assert timeline["summary"]["steps"] == len(steps)
+    assert [s["step_execution_id"] for s in timeline["steps"]] == [
+        s["step_execution_id"] for s in steps
+    ]
+    assert timeline["events"] == events["events"]
+    assert timeline["journal_revision"] == events["journal_revision"]
+    assert timeline["application"]["subject"] == subject
+    assert timeline["application"]["execution_id"] == app["execution_id"]
+    for row, step in zip(timeline["steps"], steps, strict=True):
+        assert row["application_id"] == subject["subject_id"]
+        assert row["application_execution_id"] == app["execution_id"]
+        assert "repository_id" not in row and "repository_execution_id" not in row
+        assert row["status"] == step["status"] and row["returncode"] == step["exit_code"]
+
+    listed = json.loads(cli("runs", "list", "--json"))
+    (item,) = listed["items"]
+    assert item["fleet_run_id"] == run_id and item["targets"] == []
+    assert item["application"]["subject"] == subject
+    shown = json.loads(cli("runs", "show", run_id, "--json"))
+    assert shown["status"] == item["status"] == "COMPLETED"
+    assert shown["outcome"] == item["outcome"] == "SUCCESS"
+    assert shown["progress"] == events["run"]["progress"]
+    assert json.loads(cli("runs", "tape", run_id, "--json"))["application"] == app
+    recorded = json.loads(cli("runs", "steps", run_id, "--json"))
+    assert recorded["repositories"] == [] and recorded["application"]["steps"] == steps
+    handoff = json.loads(cli("runs", "handoff", run_id, "--json"))
+    assert handoff["application"] == timeline["application"]
+    assert handoff["source_admissions"] == []
+    assert handoff["source_admission_availability"] == "recorded"
+    assert handoff["summary"] == tape["summary"]
+    assert handoff["journal_revision"] == events["journal_revision"]
+    outputs = json.loads(cli("runs", "outputs", run_id, "--json", "--observe-artifacts"))
+    assert outputs["repositories"] == []
+    assert outputs["application"]["subject"] == subject
+    for step, row, output in zip(
+        steps, handoff["recorded_steps"]["steps"], outputs["application"]["steps"], strict=True
+    ):
+        assert row["application_execution_id"] == app["execution_id"]
+        assert "repository_execution_id" not in row
+        assert step["step_execution_id"] == row["step_execution_id"] == output["step_execution_id"]
+        assert step["step_id"] == row["step_id"] == output["step_id"]
+        for field in ("status", "exit_code", "settlement", "project_source", "uv"):
+            assert row[field] == step[field]
+        assert output["artifacts"] == step["artifacts"]
+        assert output["outputs"] == step["outputs"]
+
+    (artifact,) = steps[-1]["artifacts"]
+    assert outputs["artifact_observation"]["observations"][0]["status"] == "AVAILABLE"
+    destination = Path(environment["OH_GOON_DB"]).parent / "exported"
+    cli(
+        "runs",
+        "export-artifact",
+        run_id,
+        "--step",
+        steps[-1]["step_id"],
+        "--path",
+        artifact["path"],
+        "--output",
+        str(destination),
+    )
+    exported = destination.read_bytes()
+    assert hashlib.sha256(exported).hexdigest() == artifact["sha256"]
+
+    # The test process has never admitted this Run. Reopen through Fleet and
+    # the authenticated API after every installed CLI process has exited.
+    for name in (
+        "OH_GOON_DB",
+        "OH_GOON_LEAGUE_FILE",
+        "XDG_STATE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+    ):
+        monkeypatch.setenv(name, environment[name])
+    runtime = ApplicationRuntime.build(standard_local=True)
+    try:
+        api = create_app()
+        api.dependency_overrides[dependencies.fleet_run_control_plane] = lambda: runtime.runs
+        with closing(authenticated_api_client(api)) as client:
+            response = client.get(f"/api/fleet/runs/{run_id}")
+            assert response.status_code == 200
+            detail = response.json()
+            assert detail["run"] == events["run"]
+            assert detail["game_tape"]["application"] == app
+            assert detail["journal_revision"] == events["journal_revision"]
+            assert not detail["rerun_supported"]
+            (operation,) = detail["operations"]
+            assert operation["repository"] == subject
+            assert operation["provenance"]["operation_id"] == app["operation_id"]
+            after = client.get(f"/api/fleet/runs/{run_id}/events")
+            assert after.status_code == 200
+            assert after.json() == {k: v for k, v in events.items() if k != "_cli"}
+    finally:
+        runtime.shutdown()
+    assert all(not path.exists() for path in retire)
+    return exported
 
 
 def _plain_subject(tmp_path: Path) -> tuple[Path, Path]:
@@ -583,7 +700,12 @@ def _plain_subject(tmp_path: Path) -> tuple[Path, Path]:
         yaml.safe_dump(
             {
                 "application": {"path": str(source)},
-                "steps": [{"run": "sh check.sh", "artifacts": [{"path": "result.txt"}]}],
+                "steps": [
+                    {
+                        "run": "sh check.sh",
+                        "artifacts": [{"path": "result.txt", "retention": "content_store"}],
+                    }
+                ],
             }
         )
     )
@@ -596,9 +718,12 @@ def _plain_subject(tmp_path: Path) -> tuple[Path, Path]:
 
 
 @pytest.mark.process
-def test_application_subject_runs_plain_command_without_a_repository(tmp_path: Path) -> None:
+def test_application_subject_runs_plain_command_without_a_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source, selection = _plain_subject(tmp_path)
-    cli = _cli(tmp_path, _cli_environment(tmp_path))
+    environment = _cli_environment(tmp_path)
+    cli = _cli(tmp_path, environment)
     cli("workflow", "prepare", str(selection), "--register-target", "--json", expected=2)
     assert not selection.with_name("goon.lock").exists()
     inspection = json.loads(cli("workflow", "inspect", str(selection), "--json"))
@@ -623,6 +748,10 @@ def test_application_subject_runs_plain_command_without_a_repository(tmp_path: P
     assert step["uv"] is None
     assert not (source / "result.txt").exists()
     assert not (tmp_path / "league.yml").exists()
+    assert (
+        _reopen_application(cli, environment, monkeypatch, tape, (source, selection.parent))
+        == b"captured"
+    )
 
 
 @pytest.mark.process

@@ -12,8 +12,9 @@ from collections import deque
 from datetime import datetime
 from typing import Any
 
+from oh_goon.core.models.game_tape import GameTapeApplicationExecution
 from oh_goon.core.models.run import FleetRunDetail
-from oh_goon.core.projections.run_handoff import recorded_run_lineage
+from oh_goon.core.projections.run_handoff import recorded_application, recorded_run_lineage
 from oh_goon.core.vocabulary.run import FleetRunEventType
 
 _PROCESS_EVENT_TYPES = frozenset(
@@ -329,10 +330,19 @@ def build_run_timeline(
         step_rows.append(
             {
                 "step_id": step["step_id"],
-                "repository_id": step.get("repository_id"),
-                "repository_name": step.get("repository_name"),
+                **(
+                    {
+                        "application_id": step["application_id"],
+                        "application_execution_id": step["application_execution_id"],
+                    }
+                    if "application_id" in step
+                    else {
+                        "repository_id": step.get("repository_id"),
+                        "repository_name": step.get("repository_name"),
+                        "repository_execution_id": step.get("repository_execution_id"),
+                    }
+                ),
                 "review_verdict": step.get("review_verdict"),
-                "repository_execution_id": step.get("repository_execution_id"),
                 "step_execution_id": step.get("step_execution_id"),
                 "order": step.get("order"),
                 "kind": step.get("kind"),
@@ -359,7 +369,10 @@ def build_run_timeline(
     # step's recorded start. Only recorded timestamps produce a gap;
     # missing or non-positive gaps stay None (never fabricated).
     for index, current in enumerate(step_rows[1:], start=1):
-        if current["repository_id"] != step_rows[index - 1]["repository_id"]:
+        previous = step_rows[index - 1]
+        if current.get("repository_id") != previous.get("repository_id") or current.get(
+            "application_id"
+        ) != previous.get("application_id"):
             continue
         previous_end = parsed_bounds[index - 1][1]
         current_start = parsed_bounds[index][0]
@@ -449,14 +462,23 @@ def project_run_timeline(
         raise ValueError("Timeline event belongs to a different Run")
     steps: list[dict[str, Any]] = []
     tape = detail.game_tape
-    for repository in tape.repositories:
-        for step in repository.steps:
+    for execution in tape.executions:
+        if isinstance(execution, GameTapeApplicationExecution):
+            owner = {
+                "application_id": execution.subject.subject_id,
+                "application_execution_id": execution.execution_id,
+            }
+        else:
+            owner = {
+                "repository_id": execution.repository.repository_id,
+                "repository_execution_id": execution.repository_execution_id,
+                "repository_name": execution.repository.name,
+            }
+        for step in execution.steps:
             steps.append(
                 {
                     **step.model_dump(mode="json", exclude_computed_fields=True),
-                    "repository_id": repository.repository.repository_id,
-                    "repository_execution_id": repository.repository_execution_id,
-                    "repository_name": repository.repository.name,
+                    **owner,
                 }
             )
     lineage = {
@@ -480,6 +502,7 @@ def project_run_timeline(
         include_attempt_details=include_attempt_details,
     )
     timeline["fleet_run_id"] = detail.run.fleet_run_id
+    timeline.update(recorded_application(tape))
     timeline["terminal"] = detail.run.status.terminal
     timeline["outcome"] = detail.outcome.value
     timeline["game_tape_status"] = tape.status.value

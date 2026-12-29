@@ -513,7 +513,8 @@ def _fake_runtime(pages: list[SimpleNamespace]) -> SimpleNamespace:
             game_tape=SimpleNamespace(
                 status=SimpleNamespace(value="ATTENTION_REQUIRED"),
                 summary=SimpleNamespace(passed_steps=0, failed_steps=1, planned_steps=1),
-                repositories=[
+                application=None,
+                executions=[
                     SimpleNamespace(
                         repository=SimpleNamespace(name="sample", repository_id="repo"),
                         repository_execution_id="lane",
@@ -904,7 +905,8 @@ def test_timeline_chain_renders_linked_runs_oldest_first(
             game_tape=SimpleNamespace(
                 status=SimpleNamespace(value="ATTENTION_REQUIRED"),
                 summary=SimpleNamespace(passed_steps=0, failed_steps=1, planned_steps=1),
-                repositories=[
+                application=None,
+                executions=[
                     SimpleNamespace(
                         repository=SimpleNamespace(name="sample", repository_id="repo"),
                         repository_execution_id="lane",
@@ -973,7 +975,8 @@ def test_timeline_chain_single_run_without_lineage_renders_one_iteration(
             game_tape=SimpleNamespace(
                 status=SimpleNamespace(value="ATTENTION_REQUIRED"),
                 summary=SimpleNamespace(passed_steps=0, failed_steps=1, planned_steps=1),
-                repositories=[
+                application=None,
+                executions=[
                     SimpleNamespace(
                         repository=SimpleNamespace(name="sample", repository_id="repo"),
                         repository_execution_id="lane",
@@ -1044,7 +1047,8 @@ def test_timeline_follow_retries_transport_failures_only(
     detail = SimpleNamespace(
         outcome=SimpleNamespace(value="CANCELLED"),
         game_tape=SimpleNamespace(
-            repositories=[],
+            application=None,
+            executions=[],
             status=FleetRunStatus.CANCELLED,
             summary=SimpleNamespace(passed_steps=0, failed_steps=0, planned_steps=0),
         ),

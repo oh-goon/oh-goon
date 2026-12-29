@@ -45,6 +45,7 @@ class _Tape:
         self.hidden_issue_count = count - len(focus)
         self.why_not = why_not
         self.enforcer_receipt_available = False
+        self.application = None
         self.executions = ()
         self.artifact_observation = None
 
