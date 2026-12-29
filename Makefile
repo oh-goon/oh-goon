@@ -757,7 +757,7 @@ test:
 	@$(DEVELOPMENT_TEST_FRONTDOOR)
 
 change-check:
-	uv run --offline --frozen --no-sync --project backend oh-goon-verify-change --base "$(VERIFY_BASE)" --mode focused --workers "$(VERIFY_WORKERS)"
+	$(DEVELOPMENT_RESOURCE_RUNNER) uv run --offline --frozen --no-sync --project backend oh-goon-verify-change --base "$(VERIFY_BASE)" --mode focused --workers "$(VERIFY_WORKERS)"
 
 merge-check:
 	$(DEVELOPMENT_RESOURCE_RUNNER) uv run --offline --frozen --no-sync --project backend oh-goon-verify-change --base "$(VERIFY_BASE)" --mode merge --workers "$(VERIFY_WORKERS)"
