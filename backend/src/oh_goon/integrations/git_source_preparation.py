@@ -29,6 +29,21 @@ def git_source_cache(environment: dict[str, str] | None = None) -> Path:
     )
 
 
+def _restricted_git_environment() -> dict[str, str]:
+    """Keep caller credentials and URL rewrites out of restricted transfers."""
+    environment = {
+        name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL") if name in os.environ
+    }
+    environment.update(
+        GIT_TERMINAL_PROMPT="0",
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        HOME=os.devnull,
+        XDG_CONFIG_HOME=os.devnull,
+    )
+    return environment
+
+
 @contextmanager
 def _git_source_scratch(
     *, prefix: str, quiescent: Callable[[], bool], parent: Path | None = None
@@ -94,27 +109,21 @@ def prepare_git_source(
         max_capture_bytes_per_stream=1024 * 1024,
     )
     git = GitService(default_timeout_seconds=60, command_runner=native_command)
-    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    if public_only:
-        # A public application selection grants no use of the caller's Git
-        # helpers, URL rewrites, authorization headers or home credentials.
-        environment = {
-            name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL") if name in os.environ
-        }
-        environment.update(
-            GIT_TERMINAL_PROMPT="0",
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_CONFIG_GLOBAL=os.devnull,
-            HOME=os.devnull,
-            XDG_CONFIG_HOME=os.devnull,
-            GIT_ALLOW_PROTOCOL="https:http:git",
-        )
+    restricted = _restricted_git_environment()
+    environment = (
+        {**restricted, "GIT_ALLOW_PROTOCOL": "https:http:git"}
+        if public_only
+        else {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    )
+    # Only the two Git transfers between cache-owned directories use file transport.
+    local_environment = {**restricted, "GIT_ALLOW_PROTOCOL": "file"}
     quiescent = True
 
     def run(
         *args: str,
         check: bool = True,
         cleanup: bool = False,
+        local_transfer: bool = False,
         cwd: Path | None = None,
         input_data: bytes | None = None,
     ) -> CommandResult:
@@ -132,7 +141,7 @@ def prepare_git_source(
                 *args,
                 cwd=cwd or cache,
                 cancel_requested=None if cleanup else cancel_requested,
-                env=environment,
+                env=local_environment if local_transfer else environment,
                 command_runner=partial(native_command, input_data=input_data),
             )
         except BaseException as exc:
@@ -157,37 +166,66 @@ def prepare_git_source(
         if name.startswith("GIT_") and not name.startswith("GIT_CONFIG"):
             environment.pop(name, None)
 
+    def has_pinned_commit(store: Path) -> bool:
+        return (
+            commit is not None
+            and run(
+                "--git-dir=" + str(store), "cat-file", "-e", commit + "^{commit}", check=False
+            ).returncode
+            == 0
+        )
+
     with (cache / (key + ".lock")).open("a+b") as lease:
         fcntl.flock(lease, fcntl.LOCK_EX)
         try:
             with ExitStack() as staging:
                 stored = repository
-                if not repository.exists():
+                cached = repository.exists()
+                if not cached or not has_pinned_commit(repository):
                     if not allow_network:
-                        raise FleetPlanInvalid("Git source requires explicit acquisition with lock")
+                        if not cached:
+                            raise FleetPlanInvalid(
+                                "Git source requires explicit acquisition with lock"
+                            )
+                        raise FleetPlanInvalid(
+                            "Git source commit is unavailable locally; acquire it with lock"
+                        )
                     directory = staging.enter_context(
                         _git_source_scratch(
                             prefix=".prepare-", parent=cache, quiescent=lambda: quiescent
                         )
                     )
-                    stored = Path(directory) / "source.git"
-                    run("clone", "--bare", "--no-tags", "--template=", "--", source, str(stored))
-                git_directory = "--git-dir=" + str(stored)
-                if (
-                    commit is None
-                    or run(
-                        git_directory,
-                        "cat-file",
-                        "-e",
-                        commit + "^{commit}",
-                        check=False,
-                    ).returncode
-                ):
-                    if not allow_network:
-                        raise FleetPlanInvalid(
-                            "Git source commit is unavailable locally; acquire it with lock"
+                    stored = directory / "source.git"
+                    if cached:
+                        # A failed HTTP fetch can leave incomplete objects and resumable
+                        # fragments. Borrow existing objects under the lease, but keep
+                        # incoming bytes private until Git has completed the transfer.
+                        run(
+                            "clone",
+                            "--bare",
+                            "--local",
+                            "--shared",
+                            "--no-tags",
+                            "--template=",
+                            "--",
+                            str(repository),
+                            str(stored),
+                            local_transfer=True,
                         )
-                    run(git_directory, "fetch", "--no-tags", "--", source, commit or ref)
+                    else:
+                        run(
+                            "clone", "--bare", "--no-tags", "--template=", "--", source, str(stored)
+                        )
+                    if cached or not has_pinned_commit(stored):
+                        run(
+                            "--git-dir=" + str(stored),
+                            "fetch",
+                            "--no-tags",
+                            "--",
+                            source,
+                            commit or ref,
+                        )
+                git_directory = "--git-dir=" + str(stored)
                 selected = run(
                     git_directory,
                     "rev-parse",
@@ -196,9 +234,23 @@ def prepare_git_source(
                 ).stdout.strip()
                 if commit is not None and selected != commit:
                     raise FleetPlanInvalid("Source Git commit differs from goon.lock")
-                run(git_directory, "update-ref", "refs/oh-goon/commits/" + selected, selected)
-                if stored != repository:
+                pin = "refs/oh-goon/commits/" + selected
+                run(git_directory, "update-ref", pin, selected)
+                if not cached:
                     os.rename(stored, repository)
+                elif stored != repository:
+                    # Import only the completed pin. Replacing the live repository
+                    # would invalidate other captures' registered worktrees.
+                    run(
+                        "--git-dir=" + str(repository),
+                        "fetch",
+                        "--no-tags",
+                        "--no-write-fetch-head",
+                        "--",
+                        str(stored),
+                        f"{pin}:{pin}",
+                        local_transfer=True,
+                    )
             capture_failure: BaseException | None = None
             try:
                 with _git_source_scratch(

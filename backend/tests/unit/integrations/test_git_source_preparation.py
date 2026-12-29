@@ -14,12 +14,7 @@ from oh_goon.engine.git import GitService
 from oh_goon.integrations.git_source_preparation import git_source_cache, prepare_git_source
 
 
-def _native_source(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    source = tmp_path / "source"
-    source.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "main", str(source)], check=True)
-    (source / "sample.txt").write_text("captured source\n")
+def _commit_source(source: Path, message: str) -> str:
     subprocess.run(["git", "-C", str(source), "add", "."], check=True)
     subprocess.run(
         [
@@ -34,14 +29,57 @@ def _native_source(tmp_path, monkeypatch):
             "commit.gpgsign=false",
             "commit",
             "-qm",
-            "source",
+            message,
         ],
         check=True,
     )
+    return subprocess.check_output(
+        ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
+    ).strip()
+
+
+def _native_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    source = tmp_path / "source"
+    source.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(source)], check=True)
+    (source / "sample.txt").write_text("captured source\n")
+    _commit_source(source, "source")
     with prepare_git_source(str(source), "main", commit=None) as (root, commit):
         assert (root / "sample.txt").read_text() == "captured source\n"
     assert not next(git_source_cache().glob("*.git")).joinpath("worktrees").exists()
     return source, commit
+
+
+def test_staged_transfer_keeps_live_checkout_and_does_not_authorize_local_origins(
+    tmp_path, monkeypatch
+):
+    source, first = _native_source(tmp_path, monkeypatch)
+    (source / "sample.txt").write_text("next version\n")
+    second = _commit_source(source, "next")
+    with prepare_git_source(str(source), "main", commit=first, allow_network=False) as (live, _):
+        # A local copy between cache directories must not relax the caller's
+        # transport policy for the requested origin.
+        with pytest.raises(FleetPlanInvalid):
+            with prepare_git_source(str(source), "main", commit=second, public_only=True):
+                pytest.fail("Public acquisition read a local origin")
+        with prepare_git_source(str(source), "main", commit=second) as (fresh, selected):
+            assert selected == second
+            assert (fresh / "sample.txt").read_text() == "next version\n"
+            assert (live / "sample.txt").read_text() == "captured source\n"
+            assert (
+                subprocess.check_output(
+                    ["git", "-C", str(live), "rev-parse", "HEAD"], text=True
+                ).strip()
+                == first
+            )
+    source.rename(tmp_path / "offline")
+    for commit in (first, second):
+        with prepare_git_source(str(source), "main", commit=commit, allow_network=False) as (
+            _,
+            selected,
+        ):
+            assert selected == commit
 
 
 @pytest.mark.parametrize("error_type", [ValueError, OperationCancelledError])
@@ -223,27 +261,7 @@ def _filter_source(tmp_path, monkeypatch, *, attributes="tracked"):
         definition = "[attr]fixture-contents filter=fixture\nsample.txt fixture-contents\n"
     if attributes != "global":
         (source / ".gitattributes").write_text(definition)
-    subprocess.run(["git", "-C", str(source), "add", "."], check=True)
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(source),
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            "filter source",
-        ],
-        check=True,
-    )
-    commit = subprocess.check_output(
-        ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
-    ).strip()
+    commit = _commit_source(source, "filter source")
     config = tmp_path / "native.gitconfig"
     config.write_text("")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
