@@ -28,7 +28,7 @@ certification remain Oh-Goon-owned.
 installing tools. Git counts paths between the actual base and checkout, excluding
 Markdown and `generated/`. A rename counts both the old and new names.
 
-At **128 paths or more**, GitHub skips per-file impact analysis. The
+At **64 paths or more**, GitHub skips per-file impact analysis. The
 [portable jobs](../.github/workflows/portable-checks.yml) run six static checks
 and `make test-execution-fast` in parallel. The five-minute target covers
 admission through the independent gate. Each of the seven parallel jobs
@@ -40,8 +40,11 @@ has a ten-minute limit. A timeout blocks the merge.
   their own checks.
 - The existing execution target covers locks, Fleet admission, scheduling,
   worker settlement, cancellation and SQLite. Its Make recipe owns the test
-  files and marker. Scheduled regression retains the complete portable
-  portfolios, including frontend behavior and real process journeys.
+  files and marker.
+- The execution job also runs the ordinary independent application tests
+  through the native batch runner. The frontend job checks application
+  history in Vitest and opens the same recorded Run in English and Swedish
+  in Chromium. Scheduled regression retains the complete portable portfolios.
 
 The independent gate recomputes the route and requires every scheduled job.
 It reads the original execution target from the base Makefile using a dry run.
@@ -108,9 +111,12 @@ observation is recomputed. Partial observations and required-check rows from a
 failed attempt are discarded; repeated drift or unavailable evidence fails
 without weakening selection or requiring a manually warmed index.
 
-Development nomination, plan and result aggregates each have an 8 MiB JSON
-transport bound. Compact JSON preserves all producer packets and qualifications;
-the writer counts encoded bytes while staging and refuses oversized output
+Development nominations, admitted plans and individual native reports each
+keep an 8 MiB JSON limit. Phase and aggregate results carry the full plan
+alongside execution receipts and have a 16 MiB limit. The writer, aggregator
+and independent gate use the same bounds. Compact JSON preserves all
+producer packets and qualifications.
+The writer counts encoded bytes while staging and refuses oversized output
 before atomic publication. The matching readers reject oversized input. This
 transport budget does not change native nomination limits, test membership or
 coverage claims, and overflow remains `SELECTION_UNVERIFIED`.

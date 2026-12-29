@@ -412,7 +412,7 @@ class CandidateExecution:
             or target.candidate_workspace != admission
             or target.reviewed_repository_source != admission.source
             or effect.fleet_run_id != admission.fleet_run_id
-            or effect.repository.repository_id != admission.workspace.repository_id
+            or effect.registered_repository.repository_id != admission.workspace.repository_id
             or target.plan.native_agent is None
         ):
             raise StateConflict("Candidate execution differs from original admitted Run authority")
@@ -420,7 +420,7 @@ class CandidateExecution:
         from oh_goon.core.models.branch_advance import is_branch_round_run_id
 
         branch = (
-            require_branch_round_candidate(database, admission, effect.repository.path)
+            require_branch_round_candidate(database, admission, effect.registered_repository.path)
             if is_branch_round_run_id(admission.fleet_run_id)
             else None
         )
@@ -604,7 +604,7 @@ class CandidateExecution:
         self._writer_started = True
 
     def observe_subject(self) -> RepositoryStateFingerprint:
-        return self._control.observe(self._effect.repository.path).fingerprint
+        return self._control.observe(self._effect.registered_repository.path).fingerprint
 
     def settle(self, result: FleetPlanResult) -> CandidateExecutionReceipt:
         if self._receipt is not None:

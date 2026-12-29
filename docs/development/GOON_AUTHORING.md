@@ -110,11 +110,44 @@ outside writable execution state. A changed local source requires relocking;
 historical readback never reacquires it. Game Tape and `runs handoff --json`
 retain the captured source identity, selected uv mode and original outcome.
 
-The Run's target remains the actual registered repository whose effects were
-admitted. Application source is no permission to write that repository, the
-original app checkout or the acquisition cache. A repository-free Run-owned
-subject is not supported: it requires a decision in the original Fleet admission
-and workspace owners, rather than a placeholder repository or another runner.
+When the Plan needs a repository, select its registered root as usual.
+Selecting an application source grants no permission to modify a checkout,
+the developer environment or the acquisition cache.
+
+### Running without a registered repository
+
+For manual verification of one trusted application, select it explicitly in
+`run.yml`. Keep the source declaration in the Atomic Goon.
+
+```yaml
+version: 2
+source: {kind: file-plan, path: ./plan.yml}
+target: {kind: application}
+```
+
+Use a local file Plan whose command Steps all select the same application
+and runtime, including any conditional Steps. A local non-Git directory
+can run a plain command such as `sh scripts/check.sh` without Python metadata.
+For managed Python, select a local non-Git project or a public Git project
+and keep the native project metadata and `uv.lock` within the captured source.
+Keep `run.yml` and `goon.lock` outside that directory.
+
+```sh
+oh-goon workflow prepare run.yml
+oh-goon run run.yml --json
+```
+
+Use the returned Run ID with `oh-goon runs tape RUN_ID --json` or
+`oh-goon runs outputs RUN_ID --json`. The `application` entry owns the
+recorded Steps. The `repositories` list is empty. Export a retained file
+by its original Run, Step and declared path without a repository selector.
+Each new Run gets a separate owner even when the file bytes are identical.
+
+This mode uses trusted local execution. Private working copies do not
+isolate hostile commands. Repository registration, source review, Shared
+Runs, Schedules, Agents, repair, strict deployment and replay are unsupported
+for this selection. For a fresh execution, prepare any changed source and
+start a new Run. Omitted targets remain invalid.
 
 ## Package-owned Python Goon
 

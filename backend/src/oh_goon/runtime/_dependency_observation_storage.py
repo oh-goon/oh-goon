@@ -168,9 +168,9 @@ def upsert_repository_head(connection: sqlite3.Connection, report: OperationRepo
             observed_at=excluded.observed_at
         """,
         (
-            report.repository.repository_id,
-            report.repository.name,
-            str(report.repository.path),
+            report.registered_repository.repository_id,
+            report.registered_repository.name,
+            str(report.registered_repository.path),
             state.state_id,
             state.head_sha,
             state.pyproject_sha256,
@@ -194,7 +194,7 @@ def replace_snapshot(
     fleet_run_id = report.provenance.fleet_run_id
     if state is None or fleet_run_id is None:
         return
-    repository_id = report.repository.repository_id
+    repository_id = report.registered_repository.repository_id
     observed_at = report.provenance.finished_at.isoformat()
     connection.execute(
         "DELETE FROM dependency_observations WHERE repository_id=? AND ecosystem=?",
@@ -264,7 +264,7 @@ def _upsert_snapshot_row(
             dependency_count=excluded.dependency_count
         """,
         (
-            report.repository.repository_id,
+            report.registered_repository.repository_id,
             snapshot.ecosystem,
             snapshot.model_dump_json(),
             fleet_run_id,

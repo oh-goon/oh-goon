@@ -123,24 +123,29 @@ def test_public_nomination_preserves_large_native_packets_through_compact_transp
         nominate_changed_verification(source, ("feature.py",) * (copies * 3))
 
 
+@pytest.mark.parametrize("combined", [False, True])
 @pytest.mark.parametrize("failure", ["overflow", "nonserializable"])
 def test_bounded_json_publication_preserves_previous_bytes_and_cleans_failed_staging(
-    tmp_path: Path, failure: str
+    tmp_path: Path, failure: str, combined: bool
 ) -> None:
     source = tmp_path / "source"
     source.mkdir()
     scratch = tmp_path / "control"
     scratch.mkdir(mode=0o700)
     target = scratch / "result.json"
-    limit = 8 * 1024 * 1024
+    limit = (16 if combined else 8) * 1024 * 1024
     payload: dict[str, Any] = {"message": "höst 🍂", "padding": ""}
     overhead = (
         len(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()) + 1
     )
     payload["padding"] = "x" * (limit - overhead)
-    owner._write_transport(target, payload, source)
+    owner._write_transport(target, payload, source, combined=combined)
     assert target.stat().st_size == limit
-    assert owner._read_json(target) == gate_owner._read(target) == payload
+    assert (
+        owner._read_json(target, combined=combined)
+        == gate_owner._read(target, combined=combined)
+        == payload
+    )
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     previous = target.read_bytes()
     expected: type[ValueError] | type[TypeError]
@@ -153,9 +158,15 @@ def test_bounded_json_publication_preserves_previous_bytes_and_cleans_failed_sta
         expected = TypeError
     for selected in (target, scratch / "unpublished.json"):
         with pytest.raises(expected):
-            owner._write_transport(selected, payload, source)
+            owner._write_transport(selected, payload, source, combined=combined)
         assert target.read_bytes() == previous
         assert list(scratch.iterdir()) == [target]
+    if failure == "overflow":
+        with target.open("ab") as stream:
+            stream.write(b" ")
+        for read in (owner._read_json, gate_owner._read):
+            with pytest.raises(ValueError, match="transport bound"):
+                read(target, combined=combined)
 
 
 @pytest.mark.parametrize("with_report", [False, True])
@@ -4302,7 +4313,11 @@ def test_phase_cli_is_non_merge_ready_until_exact_original_parts_are_aggregated(
     control = tmp_path / "control"
     control.mkdir(mode=0o700)
     plan = _phase_test_plan()
+    # The admitted plan and native receipt each fit their own budget, while
+    # their combined phase and final result exceed a single input budget.
+    plan.evidence["source_observations"] = "p" * (6 * 1024 * 1024)
     parts = _phase_test_parts(plan)
+    parts[1]["outcomes"][1]["native_report"]["diagnostics"] = "r" * (3 * 1024 * 1024)
     selected = control / "plan.json"
     owner._write_transport(selected, plan.model_dump(mode="json"), source)
     calls: list[str] = []
@@ -4343,7 +4358,7 @@ def test_phase_cli_is_non_merge_ready_until_exact_original_parts_are_aggregated(
             )
             == 0
         )
-        partial = owner._read_json(report)
+        partial = owner._read_json(report, combined=True)
         assert partial["status"] == "CHECKS_PASSED" and partial["phase"] == phase
         assert partial["plan"] == plan.model_dump(mode="json")
         assert "merge_authority" not in partial
@@ -4368,7 +4383,8 @@ def test_phase_cli_is_non_merge_ready_until_exact_original_parts_are_aggregated(
         )
         == 0
     )
-    result = owner._read_json(result_path)
+    result = owner._read_json(result_path, combined=True)
+    assert result == gate_owner._read(result_path, combined=True)
     assert result["status"] == "MERGE_PROOF_READY"
     assert result["plan"] == plan.model_dump(mode="json")
     assert result["outcomes"] == parts[0]["outcomes"] + parts[1]["outcomes"]

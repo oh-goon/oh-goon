@@ -25,11 +25,11 @@ from oh_goon.engine.reporting import execution, provenance
 def run(context: OperationContext) -> OperationExecution:
     started = utc_now()
     before_observation = context.git.observe(
-        context.attempt.repository.path, context.cancel_requested
+        context.attempt.registered_repository.path, context.cancel_requested
     )
     before_observation.require_repository()
     before = before_observation.fingerprint
-    policy = policy_snapshot(context.attempt.repository.path)
+    policy = policy_snapshot(context.attempt.registered_repository.path)
     if before_observation.changed_files != ("uv.lock",):
         return _report(
             context,
@@ -47,7 +47,7 @@ def run(context: OperationContext) -> OperationExecution:
         "--check",
         "--",
         "uv.lock",
-        cwd=context.attempt.repository.path,
+        cwd=context.attempt.registered_repository.path,
         timeout=30.0,
         cancel_requested=context.cancel_requested,
     )
@@ -110,7 +110,7 @@ def _create_review_commit(
     ):
         result = context.git.run(
             *argv,
-            cwd=context.attempt.repository.path,
+            cwd=context.attempt.registered_repository.path,
             timeout=120.0,
             cancel_requested=context.cancel_requested,
         )
@@ -131,7 +131,7 @@ def _report(
     outcome: OperationOutcome,
 ) -> OperationExecution:
     after_observation = context.git.observe(
-        context.attempt.repository.path, context.cancel_requested
+        context.attempt.registered_repository.path, context.cancel_requested
     )
     after_observation.require_repository()
     after = after_observation.fingerprint

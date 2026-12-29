@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import uuid
@@ -17,6 +18,7 @@ else:
     import fcntl
 
 from oh_goon.core.errors import FleetContentReferenceUnavailable, FleetPlanInvalid
+from oh_goon.core.models.repository import APPLICATION_OWNER_PATTERN
 from oh_goon.core.path_authority import ensure_private_directory
 from oh_goon.core.path_layouts import ContentStorePathLayout
 from oh_goon.core.process_birth import (
@@ -70,7 +72,7 @@ def release_reference(
     owner_repository_id: str,
 ) -> None:
     validate_reference_id(reference_id)
-    validate_repository_id(owner_repository_id)
+    validate_content_owner(owner_repository_id)
     with store_lock(lock_path):
         path = layout.reference(owner_repository_id, reference_id)
         if not path.is_file():
@@ -242,7 +244,7 @@ def garbage_collect(root: Path, layout: ContentStorePathLayout, lock_path: Path)
 
 def create_reference_locked(root: Path, object_id: str, *, owner_repository_id: str) -> str:
     """Create one durable object reference while the caller owns the store lock."""
-    validate_repository_id(owner_repository_id)
+    validate_content_owner(owner_repository_id)
     from oh_goon.integrations.fleet_content_crash_reconciliation import deletion_intent_exists
 
     if deletion_intent_exists(root, object_id):
@@ -266,7 +268,7 @@ def object_id_for_reference(
     owner_repository_id: str,
 ) -> str:
     validate_reference_id(reference_id)
-    validate_repository_id(owner_repository_id)
+    validate_content_owner(owner_repository_id)
     path = layout.reference(owner_repository_id, reference_id)
     payload = read_json_record(path)
     if (
@@ -348,6 +350,12 @@ def store_lock(path: Path) -> Generator[None, None, None]:
             yield
         finally:
             _release_lock(stream)
+
+
+def validate_content_owner(owner: str) -> None:
+    if re.fullmatch(APPLICATION_OWNER_PATTERN, owner):
+        return
+    validate_repository_id(owner)
 
 
 def validate_repository_id(repository_id: str) -> None:
@@ -433,7 +441,7 @@ def _validate_gc_repository_owner(
     path: Path, owner_repository_id: str, *, record_kind: str
 ) -> None:
     try:
-        validate_repository_id(owner_repository_id)
+        validate_content_owner(owner_repository_id)
     except FleetPlanInvalid as exc:
         raise FleetPlanInvalid(
             f"Fleet content-store GC refused because {record_kind} repository ownership is invalid: {path.name}"

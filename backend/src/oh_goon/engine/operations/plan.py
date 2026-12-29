@@ -26,19 +26,19 @@ from oh_goon.engine.reporting import execution, provenance
 def run(context: OperationContext) -> OperationExecution:
     started = utc_now()
     before_observation = context.git.observe(
-        context.attempt.repository.path, context.cancel_requested
+        context.attempt.registered_repository.path, context.cancel_requested
     )
     before = before_observation.fingerprint
-    policy = policy_snapshot(context.attempt.repository.path)
+    policy = policy_snapshot(context.attempt.registered_repository.path)
     argv = ["uv", "lock", "--upgrade", "--dry-run"]
     result = run_operation_command(
-        context.attempt.repository.path,
+        context.attempt.registered_repository.path,
         *argv,
         timeout=context.timeout_seconds,
         cancel_requested=context.cancel_requested,
     )
     after_observation = context.git.observe(
-        context.attempt.repository.path, context.cancel_requested
+        context.attempt.registered_repository.path, context.cancel_requested
     )
     clean = after_observation.worktree_state is WorktreeState.CLEAN
     success = result.returncode == 0 and clean

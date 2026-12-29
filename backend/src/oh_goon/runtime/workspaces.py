@@ -1422,7 +1422,7 @@ class RepositoryWorkspaceAuthority:
                 or target.candidate_workspace.workspace.workspace_id != workspace_id
                 or target.candidate_workspace.fleet_run_id != run_id
                 or target.candidate_workspace.workspace.repository_id
-                != report.repository.repository_id
+                != report.repository.subject_id
                 or target.plan.native_agent is None
                 or target.plan.native_agent.profile.backend != "bubblewrap"
                 or target.plan.native_agent.profile.sandbox_owner != "harness"

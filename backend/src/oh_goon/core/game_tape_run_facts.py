@@ -14,6 +14,7 @@ from oh_goon.core.models.game_tape import (
     GameTapeRepositoryExecution,
     GameTapeRequirementFact,
     GameTapeRuntimeFact,
+    GameTapeSubjectExecution,
     GameTapeSummary,
     GameTapeToolFingerprint,
 )
@@ -181,10 +182,13 @@ def project_receipt(detail: FleetRunDetail) -> GameTapeReceipt:
     )
 
 
-def project_summary(repositories: tuple[GameTapeRepositoryExecution, ...]) -> GameTapeSummary:
+def project_summary(repositories: tuple[GameTapeSubjectExecution, ...]) -> GameTapeSummary:
     steps = tuple(step for repository in repositories for step in repository.steps)
     return GameTapeSummary(
-        repositories=len(repositories),
+        repositories=sum(isinstance(item, GameTapeRepositoryExecution) for item in repositories),
+        applications=sum(
+            not isinstance(item, GameTapeRepositoryExecution) for item in repositories
+        ),
         passed=sum(item.status is GameTapeStatus.PASSED for item in repositories),
         failed=sum(item.status is GameTapeStatus.FAILED for item in repositories),
         attention_required=sum(
@@ -203,7 +207,7 @@ def project_summary(repositories: tuple[GameTapeRepositoryExecution, ...]) -> Ga
 
 
 def project_repository_failure_focus(
-    repositories: tuple[GameTapeRepositoryExecution, ...],
+    repositories: tuple[GameTapeSubjectExecution, ...],
 ) -> tuple[GameTapeIssueFocus, ...]:
     """Interpret repository/step failures once in canonical repository/plan order."""
 
@@ -216,9 +220,9 @@ def project_repository_failure_focus(
             failures.append(
                 GameTapeIssueFocus(
                     scope="REPOSITORY",
-                    repository_execution_id=repository.repository_execution_id,
-                    repository_id=repository.repository.repository_id,
-                    repository_name=repository.repository.name,
+                    repository_execution_id=repository.execution_id,
+                    repository_id=repository.subject.subject_id,
+                    repository_name=repository.subject.name,
                     occurred_at=repository.finished_at or repository.started_at,
                 )
             )
@@ -227,9 +231,9 @@ def project_repository_failure_focus(
             failures.append(
                 GameTapeIssueFocus(
                     scope="STEP",
-                    repository_execution_id=repository.repository_execution_id,
-                    repository_id=repository.repository.repository_id,
-                    repository_name=repository.repository.name,
+                    repository_execution_id=repository.execution_id,
+                    repository_id=repository.subject.subject_id,
+                    repository_name=repository.subject.name,
                     step_execution_id=step.step_execution_id,
                     step_id=step.step_id,
                     occurred_at=step.finished_at or step.started_at or repository.finished_at,

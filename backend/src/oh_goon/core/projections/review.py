@@ -25,20 +25,22 @@ def build_review_preparation(context: FleetProjectionContext) -> ReviewPreparati
         and prepared.run.accepted_at >= update_finished_at
     ):
         prepared_ids = {
-            report.repository.repository_id
+            report.registered_repository.repository_id
             for report in prepared.operations
             if report.outcome.reason_code is ReasonCode.REVIEW_PREPARED
         }
     reviewable = []
     for report in update.operations:
-        current = context.current_updates_by_repository.get(report.repository.repository_id)
+        current = context.current_updates_by_repository.get(
+            report.registered_repository.repository_id
+        )
         if (
             report.outcome.verdict is Verdict.UPDATED
-            and report.repository.repository_id not in prepared_ids
+            and report.registered_repository.repository_id not in prepared_ids
             and current is not None
             and current.is_current_operation(report.provenance.operation_id)
         ):
-            reviewable.append(report.repository)
+            reviewable.append(report.registered_repository)
     if not reviewable:
         return None
     return ReviewPreparation(

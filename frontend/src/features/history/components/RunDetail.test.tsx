@@ -5,7 +5,8 @@ import type { ComponentProps } from "react";
 import { ApiClientProvider } from "@/app/ApiClientProvider";
 import { RunDetail } from "@/features/history/components/RunDetail";
 import { FleetRunStatus, GameTapeStatus } from "@generated/enums";
-import { runDetail, runState } from "../../../../e2e/fixtures/runProjection";
+import { decodeResponse, operations } from "@generated/operations";
+import { applicationRunState, runDetail, runState } from "../../../../e2e/fixtures/runProjection";
 import { PRIMARY_REPOSITORY } from "../../../../e2e/fixtures/identities";
 import { fixtureRunFeedback } from "../../../../e2e/fixtures/runFeedback";
 import { InMemoryApiClient } from "../../../../tests/support/InMemoryApiClient";
@@ -20,6 +21,16 @@ function renderDetail(detail: ComponentProps<typeof RunDetail>["detail"], onRead
 }
 
 describe("RunDetail receipt download", () => {
+  it("shows a Run-owned application without a repository target or rerun action", () => {
+    const detail = decodeResponse(operations.get_fleet_run.operationId,
+      runDetail(applicationRunState("application-run"), GameTapeStatus.PASSED, false));
+    renderDetail(detail);
+    expect(screen.getByText("Independent application")).toBeVisible();
+    expect(screen.getByText(detail.game_tape.application!.subject.execution_digest)).toBeVisible();
+    expect(screen.queryByText(PRIMARY_REPOSITORY.path)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Run .* again$/ })).toBeNull();
+  });
+
   it("requests the available receipt for the recorded Run", async () => {
     const runId = "recorded run ?#snow";
     const detail = runDetail(runState(runId, FleetRunStatus.COMPLETED, [PRIMARY_REPOSITORY], 1, 1), GameTapeStatus.PASSED, false);

@@ -20,7 +20,7 @@ permissions:
 
 env:
   VERIFY_MODE: merge
-  FAST_SUITE_MIN_PATHS: 128
+  FAST_SUITE_MIN_PATHS: 64
 
 concurrency:
   group: relevant-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}

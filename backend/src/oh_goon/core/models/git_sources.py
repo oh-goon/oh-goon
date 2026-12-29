@@ -20,6 +20,13 @@ class GitSourceSelection(ImmutableModel):
     ref: str = Field(min_length=1, max_length=240)
     path: str = Field(min_length=1, max_length=500)
 
+    @property
+    def public_transport(self) -> bool:
+        if not self.git.startswith(("https://", "http://", "git://")):
+            return False
+        url = urlsplit(self.git)
+        return url.username is None and url.password is None
+
     @field_validator("git", "ref")
     @classmethod
     def printable_argument(cls, value: str) -> str:

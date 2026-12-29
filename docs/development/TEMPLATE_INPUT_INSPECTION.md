@@ -1,7 +1,7 @@
 # Run configuration and inspection
 
 Normal CLI execution selects one explicit `run.yml`. It chooses an existing
-Plan or repository Goon, a registered target, scalar caller values, and relevant
+Plan or repository Goon, an explicit target, scalar caller values, and relevant
 agent or bounded-repair selections. It does not define Steps, permissions,
 provider connections, native model settings, or a second workflow language.
 
@@ -80,7 +80,9 @@ It omits missing fields, reports NOT_READY and required actions, and publishes
 no lock or Run. It does not register a target. Complete the v2 selection and
 explicitly prepare it; placeholder strings are not admission evidence.
 
-`run.yml` uses `version: 2` and exactly one of `target.repository` (one path) or
+`run.yml` uses `version: 2`. For one independent application, a manual file Plan
+may select [`target: {kind: application}`](GOON_AUTHORING.md#running-without-a-registered-repository).
+For repository work select exactly one of `target.repository` (one path) or
 `target.repositories` (at least two distinct paths). A relative path resolves
 from that exact file's parent; an absolute path is explicit. Repeat init's
 `--repository` to select an exact set. Catalog, file and Git Plans resolve one

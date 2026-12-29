@@ -3691,6 +3691,147 @@
         "title": "ApiErrorResponse",
         "type": "object"
       },
+      "ApplicationDeliveryReference": {
+        "additionalProperties": false,
+        "properties": {
+          "owner_application_id": {
+            "pattern": "^application-[0-9a-f]{64}$",
+            "title": "Owner Application Id",
+            "type": "string"
+          },
+          "project_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Project Sha256",
+            "type": "string"
+          },
+          "reference_id": {
+            "pattern": "^ref-[0-9a-f]{32}$",
+            "title": "Reference Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_sha256",
+          "owner_application_id",
+          "reference_id"
+        ],
+        "title": "ApplicationDeliveryReference",
+        "type": "object"
+      },
+      "ApplicationRetainedContentEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "byte_count": {
+            "minimum": 0.0,
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "entry_count": {
+            "minimum": 0.0,
+            "title": "Entry Count",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "tree",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "object_id": {
+            "readOnly": true,
+            "title": "Object Id",
+            "type": "string"
+          },
+          "owner_application_id": {
+            "pattern": "^application-[0-9a-f]{64}$",
+            "title": "Owner Application Id",
+            "type": "string"
+          },
+          "reference_id": {
+            "pattern": "^ref-[0-9a-f]{32}$",
+            "title": "Reference Id",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "sha256",
+          "byte_count",
+          "entry_count",
+          "reference_id",
+          "owner_application_id",
+          "object_id"
+        ],
+        "title": "ApplicationRetainedContentEvidence",
+        "type": "object"
+      },
+      "ApplicationScope": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "APPLICATION",
+            "default": "APPLICATION",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "ApplicationScope",
+        "type": "object"
+      },
+      "ApplicationSubject": {
+        "additionalProperties": false,
+        "description": "Run-scoped owner, independent of League identity and filesystem placement.",
+        "properties": {
+          "execution_digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Execution Digest",
+            "type": "string"
+          },
+          "fleet_run_id": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Fleet Run Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "application",
+            "default": "application",
+            "title": "Kind",
+            "type": "string"
+          },
+          "local_instance_id": {
+            "anyOf": [
+              {
+                "pattern": "^repo-subject-instance-[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Instance Id"
+          },
+          "subject_id": {
+            "pattern": "^application-[0-9a-f]{64}$",
+            "title": "Subject Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fleet_run_id",
+          "execution_digest",
+          "subject_id"
+        ],
+        "title": "ApplicationSubject",
+        "type": "object"
+      },
       "ApprovedTaskDocumentBindRequest": {
         "additionalProperties": false,
         "properties": {
@@ -4245,6 +4386,7 @@
             "discriminator": {
               "mapping": {
                 "ALL": "#/components/schemas/AllRepositoryScope",
+                "APPLICATION": "#/components/schemas/ApplicationScope",
                 "EXPLICIT": "#/components/schemas/ExplicitRepositoryScope"
               },
               "propertyName": "kind"
@@ -4255,6 +4397,9 @@
               },
               {
                 "$ref": "#/components/schemas/ExplicitRepositoryScope"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationScope"
               }
             ],
             "title": "Repository Scope"
@@ -4340,6 +4485,7 @@
             "discriminator": {
               "mapping": {
                 "ALL": "#/components/schemas/AllRepositoryScope",
+                "APPLICATION": "#/components/schemas/ApplicationScope",
                 "EXPLICIT": "#/components/schemas/ExplicitRepositoryScope"
               },
               "propertyName": "kind"
@@ -4350,6 +4496,9 @@
               },
               {
                 "$ref": "#/components/schemas/ExplicitRepositoryScope"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationScope"
               }
             ],
             "title": "Repository Scope"
@@ -6966,6 +7115,7 @@
             "discriminator": {
               "mapping": {
                 "ALL": "#/components/schemas/AllRepositoryScope",
+                "APPLICATION": "#/components/schemas/ApplicationScope",
                 "EXPLICIT": "#/components/schemas/ExplicitRepositoryScope"
               },
               "propertyName": "kind"
@@ -6976,6 +7126,9 @@
               },
               {
                 "$ref": "#/components/schemas/ExplicitRepositoryScope"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationScope"
               }
             ],
             "title": "Repository Scope"
@@ -9840,6 +9993,7 @@
             "discriminator": {
               "mapping": {
                 "ALL": "#/components/schemas/AllRepositoryScope",
+                "APPLICATION": "#/components/schemas/ApplicationScope",
                 "EXPLICIT": "#/components/schemas/ExplicitRepositoryScope"
               },
               "propertyName": "kind"
@@ -9850,6 +10004,9 @@
               },
               {
                 "$ref": "#/components/schemas/ExplicitRepositoryScope"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationScope"
               }
             ],
             "title": "Repository Scope"
@@ -12056,6 +12213,16 @@
               }
             ]
           },
+          "application": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApplicationSubject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "caller_input_file": {
             "anyOf": [
               {
@@ -12098,7 +12265,14 @@
           "project_deliveries": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/GoonProjectDeliveryReference"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/GoonProjectDeliveryReference"
+                },
+                {
+                  "$ref": "#/components/schemas/ApplicationDeliveryReference"
+                }
+              ]
             },
             "title": "Project Deliveries",
             "type": "array"
@@ -13571,6 +13745,16 @@
         "additionalProperties": false,
         "description": "Read-only projection of canonical Fleet admission and execution evidence.",
         "properties": {
+          "application": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameTapeApplicationExecution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "application_launch": {
             "discriminator": {
               "mapping": {
@@ -13813,6 +13997,142 @@
           "observability"
         ],
         "title": "GameTape",
+        "type": "object"
+      },
+      "GameTapeApplicationExecution": {
+        "additionalProperties": false,
+        "properties": {
+          "bottleneck_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true,
+            "title": "Bottleneck Percent"
+          },
+          "bottleneck_step_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true,
+            "title": "Bottleneck Step Id"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true,
+            "title": "Duration Ms"
+          },
+          "execution_id": {
+            "minLength": 1,
+            "title": "Execution Id",
+            "type": "string"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/GameTapeEnvironmentFingerprint"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "runtime_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameTapeRuntimeProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shard_lineage": {
+            "items": {
+              "$ref": "#/components/schemas/GameTapeShardLineage"
+            },
+            "title": "Shard Lineage",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GameTapeStatus"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/GameTapeStepExecution"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/ApplicationSubject"
+          },
+          "verification_execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameTapeVerificationExecutionBoundary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "fingerprint",
+          "execution_id",
+          "subject",
+          "duration_ms",
+          "bottleneck_step_id",
+          "bottleneck_percent"
+        ],
+        "title": "GameTapeApplicationExecution",
         "type": "object"
       },
       "GameTapeArtifactAvailability": {
@@ -16753,10 +17073,10 @@
           }
         },
         "required": [
-          "repository_execution_id",
-          "repository",
           "status",
           "fingerprint",
+          "repository_execution_id",
+          "repository",
           "duration_ms",
           "bottleneck_step_id",
           "bottleneck_percent"
@@ -18171,6 +18491,13 @@
       "GameTapeSummary": {
         "additionalProperties": false,
         "properties": {
+          "applications": {
+            "default": 0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Applications",
+            "type": "integer"
+          },
           "attention_required": {
             "minimum": 0.0,
             "title": "Attention Required",
@@ -23017,7 +23344,15 @@
             "$ref": "#/components/schemas/OperationProvenance"
           },
           "repository": {
-            "$ref": "#/components/schemas/RepositoryIdentity"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RepositoryIdentity"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationSubject"
+              }
+            ],
+            "title": "Repository"
           },
           "target": {
             "anyOf": [
@@ -28152,9 +28487,13 @@
                 "$ref": "#/components/schemas/PlanRetainedContentEvidence"
               },
               {
+                "$ref": "#/components/schemas/ApplicationRetainedContentEvidence"
+              },
+              {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Retained Object"
           },
           "sha256": {
             "pattern": "^[0-9a-f]{64}$",
@@ -29277,6 +29616,7 @@
             "discriminator": {
               "mapping": {
                 "ALL": "#/components/schemas/AllRepositoryScope",
+                "APPLICATION": "#/components/schemas/ApplicationScope",
                 "EXPLICIT": "#/components/schemas/ExplicitRepositoryScope"
               },
               "propertyName": "kind"
@@ -29287,6 +29627,9 @@
               },
               {
                 "$ref": "#/components/schemas/ExplicitRepositoryScope"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationScope"
               }
             ],
             "title": "Repository Scope"
@@ -33697,6 +34040,7 @@
             "discriminator": {
               "mapping": {
                 "ALL": "#/components/schemas/AllRepositoryScope",
+                "APPLICATION": "#/components/schemas/ApplicationScope",
                 "EXPLICIT": "#/components/schemas/ExplicitRepositoryScope"
               },
               "propertyName": "kind"
@@ -33707,6 +34051,9 @@
               },
               {
                 "$ref": "#/components/schemas/ExplicitRepositoryScope"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationScope"
               }
             ],
             "title": "Repository Scope"
@@ -35782,6 +36129,7 @@
             "discriminator": {
               "mapping": {
                 "ALL": "#/components/schemas/AllRepositoryScope",
+                "APPLICATION": "#/components/schemas/ApplicationScope",
                 "EXPLICIT": "#/components/schemas/ExplicitRepositoryScope"
               },
               "propertyName": "kind"
@@ -35792,6 +36140,9 @@
               },
               {
                 "$ref": "#/components/schemas/ExplicitRepositoryScope"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationScope"
               }
             ],
             "title": "Repository Scope"

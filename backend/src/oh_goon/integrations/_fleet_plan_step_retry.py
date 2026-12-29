@@ -18,7 +18,6 @@ from oh_goon.core.models.fleet_plan_retry import (
 )
 from oh_goon.core.models.fleet_plan_step_primitives import PlanStreamOutput, StepFailurePolicy
 from oh_goon.core.ports.step_output import StepOutputObserver
-from oh_goon.engine.git import GitObservation
 from oh_goon.integrations._fleet_plan_step_outcome import (
     StepOutcome,
     process_boundary_settled,
@@ -26,6 +25,7 @@ from oh_goon.integrations._fleet_plan_step_outcome import (
     wait_for_retry,
 )
 from oh_goon.integrations.fleet_plan_attempt_evidence import (
+    StepObservation,
     build_direct_attempt_evidence,
     build_strict_attempt_evidence,
 )
@@ -51,7 +51,7 @@ class RetryExecutionResult:
     """Named result of one step's complete retry lifecycle."""
 
     outcome: StepOutcome
-    after: GitObservation
+    after: StepObservation
     attempts: tuple[PlanStepAttemptEvidence, ...]
     outputs: dict[str, str]
     output_evidence: tuple[PublishedPlanOutputEvidence, ...]
@@ -63,14 +63,14 @@ class _PhysicalAttemptResult:
     """One already-resolved physical attempt before retry policy is attached."""
 
     outcome: StepOutcome
-    after: GitObservation
+    after: StepObservation
     evidence: PlanStepAttemptEvidence | None
     outputs: dict[str, str]
     output_evidence: tuple[PublishedPlanOutputEvidence, ...]
     evidence_repository: Path
 
 
-PhysicalAttemptExecutor = Callable[[int, GitObservation], _PhysicalAttemptResult]
+PhysicalAttemptExecutor = Callable[[int, StepObservation], _PhysicalAttemptResult]
 
 
 def execute_direct_with_retries(
@@ -78,7 +78,7 @@ def execute_direct_with_retries(
     step: ResolvedPlanStep,
     canonical_step: ResolvedPlanStep,
     runtime: StepRuntime,
-    initial_observation: GitObservation,
+    initial_observation: StepObservation,
     output_observer: StepOutputObserver | None = None,
     *,
     step_order: int,
@@ -97,7 +97,7 @@ def execute_direct_with_retries(
             )
         runtime = replace(runtime, native_step_deadline=time.monotonic() + duration)
 
-    def execute_attempt(attempt_number: int, previous: GitObservation) -> _PhysicalAttemptResult:
+    def execute_attempt(attempt_number: int, previous: StepObservation) -> _PhysicalAttemptResult:
         outcome = execute_direct_step(
             repository,
             step,
@@ -106,7 +106,7 @@ def execute_direct_with_retries(
             step_order=step_order,
             output_observer=output_observer,
         )
-        after = runtime.git.observe(repository, runtime.cancel_requested)
+        after = runtime.observe_workspace(repository)
         publication = _successful_direct_publication(step, outcome, repository)
         outcome = publication.outcome
         evidence = None
@@ -141,14 +141,14 @@ def execute_strict_with_retries(
     canonical_step: ResolvedPlanStep,
     prepared_run: PreparedPlanRun,
     runtime: StepRuntime,
-    initial_observation: GitObservation,
+    initial_observation: StepObservation,
     output_observer: StepOutputObserver | None = None,
     *,
     step_order: int,
 ) -> RetryExecutionResult:
     """Run retries only through attempts created by one prepared strict run."""
 
-    def execute_attempt(attempt_number: int, previous: GitObservation) -> _PhysicalAttemptResult:
+    def execute_attempt(attempt_number: int, previous: StepObservation) -> _PhysicalAttemptResult:
         attempt = prepared_run.create_attempt(step, attempt_number)
         attempt_repository = attempt.paths.workspace
         before = runtime.git.observe(attempt_repository, runtime.cancel_requested)
@@ -204,7 +204,7 @@ def execute_strict_with_retries(
 def _execute_with_retries(
     step: ResolvedPlanStep,
     runtime: StepRuntime,
-    initial_observation: GitObservation,
+    initial_observation: StepObservation,
     execute_attempt: PhysicalAttemptExecutor,
     *,
     step_order: int,

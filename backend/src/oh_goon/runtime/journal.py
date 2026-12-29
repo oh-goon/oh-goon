@@ -651,7 +651,7 @@ class Journal:
                 "Campaign evidence was invalidated by a later operation or effect"
             )
         if any(
-            effect.repository.repository_id == intent.repository_id
+            effect.repository.subject_id == intent.repository_id
             for effect in RepositoryEffectAttemptStore(self._database).all_in(connection)
         ):
             raise JournalConflict("Campaign repository effects are unresolved")

@@ -831,7 +831,7 @@ def test_new_consumer_renders_failure_facts_from_projection_without_interpretati
             artifact_observation=None,
             campaign_journal=None,
             pi_session=None,
-            repositories=[
+            executions=[
                 SimpleNamespace(
                     steps=[
                         SimpleNamespace(

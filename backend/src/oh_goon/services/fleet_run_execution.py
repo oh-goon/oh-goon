@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 from oh_goon.core.capability_registry import resolve_bound_capability_intent
 from oh_goon.core.models.diagnostic import DiagnosticEvent
 from oh_goon.core.models.fleet_plan_execution_policy import VerificationExecutionPolicy
-from oh_goon.core.models.repository import IncludedRepositoryCatalogEntry
+from oh_goon.core.models.repository import ApplicationSubject, IncludedRepositoryCatalogEntry
 from oh_goon.core.models.run import FleetRunDetail, FleetRunFailure
 from oh_goon.core.models.run_admission import StrictFleetExecutionAdmission
 from oh_goon.core.models.target import FleetPlanTarget
@@ -160,18 +160,25 @@ class FleetRunExecution:
         try:
             authority = self._lifecycle.execution_authority(session)
             intent = resolve_bound_capability_intent(authority.capability, authority.target)
-            targets = [
+            targets: list[IncludedRepositoryCatalogEntry | ApplicationSubject] = [
                 IncludedRepositoryCatalogEntry(
                     scope=FleetScope.INCLUDED,
                     repository=repository,
                 )
                 for repository in authority.targets
             ]
+            if (
+                isinstance(authority.target, FleetPlanTarget)
+                and authority.target.application is not None
+            ):
+                if targets or authority.repository_admissions:
+                    raise ValueError("An application cannot execute alongside repository targets")
+                targets.append(authority.target.application)
             # Queue-time source change fails before RUN_STARTED and all repository effects.
             require_target_caller_file_fresh(authority.target)
             self._lifecycle.begin(session)
             fleet_run_id = session.require_fleet_run_id()
-            self._activity(fleet_run_id, "Run started; preparing repository execution")
+            self._activity(fleet_run_id, "Run started; preparing target execution")
             if session.cancel_requested():
                 return FleetRunTerminalIntent.CANCEL, None
             execution = authority.execution

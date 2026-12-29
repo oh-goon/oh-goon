@@ -21,7 +21,7 @@ from oh_goon.core.models.game_tape import (
     GameTapeProducerImplementationProvenance,
 )
 from oh_goon.core.models.operation import OperationReport
-from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.repository import FleetSubject, RepositoryIdentity
 from oh_goon.core.models.run_admission import (
     FleetExecutionAdmission,
     FleetRepositoryScope,
@@ -153,6 +153,12 @@ class _FleetRunStateBase(ImmutableModel):
     progress: FleetRunProgress
 
     @property
+    def subjects(self) -> tuple[FleetSubject, ...]:
+        if isinstance(self.target, FleetPlanTarget) and self.target.application is not None:
+            return (self.target.application,)
+        return self.targets
+
+    @property
     def execution_limits(self) -> FleetPlanRunLimits | None:
         if not isinstance(self.target, FleetPlanTarget):
             return None
@@ -174,6 +180,13 @@ class _FleetRunStateBase(ImmutableModel):
         if not self.capability.matches_intent(self.capability.action, self.target):
             raise ValueError("Fleet run capability snapshot must match target kind")
         validate_fleet_repository_capture(self.repository_scope, self.targets, target=self.target)
+        if isinstance(self.target, FleetPlanTarget) and self.target.application is not None:
+            if (
+                self.target.application.fleet_run_id != self.fleet_run_id
+                or self.source is not FleetRunSource.MANUAL
+                or self.progress.total != 1
+            ):
+                raise ValueError("An application requires one manual Run with one admitted subject")
         return self
 
 
@@ -302,6 +315,8 @@ class FleetRunDetail(ImmutableModel):
     @property
     def rerun_supported(self) -> bool:
         """Project current new-work rerun policy without mutating durable run identity."""
+        if isinstance(self.run.target, FleetPlanTarget) and self.run.target.application is not None:
+            return False
         from oh_goon.core.capability_registry import capability_by_id
         from oh_goon.core.errors import CapabilityUnavailable
 

@@ -8,6 +8,7 @@ from types import MappingProxyType
 
 from oh_goon.core.errors import FleetPlanInvalid, FleetPlanSourceAcquisitionRequired
 from oh_goon.core.models.agent_providers import PiSessionIntent, require_pi_session_execution
+from oh_goon.core.models.caller_input_file import CallerInputFileIdentity
 from oh_goon.core.models.fleet_plan import (
     CommandPlanStep,
     CompiledExecutionTemplate,
@@ -62,6 +63,7 @@ class FleetPlanSourceGraph:
     _goon_edges: Mapping[tuple[Path, str], FleetPlanSourceNode]
     _nodes: Mapping[Path, FleetPlanSourceNode]
     execution_sources: tuple[LockedExecutionSource, ...] = ()
+    application_target: CallerInputFileIdentity | None = None
 
     def projects(self) -> tuple[CapturedProject, ...]:
         return tuple(node.project for node in self._nodes.values() if node.project is not None)
@@ -281,6 +283,7 @@ class _SourceGraphBuild:
     acquire_sources: bool = False
     update_goons: bool = False
     update_applications: bool = False
+    application_target: bool = False
     allow_source_network: bool = False
     allow_source_materialization: bool = True
     acquired_git: dict[tuple[str, str], tuple[Path, str]] = field(default_factory=dict)
@@ -304,6 +307,7 @@ def analyze_fleet_plan_sources(
     acquire_sources: bool = False,
     update_goons: bool = False,
     update_applications: bool = False,
+    application_target: CallerInputFileIdentity | None = None,
     allow_source_network: bool = False,
     allow_source_materialization: bool = True,
     plan_source: LockedExecutionSource | None = None,
@@ -353,6 +357,7 @@ def analyze_fleet_plan_sources(
         allow_source_materialization=allow_source_materialization,
         selected_git_commits=selected_commits,
         update_applications=update_applications,
+        application_target=application_target is not None,
         cancel_requested=cancel_requested,
         retained_nodes={_source_owner_key(node): node for node in retained_graph._nodes.values()}
         if retained_graph is not None
@@ -376,6 +381,7 @@ def analyze_fleet_plan_sources(
             build=build,
         )
     return FleetPlanSourceGraph(
+        application_target=application_target,
         root=root,
         containment_root=containment_root,
         required_extensions=tuple(build.extensions),
@@ -537,6 +543,7 @@ def _load_goon_child(
                     selection.git,
                     selection.ref,
                     commit=selected_commit,
+                    public_only=build.application_target,
                     allow_network=build.acquire_sources or build.allow_source_network,
                     cancel_requested=build.cancel_requested,
                 )
@@ -678,6 +685,12 @@ def _capture_project(
             selected = canonical_path(selected)
             if not selected.is_dir():
                 raise FleetPlanInvalid("Application source requires its exact existing directory")
+            if build.application_target and (
+                (selected / ".git").exists() or (selected / ".git").is_symlink()
+            ):
+                raise FleetPlanInvalid(
+                    "Select a non-Git directory or a pinned public Git application"
+                )
             if requested.is_absolute() or authoring_source is None:
                 provenance = LocalApplicationSource(path=str(selected))
             else:
@@ -746,6 +759,7 @@ def _capture_project(
                         application.git,
                         application.ref,
                         commit=selected_commit,
+                        public_only=build.application_target,
                         allow_network=build.acquire_sources or build.allow_source_network,
                         cancel_requested=build.cancel_requested,
                     )
@@ -778,6 +792,7 @@ def _capture_project(
             compiled,
             yaml_sha256=sha256,
             application=provenance,
+            pin_local_instance=build.application_target,
             python_project=uv is not None,
             uv_project=uv.project if uv is not None else ".",
             max_source_bytes=min(max_source_bytes, MAX_GRAPH_PROJECT_BYTES - build.project_bytes),
@@ -798,6 +813,38 @@ def _project_for_node(
     build: _SourceGraphBuild,
     catalog_package: bool = False,
 ) -> CapturedProject | None:
+    if build.application_target:
+        from oh_goon.core.models.fleet_plan_execution_policy import VerificationExecutionPolicy
+
+        compiled = node.compiled
+        if (
+            build.retained_nodes
+            or any(
+                isinstance(s, CompiledGoonImportStep)
+                and s.git_source is not None
+                and not s.git_source.public_transport
+                for s in compiled.steps
+            )
+            or compiled.requirements
+            or (
+                compiled.execution is not None
+                and not isinstance(compiled.execution, VerificationExecutionPolicy)
+            )
+            or any(not isinstance(s, CompiledGoonImportStep) for s in compiled.steps)
+            and compiled.application is None
+        ):
+            raise FleetPlanInvalid(
+                "Application Runs require only independent verification commands"
+            )
+        if compiled.application is not None and not isinstance(
+            compiled.application, LocalApplicationSource
+        ):
+            if not compiled.application.public_transport or any(
+                not isinstance(s, CommandPlanStep) or s.uv is None for s in compiled.steps
+            ):
+                raise FleetPlanInvalid(
+                    "Remote applications require a public Git origin and managed uv"
+                )
     previous = build.retained_nodes.get(_source_owner_key(node))
     if previous is not None and previous.project is not None:
         if (

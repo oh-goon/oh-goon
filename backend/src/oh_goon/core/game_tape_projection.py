@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
 from typing import Literal, cast
 
 from oh_goon.core.execution_ledger import project_execution_ledger
@@ -21,16 +23,18 @@ from oh_goon.core.game_tape_timing import repository_time_bounds
 from oh_goon.core.models.fleet_plan_evidence import FailedPlanStepTeardownEvidence, FleetPlanResult
 from oh_goon.core.models.game_tape import (
     GameTape,
+    GameTapeApplicationExecution,
     GameTapeProducerImplementationProvenance,
     GameTapeRepositoryExecution,
     GameTapeRuntimeProgress,
     GameTapeShardAttemptLineage,
     GameTapeShardLineage,
+    GameTapeSubjectExecution,
     GameTapeVerificationExecutionBoundary,
     GameTapeWhyNotDiagnostic,
 )
 from oh_goon.core.models.operation import FleetPlanOperationEvidence, OperationReport
-from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.repository import ApplicationSubject, FleetSubject
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_admission import StrictFleetExecutionAdmission
 from oh_goon.core.models.run_events import (
@@ -56,18 +60,24 @@ def project_game_tape(detail: FleetRunDetail) -> GameTape:
 
     target = detail.run.target
     plan = target.plan if isinstance(target, FleetPlanTarget) else None
-    reports = {item.repository.repository_id: item for item in detail.operations}
-    repositories = tuple(
+    reports = {item.repository.subject_id: item for item in detail.operations}
+    executions = tuple(
         _repository_execution(
             detail,
             repository,
-            reports.get(repository.repository_id),
+            reports.get(repository.subject_id),
             target if isinstance(target, FleetPlanTarget) else None,
             detail.producer_implementation_provenance,
         )
-        for repository in detail.run.targets
+        for repository in detail.run.subjects
     )
-    repository_failures = project_repository_failure_focus(repositories)
+    repositories = tuple(
+        item for item in executions if isinstance(item, GameTapeRepositoryExecution)
+    )
+    application = next(
+        (item for item in executions if isinstance(item, GameTapeApplicationExecution)), None
+    )
+    repository_failures = project_repository_failure_focus(executions)
     issue_count, issue_focus = project_issue_focus(
         detail,
         repository_failures,
@@ -99,7 +109,8 @@ def project_game_tape(detail: FleetRunDetail) -> GameTape:
             and target.plan.execution.purpose == "cicd"
             and isinstance(detail.execution, StrictFleetExecutionAdmission)
         ),
-        why_not=_why_not(detail, repositories),
+        why_not=_why_not(detail, executions),
+        application=application,
         play_by_play=project_execution_ledger(detail),
         repositories=repositories,
         artifact_observation=detail.artifact_observation,
@@ -108,12 +119,21 @@ def project_game_tape(detail: FleetRunDetail) -> GameTape:
 
 def _repository_execution(
     detail: FleetRunDetail,
-    repository: RepositoryIdentity,
+    repository: FleetSubject,
     report: OperationReport | None,
     target: FleetPlanTarget | None,
     producer_provenance: GameTapeProducerImplementationProvenance | None,
-) -> GameTapeRepositoryExecution:
-    execution_id = repository_execution_id(detail.run.fleet_run_id, repository.repository_id)
+) -> GameTapeSubjectExecution:
+    execution_id = repository_execution_id(detail.run.fleet_run_id, repository.subject_id)
+    execution: Callable[..., GameTapeSubjectExecution]
+    if isinstance(repository, ApplicationSubject):
+        execution = partial(
+            GameTapeApplicationExecution, execution_id=execution_id, subject=repository
+        )
+    else:
+        execution = partial(
+            GameTapeRepositoryExecution, repository_execution_id=execution_id, repository=repository
+        )
     plan = target.plan if target is not None else None
     planned_steps = plan.steps if plan is not None else ()
     if report is None:
@@ -122,18 +142,18 @@ def _repository_execution(
                 event.generated_at
                 for event in detail.lifecycle_events
                 if isinstance(event, RepositoryStartedEvent)
-                and event.repository_id == repository.repository_id
+                and event.repository_id == repository.subject_id
             ),
             None,
         )
         repository_events = tuple(
             event
             for event in detail.lifecycle_events
-            if getattr(event, "repository_id", None) == repository.repository_id
+            if getattr(event, "repository_id", None) == repository.subject_id
         )
         steps = project_steps(
             detail.run.fleet_run_id,
-            repository.repository_id,
+            repository.subject_id,
             planned_steps,
             (),
             step_sources=step_source_map(plan),
@@ -142,9 +162,7 @@ def _repository_execution(
             operation_reason_code=None,
             lifecycle_events=repository_events,
         )
-        return GameTapeRepositoryExecution(
-            repository_execution_id=execution_id,
-            repository=repository,
+        return execution(
             status=repository_status(
                 None,
                 terminal=detail.run.status.terminal,
@@ -154,14 +172,14 @@ def _repository_execution(
             started_at=repository_start,
             fingerprint=environment_fingerprint(target, None, None),
             steps=steps,
-            runtime_progress=_runtime_progress(detail, repository.repository_id),
+            runtime_progress=_runtime_progress(detail, repository.subject_id),
         )
 
     result = _plan_result(report)
     started, finished = repository_time_bounds(report, result)
     steps = project_steps(
         detail.run.fleet_run_id,
-        repository.repository_id,
+        repository.subject_id,
         planned_steps,
         result.steps if result is not None else (),
         step_sources=step_source_map(plan),
@@ -169,9 +187,7 @@ def _repository_execution(
         terminal=detail.run.status.terminal,
         operation_reason_code=str(report.outcome.reason_code),
     )
-    return GameTapeRepositoryExecution(
-        repository_execution_id=execution_id,
-        repository=repository,
+    return execution(
         status=repository_status(report, terminal=detail.run.status.terminal),
         operation_id=report.provenance.operation_id,
         started_at=started,
@@ -182,7 +198,7 @@ def _repository_execution(
             result.execution_inputs if result is not None else None,
         ),
         steps=steps,
-        runtime_progress=_runtime_progress(detail, repository.repository_id),
+        runtime_progress=_runtime_progress(detail, repository.subject_id),
         shard_lineage=_shard_lineage(result),
         verification_execution=_verification_execution_boundary(result, producer_provenance),
     )
@@ -344,7 +360,7 @@ def _plan_result(report: OperationReport) -> FleetPlanResult | None:
 
 
 def _why_not(
-    detail: FleetRunDetail, repositories: tuple[GameTapeRepositoryExecution, ...] = ()
+    detail: FleetRunDetail, repositories: tuple[GameTapeSubjectExecution, ...] = ()
 ) -> GameTapeWhyNotDiagnostic | None:
     """Explain retained facts without granting new admission or history replay."""
     failure = getattr(detail.run, "failure", None)

@@ -233,8 +233,8 @@ def _replace(
 
 def _attention_from_run(detail: FleetRunDetail) -> tuple[ScheduleAttention, ...]:
     items = {
-        (report.repository.repository_id, report.outcome.reason_code): ScheduleAttention(
-            repository_id=report.repository.repository_id, reason_code=report.outcome.reason_code
+        (report.repository.subject_id, report.outcome.reason_code): ScheduleAttention(
+            repository_id=report.repository.subject_id, reason_code=report.outcome.reason_code
         )
         for report in detail.operations
         if report.outcome.verdict.needs_attention

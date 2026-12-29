@@ -19,6 +19,7 @@ from oh_goon.core.models.fleet_plan_resources import CapturedProjectSource
 from oh_goon.core.models.git_sources import LocalApplicationSource, LockedExecutionSource
 from oh_goon.core.path_authority import ContainedPathSpace, repository_relative_parts
 from oh_goon.core.path_layouts import RunPathLayout
+from oh_goon.core.product_identity import repository_subject_instance_id
 from oh_goon.integrations.content_snapshot import replace_tree_from_tar_gz
 from oh_goon.integrations.source_snapshot import snapshot_source_directory
 
@@ -29,9 +30,12 @@ MAX_PROJECT_ARCHIVE_BYTES = 96 * 1024 * 1024
 class CapturedProject:
     identity: CapturedProjectSource
     archive: bytes
+    local_instance_id: str | None = None
 
 
-def python_goon_generated_paths(compiled: CompiledExecutionTemplate) -> tuple[str, ...]:
+def python_goon_generated_paths(
+    compiled: CompiledExecutionTemplate | ResolvedFleetPlan,
+) -> tuple[str, ...]:
     """Project-local generated declarations consumed by source capture and packaging."""
     outputs: set[str] = {"goon.lock"}
     for step in compiled.steps:
@@ -54,12 +58,18 @@ def capture_project_source(
     *,
     yaml_sha256: str | None,
     application: LocalApplicationSource | LockedExecutionSource | None = None,
+    pin_local_instance: bool = False,
     python_project: bool = True,
     uv_project: str = ".",
     max_source_bytes: int = 64 * 1024 * 1024,
     max_archive_bytes: int = MAX_PROJECT_ARCHIVE_BYTES,
 ) -> CapturedProject:
     """Freeze authored bytes once; Hashmarks retains package-content authority."""
+    instance = (
+        repository_subject_instance_id(root)
+        if pin_local_instance and isinstance(application, LocalApplicationSource)
+        else None
+    )
     with tempfile.TemporaryDirectory(prefix="oh-goon-python-source-") as directory:
         snapshot = Path(directory) / "project"
         identity = snapshot_source_directory(
@@ -103,6 +113,8 @@ def capture_project_source(
         if archive_path.stat().st_size > max_archive_bytes:
             raise FleetPlanInvalid("Python Goon archive exceeds source bounds")
         packet = archive_path.read_bytes()
+        if instance is not None and repository_subject_instance_id(root) != instance:
+            raise FleetPlanInvalid("Local application root changed during source capture")
         return CapturedProject(
             CapturedProjectSource(
                 content_sha256=identity.sha256,
@@ -112,6 +124,7 @@ def capture_project_source(
                 application=application,
             ),
             packet,
+            local_instance_id=instance,
         )
 
 

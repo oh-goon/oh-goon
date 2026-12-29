@@ -42,7 +42,7 @@ from oh_goon.integrations.fleet_content_store_lifecycle import (
     release_reference,
     remove_owned_stage,
     store_lock,
-    validate_repository_id,
+    validate_content_owner,
 )
 
 if TYPE_CHECKING:
@@ -306,7 +306,7 @@ class FleetContentStore:
         """
         if type(data) is not bytes or len(data) > 120 * 1024 * 1024:
             raise FleetPlanInvalid("frozen Agent packet is not bounded immutable bytes")
-        validate_repository_id(owner_repository_id)
+        validate_content_owner(owner_repository_id)
         stage = self._stage_path("file")
         try:
             with stage.open("xb") as sink:
@@ -594,7 +594,7 @@ class FleetContentStore:
         object_id = _object_id(kind, identity.sha256)
         destination = self._object_path(object_id)
         with store_lock(self._lock_path):
-            validate_repository_id(owner_repository_id)
+            validate_content_owner(owner_repository_id)
             _commit_stage(stage, destination, identity, label=object_id)
             record_object_ready_locked(self.root, object_id, byte_count=identity.byte_count)
             reference_id = create_reference_locked(

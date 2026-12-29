@@ -440,6 +440,7 @@
     "journalRevision": "Journalrevision"
   },
   "history": {
+    "application": "Fristående applikation",
     "eyebrow": "Körningar",
     "title": "Historik för fleet-körningar",
     "description": "Granska beständig körningshistorik och öppna de exakta operationsrapporter som accepterades av varje körning.",

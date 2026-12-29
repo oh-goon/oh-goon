@@ -125,7 +125,7 @@ def _read_verification(
         for operation in detail.operations
         if operation.target == target
         and operation.provenance.fleet_run_id == run_id
-        and operation.repository.repository_id == admission.workspace.repository_id
+        and operation.registered_repository.repository_id == admission.workspace.repository_id
         and isinstance(operation.evidence, FleetPlanOperationEvidence)
         and operation.evidence.candidate_receipt is not None
     )
@@ -379,7 +379,7 @@ def export_parallel_candidate(
             for root in (
                 path,
                 database.path.parent,
-                *(op.repository.path for op in detail.operations),
+                *(op.registered_repository.path for op in detail.operations),
             )
         )
     ):

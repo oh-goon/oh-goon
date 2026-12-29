@@ -141,8 +141,10 @@ Ordinary locking and execution retain application pins after ref movement or
 cache loss. `oh-goon workflow prepare run.yml --refresh applications` explicitly refreshes
 application pins. It does not refresh Goon/Plan or Skill pins. Captured source
 does not grant effects on the original application, its acquisition cache or
-another repository; the actual registered target retains its independent
-admission. See [application authoring](development/GOON_AUTHORING.md#independently-maintained-application-source)
+another repository. Switching from a registered target to
+`target: {kind: application}` changes the caller digest and requires preparation.
+Run ownership and disposable workspace identity stay outside the lock.
+See [application authoring](development/GOON_AUTHORING.md#independently-maintained-application-source)
 and the [public walkthrough](../examples/independent-application/README.md).
 
 ## Scoped refresh and shared-origin consistency

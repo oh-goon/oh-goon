@@ -36,8 +36,8 @@ def _request():
     attempt = SimpleNamespace(
         target=target,
         fleet_run_id="fleet-1",
-        repository=SimpleNamespace(repository_id="repo-1"),
-        baseline=SimpleNamespace(),
+        repository=SimpleNamespace(subject_id="repo-1"),
+        repository_baseline=SimpleNamespace(),
     )
     return SimpleNamespace(
         attempt=attempt,
@@ -112,4 +112,4 @@ def test_candidate_observation_failure_falls_back_to_baseline(monkeypatch):
         runner._run_candidate(candidate, request)
 
     assert raised.value.__dict__.get("partial_operation_execution") is not None
-    assert captured["after"] is request.attempt.baseline
+    assert captured["after"] is request.attempt.repository_baseline

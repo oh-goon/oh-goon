@@ -17,7 +17,7 @@ from oh_goon.core.models.migration import MigrationResult
 from oh_goon.core.models.policy import PolicySnapshot
 from oh_goon.core.models.provenance import OperationProvenance
 from oh_goon.core.models.recipe import UvRecipeResult
-from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.repository import ApplicationSubject, FleetSubject, RepositoryIdentity
 from oh_goon.core.models.target import FleetPlanTarget, OperationTarget
 from oh_goon.core.vocabulary import (
     AuditState,
@@ -425,9 +425,15 @@ class OperationReport(StrictModel):
     provenance: OperationProvenance
     capability: CapabilitySnapshot
     target: OperationTarget | None = None
-    repository: RepositoryIdentity
+    repository: FleetSubject
     outcome: OperationOutcome
     evidence: OperationEvidence
+
+    @property
+    def registered_repository(self) -> RepositoryIdentity:
+        if not isinstance(self.repository, RepositoryIdentity):
+            raise ValueError("An application report has no registered repository")
+        return self.repository
 
     @property
     def resource_settlement(self) -> Literal["SETTLED", "UNRESOLVED"]:
@@ -467,6 +473,17 @@ class OperationReport(StrictModel):
 
     @model_validator(mode="after")
     def validate_bound_intent_and_evidence(self) -> OperationReport:
+        application = self.target.application if isinstance(self.target, FleetPlanTarget) else None
+        if application is not None:
+            if (
+                self.repository != application
+                or self.provenance.fleet_run_id != application.fleet_run_id
+                or self.provenance.before is not None
+                or self.provenance.after is not None
+            ):
+                raise ValueError("Application result differs from the original Run subject")
+        elif isinstance(self.repository, ApplicationSubject):
+            raise ValueError("Application result requires an admitted application")
         if not self.capability.matches_intent(self.capability.action, self.target):
             raise ValueError("Operation capability snapshot must match target kind")
         expected = operation_evidence_kind(self.action)
@@ -481,7 +498,7 @@ class OperationReport(StrictModel):
                 not isinstance(self.target, FleetPlanTarget)
                 or self.target.candidate_workspace is None
                 or receipt.workspace != self.target.candidate_workspace.workspace
-                or receipt.workspace.repository_id != self.repository.repository_id
+                or receipt.workspace.repository_id != self.repository.subject_id
                 or receipt.assignment.attempt_id != self.provenance.operation_id
                 or receipt.materialization.input_checkpoint_id
                 != self.target.candidate_workspace.checkpoint.checkpoint_id

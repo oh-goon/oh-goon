@@ -23,10 +23,12 @@ from oh_goon.engine.reporting import execution, provenance
 
 def run(context: OperationContext) -> OperationExecution:
     started = utc_now()
-    before = context.git.fingerprint(context.attempt.repository.path, context.cancel_requested)
-    policy = policy_snapshot(context.attempt.repository.path)
+    before = context.git.fingerprint(
+        context.attempt.registered_repository.path, context.cancel_requested
+    )
+    policy = policy_snapshot(context.attempt.registered_repository.path)
     validation, stdout, stderr = validate_repository(
-        context.attempt.repository.path, policy, context.cancel_requested
+        context.attempt.registered_repository.path, policy, context.cancel_requested
     )
     reason = repository_validation_failure_reason(validation, policy)
     if reason is None:
@@ -41,7 +43,9 @@ def run(context: OperationContext) -> OperationExecution:
             context,
             started,
             before,
-            context.git.fingerprint(context.attempt.repository.path, context.cancel_requested),
+            context.git.fingerprint(
+                context.attempt.registered_repository.path, context.cancel_requested
+            ),
             policy,
         ),
         repository=context.attempt.repository,

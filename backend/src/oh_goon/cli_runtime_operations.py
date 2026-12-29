@@ -26,7 +26,7 @@ def run_operation_command(runtime: ApplicationRuntime, args: argparse.Namespace)
         return 0 if result.returncode == 0 else result.returncode
     report = result.report
     print(f"Repository: {report.repository.name}")
-    print(f"Repository ID: {report.repository.repository_id}")
+    print(f"Repository ID: {report.repository.subject_id}")
     print(f"Operation ID: {report.provenance.operation_id}")
     if report.provenance.fleet_run_id is not None:
         print(f"Fleet Run ID: {report.provenance.fleet_run_id}")

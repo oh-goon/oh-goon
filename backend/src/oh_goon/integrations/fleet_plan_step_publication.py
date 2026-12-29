@@ -15,6 +15,7 @@ from oh_goon.core.models.fleet_plan import (
     ResolvedPlanStep,
 )
 from oh_goon.core.models.fleet_plan_evidence import (
+    ApplicationRetainedContentEvidence,
     MissingPlanArtifact,
     PlanArtifactEvidence,
     PlanRetainedContentEvidence,
@@ -343,7 +344,7 @@ def _collect_artifacts(
             if not path.is_file():
                 evidence.append(MissingPlanArtifact(path=value))
                 continue
-            retained = None
+            retained: ApplicationRetainedContentEvidence | PlanRetainedContentEvidence | None = None
             if declaration.retention == "content_store":
                 if retain_file is None:
                     raise FleetPlanInvalid(
@@ -351,7 +352,17 @@ def _collect_artifacts(
                     )
                 object_ = retain_file(path, value)
                 retained_files.append(object_)
-                retained = _retained_content_evidence(object_)
+                if object_.owner_repository_id.startswith("application-"):
+                    retained = ApplicationRetainedContentEvidence(
+                        reference_id=object_.reference_id,
+                        owner_application_id=object_.owner_repository_id,
+                        kind=object_.kind,
+                        sha256=object_.identity.sha256,
+                        byte_count=object_.identity.byte_count,
+                        entry_count=object_.identity.entry_count,
+                    )
+                else:
+                    retained = _retained_content_evidence(object_)
                 sha256, byte_count = sha256_file_with_size(object_.path)
             else:
                 sha256, byte_count = sha256_file_with_size(path)

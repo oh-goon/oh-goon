@@ -103,11 +103,15 @@ def inspect_run_configuration(
         if len(normalized.repositories) != 1 or not normalized.registered:
             raise FleetPlanInvalid("Source review requires one explicitly registered repository")
         require_reviewed_source_authoring_layout(snapshot, normalized.repository.path)
-    graph = source_graph or (
-        resolver.analyze_source(normalized.plan_path, allow_source_materialization=False)
-        if preview_targets
-        else resolver.analyze_source(normalized.plan_path)
+    graph = source_graph or resolver.analyze_source(
+        normalized.plan_path,
+        allow_source_materialization=not preview_targets,
+        application_target=snapshot.authority() if normalized.application_target else None,
     )
+    if graph.application_target != (
+        snapshot.authority() if normalized.application_target else None
+    ):
+        raise FleetPlanInvalid("Inspection target differs from the original selection")
     interface = inspect_input_interface(graph)
     agent_source = graph.has_agent_source_contract()
     if (snapshot.selection.agent is not None) != agent_source:
@@ -399,7 +403,7 @@ def inspect_run_configuration(
     report: dict[str, Any] = {
         "schema": "oh-goon.run-configuration/v2",
         "status": "registration-unavailable"
-        if not normalized.registered
+        if not normalized.application_target and not normalized.registered
         else "inputs-valid"
         if diagnostic is None
         else "contract-inspected",
@@ -411,7 +415,9 @@ def inspect_run_configuration(
             "sha256": graph.root.source_sha256,
             "git_sources": [pin.model_dump(mode="json") for pin in graph.execution_sources],
         },
-        "target": selected_targets[0]
+        "target": {"kind": "application", "authority": "selected;not-admitted"}
+        if normalized.application_target
+        else selected_targets[0]
         if len(selected_targets) == 1
         else {
             "repositories": selected_targets,

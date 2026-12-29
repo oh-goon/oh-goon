@@ -49,8 +49,12 @@ class ExplicitRepositoryScope(ImmutableModel):
         return self
 
 
+class ApplicationScope(ImmutableModel):
+    kind: Literal["APPLICATION"] = "APPLICATION"
+
+
 FleetRepositoryScope = Annotated[
-    AllRepositoryScope | ExplicitRepositoryScope,
+    AllRepositoryScope | ExplicitRepositoryScope | ApplicationScope,
     Field(discriminator="kind"),
 ]
 
@@ -67,6 +71,10 @@ def requested_fleet_repository_scope(
     repository_ids: set[str] | None,
     all_repositories: bool,
 ) -> FleetRepositoryScope:
+    if isinstance(target, FleetPlanTarget) and target.application is not None:
+        if repository_ids is not None or all_repositories:
+            raise InvalidRepositoryScopeRequest("Application selection excludes repository targets")
+        return ApplicationScope()
     if getattr(target, "kind", None) == "fleet_plan":
         if repository_ids is not None and all_repositories:
             raise InvalidRepositoryScopeRequest(
@@ -87,6 +95,12 @@ def validate_fleet_repository_capture(
     *,
     target: OperationTarget | None = None,
 ) -> None:
+    if isinstance(target, FleetPlanTarget) and target.application is not None:
+        if targets or not isinstance(repository_scope, ApplicationScope):
+            raise ValueError("Application admission excludes repository targets")
+        return
+    if isinstance(repository_scope, ApplicationScope):
+        raise ValueError("Application scope requires one application subject")
     repository_ids = tuple(target.repository_id for target in targets)
     if len(repository_ids) != len(set(repository_ids)):
         raise ValueError("Fleet run targets must contain unique repository identities")
@@ -308,6 +322,17 @@ def _validate_trusted_local_admission(
     The same check is applied when the journal decodes an admitted event and
     when an admitted projection is reconstructed after process restart.
     """
+    if (
+        isinstance(target, FleetPlanTarget)
+        and target.application is not None
+        and (
+            target.application.fleet_run_id != fleet_run_id
+            or not isinstance(execution, DirectFleetExecutionAdmission)
+            or execution.rerun_from_run_id is not None
+            or source is not FleetRunSource.MANUAL
+        )
+    ):
+        raise ValueError("Application admission requires the original manual Run")
     if not isinstance(execution, StrictFleetExecutionAdmission):
         return
     consent = execution.trusted_local_consent
@@ -391,6 +416,11 @@ def _validate_plan_repository_admissions(
             raise ValueError(
                 "Repository/Plan admission evidence is valid only for Fleet-plan targets"
             )
+        return
+    if target.application is not None:
+        target.require_execution_identity()
+        if evidence or len(target.project_deliveries) != 1:
+            raise ValueError("Application admission requires its sole Run-owned source delivery")
         return
     if not evidence:
         raise ValueError("Fleet Plan admission requires repository/Plan admission evidence")
