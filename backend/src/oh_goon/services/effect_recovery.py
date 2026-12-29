@@ -340,8 +340,10 @@ class RepositoryEffectRecovery:
                     view.required_run_detail(current.fleet_run_id), attempts=(current,)
                 )
             self._require_recovery_idle_in(connection, current.fleet_run_id)
+            if current.baseline is None:
+                raise StateConflict("Application effect uncertainty cannot be reconciled using Git")
             result = self._reconciler.reconcile(
-                current.repository.path,
+                current.registered_repository.path,
                 current.operation_id,
                 report=view.operation(current.operation_id),
                 safety=current.safety,

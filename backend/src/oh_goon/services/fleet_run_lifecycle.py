@@ -50,9 +50,11 @@ from oh_goon.core.models.run_resources import (
 from oh_goon.core.models.scheduling import SchedulingPriority
 from oh_goon.core.models.target import (
     AgentStepDeliveryReference,
+    ApplicationDeliveryReference,
     FleetPlanTarget,
     GoonProjectDeliveryReference,
     OperationTarget,
+    ProjectDelivery,
 )
 from oh_goon.core.run_identity import require_fleet_run_detail_binding
 from oh_goon.core.vocabulary import FleetRunSource, FleetRunTerminalIntent
@@ -446,10 +448,22 @@ class FleetRunLifecycle:
         if self._content_store is None:
             raise FleetPlanInvalid("Python Goon source delivery requires the Fleet content store")
         references = list(target.project_deliveries)
-        existing = {(item.owner_repository_id, item.project_sha256) for item in references}
-        required = {
-            (repository.repository_id, digest) for repository in repositories for digest in projects
-        }
+        existing = {(item.owner_id, item.project_sha256) for item in references}
+        if target.application is not None:
+            if repositories or references:
+                raise StateConflict("Application source must belong to a fresh Run")
+            from oh_goon.core.models.git_sources import LocalApplicationSource
+            from oh_goon.core.models.target import application_project
+
+            source = application_project(target.plan).application
+            if isinstance(source, LocalApplicationSource) and self._database.path.is_relative_to(
+                source.path
+            ):
+                raise StateConflict("Application cannot own the execution database")
+            owners: tuple[str, ...] = (target.application.subject_id,)
+        else:
+            owners = tuple(repository.repository_id for repository in repositories)
+        required = {(owner, digest) for owner in owners for digest in projects}
         archives = target.plan._project_archives
         for _owner, digest in required - existing:
             packet = archives.get(digest)
@@ -460,30 +474,38 @@ class FleetRunLifecycle:
                 raise FleetPlanInvalid(
                     "Python Goon original captured source is unavailable or changed"
                 )
-        created: list[GoonProjectDeliveryReference] = []
+        created: list[ProjectDelivery] = []
         try:
             for owner, digest in sorted(required - existing):
                 stored = self._content_store.put_frozen_bytes(
                     archives[digest], owner_repository_id=owner
                 )
-                reference = GoonProjectDeliveryReference(
-                    project_sha256=digest,
-                    owner_repository_id=owner,
-                    reference_id=stored.reference_id,
+                reference: ProjectDelivery = (
+                    ApplicationDeliveryReference(
+                        project_sha256=digest,
+                        owner_application_id=owner,
+                        reference_id=stored.reference_id,
+                    )
+                    if target.application is not None
+                    else GoonProjectDeliveryReference(
+                        project_sha256=digest,
+                        owner_repository_id=owner,
+                        reference_id=stored.reference_id,
+                    )
                 )
                 references.append(reference)
                 created.append(reference)
             for reference in references:
-                if (reference.owner_repository_id, reference.project_sha256) in required:
+                if (reference.owner_id, reference.project_sha256) in required:
                     self._content_store.preflight_reference_metadata(
                         reference.reference_id,
-                        owner_repository_id=reference.owner_repository_id,
+                        owner_repository_id=reference.owner_id,
                         expected_kind="file",
                     )
-                    if (reference.owner_repository_id, reference.project_sha256) in existing:
+                    if (reference.owner_id, reference.project_sha256) in existing:
                         stored = self._content_store.get(
                             reference.reference_id,
-                            owner_repository_id=reference.owner_repository_id,
+                            owner_repository_id=reference.owner_id,
                             expected_kind="file",
                         )
                         if (
@@ -497,10 +519,21 @@ class FleetRunLifecycle:
             bound = target.model_copy(update={"project_deliveries": tuple(references)})
             yield replace(intent, target=bound)
         except BaseException as error:
+            retained: set[str] = set()
+            if target.application is not None and created:
+                # Never release committed references on a lost acknowledgement.
+                try:
+                    detail = self._journal.read_view().run_detail(target.application.fleet_run_id)
+                except Exception as readback_error:
+                    raise error from readback_error
+                if detail is not None and isinstance(detail.run.target, FleetPlanTarget):
+                    retained = {item.reference_id for item in detail.run.target.project_deliveries}
             for reference in created:
+                if reference.reference_id in retained:
+                    continue
                 try:
                     self._content_store.release_reference(
-                        reference.reference_id, owner_repository_id=reference.owner_repository_id
+                        reference.reference_id, owner_repository_id=reference.owner_id
                     )
                 except Exception as cleanup_error:
                     error.add_note(f"unadmitted Python Goon source cleanup failed: {cleanup_error}")
@@ -541,7 +574,20 @@ class FleetRunLifecycle:
                 )
         elif refresh_concurrency_in is not None or deferred_worker_resource_scope is not None:
             raise StateConflict("Concurrent state refresh has no selected admission")
-        if isinstance(intent.target, FleetPlanTarget) and not repository_admissions:
+        if isinstance(intent.target, FleetPlanTarget) and intent.target.application is not None:
+            if (
+                not self._standard_local_fleet
+                or self._require_authenticated_fleet
+                or targets
+                or repository_admissions
+                or source is not FleetRunSource.MANUAL
+                or rerun_from_run_id is not None
+                or readmitted_from_run_id is not None
+                or concurrency is not None
+                or intent.target.application.fleet_run_id != fleet_run_id
+            ):
+                raise StateConflict("Invalid application admission context")
+        elif isinstance(intent.target, FleetPlanTarget) and not repository_admissions:
             raise StateConflict(
                 "Fleet Plan admission is missing repository/Plan evidence before RUN_ADMITTED"
             )
@@ -761,6 +807,10 @@ class FleetRunLifecycle:
         )
 
         def admit_direct_in(connection: sqlite3.Connection) -> FleetRunState:
+            if isinstance(target, FleetPlanTarget) and target.application is not None:
+                from oh_goon.services.fleet_caller_file_freshness import require_application_fresh
+
+                require_application_fresh(target)
             if before_admission is not None:
                 before_admission(fleet_run_id)
             return self._journal.admit_run_in(

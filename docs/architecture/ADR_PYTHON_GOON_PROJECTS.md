@@ -69,10 +69,9 @@ current branch.
 The existing registered-target route already supports a separately authored Goon
 over an unchanged application repository with no Goon files. The new binding is
 needed when the selected executable source must remain independent of that
-target. A genuine target-free execution subject remains unsupported: Fleet
-admission, repository/workspace authority, schedules, campaigns and Game Tape
-require a coordinated subject decision. Do not satisfy that gap with a dummy
-repository or a parallel execution lane. See
+target. The [application subject decision](ADR_REPOSITORY_FREE_APPLICATION_SUBJECTS.md)
+also allows one explicitly selected application on a manual verification Run.
+See
 [authoring](../development/GOON_AUTHORING.md#independently-maintained-application-source).
 
 ## Complete project ownership

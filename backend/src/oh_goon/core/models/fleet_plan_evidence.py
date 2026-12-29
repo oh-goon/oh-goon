@@ -32,6 +32,7 @@ from oh_goon.core.models.fleet_plan_tool_authority import PlanHostToolAuthorityE
 from oh_goon.core.models.model_usage import ModelUsageReport
 from oh_goon.core.models.parallel_candidate_verification import ParallelCandidateVerifierObservation
 from oh_goon.core.models.provider_failure import ProviderFailureEvidence
+from oh_goon.core.models.repository import ApplicationOwnerId
 from oh_goon.core.models.shard_execution import CanonicalShardExecutionEvidence
 from oh_goon.core.process_birth import ProcessBirthIdentity
 from oh_goon.core.product_identity import stable_id
@@ -108,13 +109,26 @@ class PlanRetainedContentEvidence(PlanContentObjectEvidence):
     reference_id: str = Field(pattern=r"^ref-[0-9a-f]{32}$")
     owner_repository_id: str = Field(pattern=r"^repo-[0-9a-f]{20}$")
 
+    @property
+    def owner_id(self) -> str:
+        return self.owner_repository_id
+
+
+class ApplicationRetainedContentEvidence(PlanContentObjectEvidence):
+    reference_id: str = Field(pattern=r"^ref-[0-9a-f]{32}$")
+    owner_application_id: ApplicationOwnerId
+
+    @property
+    def owner_id(self) -> str:
+        return self.owner_application_id
+
 
 class PresentPlanArtifact(ImmutableModel):
     status: Literal["PRESENT"] = "PRESENT"
     path: str
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     byte_count: int = Field(ge=0)
-    retained_object: PlanRetainedContentEvidence | None = None
+    retained_object: PlanRetainedContentEvidence | ApplicationRetainedContentEvidence | None = None
 
 
 class MissingPlanArtifact(ImmutableModel):

@@ -89,12 +89,17 @@ def _build_repository_indexes(
     timelines: dict[str, list[OperationFact]] = {}
     reconciliations: dict[str, list[EffectReconciliationCommitted]] = {}
     for operation_entry in operation_facts:
-        timelines.setdefault(operation_entry.report.repository.repository_id, []).append(
+        if (
+            isinstance(operation_entry.report.target, FleetPlanTarget)
+            and operation_entry.report.target.application is not None
+        ):
+            continue
+        timelines.setdefault(operation_entry.report.repository.subject_id, []).append(
             operation_entry
         )
     for entry in entries:
         if isinstance(entry, EffectReconciliationCommitted):
-            reconciliations.setdefault(entry.evidence.effect.repository.repository_id, []).append(
+            reconciliations.setdefault(entry.evidence.effect.repository.subject_id, []).append(
                 entry
             )
 
@@ -606,12 +611,14 @@ class JournalIndex:
                 FleetRunEventType.RECONCILIATION_FAILED,
             }:
                 pending_reconciliations.discard(entry.event.fleet_run_id)
-            if isinstance(entry, FleetOperationCommitted) and isinstance(
-                entry.report.target, FleetPlanTarget
+            if (
+                isinstance(entry, FleetOperationCommitted)
+                and isinstance(entry.report.target, FleetPlanTarget)
+                and entry.report.target.application is None
             ):
                 current_fleet_plan_operations[
                     (
-                        entry.report.repository.repository_id,
+                        entry.report.repository.subject_id,
                         fleet_plan_logical_slot(entry.report.target),
                     )
                 ] = CurrentFleetPlanOperation(

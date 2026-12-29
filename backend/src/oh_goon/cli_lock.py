@@ -141,7 +141,11 @@ def prepare_stateless_lock(args: argparse.Namespace) -> Callable[..., ExecutionL
                 "--blind-snapshot requires an agent source capture; "
                 "select an agent workflow whose repository is captured during preparation"
             )
-        if hasattr(args, "_run_configuration") and not args._run_configuration.registered:
+        if (
+            hasattr(args, "_run_configuration")
+            and not args._run_configuration.application_target
+            and not args._run_configuration.registered
+        ):
             from oh_goon.core.errors import RunConfigurationInvalid
 
             raise RunConfigurationInvalid(

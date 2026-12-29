@@ -53,7 +53,9 @@ export function GameTapeStepArtifacts({ artifacts, ownerIdentity, artifactOwner,
                 <div><dt>{t("gameTape.evidence.retention")}</dt><dd>{artifact.retained_object ? t("gameTape.evidence.retainedDurably") : t("gameTape.evidence.noRetainedReference")}</dd></div>
                 {artifact.retained_object ? <>
                   <div><dt>{t("gameTape.evidence.referenceId")}</dt><dd><code>{artifact.retained_object.reference_id}</code></dd></div>
-                  <div><dt>{t("gameTape.evidence.ownerRepository")}</dt><dd><code>{artifact.retained_object.owner_repository_id}</code></dd></div>
+                  {"owner_application_id" in artifact.retained_object
+                    ? <div><dt>{t("history.application")}</dt><dd><code>{artifact.retained_object.owner_application_id}</code></dd></div>
+                    : <div><dt>{t("gameTape.evidence.ownerRepository")}</dt><dd><code>{artifact.retained_object.owner_repository_id}</code></dd></div>}
                   <div><dt>{t("gameTape.evidence.object")}</dt><dd><code>{artifact.retained_object.kind} · {artifact.retained_object.object_id}</code></dd></div>
                   <div><dt>{t("gameTape.evidence.entries")}</dt><dd>{artifact.retained_object.entry_count}</dd></div>
                 </> : null}

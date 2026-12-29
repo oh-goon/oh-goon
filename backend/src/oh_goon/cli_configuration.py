@@ -60,6 +60,14 @@ def prepare_configuration(
 ) -> None:
     """Capture the selected file once, then transport its existing invocation facts."""
     snapshot = snapshot or load_run_configuration(args.configuration)
+    if snapshot.selection.target.kind == "application" and (
+        args.command not in {"workflow", "run", "lock"}
+        or getattr(args, "register_target", False)
+        or getattr(args, "review_source", False)
+        or getattr(args, "resume_review", False)
+        or targets
+    ):
+        raise FleetPlanInvalid("Application Runs cannot use repository or Schedule options")
     repair = snapshot.selection.repair
     if (
         repair is not None
@@ -336,6 +344,9 @@ def run_config_command(args: argparse.Namespace) -> int:
             print(f"    path: {source['path']}")
         targets = report["target"].get("repositories", (report["target"],))
         for target in targets:
+            if target.get("kind") == "application":
+                print("Target: independent application")
+                continue
             print(f"Target: {target['name']} ({target['repository_id']})")
             if "source_authority" in target:
                 print(

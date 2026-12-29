@@ -160,7 +160,7 @@ def _raise_unresolved_direct_attempt(
 ) -> None:
     if (
         unresolved.fleet_run_id is not None
-        or unresolved.repository.repository_id != repository_id(repository)
+        or unresolved.repository.subject_id != repository_id(repository)
         or unresolved.action is not action
         or unresolved.target != target
     ):
@@ -181,7 +181,7 @@ def _require_matching_direct_identity(
 ) -> None:
     if (
         report.provenance.fleet_run_id is not None
-        or report.repository.repository_id != repository_id(repository)
+        or report.repository.subject_id != repository_id(repository)
         or report.action is not action
         or report.target != target
     ):

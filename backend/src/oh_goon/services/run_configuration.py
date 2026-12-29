@@ -307,7 +307,11 @@ class NormalizedRunConfiguration:
 
     @property
     def registered(self) -> bool:
-        return all(self.registrations)
+        return bool(self.repositories) and all(self.registrations)
+
+    @property
+    def application_target(self) -> bool:
+        return self.snapshot.selection.target.kind == "application"
 
     @property
     def inputs(self) -> dict[str, PlanInputValue]:
@@ -384,6 +388,10 @@ def resolve_run_configuration_targets(
     from oh_goon.services.repository_discovery import RepositoryDiscoveryService
 
     paths = _target_paths(snapshot, target_root)
+    if snapshot.selection.target.kind == "application":
+        if target_root is not None:
+            raise RunConfigurationInvalid("Application Runs cannot redirect the target root")
+        return ()
     if snapshot.selection.target.reviewed_source is not None:
         require_reviewed_source_authoring_layout(snapshot, paths[0])
     field = "target.repository" if len(paths) == 1 else "target.repositories"
@@ -637,6 +645,9 @@ def _configuration_repositories(
     repositories: Iterable[RepositoryIdentity | RepositoryCatalogEntry],
 ) -> tuple[RepositoryIdentity, ...]:
     paths = _target_paths(snapshot)
+    if snapshot.selection.target.kind == "application":
+        snapshot.require_fresh()
+        return ()
     matches: dict[Path, list[RepositoryIdentity]] = {path: [] for path in paths}
     for entry in repositories:
         if isinstance(entry, RepositoryIdentity):
@@ -721,7 +732,11 @@ def capture_run_configuration_source(
     )
     # An already captured target cannot silently rebound before native acquisition.
     if targets is not None:
-        if not targets or _repository_instances(selected) != instances:
+        if not targets and snapshot.selection.target.kind != "application":
+            raise RunConfigurationInvalid("A repository selection requires its captured targets")
+        if targets and snapshot.selection.target.kind == "application":
+            raise RunConfigurationInvalid("An application cannot use captured repository targets")
+        if _repository_instances(selected) != instances:
             raise RunConfigurationInvalid("A selected repository changed before source acquisition")
         snapshot.require_fresh()
 
@@ -852,12 +867,14 @@ def capture_run_configuration_source(
             )
             return normalized(plan), graph
     plan = snapshot.source_path(selected[0].path if len(selected) == 1 else None)
+    application = snapshot.authority() if snapshot.selection.target.kind == "application" else None
     if source_graph is not None:
-        if source_graph.root.path != plan:
+        if source_graph.root.path != plan or source_graph.application_target != application:
             raise FleetPlanInvalid("Captured source graph does not match the selected Plan")
         return normalized(plan), source_graph
-    return normalized(plan), resolver.analyze_source(
+    graph = resolver.analyze_source(
         plan,
+        application_target=application,
         locked_sources=locked,
         acquire_sources=acquire,
         update_goons=update,
@@ -865,3 +882,27 @@ def capture_run_configuration_source(
         allow_source_network=allow_network,
         allow_source_materialization=allow_source_materialization,
     )
+    if graph.application_target:
+        from oh_goon.core.models.git_sources import LocalApplicationSource
+        from oh_goon.core.path_layouts import ApplicationStatePathLayout
+        from oh_goon.runtime.database import default_database_path
+
+        database = default_database_path()
+        layout = ApplicationStatePathLayout.from_database(database)
+        for project in graph.projects():
+            origin = project.identity.application
+            if not isinstance(origin, LocalApplicationSource):
+                continue
+            root = Path(origin.path)
+            if snapshot.lock_path.is_relative_to(root) or snapshot.path.is_relative_to(root):
+                raise RunConfigurationInvalid(
+                    "Application source cannot contain the caller file or lock"
+                )
+            if database.is_relative_to(root) or any(
+                path.resolve().is_relative_to(root) or root.is_relative_to(path.resolve())
+                for path in (layout.content_store, layout.run_workspaces)
+            ):
+                raise RunConfigurationInvalid(
+                    "Application source and execution state must be separate"
+                )
+    return normalized(plan), graph

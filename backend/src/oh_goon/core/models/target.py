@@ -24,11 +24,15 @@ from oh_goon.core.models.execution_identity import (
 )
 from oh_goon.core.models.execution_lock_models import LockedExternalArtifact
 from oh_goon.core.models.fleet_plan import ResolvedAgentStep, ResolvedCommandStep, ResolvedFleetPlan
-from oh_goon.core.models.goon_plan_source import FleetPlanSource
+from oh_goon.core.models.fleet_plan_execution_policy import VerificationExecutionPolicy
+from oh_goon.core.models.fleet_plan_resources import CapturedProjectSource
+from oh_goon.core.models.git_sources import LocalApplicationSource, LockedExecutionSource
+from oh_goon.core.models.goon_plan_source import FleetPlanSource, PlanFileSource
 from oh_goon.core.models.parallel_candidate_verification import (
     is_baseline_verifier_step_id,
     is_parallel_verifier_step_id,
 )
+from oh_goon.core.models.repository import ApplicationOwnerId, ApplicationSubject
 from oh_goon.core.models.source_authority import RepositorySourceAuthority
 from oh_goon.core.vocabulary import MigrationMode, UvRecipeId
 
@@ -77,6 +81,62 @@ class GoonProjectDeliveryReference(ImmutableModel):
     owner_repository_id: str = Field(min_length=1, max_length=160)
     reference_id: str = Field(min_length=1, max_length=160)
 
+    @property
+    def owner_id(self) -> str:
+        return self.owner_repository_id
+
+
+class ApplicationDeliveryReference(ImmutableModel):
+    project_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    owner_application_id: ApplicationOwnerId
+    reference_id: str = Field(pattern=r"^ref-[0-9a-f]{32}$")
+
+    @property
+    def owner_id(self) -> str:
+        return self.owner_application_id
+
+
+ProjectDelivery = GoonProjectDeliveryReference | ApplicationDeliveryReference
+
+
+def application_project(plan: ResolvedFleetPlan) -> CapturedProjectSource:
+    """Require one application and one execution policy across the ordered graph."""
+    if (
+        not isinstance(plan.execution, VerificationExecutionPolicy)
+        or plan.native_agent is not None
+        or plan.requirements
+        or any(item.requirements for item in plan.imports)
+        or plan.skill_sources
+    ):
+        raise ValueError("An application requires a verification Plan without repository inputs")
+    first = plan.steps[0]
+    if (
+        not isinstance(first, ResolvedCommandStep)
+        or first.project_source is None
+        or first.project_source.application is None
+    ):
+        raise ValueError("Application Runs require an independent command source")
+    project = first.project_source
+    for step in plan.steps:
+        if (
+            not isinstance(step, ResolvedCommandStep)
+            or step.project_source != project
+            or step.uv != first.uv
+            or step.workspace.publish
+            or step.workspace.source.kind != "repository"
+            or step.capabilities.egress.mode != "none"
+            or step.capabilities.nested_strict_execution
+        ):
+            raise ValueError("All Steps must select the same independent application and runtime")
+    pins = tuple(pin for pin in plan.execution_sources if pin.kind == "application")
+    origin = project.application
+    if isinstance(origin, LockedExecutionSource):
+        if pins != (origin,) or first.uv is None or not origin.public_transport:
+            raise ValueError("Application requires one pinned public Git source and native uv")
+    elif pins:
+        raise ValueError("Local application cannot inherit a Git pin")
+    return project
+
 
 class FleetPlanTarget(ImmutableModel):
     """Verified immutable execution target; constructed once before admission and transported unchanged."""
@@ -85,11 +145,14 @@ class FleetPlanTarget(ImmutableModel):
     plan: ResolvedFleetPlan
     source: FleetPlanSource
     identity: ExecutionIdentity
+    application: ApplicationSubject | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     lock_artifacts: tuple[LockedExternalArtifact, ...] = Field(
         default=(), exclude_if=lambda value: not value
     )
     agent_deliveries: tuple[AgentStepDeliveryReference, ...] = ()
-    project_deliveries: tuple[GoonProjectDeliveryReference, ...] = Field(
+    project_deliveries: tuple[ProjectDelivery, ...] = Field(
         default=(), exclude_if=lambda value: not value
     )
     agent_repair: AgentRepairContext | None = Field(
@@ -123,12 +186,42 @@ class FleetPlanTarget(ImmutableModel):
 
     @model_validator(mode="after")
     def validate_execution_identity(self) -> FleetPlanTarget:
+        self.require_execution_identity()
+        return self
+
+    def require_execution_identity(self) -> None:
         expected = build_execution_lock(self.plan, external_identities=self.lock_artifacts).digest
         if self.identity.digest != expected:
             raise ValueError(
                 "Fleet Plan execution identity does not match the resolved Plan semantics"
             )
         caller_file = self.caller_input_file or self.scheduled_caller_file
+        if self.application is not None:
+            project = application_project(self.plan)
+            if (
+                self.application.execution_digest != expected
+                or self.application.subject_id
+                != ApplicationSubject.owner_id(self.application.fleet_run_id)
+                or not isinstance(self.source, PlanFileSource)
+                or self.caller_input_file is None
+                or not self.lock_artifacts
+                or self.candidate_workspace is not None
+                or self.reviewed_repository_source is not None
+                or self.agent_repair is not None
+                or self.agent_continuation is not None
+                or isinstance(project.application, LocalApplicationSource)
+                != (self.application.local_instance_id is not None)
+                or any(
+                    not isinstance(d, ApplicationDeliveryReference)
+                    or d.owner_id != self.application.subject_id
+                    for d in self.project_deliveries
+                )
+            ):
+                raise ValueError(
+                    "Application subject differs from its Run, source or execution lock"
+                )
+        elif any(isinstance(d, ApplicationDeliveryReference) for d in self.project_deliveries):
+            raise ValueError("Repository Plan cannot consume an application Run's delivery")
         if self.lock_artifacts and caller_file is not None:
             matching = [
                 item for item in self.lock_artifacts if item.path == caller_file.relative_path
@@ -182,7 +275,7 @@ class FleetPlanTarget(ImmutableModel):
             if isinstance(step, ResolvedCommandStep) and step.project_source is not None
         }
         project_references = {
-            (item.owner_repository_id, item.project_sha256) for item in self.project_deliveries
+            (item.owner_id, item.project_sha256) for item in self.project_deliveries
         }
         if len(project_references) != len(self.project_deliveries) or any(
             item.project_sha256 not in projects for item in self.project_deliveries
@@ -237,7 +330,6 @@ class FleetPlanTarget(ImmutableModel):
                     step_id=selected.step_id, argv=argv, timeout_seconds=timeout
                 ):
                     raise ValueError("Continuation verification differs from its reviewed commands")
-        return self
 
     def require_candidate_native_intent(self) -> None:
         """One original candidate-shape rule, also used before concurrent planning."""

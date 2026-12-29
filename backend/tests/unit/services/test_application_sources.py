@@ -35,6 +35,198 @@ def application(root: Path, *, python: bool = False) -> Path:
     return root
 
 
+def test_application_selection_is_explicit_and_exclusive(tmp_path: Path) -> None:
+    from oh_goon.services.run_configuration import (
+        load_run_configuration,
+        resolve_run_configuration_targets,
+    )
+
+    caller = tmp_path / "run.yml"
+    config = {"version": 2, "source": {"kind": "file-plan", "path": "plan.yml"}}
+    caller.write_text(yaml.safe_dump({**config, "target": {"kind": "application"}}))
+    snapshot = load_run_configuration(caller)
+    assert snapshot.selection.target.model_dump() == {"kind": "application"}
+    assert resolve_run_configuration_targets(snapshot) == ()
+    for fields in (
+        {},
+        {"target": {}},
+        {"target": None},
+        {"target": {"kind": None}},
+        {"target": {"kind": "application", "repository": "."}},
+        {"target": {"kind": "application", "repositories": ["one", "two"]}},
+        {"target": {"kind": "application", "reviewed_source": None}},
+        {"target": {"kind": "application"}, "source": {"kind": "repository-goon"}},
+    ):
+        caller.write_text(yaml.safe_dump({**config, **fields}))
+        with pytest.raises(FleetPlanInvalid):
+            load_run_configuration(caller)
+
+
+def test_application_subject_requires_one_source_across_all_commands(tmp_path: Path) -> None:
+    from oh_goon.services.run_configuration import (
+        capture_run_configuration_source,
+        load_run_configuration,
+    )
+
+    first = application(tmp_path / "first")
+    second = application(tmp_path / "second")
+    root = tmp_path / "plans"
+    for name in ("left", "right"):
+        package = root / "goons" / "general" / name
+        author(package, {"application": {"path": str(first)}, "steps": [{"run": "python app.py"}]})
+        (package / "README.md").write_text(f"# general/{name}\n")
+    (root / "plan.yml").write_text(
+        "goons:\n- import: general/left\n  from: ./goons\n- import: general/right\n  from: ./goons\n"
+    )
+    caller = root / "run.yml"
+    caller.write_text(
+        "version: 2\nsource: {kind: file-plan, path: plan.yml}\ntarget: {kind: application}\n"
+    )
+    snapshot = load_run_configuration(caller)
+    resolver = FleetPlanResolver()
+
+    def resolve():
+        _, graph = capture_run_configuration_source(snapshot, (), resolver)
+        return resolver.resolve_source_graph(graph)
+
+    assert len(resolve().steps) == 2
+    author(package, {"application": {"path": str(second)}, "steps": [{"run": "python app.py"}]})
+    with pytest.raises(FleetPlanInvalid, match="same independent application"):
+        resolve()
+    author(package, {"steps": [{"run": "echo repository"}]})
+    with pytest.raises(FleetPlanInvalid, match="independent verification commands"):
+        resolve()
+
+
+def test_application_workspace_rejects_foreign_delivery_and_stale_ownership(tmp_path: Path) -> None:
+    from oh_goon.core.errors import OwnershipLost
+    from oh_goon.core.models.repository import ApplicationSubject
+    from oh_goon.core.models.target import ApplicationDeliveryReference
+    from oh_goon.engine.git import GitService
+    from oh_goon.integrations.fleet_content_store import FleetContentStore
+    from oh_goon.integrations.fleet_plan_run_execution import FleetPlanRunExecutor
+    from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
+    from oh_goon.services.fleet_plans import generate_execution_lock, prepare_execution_target
+    from oh_goon.services.run_configuration import (
+        capture_run_configuration_source,
+        load_run_configuration,
+    )
+
+    source = application(tmp_path / "source")
+    package = tmp_path / "goons/general/check"
+    author(package, {"application": {"path": str(source)}, "steps": [{"run": "python app.py"}]})
+    (package / "README.md").write_text("# general/check\n")
+    (tmp_path / "plan.yml").write_text("goons:\n- import: general/check\n  from: ./goons\n")
+    caller = tmp_path / "run.yml"
+    caller.write_text(
+        "version: 2\nsource: {kind: file-plan, path: plan.yml}\ntarget: {kind: application}\n"
+    )
+    snapshot = load_run_configuration(caller)
+    resolver = FleetPlanResolver()
+    selected, graph = capture_run_configuration_source(snapshot, (), resolver)
+    generate_execution_lock(
+        resolver,
+        selected.plan_path,
+        extensions_path=None,
+        inputs={},
+        output=snapshot.lock_path,
+        caller_input_file=snapshot.authority(),
+        external_artifacts=snapshot.external_artifacts(),
+        source_graph=graph,
+    )
+    target = prepare_execution_target(
+        resolver,
+        selected.plan_path,
+        caller_input_file=snapshot.authority(),
+        external_artifacts=snapshot.external_artifacts(),
+        source_graph=graph,
+    )
+    (capture,) = graph.projects()
+    store = FleetContentStore(tmp_path / "content")
+    runner = FleetPlanRunExecutor(
+        GitService(),
+        process_isolation_backends=(),
+        content_store=store,
+        run_parent=tmp_path / "scratch",
+        workspace_pin=RepositoryWorkspaceAuthority.pin_repository_subject,
+    )
+    subject = ApplicationSubject(
+        fleet_run_id="run-one",
+        subject_id=ApplicationSubject.owner_id("run-one"),
+        local_instance_id=capture.local_instance_id,
+        execution_digest=target.identity.digest,
+    )
+
+    def delivered(owner: str):
+        stored = store.put_frozen_bytes(capture.archive, owner_repository_id=owner)
+        ref = ApplicationDeliveryReference(
+            project_sha256=capture.identity.content_sha256,
+            owner_application_id=subject.subject_id,
+            reference_id=stored.reference_id,
+        )
+        return target.model_copy(update={"application": subject, "project_deliveries": (ref,)})
+
+    live = True
+
+    def require_owner() -> None:
+        if not live:
+            raise OwnershipLost("revoked test claim")
+
+    def prepare(selected_target):
+        return runner.prepare_application(
+            selected_target, require_current=require_owner, cancel_requested=None
+        )
+
+    original = delivered(subject.subject_id)
+    prepared = prepare(original)
+    try:
+        prepared.require_current()
+        assert (
+            prepared.sources[capture.identity.content_sha256].joinpath("app.py").read_text()
+            == "VALUE = 42\n"
+        )
+        with pytest.raises(FleetPlanInvalid):
+            prepare(delivered(ApplicationSubject.owner_id("run-two")))
+        live = False
+        with pytest.raises(OwnershipLost):
+            prepared.require_current()
+    finally:
+        prepared.close()
+    assert not list((tmp_path / "scratch").iterdir())
+    live = True
+    replaced = prepare(original)
+    allocation = replaced.layout.root
+    moved = tmp_path / "moved"
+    allocation.rename(moved)
+    allocation.mkdir()
+    foreign = allocation / "unrelated"
+    foreign.write_text("unchanged")
+    try:
+        with pytest.raises(FleetPlanInvalid, match="replaced"):
+            replaced.require_current()
+    finally:
+        with pytest.raises(FleetPlanInvalid, match="replaced"):
+            replaced.close()
+    assert foreign.read_text() == "unchanged"
+
+    # Lose the allocation during preparation, before a workspace is returned.
+    allocation.rename(tmp_path / "previous-replacement")
+    scratch = tmp_path / "scratch"
+
+    def replace_before_return() -> None:
+        for root in scratch.iterdir():
+            root.rename(tmp_path / "moved-during-prepare")
+            root.mkdir()
+            (root / "unrelated").write_text("preserved")
+            raise OwnershipLost("revoked during preparation")
+
+    with pytest.raises((OwnershipLost, FleetPlanInvalid)):
+        runner.prepare_application(
+            original, require_current=replace_before_return, cancel_requested=None
+        )
+    assert [item.read_text() for item in scratch.glob("*/unrelated")] == ["preserved"]
+
+
 @pytest.mark.parametrize("absolute", [False, True])
 def test_local_application_captures_exact_root_without_python_or_goon_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, absolute: bool

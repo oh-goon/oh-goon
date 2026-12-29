@@ -8,8 +8,8 @@ from typing import Any
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.models.game_tape import (
     GameTape,
-    GameTapeRepositoryExecution,
     GameTapeStepExecution,
+    GameTapeSubjectExecution,
 )
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_admission import (
@@ -88,13 +88,13 @@ def _handoff_step(step: GameTapeStepExecution, repository_execution_id: str) -> 
 
 
 def handoff_steps(tape: GameTape) -> dict[str, Any]:
-    count = sum(len(repository.steps) for repository in tape.repositories)
+    count = sum(len(repository.steps) for repository in tape.executions)
     rows: list[dict[str, Any]] = []
-    for repository in tape.repositories:
+    for repository in tape.executions:
         for step in repository.steps:
             if len(rows) == _MAX_HANDOFF_STEPS:
                 break
-            rows.append(_handoff_step(step, repository.repository_execution_id))
+            rows.append(_handoff_step(step, repository.execution_id))
     return {
         "steps": rows,
         "omitted_steps": max(0, count - len(rows)),
@@ -191,9 +191,9 @@ def _readback_references(fleet_run_id: str) -> dict[str, dict[str, object]]:
 
 def failed_run_steps(
     tape: GameTape,
-) -> Iterator[tuple[GameTapeRepositoryExecution, GameTapeStepExecution]]:
+) -> Iterator[tuple[GameTapeSubjectExecution, GameTapeStepExecution]]:
     """Retain the original repository and Step for each recorded failure or cancellation."""
-    for repository in tape.repositories:
+    for repository in tape.executions:
         for step in repository.steps:
             if step.status.value in {"FAILED", "CANCELLED"}:
                 yield repository, step

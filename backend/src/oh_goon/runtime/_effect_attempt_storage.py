@@ -12,7 +12,8 @@ from oh_goon.core.models.effect_attempt import RepositoryEffectAttempt
 from oh_goon.core.models.effect_origin import DirectEffectOrigin, FleetEffectOrigin
 from oh_goon.core.models.provenance import RepositoryStateFingerprint
 from oh_goon.core.models.reconciliation import RepositoryReconciliation
-from oh_goon.core.models.target import OperationTarget
+from oh_goon.core.models.repository import ApplicationSubject
+from oh_goon.core.models.target import FleetPlanTarget, OperationTarget
 from oh_goon.core.vocabulary import EffectAttemptOwner, EffectAttemptStatus, EffectBoundaryKind
 
 _ATTEMPT_ADAPTER: TypeAdapter[RepositoryEffectAttempt] = TypeAdapter(RepositoryEffectAttempt)
@@ -158,8 +159,8 @@ def _storage_payload(attempt: RepositoryEffectAttempt) -> tuple[object, ...]:
     note = getattr(attempt, "note", None)
     return (
         attempt.operation_id,
-        attempt.repository.repository_id,
-        str(attempt.repository.path),
+        attempt.repository.subject_id,
+        "" if isinstance(attempt.repository, ApplicationSubject) else str(attempt.repository.path),
         attempt.capability.model_dump_json(exclude_computed_fields=True),
         attempt.target.model_dump_json(exclude_computed_fields=True)
         if attempt.target is not None
@@ -169,7 +170,9 @@ def _storage_payload(attempt: RepositoryEffectAttempt) -> tuple[object, ...]:
         attempt.effect_boundary.value,
         attempt.execution_input_id,
         attempt.status.value,
-        attempt.baseline.model_dump_json(exclude_computed_fields=True),
+        attempt.baseline.model_dump_json(exclude_computed_fields=True)
+        if attempt.baseline is not None
+        else "null",
         reconciliation.model_dump_json(exclude_computed_fields=True)
         if reconciliation is not None
         else None,
@@ -190,19 +193,27 @@ def _attempt(row: sqlite3.Row) -> RepositoryEffectAttempt:
             kind=EffectAttemptOwner.FLEET,
             fleet_run_id=str(row["fleet_run_id"]),
         )
+    target = _TARGET_ADAPTER.validate_json(row["target_json"]) if row["target_json"] else None
+    application = target.application if isinstance(target, FleetPlanTarget) else None
+    if application is not None and (
+        row["repository_id"] != application.subject_id
+        or row["repository_path"] != ""
+        or row["baseline_json"] != "null"
+    ):
+        raise StateConflict("Application effect storage differs from its admitted subject")
     payload: dict[str, object] = {
         "operation_id": row["operation_id"],
-        "repository": {
-            "repository_id": row["repository_id"],
-            "path": Path(row["repository_path"]),
-        },
+        "repository": application
+        or {"repository_id": row["repository_id"], "path": Path(row["repository_path"])},
         "capability": _CAPABILITY_ADAPTER.validate_json(row["capability_json"]),
-        "target": _TARGET_ADAPTER.validate_json(row["target_json"]) if row["target_json"] else None,
+        "target": target,
         "origin": origin,
         "effect_boundary": EffectBoundaryKind(row["effect_boundary"]),
         "execution_input_id": row["execution_input_id"],
         "status": EffectAttemptStatus(row["status"]),
-        "baseline": _FINGERPRINT_ADAPTER.validate_json(row["baseline_json"]),
+        "baseline": None
+        if application is not None
+        else _FINGERPRINT_ADAPTER.validate_json(row["baseline_json"]),
         "record_version": int(row["record_version"]),
         "started_at": row["started_at"],
         "updated_at": row["updated_at"],

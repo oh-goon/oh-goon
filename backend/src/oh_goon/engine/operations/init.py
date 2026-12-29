@@ -27,9 +27,9 @@ from oh_goon.engine.reporting import execution, provenance
 
 def run(context: OperationContext) -> OperationExecution:
     started = utc_now()
-    policy = policy_snapshot(context.attempt.repository.path)
+    policy = policy_snapshot(context.attempt.registered_repository.path)
     checks, python, tools, before_observation = readiness(
-        context.attempt.repository.path, policy, context.git, context.cancel_requested
+        context.attempt.registered_repository.path, policy, context.git, context.cancel_requested
     )
     before = before_observation.fingerprint
     reason = ReasonCode.READY
@@ -44,8 +44,8 @@ def run(context: OperationContext) -> OperationExecution:
         reason, verdict, blocked = ReasonCode.TOOLING_REQUIRED, Verdict.MANUAL_ACTION_REQUIRED, True
     elif (
         checks.working_tree is WorktreeState.NOT_GIT
-        or context.git.root(context.attempt.repository.path, context.cancel_requested)
-        != context.attempt.repository.path
+        or context.git.root(context.attempt.registered_repository.path, context.cancel_requested)
+        != context.attempt.registered_repository.path
     ):
         reason, verdict, blocked = (
             ReasonCode.MANUAL_ACTION_REQUIRED,
@@ -73,7 +73,7 @@ def run(context: OperationContext) -> OperationExecution:
         verdict, blocked = Verdict.MANUAL_ACTION_REQUIRED, True
 
     after = context.git.observe(
-        context.attempt.repository.path, context.cancel_requested
+        context.attempt.registered_repository.path, context.cancel_requested
     ).fingerprint
     report = OperationReport(
         capability=context.attempt.capability,

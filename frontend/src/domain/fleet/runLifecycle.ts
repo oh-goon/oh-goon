@@ -1,5 +1,13 @@
 import { FleetRunStatus } from "@generated/enums";
-import type { FleetRunFailure, FleetRunState } from "@generated/models";
+import type { FleetRunFailure, FleetRunState, OperationReport } from "@generated/models";
+
+export function operationsByRepository(reports: readonly OperationReport[] = []) {
+  const operations = new Map<string, OperationReport>();
+  for (const report of reports) {
+    if ("repository_id" in report.repository) operations.set(report.repository.repository_id, report);
+  }
+  return operations;
+}
 
 export function isFleetRunTerminal(run: FleetRunState): boolean {
   return run.status === FleetRunStatus.COMPLETED

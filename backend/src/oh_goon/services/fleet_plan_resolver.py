@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from oh_goon.core.errors import FleetPlanInvalid
 from oh_goon.core.fleet_plan_composition import bind_inputs, validate_condition_dependencies
 from oh_goon.core.models.agent_providers import ResolvedNativeAgent, require_pi_session_execution
+from oh_goon.core.models.caller_input_file import CallerInputFileIdentity
 from oh_goon.core.models.execution_lock_models import LockedSkillSource
 from oh_goon.core.models.fleet_plan import (
     AgentPlanStep,
@@ -105,6 +106,7 @@ class FleetPlanResolver:
         acquire_sources: bool = False,
         update_goons: bool = False,
         update_applications: bool = False,
+        application_target: CallerInputFileIdentity | None = None,
         retained_graph: FleetPlanSourceGraph | None = None,
         allow_source_network: bool = False,
         allow_source_materialization: bool = True,
@@ -124,6 +126,7 @@ class FleetPlanResolver:
             acquire_sources=acquire_sources,
             update_goons=update_goons,
             update_applications=update_applications,
+            application_target=application_target,
             retained_graph=retained_graph,
             allow_source_network=allow_source_network,
             allow_source_materialization=allow_source_materialization,
@@ -1248,6 +1251,20 @@ class FleetPlanResolver:
                 for project in source_graph.projects()
             }
         )
+        if source_graph.application_target:
+            from oh_goon.core.models.target import application_project
+
+            try:
+                project_source = application_project(plan)
+            except ValueError as exc:
+                raise FleetPlanInvalid(str(exc)) from exc
+            projects = source_graph.projects()
+            if not projects or any(
+                project.identity != project_source
+                or project.local_instance_id != projects[0].local_instance_id
+                for project in projects
+            ):
+                raise FleetPlanInvalid("Application source changed across Goon occurrences")
         return plan, plan_root, source_sha256
 
 

@@ -34,7 +34,7 @@ class RepositoryReconciler:
     ) -> RepositoryReconciliation:
         if report is not None and (
             report.provenance.operation_id != operation_id
-            or report.repository.repository_id != repository_id(repository)
+            or report.repository.subject_id != repository_id(repository)
         ):
             raise StateConflict("Reconciliation report belongs to another repository effect")
         current = self._git.fingerprint(repository)

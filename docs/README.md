@@ -39,7 +39,7 @@ Use topic guides for current behavior. Specialized deployment and high-security 
 - [Harness compatibility](development/AGENT_HARNESS_COMPATIBILITY.md) — native adaptation removal conditions and conformance evidence for each harness and integration mode.
 - [Blind verification threat model](development/BLIND_VERIFICATION_THREAT_MODEL.md) — exposure paths, current enforcement, and unenforced Git history/object paths for blind verification.
 - [Complete Python Goon projects](architecture/ADR_PYTHON_GOON_PROJECTS.md) — package-owned projects and independently selected application sources, native environments, captured delivery and pinned Git acquisition.
-- [Repository-free application subjects](architecture/ADR_REPOSITORY_FREE_APPLICATION_SUBJECTS.md) — accepted design for running one captured application without registering a repository. The current CLI still requires a registered target.
+- [Repository-free application subjects](architecture/ADR_REPOSITORY_FREE_APPLICATION_SUBJECTS.md) — Run ownership of one captured application. See [application authoring](development/GOON_AUTHORING.md#running-without-a-registered-repository) for the manual CLI selection.
 
 Retained ADRs explain architectural choices and their original evidence limits. Checkpoint status and historical test results in an ADR describe that source; they do not establish current qualification or select the next development task.
 

@@ -6,7 +6,7 @@ from typing import Literal, cast
 
 from oh_goon.core.game_tape_identity import repository_execution_id
 from oh_goon.core.game_tape_lifecycle import run_status
-from oh_goon.core.models.repository import RepositoryIdentity
+from oh_goon.core.models.repository import FleetSubject
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_events import (
     DescendantsQuiescentEvent,
@@ -53,7 +53,7 @@ class _PendingEvent:
     ]
     message: str
     repository_index: int = -1
-    repository: RepositoryIdentity | None = None
+    repository: FleetSubject | None = None
     repository_execution_id: str | None = None
     step_id: str | None = None
     step_order: int | None = None
@@ -66,7 +66,7 @@ class _PendingEvent:
 
 
 def _live_lifecycle_events(detail: FleetRunDetail) -> list[_PendingEvent]:
-    repositories = {item.repository_id: item for item in detail.run.targets}
+    repositories = {item.subject_id: item for item in detail.run.subjects}
     events = []
     for raw_event in detail.lifecycle_events:
         event = cast(FleetRunEvent, raw_event)
@@ -80,10 +80,10 @@ def _live_lifecycle_events(detail: FleetRunDetail) -> list[_PendingEvent]:
 
 
 def _live_event(
-    detail: FleetRunDetail, event: FleetRunEvent, repository: RepositoryIdentity
+    detail: FleetRunDetail, event: FleetRunEvent, repository: FleetSubject
 ) -> _PendingEvent | None:
-    execution_id = repository_execution_id(detail.run.fleet_run_id, repository.repository_id)
-    index = detail.run.targets.index(repository)
+    execution_id = repository_execution_id(detail.run.fleet_run_id, repository.subject_id)
+    index = detail.run.subjects.index(repository)
     if isinstance(event, RepositoryStartedEvent):
         return _repo_event(
             event.sequence,
@@ -122,7 +122,7 @@ def _live_event(
 
 def _step_lifecycle_event(
     event: StepReachedEvent | StepStartedEvent | StepAttemptCreatedEvent,
-    repository: RepositoryIdentity,
+    repository: FleetSubject,
     index: int,
     execution_id: str,
 ) -> _PendingEvent:
@@ -169,7 +169,7 @@ def _step_lifecycle_event(
 
 def _step_terminal_event(
     event: StepSucceededEvent | StepFailedEvent | StepSkippedEvent | StepCancelledEvent,
-    repository: RepositoryIdentity,
+    repository: FleetSubject,
     index: int,
     execution_id: str,
 ) -> _PendingEvent:
@@ -208,7 +208,7 @@ def _step_terminal_event(
 
 
 def _physical_lifecycle_event(
-    event: ProcessStartingEvent, repository: RepositoryIdentity, index: int, execution_id: str
+    event: ProcessStartingEvent, repository: FleetSubject, index: int, execution_id: str
 ) -> _PendingEvent:
     types = {
         FleetRunEventType.PROCESS_STARTING: GameTapeEventType.PROCESS_STARTING,
@@ -366,7 +366,7 @@ def _repo_event(
         "run_lifecycle", "admitted_plan", "operation_report", "step_execution", "lifecycle_event"
     ],
     message: str,
-    repository: RepositoryIdentity,
+    repository: FleetSubject,
     repository_index: int,
     repository_execution_id: str,
 ) -> _PendingEvent:
@@ -392,7 +392,7 @@ def _step_pending(
         "run_lifecycle", "admitted_plan", "operation_report", "step_execution", "lifecycle_event"
     ],
     message: str,
-    repository: RepositoryIdentity,
+    repository: FleetSubject,
     repository_index: int,
     repository_execution_id: str,
     step_id: str | None,

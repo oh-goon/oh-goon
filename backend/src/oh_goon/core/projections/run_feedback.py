@@ -17,7 +17,7 @@ from oh_goon.core.models.fleet_plan_evidence import (
     FailedPlanStepTeardownEvidence,
     PlanStepExecution,
 )
-from oh_goon.core.models.game_tape import GameTapeRepositoryExecution, GameTapeStepExecution
+from oh_goon.core.models.game_tape import GameTapeStepExecution, GameTapeSubjectExecution
 from oh_goon.core.models.operation import FleetPlanOperationEvidence, OperationReport
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_admission import (
@@ -120,7 +120,7 @@ def _diagnostic(
 
 def _step(
     detail: FleetRunDetail,
-    repository: GameTapeRepositoryExecution,
+    repository: GameTapeSubjectExecution,
     step: GameTapeStepExecution,
     retained: tuple[RunFeedbackRetainedDiagnostic, ...],
     *,
@@ -131,8 +131,8 @@ def _step(
     cancellation = step.cancellation
     cancellation_supervisor = cancellation.supervisor if cancellation is not None else None
     return RunFeedbackStep(
-        repository_id=repository.repository.repository_id,
-        repository_execution_id=repository.repository_execution_id,
+        repository_id=repository.subject.subject_id,
+        repository_execution_id=repository.execution_id,
         step_id=step.step_id,
         step_execution_id=step.step_execution_id,
         status=step.status.value,
@@ -207,12 +207,12 @@ def _step(
 
 
 def _verification(
-    repository: GameTapeRepositoryExecution, *, accepted: bool
+    repository: GameTapeSubjectExecution, *, accepted: bool
 ) -> RunFeedbackVerification:
     evidence = repository.verification_execution if accepted else None
     results = repository.shard_lineage if accepted else ()
     row = RunFeedbackVerification(
-        repository_id=repository.repository.repository_id,
+        repository_id=repository.subject.subject_id,
         availability="recorded" if evidence is not None else "unavailable",
         selected_count=len(evidence.selected_members) if evidence is not None else 0,
         actual_count=len(evidence.actual_executed_members) if evidence is not None else 0,
@@ -261,13 +261,13 @@ def _encoded_size(value: BaseModel) -> int:
 def _accepted_reports(detail: FleetRunDetail) -> dict[str, OperationReport]:
     """Bind only original operation results to their parent Run and repository."""
     accepted: dict[str, OperationReport] = {}
-    repositories = {repository.repository_id: repository for repository in detail.run.targets}
+    repositories = {repository.subject_id: repository for repository in detail.run.subjects}
     reports_per_repository: dict[str, int] = {}
     for operation in detail.operations:
-        repository_id = operation.repository.repository_id
+        repository_id = operation.repository.subject_id
         reports_per_repository[repository_id] = reports_per_repository.get(repository_id, 0) + 1
     for operation in detail.operations:
-        repository_id = operation.repository.repository_id
+        repository_id = operation.repository.subject_id
         if (
             reports_per_repository[repository_id] != 1
             or operation.provenance.fleet_run_id != detail.run.fleet_run_id
@@ -318,7 +318,7 @@ def _continuation_state(
         return "awaiting_input"
     review = target.agent_continuation.review
     if (
-        len(detail.run.targets) != 1
+        len(detail.run.subjects) != 1
         or len(reports) != 1
         or len(steps) != len(target.plan.steps)
         or any(report.resource_settlement != "SETTLED" for report in reports.values())
@@ -398,8 +398,8 @@ def _run_diagnostic(
         )
     if (
         not reports
-        or len(reports) != len(detail.run.targets)
-        or len(detail.operations) != len(detail.run.targets)
+        or len(reports) != len(detail.run.subjects)
+        or len(detail.operations) != len(detail.run.subjects)
     ):
         return RunFeedbackDiagnostic(
             classification="unknown_execution", owner="fleet_run", reason="RESULT_BINDING_UNPROVEN"
@@ -627,20 +627,20 @@ def project_run_feedback(detail: FleetRunDetail) -> RunFeedback:
     verification = tuple(
         _verification(
             repository,
-            accepted=any(key[0] == repository.repository.repository_id for key in original_steps),
+            accepted=any(key[0] == repository.subject.subject_id for key in original_steps),
         )
-        for repository in tape.repositories[:MAX_RUN_FEEDBACK_VERIFICATIONS]
+        for repository in tape.executions[:MAX_RUN_FEEDBACK_VERIFICATIONS]
     )
     steps = []
-    for repository in tape.repositories:
+    for repository in tape.executions:
         for step in repository.steps:
-            original = original_steps.get((repository.repository.repository_id, step.step_id))
+            original = original_steps.get((repository.subject.subject_id, step.step_id))
             steps.append(
                 _step(
                     detail,
                     repository,
                     step,
-                    retained_by_step.get((repository.repository.repository_id, step.step_id), ()),
+                    retained_by_step.get((repository.subject.subject_id, step.step_id), ()),
                     failure_kind=getattr(original, "failure_kind", None),
                     teardown_failed=original is not None
                     and isinstance(original.teardown, FailedPlanStepTeardownEvidence),
@@ -745,7 +745,7 @@ def project_run_feedback(detail: FleetRunDetail) -> RunFeedback:
             steps=max(0, len(steps) - MAX_RUN_FEEDBACK_STEPS),
             goals=max(0, len(goals) - MAX_RUN_FEEDBACK_GOALS),
             sources=max(0, len(detail.repository_admissions) - MAX_RUN_FEEDBACK_SOURCES),
-            verifications=max(0, len(tape.repositories) - MAX_RUN_FEEDBACK_VERIFICATIONS),
+            verifications=max(0, len(tape.executions) - MAX_RUN_FEEDBACK_VERIFICATIONS),
             fields=tuple(omitted_fields),
         ),
         readback=(

@@ -82,7 +82,7 @@ from oh_goon.core.models.run_resources import (
 )
 from oh_goon.core.models.scheduling import SchedulingEnvelope
 from oh_goon.core.models.storage_maintenance import FleetContentMaintenanceFact
-from oh_goon.core.models.target import OperationTarget
+from oh_goon.core.models.target import FleetPlanTarget, OperationTarget
 from oh_goon.core.product_identity import (
     repository_attempt_operation_id,
     validate_repository_attempt_operation_id,
@@ -131,7 +131,14 @@ class _RunFold:
             repository_scope=event.repository_scope,
             targets=event.targets,
             accepted_at=event.generated_at,
-            progress=FleetRunProgress(total=len(event.targets), succeeded=0, failed=0),
+            progress=FleetRunProgress(
+                total=1
+                if isinstance(event.target, FleetPlanTarget)
+                and event.target.application is not None
+                else len(event.targets),
+                succeeded=0,
+                failed=0,
+            ),
             status=FleetRunStatus.QUEUED,
         )
         return cls(
@@ -354,8 +361,8 @@ class _RunFold:
         self, event: ReconciliationRequiredEvent, required: list[ReconciliationRequiredEvent]
     ) -> None:
         allowed = {
-            repository_attempt_operation_id(self.state.fleet_run_id, target.repository_id)
-            for target in self.state.targets
+            repository_attempt_operation_id(self.state.fleet_run_id, target.subject_id)
+            for target in self.state.subjects
         }
         if len(set(event.operation_ids)) != len(event.operation_ids):
             raise InvalidRunTransition("Reconciliation operation identities must be unique")
@@ -379,7 +386,7 @@ class _RunFold:
         ]
         if not matching:
             raise InvalidRunTransition("Storage maintenance must follow its canonical operation")
-        if matching[0].repository.repository_id != event.repository_id:
+        if matching[0].repository.subject_id != event.repository_id:
             raise InvalidRunTransition(
                 "Storage maintenance repository does not match canonical operation"
             )
@@ -445,7 +452,7 @@ class _RunFold:
     def _completed_state(
         self, state: RunningFleetRun, event: RunCompletedEvent
     ) -> CompletedFleetRun:
-        if len(self.completed_reports) != len(state.targets):
+        if len(self.completed_reports) != len(state.subjects):
             raise InvalidRunTransition(
                 "Fleet run cannot complete before every captured target completes"
             )
@@ -533,7 +540,7 @@ class _RunFold:
         if not any(
             isinstance(existing, RepositoryStartedEvent)
             and existing.operation_id == event.operation_id
-            and existing.repository_id == report.repository.repository_id
+            and existing.repository_id == report.repository.subject_id
             for existing in self.lifecycle_events
         ):
             raise InvalidRunTransition(
@@ -547,11 +554,11 @@ class _RunFold:
                 f"Operation already recorded in fleet run: {event.operation_id}"
             )
         if any(
-            item.repository.repository_id == report.repository.repository_id
+            item.repository.subject_id == report.repository.subject_id
             for item in self.completed_reports
         ):
             raise InvalidRunTransition(
-                f"Repository already completed in fleet run: {report.repository.repository_id}"
+                f"Repository already completed in fleet run: {report.repository.subject_id}"
             )
         self.completed_reports.append(report)
 
@@ -627,8 +634,8 @@ class _RunFold:
         target = next(
             (
                 item
-                for item in self.state.targets
-                if item.repository_id == report.repository.repository_id
+                for item in self.state.subjects
+                if item.subject_id == report.repository.subject_id
             ),
             None,
         )
@@ -639,7 +646,7 @@ class _RunFold:
         try:
             validate_repository_attempt_operation_id(
                 self.state.fleet_run_id,
-                report.repository.repository_id,
+                report.repository.subject_id,
                 report.provenance.operation_id,
             )
         except ValueError as exc:
@@ -650,7 +657,7 @@ class _RunFold:
         failed = sum(report.outcome.verdict is Verdict.FAILED for report in self.completed_reports)
         completed = len(self.completed_reports)
         return FleetRunProgress(
-            total=len(self.state.targets),
+            total=len(self.state.subjects),
             succeeded=completed - attention,
             failed=failed,
             needs_attention=attention,

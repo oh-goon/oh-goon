@@ -74,9 +74,9 @@ from oh_goon.core.models.game_tape import (
     GameTapeArtifactAvailability,
     GameTapeArtifactObservation,
     GameTapeArtifactObservationBudget,
-    GameTapeRepositoryExecution,
     GameTapeRunDiff,
     GameTapeStepExecution,
+    GameTapeSubjectExecution,
 )
 from oh_goon.core.models.game_tape_failure_history import GameTapeFailureHistory
 from oh_goon.core.models.game_tape_live_output import GameTapeLiveOutputBatch
@@ -240,10 +240,12 @@ def _recorded_export_artifact(
         )
     tape = detail.game_tape
     _require_artifact_read_run(detail, tape)
+    if tape.application is not None and repository_id is not None:
+        raise FleetPlanInvalid("Repository selection cannot address an application artifact")
     matches = [
-        (repository.repository.repository_id, step)
-        for repository in tape.repositories
-        if repository_id is None or repository.repository.repository_id == repository_id
+        (repository.subject.subject_id, step)
+        for repository in tape.executions
+        if repository_id is None or repository.subject.subject_id == repository_id
         for step in repository.steps
         if step.step_id == step_id
     ]
@@ -304,14 +306,14 @@ def _qualified_artifact(
             "The selected artifact has no recorded retained content reference", "NOT_RETAINED"
         )
     if (
-        retained.owner_repository_id != owner
+        retained.owner_id != owner
         or retained.kind != "file"
         or retained.byte_count != artifact.byte_count
         or retained.entry_count != 1
     ):
         raise _ArtifactReadRefused(
             "The retained artifact reference does not match its Run evidence",
-            "OWNER_MISMATCH" if retained.owner_repository_id != owner else "IDENTITY_MISMATCH",
+            "OWNER_MISMATCH" if retained.owner_id != owner else "IDENTITY_MISMATCH",
         )
     return artifact
 
@@ -372,7 +374,7 @@ def _verify_retained_artifact(
 
 
 def _artifact_observation_result(
-    repository: GameTapeRepositoryExecution,
+    repository: GameTapeSubjectExecution,
     step: GameTapeStepExecution,
     record: PlanArtifactEvidence,
     status: ArtifactAvailabilityStatus,
@@ -381,8 +383,8 @@ def _artifact_observation_result(
 ) -> GameTapeArtifactAvailability:
     present = record if isinstance(record, PresentPlanArtifact) else None
     return GameTapeArtifactAvailability(
-        repository_execution_id=repository.repository_execution_id,
-        repository_id=repository.repository.repository_id,
+        repository_execution_id=repository.execution_id,
+        repository_id=repository.subject.subject_id,
         step_execution_id=step.step_execution_id,
         step_id=step.step_id,
         path=record.path,
@@ -735,6 +737,23 @@ class FleetRunControlPlane:
         # explicitly requires signed Fleet admission but has no trust binding.
         fleet_run_id = fleet_run_id or new_fleet_run_id()
         from oh_goon.core.models.branch_advance import branch_round_run_id, is_branch_round_run_id
+        from oh_goon.core.models.run_admission import ApplicationScope
+
+        if isinstance(repository_scope, ApplicationScope):
+            if (
+                not isinstance(intent.target, FleetPlanTarget)
+                or intent.target.application is None
+                or intent.target.application.fleet_run_id != fleet_run_id
+                or source is not FleetRunSource.MANUAL
+                or schedule_run_id is not None
+                or readmitted_from_run_id is not None
+                or rerun_from_run_id is not None
+                or expected_repository_instance_ids is not None
+                or branch_advance_id is not None
+                or intent.target.project_deliveries
+            ):
+                raise StateConflict("Application selection requires a new manual Run")
+            intent.target.require_execution_identity()
 
         if branch_advance_id is not None or is_branch_round_run_id(fleet_run_id):
             if (
@@ -1050,10 +1069,10 @@ class FleetRunControlPlane:
         tape = detail.game_tape
         declarations = _artifact_declarations(detail)
         candidates: list[
-            tuple[GameTapeRepositoryExecution, GameTapeStepExecution, PlanArtifactEvidence]
+            tuple[GameTapeSubjectExecution, GameTapeStepExecution, PlanArtifactEvidence]
         ] = []
         total = 0
-        for repository in tape.repositories:
+        for repository in tape.executions:
             for step in repository.steps:
                 for record in step.artifacts:
                     total += 1
@@ -1066,7 +1085,7 @@ class FleetRunControlPlane:
                 artifact = _qualified_artifact(
                     detail,
                     tape,
-                    repository.repository.repository_id,
+                    repository.subject.subject_id,
                     step,
                     record.path,
                     declarations,
@@ -1110,7 +1129,7 @@ class FleetRunControlPlane:
 
     def _observe_retained_artifact(
         self,
-        repository: GameTapeRepositoryExecution,
+        repository: GameTapeSubjectExecution,
         step: GameTapeStepExecution,
         artifact: PresentPlanArtifact,
         deadline: float,
@@ -1124,7 +1143,7 @@ class FleetRunControlPlane:
         try:
             temporary = TemporaryDirectory(prefix=".oh-goon-artifact-observation-")
             staged = RepositoryScopedPath.create(
-                owner_repository_id=repository.repository.repository_id,
+                owner_repository_id=repository.subject.subject_id,
                 root=Path(temporary.name),
                 path=Path(temporary.name) / "artifact",
                 label="recorded artifact availability observation",

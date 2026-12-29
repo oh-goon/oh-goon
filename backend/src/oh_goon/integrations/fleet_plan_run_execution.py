@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass, replace
+from contextlib import AbstractContextManager, ExitStack, nullcontext
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -48,6 +48,7 @@ from oh_goon.core.ports.diagnostics import DiagnosticEmitter
 from oh_goon.core.ports.local_lace_intent import LocalLaceIntentReservation
 from oh_goon.core.ports.pi_session_writer import PiSessionWriter
 from oh_goon.core.ports.step_output import StepOutputObserver
+from oh_goon.core.product_identity import stable_id
 from oh_goon.engine.command import CommandTerminal
 from oh_goon.engine.errors import OperationCancelledError
 from oh_goon.engine.fleet_extensions import FleetExtensionStore
@@ -65,7 +66,8 @@ from oh_goon.integrations._fleet_plan_step_local_execution import (
 from oh_goon.integrations._fleet_plan_step_sequence import FleetPlanStepSequence
 from oh_goon.integrations.content_snapshot import SnapshotIdentity, copy_frozen_directory
 from oh_goon.integrations.fleet_content_store import FleetContentStore
-from oh_goon.integrations.fleet_content_store_lifecycle import validate_repository_id
+from oh_goon.integrations.fleet_content_store_lifecycle import validate_content_owner
+from oh_goon.integrations.fleet_plan_attempt_evidence import ApplicationWorkspaceObservation
 from oh_goon.integrations.fleet_plan_environment import require_environment
 from oh_goon.integrations.fleet_plan_import_applicability import applicable_plan_for_repository
 from oh_goon.integrations.fleet_plan_managed_runtime import (
@@ -103,6 +105,49 @@ def _plan_uses_content_store(plan: ResolvedFleetPlan) -> bool:
     )
 
 
+@dataclass(slots=True)
+class ApplicationWorkspace:
+    """Exclusive scratch for one claimed effect. The worker retains the root pin."""
+
+    target: FleetPlanTarget
+    layout: RunPathLayout
+    sources: dict[str, Path]
+    pins: ExitStack
+    require_owner: Callable[[], None]
+    verify_root: Callable[[], None]
+    input_id: str
+    retain: bool = False
+    attempts: dict[Path, tuple[Callable[[], None], ApplicationWorkspaceObservation]] = field(
+        default_factory=dict
+    )
+
+    def require_current(self) -> None:
+        self.require_owner()
+        self.verify_root()
+
+    def observe(self, path: Path) -> ApplicationWorkspaceObservation:
+        self.require_current()
+        verify, observed = self.attempts[path]
+        verify()
+        return observed
+
+    def verify_allocation(self) -> None:
+        self.verify_root()
+        for verify, _ in self.attempts.values():
+            verify()
+
+    def close(self) -> None:
+        try:
+            if self.attempts and not self.retain:
+                self.verify_allocation()
+        except BaseException:
+            self.retain = True
+            raise
+        finally:
+            self.attempts.clear()
+            self.pins.close()
+
+
 class FleetPlanRunExecutor:
     """Prepare and execute resolved plans through one explicit physical mode."""
 
@@ -132,6 +177,61 @@ class FleetPlanRunExecutor:
         self._terminal = terminal
         self._standard_process_isolation = standard_process_isolation
         self._workspace_pin = workspace_pin
+
+    def prepare_application(
+        self,
+        target: FleetPlanTarget,
+        *,
+        require_current: Callable[[], None],
+        cancel_requested: Callable[[], bool] | None,
+    ) -> ApplicationWorkspace:
+        from oh_goon.integrations.python_goon_projects import materialize_plan_projects
+
+        subject = target.application
+        if subject is None or self._workspace_pin is None or self._run_parent is None:
+            raise FleetPlanInvalid("Application requires an admitted workspace owner")
+        target.require_execution_identity()
+        if len(target.project_deliveries) != 1:
+            raise FleetPlanInvalid("Application requires exactly one original delivery")
+        require_current()
+        self._require_direct_retention(target.plan, subject.subject_id)
+        plan = self._with_project_delivery(target.plan, target, subject.subject_id)
+        self._run_parent.mkdir(parents=True, exist_ok=True)
+        allocation = TemporaryDirectory(
+            prefix="oh-goon-python-run-", dir=self._run_parent, delete=False
+        )
+        with ExitStack() as pins:
+            layout = RunPathLayout.from_root(Path(allocation.name))
+            verify = pins.enter_context(self._workspace_pin(layout.root))
+            workspace: ApplicationWorkspace | None = None
+
+            def cleanup() -> None:
+                # Even a failed preparation must keep the original handle until
+                # cleanup. A replacement at the same path belongs to someone else.
+                if workspace is None or not workspace.retain:
+                    verify()
+                    allocation.cleanup()
+
+            pins.callback(cleanup)
+            stat = layout.root.stat()
+            sources = materialize_plan_projects(plan, layout)
+            self._preflight_direct_steps(layout.root, plan, cancel_requested=cancel_requested)
+            require_current()
+            verify()
+            input_id = stable_id(
+                "application-workspace",
+                {
+                    "subject": subject.subject_id,
+                    "execution": subject.execution_digest,
+                    "allocation": layout.root.name,
+                    "device": stat.st_dev,
+                    "inode": stat.st_ino,
+                },
+            )
+            workspace = ApplicationWorkspace(
+                target, layout, sources, pins.pop_all(), require_current, verify, input_id
+            )
+            return workspace
 
     def prepare_direct_run(
         self,
@@ -256,9 +356,26 @@ class FleetPlanRunExecutor:
         workspace_directory_fd: int | None = None,
         require_candidate_current: Callable[[], None] | None = None,
         candidate_verifier: ParallelCandidateVerifier | None = None,
+        application_workspace: ApplicationWorkspace | None = None,
     ) -> PlanExecutionOutcome:
         """Execute one already-preflighted direct plan through live host authority."""
 
+        if (execution_target is not None and execution_target.application is not None) != (
+            application_workspace is not None
+        ):
+            raise FleetPlanInvalid("An application requires its own prepared workspace")
+        if application_workspace is not None:
+            if (
+                application_workspace.target != execution_target
+                or execution_target is None
+                or execution_target.application is None
+                or execution_target.application.fleet_run_id != fleet_run_id
+                or execution_target.application.subject_id != repository_id
+                or repository != application_workspace.layout.root
+                or repository_admission is not None
+            ):
+                raise FleetPlanInvalid("Prepared workspace does not belong to this application Run")
+            application_workspace.require_current()
         if execution_target is not None:
             if execution_target.plan != plan:
                 raise FleetPlanInvalid("Admitted execution target differs from the selected Plan")
@@ -357,15 +474,18 @@ class FleetPlanRunExecutor:
 
                 if self._run_parent is not None:
                     self._run_parent.mkdir(parents=True, exist_ok=True)
-                active_plan = self._with_project_delivery(
-                    active_plan, execution_target, repository_id
-                )
-                temporary = TemporaryDirectory(
-                    prefix="oh-goon-python-run-", dir=self._run_parent, delete=False
-                )
-                directory = temporary.name
-                layout = RunPathLayout.from_root(Path(directory))
-                sources = materialize_plan_projects(active_plan, layout)
+                if application_workspace is not None:
+                    layout = application_workspace.layout
+                    sources = application_workspace.sources
+                else:
+                    active_plan = self._with_project_delivery(
+                        active_plan, execution_target, repository_id
+                    )
+                    temporary = TemporaryDirectory(
+                        prefix="oh-goon-python-run-", dir=self._run_parent, delete=False
+                    )
+                    layout = RunPathLayout.from_root(Path(temporary.name))
+                    sources = materialize_plan_projects(active_plan, layout)
                 workspaces: dict[str, Path] = {}
                 for step in active_plan.steps:
                     if isinstance(step, ResolvedCommandStep) and step.project_source is not None:
@@ -397,6 +517,25 @@ class FleetPlanRunExecutor:
                             require_exists=step.project_source.application is not None,
                         ).mkdir(parents=True, exist_ok=True)
                         workspaces[step.step_id] = workspace
+                        if application_workspace is not None:
+                            assert self._workspace_pin is not None
+                            verify = application_workspace.pins.enter_context(
+                                self._workspace_pin(workspace)
+                            )
+                            stat = workspace.stat()
+                            workspace_id = stable_id(
+                                "application-attempt",
+                                {
+                                    "input": application_workspace.input_id,
+                                    "step": step.step_id,
+                                    "device": stat.st_dev,
+                                    "inode": stat.st_ino,
+                                },
+                            )
+                            application_workspace.attempts[workspace] = (
+                                verify,
+                                ApplicationWorkspaceObservation(workspace_id),
+                            )
                         if any(item.retention == "content_store" for item in step.artifacts):
                             assert retention_store is not None and repository_id is not None
                             retention[step.step_id] = DirectArtifactRetention(
@@ -413,6 +552,9 @@ class FleetPlanRunExecutor:
                     runtime,
                     project_sources=sources,
                     project_workspaces=workspaces,
+                    observe_application=application_workspace.observe
+                    if application_workspace is not None
+                    else None,
                     on_unsettled_run_process=retain_unsettled_package_scratch,
                 )
             from oh_goon.integrations.fleet_plan_step_execution import agent_scratch_parent
@@ -438,6 +580,13 @@ class FleetPlanRunExecutor:
                     raise
                 outcome = self._outcome(sequence)
 
+            if application_workspace is not None:
+                if any(
+                    step.status != "SKIPPED" and step.settlement.cleanup != "VERIFIED"
+                    for step in outcome.steps
+                ):
+                    retain_package_scratch = True
+                application_workspace.require_current()
             if temporary is not None and any(
                 step.status != "SKIPPED" and step.settlement.cleanup != "VERIFIED"
                 for step in outcome.steps
@@ -450,6 +599,10 @@ class FleetPlanRunExecutor:
                 )
             return outcome
         except BaseException as error:
+            if application_workspace is not None and uv_preparation_requires_retained_scratch(
+                error
+            ):
+                retain_package_scratch = True
             if temporary is not None and (
                 retain_package_scratch or uv_preparation_requires_retained_scratch(error)
             ):
@@ -475,6 +628,8 @@ class FleetPlanRunExecutor:
                     )
             raise
         finally:
+            if application_workspace is not None:
+                application_workspace.retain = retain_package_scratch
             if temporary is not None and not retain_package_scratch:
                 temporary.cleanup()
 
@@ -499,7 +654,7 @@ class FleetPlanRunExecutor:
             raise FleetPlanInvalid("Trusted-local retained artifacts require a FleetContentStore")
         if repository_id is None:
             raise FleetPlanInvalid("Trusted-local retained artifacts require a repository owner")
-        validate_repository_id(repository_id)
+        validate_content_owner(repository_id)
         return self._content_store
 
     def _with_project_delivery(
@@ -523,18 +678,23 @@ class FleetPlanRunExecutor:
         references = {
             item.project_sha256: item
             for item in target.project_deliveries
-            if item.owner_repository_id == repository_id
+            if item.owner_id == repository_id
         }
         if not set(projects) <= references.keys():
             raise FleetPlanInvalid("Python Goon delivery does not cover the admitted repository")
         archives: dict[str, bytes] = {}
         for digest in projects:
             reference = references[digest]
-            stored = self._content_store.get(
+            with self._content_store.acquire_lease(
                 reference.reference_id, owner_repository_id=repository_id, expected_kind="file"
-            )
-            with stored.path.open("rb") as source:
-                packet = source.read(MAX_PROJECT_ARCHIVE_BYTES + 1)
+            ) as lease:
+                stored = self._content_store.get(
+                    reference.reference_id, owner_repository_id=repository_id, expected_kind="file"
+                )
+                if stored.object_id != lease.object_id:
+                    raise FleetPlanInvalid("Captured project reference changed while leased")
+                with stored.path.open("rb") as source:
+                    packet = source.read(MAX_PROJECT_ARCHIVE_BYTES + 1)
             if len(packet) > MAX_PROJECT_ARCHIVE_BYTES:
                 raise FleetPlanInvalid("Python Goon source exceeds delivery bounds")
             archives[digest] = packet

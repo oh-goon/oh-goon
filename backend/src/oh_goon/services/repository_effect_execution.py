@@ -5,6 +5,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from typing import TypeVar
 
 from oh_goon.core.capability_model import ResolvedCapabilityIntent
@@ -24,7 +25,7 @@ from oh_goon.core.models.effect_attempt import (
 from oh_goon.core.models.fleet_plan_evidence import PlanIsolationBackendEvidence
 from oh_goon.core.models.operation import OperationExecution
 from oh_goon.core.models.pi_session_storage import PI_SESSION_NEW_FILE
-from oh_goon.core.models.repository import IncludedRepositoryCatalogEntry
+from oh_goon.core.models.repository import ApplicationSubject, IncludedRepositoryCatalogEntry
 from oh_goon.core.models.run import FleetRunDetail
 from oh_goon.core.models.run_admission import PlanRepositoryAdmissionEvidence
 from oh_goon.core.models.target import FleetPlanTarget
@@ -114,7 +115,7 @@ class RepositoryEffectExecution:
         self,
         intent: ResolvedCapabilityIntent,
         capability: CapabilitySnapshot,
-        entry: IncludedRepositoryCatalogEntry,
+        entry: IncludedRepositoryCatalogEntry | ApplicationSubject,
         session: ExecutionSession,
         isolation_backend: PlanIsolationBackendEvidence | None = None,
         *,
@@ -126,14 +127,15 @@ class RepositoryEffectExecution:
     ) -> OperationExecution:
         """Execute one Fleet target under the already-admitted Fleet owner."""
         fleet_run_id = session.require_fleet_run_id()
-        operation_id = repository_attempt_operation_id(fleet_run_id, entry.repository.repository_id)
+        subject = entry if isinstance(entry, ApplicationSubject) else entry.repository
+        operation_id = repository_attempt_operation_id(fleet_run_id, subject.subject_id)
 
         def observe(event: CommandProcessLifecycleEvent) -> None:
             session.mutate(
                 lambda connection: self._journal.record_execution_lifecycle_in(
                     connection,
                     fleet_run_id=fleet_run_id,
-                    repository_id=entry.repository.repository_id,
+                    repository_id=subject.subject_id,
                     operation_id=operation_id,
                     event_type=FleetRunEventType(event.kind),
                     physical_execution_id=event.physical_execution_id,
@@ -166,7 +168,7 @@ class RepositoryEffectExecution:
         self,
         intent: ResolvedCapabilityIntent,
         capability: CapabilitySnapshot,
-        entry: IncludedRepositoryCatalogEntry,
+        entry: IncludedRepositoryCatalogEntry | ApplicationSubject,
         session: ExecutionSession,
         isolation_backend: PlanIsolationBackendEvidence | None,
         *,
@@ -180,17 +182,31 @@ class RepositoryEffectExecution:
         if session.cancel_requested():
             raise OperationCancelledError("Fleet run cancellation requested")
         fleet_run_id = session.require_fleet_run_id()
-        repository = entry.repository.path
-        if activity is not None:
-            activity(f"Observing repository identity for {repository.name}")
-        baseline = self._git.fingerprint(repository, session.cancel_requested)
-        if activity is not None:
-            activity(f"Repository identity observed for {repository.name}")
+        if isinstance(entry, ApplicationSubject):
+            if (
+                not isinstance(intent.target, FleetPlanTarget)
+                or entry != intent.target.application
+                or fleet_run_id != entry.fleet_run_id
+                or validate_authority_in is None
+                or repository_admission is not None
+            ):
+                raise StateConflict("Application effect has no matching claimed Run")
+            repository: Path | ApplicationSubject = entry
+            baseline = None
+        else:
+            repository = entry.repository.path
+            if activity is not None:
+                activity(f"Observing repository identity for {repository.name}")
+            baseline = self._git.fingerprint(repository, session.cancel_requested)
+            if activity is not None:
+                activity(f"Repository identity observed for {repository.name}")
+
+        kind = "application" if isinstance(entry, ApplicationSubject) else "repository"
 
         def claim(connection: sqlite3.Connection) -> ClaimedRepositoryEffectAttempt:
             if session.cancel_requested_in(connection):
                 raise OperationCancelledError(
-                    "Fleet run cancellation requested before repository claim"
+                    f"Fleet run cancellation requested before {kind} claim"
                 )
             if validate_authority_in is not None:
                 validate_authority_in(connection)
@@ -206,10 +222,10 @@ class RepositoryEffectExecution:
             )
 
         if activity is not None:
-            activity(f"Claiming repository execution attempt for {repository.name}")
+            activity(f"Claiming {kind} execution attempt for {repository.name}")
         attempt = mutate_pre_effect_attempt(session, self._attempts, operation_id, claim)
         if activity is not None:
-            activity(f"Repository execution attempt claimed for {repository.name}")
+            activity(f"{kind.capitalize()} execution attempt claimed for {repository.name}")
         assert isinstance(attempt, ClaimedRepositoryEffectAttempt)
         return self._execute_claimed(
             attempt=attempt,
@@ -244,6 +260,7 @@ class RepositoryEffectExecution:
     ) -> OperationExecution:
         result: OperationExecution | None = None
         prepared = None
+        active_claim: RepositoryEffectAttempt | None = None
         try:
             self._faults.hit(claim_fault)
             request = CapabilityExecutionRequest(
@@ -258,7 +275,7 @@ class RepositoryEffectExecution:
                 local_lace_intent_for=local_lace_intent_for,
                 admitted_run=admitted_run,
                 require_execution_current=self._execution_current(
-                    session, attempt, validate_authority_in
+                    session, attempt, validate_authority_in, expected=lambda: active_claim
                 ),
                 require_settlement_current=self._execution_current(
                     session, attempt, validate_authority_in, check_cancellation=False
@@ -267,21 +284,33 @@ class RepositoryEffectExecution:
                 agent_notes_for_step=self._agent_notes_factory(session, attempt),
             )
             if activity is not None:
-                activity("Preparing immutable execution inputs for " + attempt.repository.path.name)
-            prepared = self._prepare(request, session=session)
+                activity("Preparing immutable execution inputs for " + attempt.repository.name)
+            prepared, bound = self._prepare(request, session=session)
             if activity is not None:
                 activity(
-                    "Execution inputs ready for "
-                    + attempt.repository.path.name
-                    + "; entering workload"
+                    "Execution inputs ready for " + attempt.repository.name + "; entering workload"
                 )
 
             def start_effect(connection: sqlite3.Connection) -> RepositoryEffectAttempt:
                 if validate_authority_in is not None:
                     validate_authority_in(connection)
+                if isinstance(attempt.repository, ApplicationSubject):
+                    if session.cancel_requested_in(connection):
+                        raise OperationCancelledError("Application cancelled before effect start")
+                    current = self._attempts.get_in(connection, attempt.operation_id)
+                    if (
+                        current != bound
+                        or current.status is not EffectAttemptStatus.CLAIMED
+                        or prepared is None
+                        or current.execution_input_id is None
+                        or current.execution_input_id != prepared.execution_input_id
+                    ):
+                        raise OwnershipLost(
+                            "Application workspace binding changed before effect start"
+                        )
                 return self._start_effect_in(connection, attempt)
 
-            mutate_pre_effect_attempt(
+            active_claim = mutate_pre_effect_attempt(
                 session,
                 self._attempts,
                 attempt.operation_id,
@@ -294,6 +323,14 @@ class RepositoryEffectExecution:
             def commit_success(connection: sqlite3.Connection) -> None:
                 if validate_authority_in is not None:
                     validate_authority_in(connection)
+                if isinstance(attempt.repository, ApplicationSubject) and (
+                    self._attempts.get_in(connection, attempt.operation_id) != active_claim
+                    or session.cancel_requested_in(connection)
+                    or prepared is None
+                    or active_claim is None
+                    or active_claim.execution_input_id != prepared.execution_input_id
+                ):
+                    raise OwnershipLost("Application claim changed before result settlement")
                 self._settlement.commit_success_in(connection, result.report, attempt.operation_id)
 
             _settle(session, commit_success, close_execution=close_execution)
@@ -344,7 +381,7 @@ class RepositoryEffectExecution:
             self._agent_notes.bind,
             session,
             work_id,
-            attempt.repository.repository_id,
+            attempt.repository.subject_id,
             attempt.operation_id,
         )
 
@@ -369,7 +406,7 @@ class RepositoryEffectExecution:
         def reserve(
             step_id: str, attempt_number: int, model: ResolvedAgentModel
         ) -> Generator[ReservedPiSessionWriter, None, None]:
-            repository = attempt.repository
+            repository = attempt.registered_repository
             receiver, expected_prior_receiver = pi_history_receiver_proofs(
                 layout, model, run_id=fleet_run_id, prior_run_id=prior_run_id
             )
@@ -459,6 +496,7 @@ class RepositoryEffectExecution:
         validate_authority_in: Callable[[sqlite3.Connection], None] | None,
         *,
         check_cancellation: bool = True,
+        expected: Callable[[], RepositoryEffectAttempt | None] | None = None,
     ) -> Callable[[], None]:
         """Transport only the original claimed effect owner's current authority."""
 
@@ -469,6 +507,10 @@ class RepositoryEffectExecution:
                 if validate_authority_in is not None:
                     validate_authority_in(connection)
                 current = self._attempts.get_in(connection, attempt.operation_id)
+                if expected is not None and isinstance(attempt.repository, ApplicationSubject):
+                    bound = expected()
+                    if bound is not None and bound != current:
+                        raise OwnershipLost("Application effect lost the admitted workspace lease")
                 if current.identity != attempt.identity or current.status not in {
                     EffectAttemptStatus.CLAIMED,
                     EffectAttemptStatus.EFFECT_STARTED,
@@ -488,7 +530,7 @@ class RepositoryEffectExecution:
             self._journal.record_execution_lifecycle_in(
                 connection,
                 fleet_run_id=attempt.fleet_run_id,
-                repository_id=attempt.repository.repository_id,
+                repository_id=attempt.repository.subject_id,
                 operation_id=attempt.operation_id,
                 event_type=FleetRunEventType.REPOSITORY_STARTED,
             )
@@ -496,19 +538,31 @@ class RepositoryEffectExecution:
 
     def _prepare(
         self, request: CapabilityExecutionRequest, *, session: ExecutionSession
-    ) -> PreparedRunnerExecution:
+    ) -> tuple[PreparedRunnerExecution, RepositoryEffectAttempt]:
         """Freeze execution inputs under the one repository-effect lifecycle owner."""
-        self._effect_fence.verify(
-            request.attempt.repository.path, request.attempt.baseline, session.cancel_requested
-        )
+
+        def verify() -> None:
+            if isinstance(request.attempt.repository, ApplicationSubject):
+                if request.require_execution_current is None:
+                    raise StateConflict("Application execution requires live worker custody")
+                request.require_execution_current()
+                return
+            self._effect_fence.verify(
+                request.attempt.repository.path,
+                request.attempt.repository_baseline,
+                session.cancel_requested,
+            )
+
+        verify()
         with session.preparation_cancellation_observer() as observe_preparation_cancellation:
             prepared = self._executor.prepare(
                 replace(request, cancel_requested=observe_preparation_cancellation)
             )
         try:
+            bound: RepositoryEffectAttempt = request.attempt
             execution_input_id = prepared.execution_input_id
             if execution_input_id is not None:
-                mutate_pre_effect_attempt(
+                bound = mutate_pre_effect_attempt(
                     session,
                     self._attempts,
                     request.attempt.operation_id,
@@ -516,12 +570,8 @@ class RepositoryEffectExecution:
                         connection, request.attempt.operation_id, execution_input_id
                     ),
                 )
-            self._effect_fence.verify(
-                request.attempt.repository.path,
-                request.attempt.baseline,
-                session.cancel_requested,
-            )
-            return prepared
+            verify()
+            return prepared, bound
         except BaseException:
             prepared.close()
             raise
@@ -535,7 +585,7 @@ class RepositoryEffectExecution:
             return
         self._journal.record_storage_maintenance(
             fleet_run_id=attempt.fleet_run_id,
-            repository_id=attempt.repository.repository_id,
+            repository_id=attempt.repository.subject_id,
             operation_id=attempt.operation_id,
             receipt=receipt,
         )

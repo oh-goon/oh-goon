@@ -52,7 +52,7 @@ class MigrationRunner:
     def execute(self, request: CapabilityExecutionRequest) -> OperationExecution:
         attempt = request.attempt
         target = cast(MigrationTarget, attempt.target)
-        identity = attempt.repository
+        identity = attempt.registered_repository
         repository = identity.path
         candidate = _require_safe_candidate(self._git, repository, request.cancel_requested)
         plan = automatic_migration_plan(
@@ -116,7 +116,7 @@ class MigrationRunner:
         attempt = request.attempt
         published = publish_migration_commit(
             self._git,
-            attempt.repository.path,
+            attempt.registered_repository.path,
             operation_id=attempt.operation_id,
             changed=changed,
             cancel_requested=request.cancel_requested,

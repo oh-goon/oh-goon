@@ -60,7 +60,7 @@ def enforcer_run_receipt(detail: FleetRunDetail) -> EnforcerRunReceipt:
     plan = target.plan
     assert isinstance(plan.execution, CicdExecutionPolicy)
     capacity = execution.placement.executor_capacity
-    reports = {report.repository.repository_id: report for report in detail.operations}
+    reports = {report.repository.subject_id: report for report in detail.operations}
     return EnforcerRunReceipt(
         fleet_run_id=detail.run.fleet_run_id,
         lifecycle=EnforcerRunLifecycleFact(

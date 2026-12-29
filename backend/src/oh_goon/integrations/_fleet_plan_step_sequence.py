@@ -24,7 +24,6 @@ from oh_goon.core.models.fleet_plan_evidence import (
 from oh_goon.core.ports.step_output import StepOutputObserver
 from oh_goon.core.time import utc_now
 from oh_goon.engine.errors import OperationCancelledError
-from oh_goon.engine.git import GitObservation
 from oh_goon.integrations._fleet_plan_step_dataflow import (
     bind_step_outputs,
     condition_skip_reason,
@@ -44,6 +43,7 @@ from oh_goon.integrations._fleet_plan_step_retry import (
     execute_direct_with_retries,
     execute_strict_with_retries,
 )
+from oh_goon.integrations.fleet_plan_attempt_evidence import StepObservation, step_state_id
 from oh_goon.integrations.fleet_plan_run import PreparedPlanRun
 from oh_goon.integrations.fleet_plan_secret_redaction import redact_host_secrets
 from oh_goon.integrations.fleet_plan_step_execution import StepRuntime
@@ -61,15 +61,15 @@ class _StepRecord:
     outcome: StepOutcome
     started_at: datetime
     finished_at: datetime
-    before: GitObservation
-    after: GitObservation
+    before: StepObservation
+    after: StepObservation
     attempts: tuple[PlanStepAttemptEvidence, ...]
     outputs: dict[str, str]
     output_evidence: tuple[PublishedPlanOutputEvidence, ...]
     evidence_repository: Path | None
 
 
-RetryExecutor = Callable[[ResolvedPlanStep, GitObservation, int], RetryExecutionResult]
+RetryExecutor = Callable[[ResolvedPlanStep, StepObservation, int], RetryExecutionResult]
 
 
 class FleetPlanStepSequence:
@@ -125,6 +125,8 @@ class FleetPlanStepSequence:
                 ),
             )
             try:
+                if self._runtime.observe_application is not None:
+                    self._runtime.observe_application(source)
                 artifacts = self._direct_artifacts(step, record)
             except (FleetPlanInvalid, OSError) as error:
                 detail = "\n".join((str(error), *getattr(error, "__notes__", ())))
@@ -278,7 +280,7 @@ class FleetPlanStepSequence:
         step_order = len(self._results) + 1
         if observer is not None:
             observer(step.step_id, step_order, "STEP_REACHED")
-        before = self._runtime.git.observe(source, self._runtime.cancel_requested)
+        before = self._runtime.observe_workspace(source)
         halted = self._halted(step, before)
         if halted is not None:
             outcome, after = halted
@@ -329,8 +331,8 @@ class FleetPlanStepSequence:
         )
 
     def _halted(
-        self, step: ResolvedPlanStep, before: GitObservation
-    ) -> tuple[StepOutcome, GitObservation] | None:
+        self, step: ResolvedPlanStep, before: StepObservation
+    ) -> tuple[StepOutcome, StepObservation] | None:
         if self._halt_all:
             return (
                 StepOutcome(
@@ -413,8 +415,8 @@ class FleetPlanStepSequence:
         evidence = step_evidence(
             step=step,
             outcome=outcome,
-            repository_state_before=record.before.fingerprint.state_id,
-            repository_state_after=record.after.fingerprint.state_id,
+            repository_state_before=step_state_id(record.before),
+            repository_state_after=step_state_id(record.after),
             worktree_files_after=(
                 record.after.changed_files if record.evidence_repository is not None else ()
             ),

@@ -829,6 +829,35 @@ class FleetAdmissionPlanner:
         if state.durable_revision != admitted_cut.durable_revision:
             raise AssertionError("Fleet admission cut produced mismatched durable revisions")
 
+        from oh_goon.core.models.run_admission import ApplicationScope
+
+        if isinstance(repository_scope, ApplicationScope):
+            subject = self._selectors.application(intent.target)
+            from oh_goon.core.models.target import application_project
+
+            assert isinstance(intent.target, FleetPlanTarget)
+            require_fleet_plan_filesystem_lineage(
+                intent.target.plan.execution.purpose, intent.target.plan.steps
+            )
+            source = application_project(intent.target.plan).application
+            if any(
+                isinstance(attempt.target, FleetPlanTarget)
+                and attempt.target.application is not None
+                and application_project(attempt.target.plan).application == source
+                for attempt in admitted_cut.effect_attempts
+            ):
+                raise TargetSelectionError("Application has an unresolved effect from another Run")
+            if expected_repository_instance_ids is not None or concurrency is not None:
+                raise TargetSelectionError("Application Runs require ordinary serial admission")
+            self.require_effects_for_cut(
+                self._runtime_safety,
+                admitted_cut,
+                safety=intent.definition.safety,
+                repository_ids=(subject.subject_id,),
+            )
+            return FleetAdmissionPlan(
+                durable_revision=admitted_cut.durable_revision, targets=(), repository_admissions=()
+            )
         targets = self._eligible_targets(intent, state, repository_scope)
         self._validate_repository_instances(targets, expected_repository_instance_ids)
         repository_admissions = self._validate_plan_repository_admission(

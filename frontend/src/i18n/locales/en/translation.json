@@ -440,6 +440,7 @@
     "journalRevision": "Journal revision"
   },
   "history": {
+    "application": "Independent application",
     "eyebrow": "Runs",
     "title": "Fleet run history",
     "description": "Review durable past runs and open the exact operation reports accepted by each run.",

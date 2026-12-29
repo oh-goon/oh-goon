@@ -62,7 +62,7 @@ class OperationState(ImmutableModel):
 
     @property
     def repository_id(self) -> str:
-        return self.report.repository.repository_id
+        return self.report.repository.subject_id
 
     @property
     def finished_at(self) -> AwareDatetime:

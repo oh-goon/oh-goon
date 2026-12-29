@@ -39,7 +39,9 @@ def effect_quarantines(
     items = [
         quarantine
         for attempt in attempts
-        if attempt.quarantines_repository and (quarantine := _quarantine_for(attempt)) is not None
+        if attempt.baseline is not None
+        and attempt.quarantines_repository
+        and (quarantine := _quarantine_for(attempt)) is not None
     ]
     return tuple(sorted(items, key=lambda item: (str(item.repository.path), item.operation_id)))
 
@@ -68,9 +70,9 @@ def _quarantine_for(
 ) -> RepositoryEffectQuarantine | None:
     common: _QuarantineFields = {
         "operation_id": attempt.operation_id,
-        "repository": attempt.repository,
+        "repository": attempt.registered_repository,
         "capability": attempt.capability,
-        "baseline": attempt.baseline,
+        "baseline": attempt.repository_baseline,
         "origin": attempt.origin,
         "record_version": attempt.record_version,
     }

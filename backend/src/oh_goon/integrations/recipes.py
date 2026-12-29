@@ -49,7 +49,7 @@ class UvRecipeRunner:
             try:
                 result = run_command(
                     *prepared.argv,
-                    cwd=attempt.repository.path,
+                    cwd=attempt.registered_repository.path,
                     timeout=3600.0,
                     cancel_requested=request.cancel_requested,
                 )

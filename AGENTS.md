@@ -231,9 +231,11 @@ local `path`, or explicit Git origin/ref/contained project path. Application cod
 needs no Goon files. The original source graph captures it and the original Step
 owners execute its retained bytes; source selection grants no target effects.
 Native environment selection remains explicit. `workflow prepare --refresh applications`
-refreshes application Git pins separately from Goon/Plan and Skill pins. A Run
-still requires its actual registered repository subject; do not manufacture one
-for target-free execution. See `docs/development/GOON_AUTHORING.md`.
+refreshes application Git pins separately from Goon/Plan and Skill pins.
+Repository effects require an actual registered repository. A manual file Plan
+may explicitly select `target: {kind: application}` for one captured application.
+Keep its delivery, workspace and retained outputs bound to the original Run.
+See `docs/development/GOON_AUTHORING.md`.
 
 - Plan owns run intent and ordered `goons:`, never executable steps or commands.
   Atomic Goon owns `steps:`; Composite Goon owns `goons:`; exactly one form.

@@ -121,7 +121,7 @@ class SecurityService:
                 continue
             documents.append(
                 FleetSbomDocument(
-                    repository=report.repository,
+                    repository=report.registered_repository,
                     operation_id=report.provenance.operation_id,
                     component_count=recipe.sbom_component_count or 0,
                     document=recipe.structured_output,

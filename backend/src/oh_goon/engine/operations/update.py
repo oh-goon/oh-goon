@@ -25,15 +25,15 @@ from oh_goon.engine.reporting import execution, provenance
 def run(context: OperationContext) -> OperationExecution:
     started = utc_now()
     before_observation = context.git.observe(
-        context.attempt.repository.path, context.cancel_requested
+        context.attempt.registered_repository.path, context.cancel_requested
     )
     before_observation.require_repository()
     before = before_observation.fingerprint
-    policy = policy_snapshot(context.attempt.repository.path)
-    lock_path = context.attempt.repository.path / "uv.lock"
+    policy = policy_snapshot(context.attempt.registered_repository.path)
+    lock_path = context.attempt.registered_repository.path / "uv.lock"
     old_lock = sha256_file(lock_path) if lock_path.is_file() else None
     resolved = run_operation_command(
-        context.attempt.repository.path,
+        context.attempt.registered_repository.path,
         "uv",
         "lock",
         "--upgrade",
@@ -45,12 +45,14 @@ def run(context: OperationContext) -> OperationExecution:
     validation_out = ""
     validation_err = ""
     if resolved.returncode == 0:
-        observation = context.git.observe(context.attempt.repository.path, context.cancel_requested)
+        observation = context.git.observe(
+            context.attempt.registered_repository.path, context.cancel_requested
+        )
         observation.require_repository()
         unexpected = [name for name in observation.changed_files if name != "uv.lock"]
         if not unexpected:
             validation, validation_out, validation_err = validate_repository(
-                context.attempt.repository.path, policy, context.cancel_requested
+                context.attempt.registered_repository.path, policy, context.cancel_requested
             )
 
     return _finish(
@@ -78,11 +80,11 @@ def _finish(
     stderr: str,
     validation: RepositoryValidationResult | None,
 ) -> OperationExecution:
-    lock_path = context.attempt.repository.path / "uv.lock"
+    lock_path = context.attempt.registered_repository.path / "uv.lock"
     current_lock = sha256_file(lock_path) if lock_path.is_file() else None
     changed = old_lock != current_lock
     after_observation = context.git.observe(
-        context.attempt.repository.path, context.cancel_requested
+        context.attempt.registered_repository.path, context.cancel_requested
     )
     after_observation.require_repository()
     after = after_observation.fingerprint

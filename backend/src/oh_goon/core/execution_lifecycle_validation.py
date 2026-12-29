@@ -263,7 +263,7 @@ def _attempt_scope(
         raise InvalidRunTransition(
             f"Cannot apply {event.event_type.value} from {state.status.value}"
         )
-    if not any(t.repository_id == event.repository_id for t in state.targets):
+    if not any(t.subject_id == event.repository_id for t in state.subjects):
         raise InvalidRunTransition(
             "Execution lifecycle repository must belong to the owning fleet run"
         )

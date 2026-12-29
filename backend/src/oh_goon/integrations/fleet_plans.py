@@ -52,7 +52,11 @@ from oh_goon.integrations.fleet_plan_preview import require_repository_plan_admi
 from oh_goon.integrations.fleet_plan_process_isolation import ProcessIsolationBackend
 from oh_goon.integrations.fleet_plan_repository_scope import admitted_active_plan
 from oh_goon.integrations.fleet_plan_run import PreparedPlanRun
-from oh_goon.integrations.fleet_plan_run_execution import FleetPlanRunExecutor, PlanExecutionOutcome
+from oh_goon.integrations.fleet_plan_run_execution import (
+    ApplicationWorkspace,
+    FleetPlanRunExecutor,
+    PlanExecutionOutcome,
+)
 from oh_goon.integrations.fleet_plan_step_execution import StepLifecycleObserver
 
 StepOutputObserverFactory = Callable[[str, str], StepOutputObserver]
@@ -100,7 +104,7 @@ class PreparedCandidateFleetPlanExecution:
         try:
             self.candidate.close()
         except Exception as exc:
-            self.runner._candidate_cleanup_failure(exc, self.fleet_run_id)
+            self.runner._workspace_cleanup_failure(exc, self.fleet_run_id, "candidate")
 
 
 def _execution_limits(request: CapabilityExecutionRequest) -> FleetPlanRunLimits | None:
@@ -111,6 +115,28 @@ def _execution_limits(request: CapabilityExecutionRequest) -> FleetPlanRunLimits
     if isinstance(policy, VerificationExecutionPolicy) and policy.timeout_seconds is not None:
         raise StateConflict("Bounded verification requires its original admitted Run clock")
     return target.agent_repair.limits if target.agent_repair is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedApplicationExecution:
+    runner: FleetPlanRunner
+    workspace: ApplicationWorkspace
+
+    @property
+    def execution_input_id(self) -> str:
+        self.workspace.verify_allocation()
+        return self.workspace.input_id
+
+    def execute(self, request: CapabilityExecutionRequest) -> OperationExecution:
+        return self.runner.execute(request, application_workspace=self.workspace)
+
+    def close(self) -> None:
+        try:
+            self.workspace.close()
+        except Exception as exc:
+            subject = self.workspace.target.application
+            assert subject is not None
+            self.runner._workspace_cleanup_failure(exc, subject.fleet_run_id, "application")
 
 
 class FleetPlanRunner:
@@ -179,13 +205,33 @@ class FleetPlanRunner:
         if attempt.action is not OperationAction.EXECUTE_PLAN:
             raise CapabilityUnavailable("Fleet plan runner requires execute-plan capability")
 
+        if target.application is not None:
+            if (
+                request.require_execution_current is None
+                or request.isolation_backend is not None
+                or request.repository_admission is not None
+                or attempt.repository != target.application
+                or attempt.fleet_run_id != target.application.fleet_run_id
+            ):
+                raise StateConflict("Application execution requires its original admitted subject")
+            limits = _execution_limits(request)
+            if limits is not None and utc_now() >= limits.deadline_at:
+                raise OperationDeadlineExpired("Fleet Run admission deadline expired")
+            return PreparedApplicationExecution(
+                self,
+                self._steps.prepare_application(
+                    target,
+                    require_current=request.require_execution_current,
+                    cancel_requested=request.cancel_requested,
+                ),
+            )
         if attempt.fleet_run_id is not None:
             if request.repository_admission is None:
                 raise StateConflict(
                     "Fleet plan execution is missing repository/Plan admission evidence"
                 )
             require_repository_plan_admission_current(
-                attempt.repository,
+                attempt.registered_repository,
                 target.plan,
                 request.repository_admission,
             )
@@ -202,7 +248,7 @@ class FleetPlanRunner:
             if target.agent_deliveries:
                 # Admission already selected this typed Step; verify the exact
                 # retained packet is available before EFFECT_STARTED.
-                delivery_for = self._agent_delivery_for(target, attempt.repository.repository_id)
+                delivery_for = self._agent_delivery_for(target, attempt.repository.subject_id)
                 active_step_ids = {step.step_id for step in active_plan.steps}
                 for delivery in target.agent_deliveries:
                     if delivery.step_id in active_step_ids:
@@ -215,7 +261,7 @@ class FleetPlanRunner:
                     or request.repository_admission is None
                     or target.candidate_workspace.fleet_run_id != attempt.fleet_run_id
                     or target.candidate_workspace.workspace.repository_id
-                    != attempt.repository.repository_id
+                    != attempt.repository.subject_id
                     or target.candidate_workspace.source
                     != request.repository_admission.source_authority
                 ):
@@ -224,7 +270,7 @@ class FleetPlanRunner:
                 try:
                     candidate.require_current()
                     self._steps.prepare_direct_run(
-                        attempt.repository,
+                        attempt.registered_repository,
                         active_plan,
                         cancel_requested=request.cancel_requested,
                         execution_workspace=candidate.path,
@@ -239,8 +285,8 @@ class FleetPlanRunner:
                     try:
                         candidate.close()
                     except Exception as exc:
-                        self._candidate_cleanup_failure(
-                            exc, target.candidate_workspace.fleet_run_id
+                        self._workspace_cleanup_failure(
+                            exc, target.candidate_workspace.fleet_run_id, "candidate"
                         )
                     raise
             if request.isolation_backend is not None:
@@ -248,7 +294,7 @@ class FleetPlanRunner:
                     "Non-CI/CD Fleet plans cannot consume process-isolation admission evidence"
                 )
             self._steps.prepare_direct_run(
-                attempt.repository,
+                attempt.registered_repository,
                 active_plan,
                 cancel_requested=request.cancel_requested,
             )
@@ -260,7 +306,7 @@ class FleetPlanRunner:
             )
         assert request.repository_admission is not None
         prepared_run = self._steps.prepare_strict_run(
-            attempt.repository,
+            attempt.registered_repository,
             target.plan,
             cancel_requested=request.cancel_requested,
             admitted_source_authority=request.repository_admission.source_authority,
@@ -280,23 +326,31 @@ class FleetPlanRunner:
     def close(self) -> None:
         return None
 
-    def execute(self, request: CapabilityExecutionRequest) -> OperationExecution:
+    def execute(
+        self,
+        request: CapabilityExecutionRequest,
+        *,
+        application_workspace: ApplicationWorkspace | None = None,
+    ) -> OperationExecution:
         attempt = request.attempt
         target = cast(FleetPlanTarget, attempt.target)
         try:
             execution = self._steps.execute_direct_run(
-                attempt.repository.path,
+                application_workspace.layout.root
+                if application_workspace is not None
+                else attempt.registered_repository.path,
                 target.plan,
+                application_workspace=application_workspace,
                 cancel_requested=request.cancel_requested,
                 repository_admission=request.repository_admission,
                 termination_requested=request.termination_requested,
                 output_observer=self._output_observer(request),
                 fleet_run_id=attempt.fleet_run_id,
-                repository_id=attempt.repository.repository_id,
+                repository_id=attempt.repository.subject_id,
                 lifecycle_observer=self._lifecycle_observer(request),
                 agent_delivery_for=self._agent_delivery_for(
                     target,
-                    attempt.repository.repository_id,
+                    attempt.repository.subject_id,
                 )
                 if target.agent_deliveries
                 else None,
@@ -309,24 +363,32 @@ class FleetPlanRunner:
             partial = error.__dict__.get("partial_plan_outcome")
             if partial is not None:
                 try:
-                    after = self._steps.observe_repository(
-                        attempt.repository.path,
-                        target.plan,
-                        request.cancel_requested,
-                        termination_requested=request.termination_requested,
-                    ).fingerprint
+                    after = (
+                        None
+                        if application_workspace is not None
+                        else self._steps.observe_repository(
+                            attempt.registered_repository.path,
+                            target.plan,
+                            request.cancel_requested,
+                            termination_requested=request.termination_requested,
+                        ).fingerprint
+                    )
                     error.__dict__["partial_operation_execution"] = self._operation_execution(
                         request, partial, after=after
                     )
                 except Exception:
                     pass
             raise
-        after = self._steps.observe_repository(
-            attempt.repository.path,
-            target.plan,
-            request.cancel_requested,
-            termination_requested=request.termination_requested,
-        ).fingerprint
+        after = (
+            None
+            if application_workspace is not None
+            else self._steps.observe_repository(
+                attempt.registered_repository.path,
+                target.plan,
+                request.cancel_requested,
+                termination_requested=request.termination_requested,
+            ).fingerprint
+        )
         return self._operation_execution(request, execution, after=after)
 
     def _agent_delivery_for(
@@ -359,14 +421,14 @@ class FleetPlanRunner:
 
         return deliver
 
-    def _candidate_cleanup_failure(self, error: Exception, fleet_run_id: str) -> None:
+    def _workspace_cleanup_failure(self, error: Exception, fleet_run_id: str, kind: str) -> None:
         """Report resource cleanup independently without replacing original Run truth."""
         event = DiagnosticEvent.from_exception(
             error,
             severity="WARNING",
-            source="candidate_workspace",
+            source=f"{kind}_workspace",
             owner="FleetPlanRunner",
-            operation="close_candidate",
+            operation=f"close_{kind}",
             execution_affected=False,
             failure_class="resource_cleanup_failed",
             fleet_run_id=fleet_run_id,
@@ -375,7 +437,8 @@ class FleetPlanRunner:
             self._diagnostics.emit(event)
         else:
             logging.getLogger(__name__).warning(
-                "Candidate workspace cleanup failed for Run %s (%s)",
+                "%s workspace cleanup failed for Run %s (%s)",
+                kind.capitalize(),
                 fleet_run_id,
                 type(error).__name__,
             )
@@ -399,11 +462,9 @@ class FleetPlanRunner:
                 termination_requested=request.termination_requested,
                 output_observer=self._output_observer(request),
                 fleet_run_id=attempt.fleet_run_id,
-                repository_id=attempt.repository.repository_id,
+                repository_id=attempt.repository.subject_id,
                 lifecycle_observer=self._lifecycle_observer(request),
-                agent_delivery_for=self._agent_delivery_for(
-                    target, attempt.repository.repository_id
-                ),
+                agent_delivery_for=self._agent_delivery_for(target, attempt.repository.subject_id),
                 execution_target=target,
                 agent_notes_for_step=request.agent_notes_for_step,
                 execution_limits=_execution_limits(request),
@@ -432,7 +493,7 @@ class FleetPlanRunner:
                     # Observation can fail while the candidate is unsettled;
                     # the baseline fingerprint is sufficient for an
                     # evidence-only partial report.
-                    after = attempt.baseline
+                    after = attempt.repository_baseline
                 try:
                     error.__dict__["partial_operation_execution"] = self._operation_execution(
                         request, partial, after=after
@@ -465,14 +526,14 @@ class FleetPlanRunner:
         target = cast(FleetPlanTarget, attempt.target)
         try:
             execution = self._steps.execute_strict_run(
-                attempt.repository.path,
+                attempt.registered_repository.path,
                 target.plan,
                 prepared_run,
                 cancel_requested=request.cancel_requested,
                 termination_requested=request.termination_requested,
                 output_observer=self._output_observer(request),
                 fleet_run_id=attempt.fleet_run_id,
-                repository_id=attempt.repository.repository_id,
+                repository_id=attempt.repository.subject_id,
                 lifecycle_observer=self._lifecycle_observer(request),
                 local_lace_intent_for=request.local_lace_intent_for,
             )
@@ -480,15 +541,17 @@ class FleetPlanRunner:
             partial = error.__dict__.get("partial_plan_outcome")
             if partial is not None:
                 try:
-                    after = self._git.fingerprint(attempt.repository.path, request.cancel_requested)
+                    after = self._git.fingerprint(
+                        attempt.registered_repository.path, request.cancel_requested
+                    )
                     error.__dict__["partial_operation_execution"] = self._operation_execution(
                         request, partial, after=after
                     )
                 except Exception:
                     pass
             raise
-        after = self._git.fingerprint(attempt.repository.path, request.cancel_requested)
-        if after.state_id != attempt.baseline.state_id:
+        after = self._git.fingerprint(attempt.registered_repository.path, request.cancel_requested)
+        if after.state_id != attempt.repository_baseline.state_id:
             raise StateConflict(
                 "Canonical repository changed while an isolated Fleet CI/CD plan was executing"
             )
@@ -502,7 +565,7 @@ class FleetPlanRunner:
         if factory is None or fleet_run_id is None:
             return None
         return factory(
-            fleet_run_id, request.attempt.repository.repository_id, request.attempt.operation_id
+            fleet_run_id, request.attempt.repository.subject_id, request.attempt.operation_id
         )
 
     def _output_observer(self, request: CapabilityExecutionRequest) -> StepOutputObserver | None:
@@ -510,14 +573,14 @@ class FleetPlanRunner:
         fleet_run_id = request.attempt.fleet_run_id
         if factory is None or fleet_run_id is None:
             return None
-        return factory(fleet_run_id, request.attempt.repository.repository_id)
+        return factory(fleet_run_id, request.attempt.repository.subject_id)
 
     def _operation_execution(
         self,
         request: CapabilityExecutionRequest,
         execution: PlanExecutionOutcome,
         *,
-        after: RepositoryStateFingerprint,
+        after: RepositoryStateFingerprint | None,
         candidate_receipt: CandidateExecutionReceipt | None = None,
     ) -> OperationExecution:
         attempt = request.attempt
@@ -536,7 +599,7 @@ class FleetPlanRunner:
             if candidate_receipt is not None
             and candidate_receipt.checkpoint is not None
             and target.candidate_workspace is not None
-            else baseline.state_id != after.state_id
+            else baseline is not None and after is not None and baseline.state_id != after.state_id
         )
         returncode = next(
             (step.returncode for step in steps if isinstance(step, FailedPlanStepExecution)),
@@ -548,7 +611,7 @@ class FleetPlanRunner:
             provenance=OperationProvenance(
                 operation_id=attempt.operation_id,
                 fleet_run_id=attempt.fleet_run_id,
-                started_at=baseline.captured_at,
+                started_at=baseline.captured_at if baseline is not None else attempt.started_at,
                 finished_at=utc_now(),
                 before=baseline,
                 after=after,
