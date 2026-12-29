@@ -1,6 +1,8 @@
+import { createInstance } from "i18next";
 import { describe, expect, it } from "vitest";
 
 import type { FleetRunHistoryItem } from "@generated/models";
+import { resources } from "@/i18n/resources";
 import {
   formatRunRecordedDuration,
   runFailureSummary,
@@ -9,13 +11,14 @@ import {
 } from "@/features/history/runHistoryPresentation";
 
 function item(targets: { name: string }[]): FleetRunHistoryItem {
-  return { run: { targets } } as unknown as FleetRunHistoryItem;
+  return { run: { targets, repository_scope: { kind: "EXPLICIT" } } } as unknown as FleetRunHistoryItem;
 }
 
 describe("run history presentation", () => {
-  it("uses the repository name for one target and caller-owned count copy for a scope", () => {
-    expect(runTargetDisplay(item([{ name: "api" }]), "1 repository")).toBe("api");
-    expect(runTargetDisplay(item([{ name: "api" }, { name: "web" }]), "2 repositories")).toBe("2 repositories");
+  it("uses the repository name for one target and the localized count for a scope", async () => {
+    const t = await createInstance().init({ lng: "en", resources });
+    expect(runTargetDisplay(item([{ name: "api" }]), t)).toBe("api");
+    expect(runTargetDisplay(item([{ name: "api" }, { name: "web" }]), t)).toBe("2 repositories");
   });
 });
 

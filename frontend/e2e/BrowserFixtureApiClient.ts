@@ -21,10 +21,10 @@ import {
   fixtureRepositoryInstanceId,
   hasExactRepositoryMembership,
 } from "./fixtures/identities";
-import { scenarioDefinition, SHARED_RUN_SUBMIT_RELEASE_EVENT, waitForFixtureEvent, type BrowserFixtureScenario } from "./fixtures/scenarios";
+import { APPLICATION_RUN_SCENARIO, scenarioDefinition, SHARED_RUN_SUBMIT_RELEASE_EVENT, waitForFixtureEvent, type BrowserFixtureScenario } from "./fixtures/scenarios";
 import { FIXTURE_FLEET_PLAN_TARGET, FIXTURE_PLAN_ID as PLAN_ID, FIXTURE_PLANS, FIXTURE_RESOLVED_PLAN, FIXTURE_SHA as SHA } from "./fixtures/plans";
 import { DEFAULT_RUN_ID, FAILED_RUN_ID, SCALE_FAILED_RUN_ID, SCALE_RUN_ID } from "./fixtures/runIds";
-import { FIXTURE_DIRECT_EXECUTION, runDetail, runState } from "./fixtures/runProjection";
+import { applicationRunState, FIXTURE_DIRECT_EXECUTION, runDetail, runState } from "./fixtures/runProjection";
 import { createdFixtureScheduleCatalog, fixtureScheduleStatus, replaceFixtureScheduleMetadata, requireScheduleDefinition, reviewedFixtureScheduleDefinition } from "./fixtures/schedules";
 import {
   scoutComparisonEnvironment,
@@ -838,6 +838,7 @@ export class BrowserFixtureApiClient extends InMemoryApiClient {
   }
 
   private projectRunState(runId: string): FleetRunState {
+    if (this.scenario === APPLICATION_RUN_SCENARIO && runId === DEFAULT_RUN_ID) return applicationRunState(runId);
     const record = this.runs.require(runId);
     const terminal = this.runs.isTerminal(record);
     const failed = terminal && record.terminalOutcome === "failed";

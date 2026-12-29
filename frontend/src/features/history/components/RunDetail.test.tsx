@@ -5,7 +5,8 @@ import type { ComponentProps } from "react";
 import { ApiClientProvider } from "@/app/ApiClientProvider";
 import { RunDetail } from "@/features/history/components/RunDetail";
 import { FleetRunStatus, GameTapeStatus } from "@generated/enums";
-import { runDetail, runState } from "../../../../e2e/fixtures/runProjection";
+import { decodeResponse, operations } from "@generated/operations";
+import { applicationRunState, runDetail, runState } from "../../../../e2e/fixtures/runProjection";
 import { PRIMARY_REPOSITORY } from "../../../../e2e/fixtures/identities";
 import { fixtureRunFeedback } from "../../../../e2e/fixtures/runFeedback";
 import { InMemoryApiClient } from "../../../../tests/support/InMemoryApiClient";
@@ -21,18 +22,11 @@ function renderDetail(detail: ComponentProps<typeof RunDetail>["detail"], onRead
 
 describe("RunDetail receipt download", () => {
   it("shows a Run-owned application without a repository target or rerun action", () => {
-    const id = "application-run";
-    const detail = runDetail(runState(id, FleetRunStatus.COMPLETED, [PRIMARY_REPOSITORY], 1, 1), GameTapeStatus.PASSED, false);
-    const application = { kind: "application" as const, fleet_run_id: id, subject_id: "application-" + "b".repeat(64), execution_digest: "sha256:" + "a".repeat(64) };
-    detail.run.targets = [];
-    detail.run.repository_scope = { kind: "APPLICATION" };
-    detail.operations = [{ ...detail.operations![0]!, repository: application }];
-    detail.repository_admissions = [];
-    detail.rerun_supported = false;
-    detail.feedback = fixtureRunFeedback(id, { recovery_action: "none" });
+    const detail = decodeResponse(operations.get_fleet_run.operationId,
+      runDetail(applicationRunState("application-run"), GameTapeStatus.PASSED, false));
     renderDetail(detail);
     expect(screen.getByText("Independent application")).toBeVisible();
-    expect(screen.getByText(application.execution_digest)).toBeVisible();
+    expect(screen.getByText(detail.game_tape.application!.subject.execution_digest)).toBeVisible();
     expect(screen.queryByText(PRIMARY_REPOSITORY.path)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Run .* again$/ })).toBeNull();
   });
