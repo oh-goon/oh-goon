@@ -144,6 +144,11 @@ does not grant effects on the original application, its acquisition cache or
 another repository. Switching from a registered target to
 `target: {kind: application}` changes the caller digest and requires preparation.
 Run ownership and disposable workspace identity stay outside the lock.
+If an HTTP Git transfer stops partway through, retry the same command once
+the origin is available. Incoming objects stay in temporary storage until
+Git completes the fetch. A failed transfer leaves the prior lock and cached
+pins available. Retrying a Run keeps its locked commit even if the remote
+ref has moved. Retrying an explicit refresh resolves that ref again.
 See [application authoring](development/GOON_AUTHORING.md#independently-maintained-application-source)
 and the [public walkthrough](../examples/independent-application/README.md).
 

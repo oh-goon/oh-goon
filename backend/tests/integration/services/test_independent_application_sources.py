@@ -17,7 +17,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 import yaml
@@ -451,14 +451,16 @@ def test_registered_filesystem_application_runs_and_exports_without_git(tmp_path
 
 
 @contextmanager
-def _public_application_origin(root: Path, repository: Path) -> Iterator[dict[str, str]]:
+def _public_application_origin(
+    root: Path,
+    repository: Path,
+    handler: type[SimpleHTTPRequestHandler] = SimpleHTTPRequestHandler,
+) -> Iterator[dict[str, str]]:
     # Serve only a disposable bare origin. Git's HTTP transport fetches the real commit.
     bare = root / "orders.git"
     _git(root, "clone", "--bare", str(repository), str(bare))
     _git(bare, "update-server-info")
-    with ThreadingHTTPServer(
-        ("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(bare))
-    ) as origin:
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(handler, directory=str(bare))) as origin:
         thread = Thread(target=origin.serve_forever)
         thread.start()
         try:
@@ -466,6 +468,132 @@ def _public_application_origin(root: Path, repository: Path) -> Iterator[dict[st
         finally:
             origin.shutdown()
             thread.join()
+
+
+def _advance_orders_origin(source: Path, application: Path, bare: Path) -> str:
+    (application / "src/orders_pipeline/data/official.json").write_text('{"1001":5.00}\n')
+    advanced = _commit(source)
+    _git(source, "push", str(bare), "main")
+    _git(bare, "update-server-info")
+    return advanced
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("operation", ["refresh", "run"])
+def test_interrupted_application_fetch_preserves_lock_and_prior_run(
+    tmp_path: Path, operation: str
+) -> None:
+    source = tmp_path / "source"
+    application = _orders_application(source, "orders")
+    original = _git(source, "rev-parse", "HEAD")
+    environment = _cli_environment(tmp_path)
+    cli = _cli(tmp_path, environment)
+    cache = git_source_cache(environment)
+    interrupted, restored = Event(), Event()
+    cut_path = ""
+
+    class InterruptObject(SimpleHTTPRequestHandler):
+        def copyfile(self, source: BinaryIO, outputfile: BinaryIO) -> None:
+            if self.path == cut_path and not restored.is_set():
+                # Git has received the successful response and full Content-Length.
+                # End the body inside the requested loose object, before checkout.
+                outputfile.write(source.read(1))
+                self.close_connection = True
+                interrupted.set()
+                return
+            super().copyfile(source, outputfile)
+
+    with _public_application_origin(tmp_path, source, InterruptObject) as origin:
+        selection = _workflow(tmp_path / "workflow", None, origin)
+        prepare = ("workflow", "prepare", str(selection), "--json")
+        run = ("run", str(selection), "--json")
+        cli(*prepare)
+        lock_path = selection.with_name("goon.lock")
+        locked = lock_path.read_bytes()
+        (pin,) = yaml.safe_load(locked)["execution_sources"]
+        assert pin["commit"] == original
+        first = json.loads(cli(*run))
+        assert first["outcome"] == "SUCCESS"
+        prior = first["fleet_run_id"]
+        before = json.loads(cli("runs", "events", prior, "--json"))
+        advanced = _advance_orders_origin(source, application, tmp_path / "orders.git")
+        (mirror,) = cache.glob("*.git")
+        inventory = ("cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+        original_objects = _git(mirror, *inventory)
+        assert (
+            original in original_objects.splitlines()
+            and advanced not in original_objects.splitlines()
+        )
+        if operation == "refresh":
+            # Refresh an existing mirror, leaving the prior pin usable on failure.
+            request = (*prepare, "--refresh", "applications")
+            wanted = advanced
+        else:
+            # A locked Run must reacquire the original commit even after the ref moves.
+            cache.rename(tmp_path / "evicted")
+            request = run
+            wanted = original
+        blob = _git(source, "rev-parse", f"{wanted}:orders/src/orders_pipeline/data/official.json")
+        cut_path = f"/objects/{blob[:2]}/{blob[2:]}"
+        cli(*request, expected=2)
+        assert interrupted.is_set()
+        assert lock_path.read_bytes() == locked
+        directories = {path for path in cache.glob("*") if path.is_dir()}
+        if operation == "refresh":
+            assert directories == {mirror}
+            assert _git(mirror, *inventory) == original_objects
+        else:
+            assert not directories
+        after = json.loads(cli("runs", "events", prior, "--json"))
+        assert after["events"] == before["events"]
+        assert after["journal_revision"] == before["journal_revision"]
+        assert [
+            item["fleet_run_id"] for item in json.loads(cli("runs", "list", "--json"))["items"]
+        ] == [prior]
+
+        restored.set()
+        if operation == "refresh":
+            cli(*request)
+        else:
+            retry = json.loads(cli(*request))
+            assert lock_path.read_bytes() == locked
+
+    if operation == "refresh":
+        # No network is available now. The refreshed pin must be usable from the cache.
+        retry = json.loads(cli(*run))
+    assert retry["outcome"] == "SUCCESS"
+    (pin,) = yaml.safe_load(lock_path.read_bytes())["execution_sources"]
+    assert pin["commit"] == wanted
+    current = retry["fleet_run_id"]
+    assert current != prior
+    history = json.loads(cli("runs", "list", "--json"))
+    assert [item["fleet_run_id"] for item in history["items"]] == [current, prior]
+    for run_id, commit, total in (
+        (prior, original, "1236.70"),
+        (current, wanted, "5.00" if operation == "refresh" else "1236.70"),
+    ):
+        tape = json.loads(cli("runs", "tape", run_id, "--json"))
+        steps = tape["application"]["steps"]
+        assert [step["project_source"]["application"]["commit"] for step in steps] == [commit] * 3
+        (artifact,) = steps[-1]["artifacts"]
+        assert (
+            artifact["retained_object"]["owner_application_id"]
+            == tape["application"]["subject"]["subject_id"]
+        )
+        destination = tmp_path / f"{run_id}.json"
+        cli(
+            "runs",
+            "export-artifact",
+            run_id,
+            "--step",
+            steps[-1]["step_id"],
+            "--path",
+            artifact["path"],
+            "--output",
+            str(destination),
+        )
+        assert json.loads(destination.read_bytes()) == {"total_order_value": total}
+    assert json.loads(cli("runs", "events", prior, "--json"))["events"] == before["events"]
 
 
 @pytest.mark.process
@@ -511,12 +639,8 @@ def test_python_application_subject_executes_and_retains_without_a_repository(
             }
             (pin,) = lock["execution_sources"]
             assert {k: pin[k] for k in expected} == expected
-            (application / "src/orders_pipeline/data/official.json").write_text('{"1001":5.00}\n')
-            advanced = _commit(source)
+            advanced = _advance_orders_origin(source, application, tmp_path / "orders.git")
             assert advanced != expected["commit"]
-            bare = tmp_path / "orders.git"
-            _git(source, "push", str(bare), "main")
-            _git(bare, "update-server-info")
             # A different valid commit is still foreign to the prepared lock.
             lock_path = selection.with_name("goon.lock")
             original = lock_path.read_bytes()
