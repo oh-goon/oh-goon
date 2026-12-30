@@ -38,8 +38,8 @@ Public documentation of the Oh-Goon and Hashmarks integration is in scope.
 
 | Change | Owner and entry point |
 | --- | --- |
-| Domain, API, execution, Python package | `backend/`; read its `AGENTS.md`, `README.md`, then `src/oh_goon/README.md` |
-| React/TypeScript behavior | `frontend/`; read its `AGENTS.md`, `README.md`, then `src/README.md` |
+| Domain, API, execution, Python package | Read `backend/AGENTS.md`. Use `backend/README.md` and `backend/src/oh_goon/README.md` to resolve unclear ownership. |
+| React/TypeScript behavior | Read `frontend/AGENTS.md`. Consult `frontend/README.md` and `frontend/src/README.md` if the owner is unclear. |
 | Executable Goon and Plan packages | `templates/`; package rules below |
 | Architecture, generation, release, repository checks | `scripts/` launchers; implementation in `backend/src/oh_goon/repository_tooling/`, tests in `scripts/tests/` |
 | Hosted repository CI | `.github/workflows/`; invoke the existing Make checks; GitHub owns check scheduling and merge enforcement |
@@ -108,9 +108,8 @@ The normative [Hashmarks SSOT requirements](docs/development/OH_GOON_HASHMARKS_M
 and [canonical execution lifecycle requirements](docs/development/OH_GOON_CANONICAL_EXECUTION_LIFECYCLE_REQUIREMENTS.md)
 own the repository-intelligence boundary and required Run-worker custody model.
 Normal Runs use the claimed fresh-process worker path and the bounded shutdown
-contract in `docs/development/EXECUTION_SUPERVISOR.md`. HUG-181's native lifetime
-qualification is specific to its actual environment; the complete cross-repository
-audit remains HUG-183. Requirements alone do not establish those qualifications. Local, CI,
+contract in `docs/development/EXECUTION_SUPERVISOR.md`. Qualify native process
+lifetime in the environment where the claim applies. Local, CI,
 scheduled, ML, application and agent work must extend the same FleetRun lifecycle.
 Update the owning current documentation when a contract changes; do not create
 phase/status files or runtime prose gates. See
