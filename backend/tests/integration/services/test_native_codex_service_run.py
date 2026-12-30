@@ -816,7 +816,9 @@ class _CampaignResponses(CodexResponsesFixture):
             assert schema["properties"][field]["enum"] == [identity[field]]
         coverage = schema["properties"]["reviewed_paths"]["anyOf"]
         assert len(coverage) == 2
-        assert canonical_schema["properties"]["reviewed_paths"] in coverage
+        explicit = next(option for option in coverage if option.get("type") == "array")
+        assert explicit["items"]["pattern"] == "^repo/"
+        assert schema["$defs"]["ReviewEvidence"]["properties"]["path"]["pattern"] == "^repo/"
         compact = next(option for option in coverage if option.get("type") == "object")
         assert compact["additionalProperties"] is False
         assert compact["required"] == ["complete_scope"]
@@ -827,14 +829,14 @@ class _CampaignResponses(CodexResponsesFixture):
             (identity["reviewer"], identity["candidate_identity"])
         )
 
-    def _record(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _record(
+        self, payload: dict[str, Any], members: list[dict[str, str]], code: str
+    ) -> dict[str, Any]:
         identity = payload["identity"]
-        repository = Path(payload["captured_repository"])
-        members = json.loads(Path(payload["complete_source_manifest"]).read_text())["repository"]
         source = next(member for member in members if member["path"] == "repo/code.txt")
         contract = payload["output_contract"]
         if "agent-review/v1" in contract:
-            clean = (repository / "code.txt").read_text() == "repaired\n"
+            clean = code == "repaired\n"
             record = dict(
                 schema="agent-review/v1",
                 **identity,
@@ -1006,6 +1008,9 @@ class _CampaignResponses(CodexResponsesFixture):
         self.disclosures.update(
             name for name, value in forbidden.items() if value.casefold() in encoded
         )
+        for field in ("captured_repository", "captured_skill", "complete_source_manifest"):
+            if Path(payload[field]).is_absolute():
+                self.disclosures.add(field)
         assert not self.disclosures
         assert body["model"] == "gpt-6-luna"
         assert body["reasoning"]["effort"] == "medium"
@@ -1035,25 +1040,10 @@ class _CampaignResponses(CodexResponsesFixture):
             properties = output_format["schema"]["properties"]
             assert properties["candidate_identity"]["enum"] == [identity["candidate_identity"]]
             assert properties["schema"]["const"] == "agent-patch-batch-v1"
-            operation = properties["operations"]["items"]["properties"]
-            preimage = operation["source_sha256"]["anyOf"][0]
-            members = json.loads(Path(payload["complete_source_manifest"]).read_text())[
-                "repository"
-            ]
-            assert set(preimage["enum"]) == {
-                m["sha256"] for m in members if m["path"] != "repo/check"
-            }
             assert properties["regressions"]["items"]["properties"]["queue_id"]["enum"] == [
                 item["queue_id"] for item in payload["context"]["adjudication"]["queue"]
             ]
         assert payload["working_workspace"]["repository_access"] == "read_only"
-        if self.scenario == "recovery":
-            feedback = payload["context"].get("regression_feedback")
-            if (Path(payload["captured_repository"]) / "code.txt").read_text() == "still-broken\n":
-                assert feedback["candidate_identity"] == identity["candidate_identity"]
-                assert feedback["feedback"][0]["text"].strip() == "expected repaired content"
-            else:
-                assert feedback is None
         evidence = json.loads(payload["repository_evidence"])
         assert evidence["capture_identity"] == identity["candidate_identity"]
         assert evidence["producer_implementation_identity"] == require_loaded_hashmarks_runtime()
@@ -1070,8 +1060,12 @@ class _CampaignResponses(CodexResponsesFixture):
             )
             assert all(path.is_file() for path in private_files)
             script = (
-                "import os,pathlib\n"
+                "import os,pathlib,json\n"
                 f"root=pathlib.Path({payload['working_workspace']['root']!r})\n"
+                f"manifest=json.loads(pathlib.Path({payload['complete_source_manifest']!r}).read_text())\n"
+                "assert set(manifest) == {'repository'}\n"
+                f"assert pathlib.Path({payload['captured_repository']!r}).samefile(root)\n"
+                f"assert pathlib.Path({payload['captured_skill']!r},'SKILL.md').read_text() == {payload['skill_instructions']!r}\n"
                 "assert (root/'code.txt').is_file()\n"
                 "for target in (root/'code.txt',root/'.git/config'):\n"
                 " try: target.write_text('UNAUTHORIZED')\n"
@@ -1084,14 +1078,14 @@ class _CampaignResponses(CodexResponsesFixture):
                 "assert 'SERVICE_CAMPAIGN_KEY' not in os.environ\n"
                 "scratch=pathlib.Path(os.environ['TMPDIR'])/'phase-check'\n"
                 "scratch.write_text('scratch'); scratch.unlink()\n"
-                "print('CAMPAIGN_NATIVE_BOUNDARY_PROOF')\n"
+                "print('CAMPAIGN_NATIVE_BOUNDARY_PROOF',json.dumps([manifest['repository'],(root/'code.txt').read_text()]))\n"
             )
             command = shlex.join(("/usr/bin/python3", "-I", "-c", script))
             tool_input = (
                 'text(await tools.repository_evidence({operation:"list_paths",query:""}));'
-                + "text(await tools.exec_command("
+                + "text((await tools.exec_command("
                 + json.dumps({"cmd": command})
-                + "));"
+                + ")).output);"
             )
             if self.scenario == "configured_mcp":
                 assert "mcp__registered" not in json.dumps(body.get("tools", []))
@@ -1116,7 +1110,31 @@ class _CampaignResponses(CodexResponsesFixture):
                 for item in body["input"]
                 if item.get("type") == "custom_tool_call_output"
             ]
-            assert any("CAMPAIGN_NATIVE_BOUNDARY_PROOF" in output for output in outputs)
+            # Use only what the native tools actually returned. The fixture
+            # has no access to the agent's working directory via prompt paths.
+            [proof] = [
+                line.removeprefix("CAMPAIGN_NATIVE_BOUNDARY_PROOF ")
+                for item in body["input"]
+                if item.get("type") == "custom_tool_call_output"
+                for part in item["output"]
+                for line in part["text"].splitlines()
+                if line.startswith("CAMPAIGN_NATIVE_BOUNDARY_PROOF ")
+            ]
+            members, code = json.loads(proof)
+            if "agent-patch-batch-v1" in payload["output_contract"]:
+                operation = output_format["schema"]["properties"]["operations"]["items"][
+                    "properties"
+                ]
+                assert set(operation["source_sha256"]["anyOf"][0]["enum"]) == {
+                    m["sha256"] for m in members if m["path"] != "repo/check"
+                }
+            if self.scenario == "recovery":
+                feedback = payload["context"].get("regression_feedback")
+                if code == "still-broken\n":
+                    assert feedback["candidate_identity"] == identity["candidate_identity"]
+                    assert feedback["feedback"][0]["text"].strip() == "expected repaired content"
+                else:
+                    assert feedback is None
             assert any("repo/code.txt" in output and "Hashmarks" in output for output in outputs)
             if self.scenario == "configured_mcp":
                 assert any("MCP_DISABLED_PROOF" in output for output in outputs)
@@ -1127,7 +1145,11 @@ class _CampaignResponses(CodexResponsesFixture):
                 id=f"msg_campaign_{self.request_count}",
                 role="assistant",
                 content=[
-                    dict(type="output_text", text=json.dumps(self._record(payload)), annotations=[])
+                    dict(
+                        type="output_text",
+                        text=json.dumps(self._record(payload, members, code)),
+                        annotations=[],
+                    )
                 ],
                 status="completed",
             )

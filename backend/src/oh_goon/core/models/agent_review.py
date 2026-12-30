@@ -207,6 +207,9 @@ def review_output_schema(
         "skill_identity": handoff.source.skill.content_identity,
     }.items():
         properties[field]["enum"] = [value]
+    # Skills are guidance, never members of repository coverage or evidence.
+    properties["reviewed_paths"]["items"]["pattern"] = "^repo/"
+    schema["$defs"]["ReviewEvidence"]["properties"]["path"]["pattern"] = "^repo/"
     properties["reviewed_paths"] = {
         "anyOf": [
             properties["reviewed_paths"],

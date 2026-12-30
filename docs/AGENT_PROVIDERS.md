@@ -1835,6 +1835,11 @@ the model sees the paths of its disposable capture and manifest. Native
 authentication remains with Codex. The configured provider still receives
 model requests.
 
+The read-only service prompt uses paths relative to that capture. Its manifest
+lists repository members separately from the selected Skill. Review coverage
+and finding paths accept only `repo/` members. Skills remain guidance and
+cannot count as repository coverage.
+
 The service exposes the existing Hashmarks operations through the native
 `repository_evidence` tool. The original Step supplies the capture identity
 and private evidence state. A tool request selects only an operation and query.
