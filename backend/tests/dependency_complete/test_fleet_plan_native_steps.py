@@ -1451,6 +1451,11 @@ def test_codex_service_failed_preflight_retains_original_cleanup_in_durable_step
                 assert compact["properties"]["complete_scope"]["enum"] == [review_scope(handoff)]
                 assert compact["required"] == ["complete_scope"]
                 assert compact["additionalProperties"] is False
+        elif role == "proposal":
+            assert schema["properties"]["candidate_identity"]["enum"] == [
+                handoff.source.repository.content_identity
+            ]
+            assert schema["properties"]["schema"]["const"] == "agent-patch-batch-v1"
         else:
             assert schema is None
         rejected = service_owner.CodexServiceExecutionFailure(failure)

@@ -138,6 +138,93 @@ def test_expected_peer_refuses_unknown_transport_before_native_initialization(
     assert closed == [True, True]
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {},
+        {"threadId": "foreign"},
+        {"turnId": "stale"},
+        {"namespace": "other"},
+        {"tool": "exec_command"},
+        {"arguments": {"operation": "list_paths", "query": "", "root": "/other"}},
+    ],
+)
+def test_native_evidence_call_is_scoped_to_the_original_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]
+) -> None:
+    observed: list[tuple[str, str]] = []
+    responses: list[dict[str, Any]] = []
+
+    def observe(operation: str, query: str) -> str:
+        observed.append((operation, query))
+        return "frozen evidence"
+
+    async def endpoint(websocket: WebSocket) -> None:
+        await websocket.accept()
+        try:
+            for result in (
+                _INITIAL,
+                {"thread": {"id": "owned"}, "activePermissionProfile": {"id": "scoped"}},
+                {"turn": {"id": "current"}},
+            ):
+                message = await websocket.receive_json()
+                if message["method"] == "initialized":
+                    message = await websocket.receive_json()
+                await websocket.send_json({"id": message["id"], "result": result})
+            await websocket.send_json(
+                {
+                    "id": 41,
+                    "method": "item/tool/call",
+                    "params": {
+                        "threadId": "owned",
+                        "turnId": "current",
+                        "callId": "call-1",
+                        "tool": "repository_evidence",
+                        "arguments": {"operation": "list_paths", "query": ""},
+                        **change,
+                    },
+                }
+            )
+            responses.append(await websocket.receive_json())
+        except WebSocketDisconnect:
+            pass
+
+    endpoint_transport(monkeypatch, endpoint)
+
+    async def check() -> None:
+        async with CodexServiceClient(tmp_path / "native.sock", experimental_api=True) as client:
+            await client.start_thread(
+                cwd=tmp_path,
+                permissions="scoped",
+                model="native-model",
+                developer_instructions="Synthetic task",
+                evidence_operations=("list_paths",),
+            )
+            result = await client.start_turn("owned", "Task", permissions="scoped")
+            request = await client.next_notification("owned")
+            reply = client.answer_evidence(request, turn_id=result["turn"]["id"], observe=observe)
+            if change:
+                with pytest.raises(AgentProviderError):
+                    await reply
+            else:
+                await reply
+
+    asyncio.run(check())
+    if change:
+        assert not observed and not responses
+    else:
+        assert observed == [("list_paths", "")]
+        assert responses == [
+            {
+                "id": 41,
+                "result": {
+                    "success": True,
+                    "contentItems": [{"type": "inputText", "text": "frozen evidence"}],
+                },
+            }
+        ]
+
+
 def test_explicit_native_profiles_and_continuation_remain_on_the_selected_thread(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

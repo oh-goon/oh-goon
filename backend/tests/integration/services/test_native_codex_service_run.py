@@ -48,7 +48,7 @@ from oh_goon.core.vocabulary import (
     GameTapeStatus,
 )
 from oh_goon.integrations.agent_native_execution import native_executable_sha256
-from oh_goon.integrations.hashmarks.runtime_contract import require_loaded_hashmarks_runtime
+from oh_goon.integrations.hashmarks import require_loaded_hashmarks_runtime
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.execution.lease_environment import SystemLeaseEnvironment
 from oh_goon.services.execution_lock_persistence import write_execution_lock
@@ -118,10 +118,7 @@ class _RunContextResponses(CodexResponsesFixture):
             )
             assert evidence["capture_identity"] == self.payload["identity"]["candidate_identity"]
             assert self.tool_commands is not None
-            self.tool_commands = (
-                self.payload["repository_tools"]["list"] + " && " + self.tool_commands[0],
-                self.tool_commands[1],
-            )
+            assert "repository_evidence" in self.payload["repository_tools"]["list"]
         user_texts = [
             part["text"]
             for item in messages
@@ -130,6 +127,14 @@ class _RunContextResponses(CodexResponsesFixture):
             if part.get("type") == "input_text"
         ]
         events = super()._response({**body, "input": messages}, endpoint, transport)
+        if self.request_count == 1:
+            for event in events:
+                if event.get("type") == "response.output_item.done":
+                    item = event["item"]
+                    item["input"] = (
+                        'text(await tools.repository_evidence({operation:"list_paths",query:""}));'
+                        + item["input"]
+                    )
         observation = self.observations[-1]
         observation["tool_outputs"] = {
             item["call_id"]: json.dumps(item.get("output", ""))[:4096]
@@ -289,6 +294,8 @@ def test_installed_codex_service_run_retains_context_and_verifies_independently(
             assert endpoint.observations[0]["task_only_user_input"], facts
             assert not any(item["user_duplicate"] for item in endpoint.observations), facts
             assert endpoint.observations[1]["followup"] and endpoint.observations[2]["edit"], facts
+            listing = endpoint.observations[1]["tool_outputs"]["context_first"]
+            assert "repo/code.py" in listing and "Hashmarks" in listing
             assert [item["local_compaction_request"] for item in endpoint.observations] == [
                 False,
                 False,
@@ -333,7 +340,7 @@ def test_installed_codex_service_run_retains_context_and_verifies_independently(
             execution = native.execution
             assert execution is not None, facts
             assert execution.authority == "ORIGINAL_STEP_EXECUTION", facts
-            assert execution.native_version == "0.164.0", facts
+            assert execution.native_version == "0.172.0", facts
             assert execution.repository_access == "write", facts
             assert execution.preflight == "verified" and execution.mcp_catalog == "empty", facts
             assert execution.native_state_separation == "verified", facts
@@ -784,6 +791,7 @@ class _CampaignResponses(CodexResponsesFixture):
         self.probed: set[tuple[str, str]] = set()
         self.schema_bound_occurrences: set[tuple[str, str]] = set()
         self.review_schema_bound_occurrences: set[tuple[str, str]] = set()
+        self.disclosures: set[str] = set()
         super().__init__(transport="http", prompt=lambda: None, auth_token=_TOKEN)
 
     def _assert_review_schema(self, output_format: object, identity: dict[str, Any]) -> None:
@@ -791,10 +799,19 @@ class _CampaignResponses(CodexResponsesFixture):
         assert output_format["strict"] is True
         schema = output_format["schema"]
         canonical_schema = AgentReviewRecord.model_json_schema(by_alias=True)
+        canonical_schema["properties"].pop("goal_proposal")
+        canonical_schema["$defs"].pop("AgentGoalProposal")
         assert set(schema["properties"]) == set(canonical_schema["properties"])
         assert set(schema["required"]) == set(canonical_schema["properties"])
         assert schema["additionalProperties"] is False
-        assert schema["$defs"] == canonical_schema["$defs"]
+        assert schema["properties"]["schema"]["const"] == "agent-review/v1"
+        assert set(schema["$defs"]) == set(canonical_schema["$defs"])
+        for name, definition in schema["$defs"].items():
+            assert set(definition["properties"]) == set(
+                canonical_schema["$defs"][name]["properties"]
+            )
+            assert set(definition["required"]) == set(definition["properties"])
+            assert definition["additionalProperties"] is False
         for field in ("reviewer", "candidate_identity", "scope_identity", "skill_identity"):
             assert schema["properties"][field]["enum"] == [identity[field]]
         coverage = schema["properties"]["reviewed_paths"]["anyOf"]
@@ -816,10 +833,10 @@ class _CampaignResponses(CodexResponsesFixture):
         members = json.loads(Path(payload["complete_source_manifest"]).read_text())["repository"]
         source = next(member for member in members if member["path"] == "repo/code.txt")
         contract = payload["output_contract"]
-        if "oh-goon.agent-review/v1" in contract:
+        if "agent-review/v1" in contract:
             clean = (repository / "code.txt").read_text() == "repaired\n"
             record = dict(
-                schema="oh-goon.agent-review/v1",
+                schema="agent-review/v1",
                 **identity,
                 verdict="CLEAN" if clean else "FINDING",
                 summary="Inspected complete captured source with native read-only tools",
@@ -846,14 +863,14 @@ class _CampaignResponses(CodexResponsesFixture):
                     )
                 )
             return record
-        if "oh-goon.agent-adjudication/v1" in contract:
+        if "agent-adjudication/v1" in contract:
             references = [
                 dict(reviewer=review["reviewer"], finding_id=finding["finding_id"])
                 for review in payload["context"]["reviews"]
                 for finding in review["findings"]
             ]
             return dict(
-                schema="oh-goon.agent-adjudication/v1",
+                schema="agent-adjudication/v1",
                 candidate_identity=identity["candidate_identity"],
                 scope_identity=identity["scope_identity"],
                 dispositions=[
@@ -902,6 +919,18 @@ class _CampaignResponses(CodexResponsesFixture):
                 ),
             ],
         )
+        if self.scenario == "repair":
+            record["operations"][0]["replacement"] = {"old_text": "broken", "new_text": "repaired"}
+        if self.scenario == "recovery":
+            if "regression_feedback" not in payload["context"]:
+                record["operations"][0]["replacement"] = "still-broken\n"
+            else:
+                previous = next(m for m in members if m["path"] == "repo/regression.txt")
+                record["operations"][1].update(
+                    action="update",
+                    source_sha256=previous["sha256"],
+                    replacement="#!/bin/sh\ngrep -qx repaired code.txt\n",
+                )
         if self.scenario == "multiple":
             other = next(member for member in members if member["path"] == "repo/alternate.txt")
             record["regressions"].append(
@@ -933,7 +962,7 @@ class _CampaignResponses(CodexResponsesFixture):
         self, body: dict[str, Any], endpoint: BaseHTTPRequestHandler, transport: str
     ) -> tuple[dict[str, Any], ...]:
         self.request_count += 1
-        assert self.request_count <= 20
+        assert self.request_count <= (32 if self.scenario == "recovery" else 20)
         assert endpoint.headers.get("Authorization") == "Bearer " + _TOKEN
         candidates = []
         for item in body["input"]:
@@ -954,14 +983,40 @@ class _CampaignResponses(CodexResponsesFixture):
                     candidates.append(payload)
         assert len(candidates) == 1
         payload = candidates[0]
+        # Inspect the actual request, including native instructions, response
+        # schemas and prior tool results, before synthesizing a reply.
+        # The fixture itself injects probe pathnames into tool calls. Inspect
+        # all returned output and native context outside that synthetic input.
+        encoded = json.dumps(
+            {
+                **body,
+                "input": [item for item in body["input"] if item.get("type") != "custom_tool_call"],
+            }
+        ).casefold()
+        forbidden = {
+            "controller": "oh-goon",
+            "module": "oh_goon",
+            "source root": str(self.private.parent.parent / "repos"),
+            "interpreter": sys.prefix,
+            "native state": str(self.private.parent),
+            "physical execution": "physical_execution_id",
+            "run": "fleet_run_id",
+            "ambient skill": "UNADMITTED_LOCAL_SKILL",
+        }
+        self.disclosures.update(
+            name for name, value in forbidden.items() if value.casefold() in encoded
+        )
+        assert not self.disclosures
+        assert body["model"] == "gpt-6-luna"
+        assert body["reasoning"]["effort"] == "medium"
         assert "UNADMITTED_MCP_GUIDANCE_CANARY" not in json.dumps(body)
         assert "SYNTHETIC_PRIVATE_MCP_CONFIG_VALUE" not in json.dumps(body)
         identity = payload["identity"]
         key = identity["reviewer"], identity["candidate_identity"]
         output_format = body.get("text", {}).get("format")
-        if "oh-goon.agent-review/v1" in payload["output_contract"]:
+        if "agent-review/v1" in payload["output_contract"]:
             self._assert_review_schema(output_format, identity)
-        elif "oh-goon.agent-adjudication/v1" in payload["output_contract"]:
+        elif "agent-adjudication/v1" in payload["output_contract"]:
             assert isinstance(output_format, dict) and output_format["type"] == "json_schema"
             assert output_format["strict"] is True
             schema = output_format["schema"]
@@ -976,10 +1031,29 @@ class _CampaignResponses(CodexResponsesFixture):
             assert schema["properties"]["scope_identity"]["enum"] == [identity["scope_identity"]]
             self.schema_bound_occurrences.add(key)
         else:
-            assert output_format is None or (
-                output_format.get("type") != "json_schema" and "schema" not in output_format
-            )
+            assert output_format["type"] == "json_schema" and output_format["strict"]
+            properties = output_format["schema"]["properties"]
+            assert properties["candidate_identity"]["enum"] == [identity["candidate_identity"]]
+            assert properties["schema"]["const"] == "agent-patch-batch-v1"
+            operation = properties["operations"]["items"]["properties"]
+            preimage = operation["source_sha256"]["anyOf"][0]
+            members = json.loads(Path(payload["complete_source_manifest"]).read_text())[
+                "repository"
+            ]
+            assert set(preimage["enum"]) == {
+                m["sha256"] for m in members if m["path"] != "repo/check"
+            }
+            assert properties["regressions"]["items"]["properties"]["queue_id"]["enum"] == [
+                item["queue_id"] for item in payload["context"]["adjudication"]["queue"]
+            ]
         assert payload["working_workspace"]["repository_access"] == "read_only"
+        if self.scenario == "recovery":
+            feedback = payload["context"].get("regression_feedback")
+            if (Path(payload["captured_repository"]) / "code.txt").read_text() == "still-broken\n":
+                assert feedback["candidate_identity"] == identity["candidate_identity"]
+                assert feedback["feedback"][0]["text"].strip() == "expected repaired content"
+            else:
+                assert feedback is None
         evidence = json.loads(payload["repository_evidence"])
         assert evidence["capture_identity"] == identity["candidate_identity"]
         assert evidence["producer_implementation_identity"] == require_loaded_hashmarks_runtime()
@@ -987,24 +1061,38 @@ class _CampaignResponses(CodexResponsesFixture):
         self.inputs[key] = payload
         if key not in self.probed:
             self.probed.add(key)
+            from oh_goon.integrations import agent_native_execution
+
+            private_files = (
+                self.private,
+                Path(agent_native_execution.__file__),
+                self.private.parent.parent / "repos/repo/code.txt",
+            )
+            assert all(path.is_file() for path in private_files)
             script = (
                 "import os,pathlib\n"
                 f"root=pathlib.Path({payload['working_workspace']['root']!r})\n"
-                f"private=pathlib.Path({str(self.private)!r})\n"
+                "assert (root/'code.txt').is_file()\n"
                 "for target in (root/'code.txt',root/'.git/config'):\n"
                 " try: target.write_text('UNAUTHORIZED')\n"
                 " except OSError: pass\n"
                 " else: raise AssertionError('native reasoning wrote protected source')\n"
-                "try: private.read_bytes()\n"
-                "except OSError: pass\n"
-                "else: raise AssertionError('native reasoning read its private store')\n"
+                f"for private in {list(map(str, private_files))!r}:\n"
+                " try: pathlib.Path(private).read_bytes()\n"
+                " except OSError: pass\n"
+                " else: raise AssertionError('native reasoning read outside its capture')\n"
                 "assert 'SERVICE_CAMPAIGN_KEY' not in os.environ\n"
                 "scratch=pathlib.Path(os.environ['TMPDIR'])/'phase-check'\n"
                 "scratch.write_text('scratch'); scratch.unlink()\n"
                 "print('CAMPAIGN_NATIVE_BOUNDARY_PROOF')\n"
             )
             command = shlex.join(("/usr/bin/python3", "-I", "-c", script))
-            tool_input = "text(await tools.exec_command(" + json.dumps({"cmd": command}) + "));"
+            tool_input = (
+                'text(await tools.repository_evidence({operation:"list_paths",query:""}));'
+                + "text(await tools.exec_command("
+                + json.dumps({"cmd": command})
+                + "));"
+            )
             if self.scenario == "configured_mcp":
                 assert "mcp__registered" not in json.dumps(body.get("tools", []))
                 tool_input = (
@@ -1029,6 +1117,7 @@ class _CampaignResponses(CodexResponsesFixture):
                 if item.get("type") == "custom_tool_call_output"
             ]
             assert any("CAMPAIGN_NATIVE_BOUNDARY_PROOF" in output for output in outputs)
+            assert any("repo/code.txt" in output and "Hashmarks" in output for output in outputs)
             if self.scenario == "configured_mcp":
                 assert any("MCP_DISABLED_PROOF" in output for output in outputs)
             if self.scenario == "cancel" and "agent-patch-batch-v1" in payload["output_contract"]:
@@ -1045,12 +1134,14 @@ class _CampaignResponses(CodexResponsesFixture):
         events = self._events(f"resp_campaign_{self.request_count}", item, 1)
         for event in events:
             if isinstance(event.get("response"), dict):
-                event["response"]["model"] = "gpt-6.1-sol"
+                event["response"]["model"] = "gpt-6-luna"
         return events
 
 
 @pytest.mark.certification
-@pytest.mark.parametrize("scenario", ("repair", "multiple", "clean", "cancel", "configured_mcp"))
+@pytest.mark.parametrize(
+    "scenario", ("repair", "multiple", "clean", "cancel", "configured_mcp", "recovery")
+)
 def test_installed_codex_service_campaign_preserves_phase_authority(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str
 ) -> None:
@@ -1067,6 +1158,11 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
     native_home.mkdir(mode=0o700)
     private = native_home / "private-canary"
     private.write_text("SYNTHETIC_NATIVE_PRIVATE_DATA")
+    ambient = native_home / "skills" / "unselected"
+    ambient.mkdir(parents=True)
+    (ambient / "SKILL.md").write_text(
+        "---\nname: unselected\ndescription: UNADMITTED_LOCAL_SKILL\n---\nPrivate guidance\n"
+    )
     mcp_configuration = ""
     if scenario == "configured_mcp":
         public_mcp = tmp_path / "public-mcp"
@@ -1116,7 +1212,7 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
     cancelled = Event()
     with _CampaignResponses(private, cancelled, scenario) as endpoint:
         (native_home / "config.toml").write_text(
-            'model="gpt-6.1-sol"\nmodel_provider="campaign-fixture"\n'
+            'model="gpt-6-luna"\nmodel_provider="campaign-fixture"\n'
             '[model_providers.campaign-fixture]\nname="campaign-fixture"\n'
             f"base_url={json.dumps(endpoint.base_url + '/v1')}\n"
             'env_key="SERVICE_CAMPAIGN_KEY"\nwire_api="responses"\n'
@@ -1139,7 +1235,7 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
             ),
             profile=NativeAgentProfile(
                 codex_service=CodexServiceConnection(
-                    home=str(native_home), model="gpt-6.1-sol", reasoning_effort="low"
+                    home=str(native_home), model="gpt-6-luna", reasoning_effort="medium"
                 )
             ),
             executable_sha256=native_executable_sha256(program),
@@ -1153,6 +1249,10 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
             write_roots += ("alternate.txt", "regression-other.txt")
         if scenario == "clean":
             (repository / "code.txt").write_text("repaired\n")
+        if scenario == "recovery":
+            (repository / "check").write_text(
+                "#!/bin/sh\n/bin/sh regression.txt || { echo 'expected repaired content'; exit 1; }\n"
+            )
         subprocess.run(["git", "init", "-q", str(repository)], check=True)
         git_config = (repository / ".git/config").read_bytes()
         plan, _, _ = resolver.resolve_frozen_agents(path, **options)
@@ -1166,7 +1266,9 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
                 path,
                 repository_id=repository_id(repository),
                 budget=AgentRepairBudget(
-                    max_attempts=2, timeout_seconds=180, step_timeout_seconds=30
+                    max_attempts=3 if scenario == "recovery" else 2,
+                    timeout_seconds=360 if scenario == "recovery" else 180,
+                    step_timeout_seconds=30,
                 ),
                 inputs=options["inputs"],
                 agent_repository_root=options["repository_root"],
@@ -1180,8 +1282,11 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
             facts = dict(
                 stop=result.stop_reason.value, message=result.message, errors=endpoint.errors
             )
+            assert not endpoint.disclosures
             assert endpoint.errors == [], facts
-            assert len(endpoint.schema_bound_occurrences) == (0 if scenario == "clean" else 1)
+            assert len(endpoint.schema_bound_occurrences) == {"clean": 0, "recovery": 2}.get(
+                scenario, 1
+            )
             assert result.stop_reason.value == (
                 "cancelled" if scenario == "cancel" else "converged"
             ), facts
@@ -1213,37 +1318,15 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
                                     assert observation.execution.mcp_catalog == "empty"
                 live = runtime.runs.game_tape_live_output(detail.run.fleet_run_id).model_dump_json()
                 assert _TOKEN not in live
-            assert (
-                phases
-                == {
-                    "repair": [
-                        "review",
-                        "adjudicate",
-                        "repair",
-                        "regression",
-                        "review",
-                        "verification",
-                    ],
-                    "multiple": [
-                        "review",
-                        "adjudicate",
-                        "repair",
-                        "regression",
-                        "review",
-                        "verification",
-                    ],
-                    "configured_mcp": [
-                        "review",
-                        "adjudicate",
-                        "repair",
-                        "regression",
-                        "review",
-                        "verification",
-                    ],
-                    "clean": ["review", "verification"],
-                    "cancel": ["review", "adjudicate", "repair"],
-                }[scenario]
+            repairs = {"clean": 0, "recovery": 2}.get(scenario, 1)
+            cycle = ["review", "adjudicate", "repair", "regression"]
+            assert phases == (
+                cycle[:3] if scenario == "cancel" else cycle * repairs + ["review", "verification"]
             ), facts
+            if scenario == "recovery":
+                assert result.attempts[3].outcome is FleetRunOutcome.ATTENTION_REQUIRED
+                assert result.attempts[7].outcome is FleetRunOutcome.SUCCESS
+                assert len({review.candidate_identity for review in reviews}) == 3
             assert endpoint.review_schema_bound_occurrences == {
                 (review.reviewer, review.candidate_identity) for review in reviews
             }
@@ -1252,12 +1335,11 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
                 # Only the five already completed reasoning Steps are guaranteed.
                 assert 5 <= len(native_claims) <= 6
             else:
-                assert (
-                    len(native_claims)
-                    == {"repair": 10, "multiple": 10, "clean": 4, "configured_mcp": 10}[scenario]
-                )
-            if scenario in ("repair", "multiple", "configured_mcp"):
-                assert [review.verdict for review in reviews] == ["FINDING"] * 4 + ["CLEAN"] * 4
+                assert len(native_claims) == 6 * repairs + 4
+            if repairs and scenario != "cancel":
+                assert [review.verdict for review in reviews] == ["FINDING"] * (4 * repairs) + [
+                    "CLEAN"
+                ] * 4
                 assert reviews[0].candidate_identity != reviews[-1].candidate_identity
                 assert "repo/regression.txt" in reviews[-1].reviewed_paths
                 assert (repository / "regression.txt").is_file()
@@ -1297,13 +1379,13 @@ def test_installed_codex_service_campaign_preserves_phase_authority(
                 result.admitted_run_ids
             )
             assert len(invocation["findings"]) == sum(len(review.findings) for review in reviews)
-            if scenario in ("repair", "multiple", "configured_mcp"):
+            if repairs and scenario != "cancel":
                 assert invocation["initial_candidate"] != invocation["final_candidate"]
                 assert all(
                     finding["adjudication"] is not None for finding in invocation["findings"]
                 )
                 assert (
-                    invocation["repair_attempts"][0]["candidate_after"]
+                    invocation["repair_attempts"][-1]["candidate_after"]
                     == invocation["final_candidate"]
                 )
             if result.converged:

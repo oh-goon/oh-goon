@@ -560,9 +560,7 @@ class FleetPlanRunExecutor:
             from oh_goon.integrations.fleet_plan_step_execution import agent_scratch_parent
 
             with (
-                TemporaryDirectory(
-                    prefix="oh-goon-agent-evidence-", dir=agent_scratch_parent(repository)
-                )
+                TemporaryDirectory(prefix="capture-", dir=agent_scratch_parent(repository))
                 if runtime.agent_delivery_for is not None
                 else nullcontext(None)
             ) as evidence_directory:

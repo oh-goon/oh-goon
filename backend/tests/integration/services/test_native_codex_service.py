@@ -384,7 +384,7 @@ for index in range(64):
                 expected_process=process_births[0],
             ) as client:
                 checkpoint("after_initialize_readiness")
-                assert client.metadata["service_version"] == "0.164.0"
+                assert client.metadata["service_version"] == "0.172.0"
                 assert client.metadata["execution_admitted"] is False
                 assert len(process_births) == 1
                 checkpoint("before_threadless_snapshot")

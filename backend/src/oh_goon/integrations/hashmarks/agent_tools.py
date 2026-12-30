@@ -91,7 +91,7 @@ def prepare_agent_evidence(
         f"{source.repository.content_identity}/{source.skill.content_identity}".encode()
     ).hexdigest()
     with (
-        tempfile.TemporaryDirectory(prefix="oh-goon-agent-evidence-")
+        tempfile.TemporaryDirectory(prefix="capture-")
         if run_directory is None
         else nullcontext(str(run_directory))
     ) as directory:

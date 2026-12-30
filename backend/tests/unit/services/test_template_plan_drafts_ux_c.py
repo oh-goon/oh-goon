@@ -14,6 +14,8 @@ from oh_goon.runtime.plan_templates import PlanTemplateStore
 from oh_goon.services.run_configuration import load_run_configuration
 from oh_goon.services.template_plan_drafts import InitializedRunConfiguration, propose_plan
 
+_REPOSITORY = Path(__file__).resolve().parents[4]
+
 
 @pytest.fixture
 def origin() -> tuple[str, str]:
@@ -557,11 +559,21 @@ def test_agent_draft_copies_exact_bundled_companions_and_missing_bundle_refuses(
     result = initialize_draft(
         "agents/agentic-review-repair-loop", tmp_path / "workflow", kind="plan"
     )
-    example = (
-        Path(__file__).resolve().parents[4] / "examples" / template_plan_drafts.AGENT_REVIEW_EXAMPLE
-    )
-    for relative in template_plan_drafts.AGENT_REVIEW_COMPANION_PATHS:
-        assert (result.path.parent / relative).read_bytes() == (example / relative).read_bytes()
+    bundled = {
+        "adjudicate": (
+            _REPOSITORY / "examples/agentic-review-repair-loop/skills/adjudicate/SKILL.md"
+        ).read_bytes(),
+        "repair": (
+            _REPOSITORY / "examples/agentic-review-repair-loop/skills/repair/SKILL.md"
+        ).read_bytes(),
+    }
+    for role, expected in bundled.items():
+        delivered = (result.path.parent / "skills" / role / "SKILL.md").read_bytes()
+        assert delivered == expected
+        assert b"oh-goon" not in delivered.lower().replace(b"_", b"-")
+    assert (result.path.parent / ".goonskills.yml").read_bytes() == (
+        _REPOSITORY / "examples/agentic-review-repair-loop/.goonskills.yml"
+    ).read_bytes()
     assert len(read_goonskills(result.path.parent / ".goonskills.yml").aliases) == 4
     read = template_plan_drafts.agent_review_companion_files
     monkeypatch.setattr(

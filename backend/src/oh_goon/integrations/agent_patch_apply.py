@@ -22,6 +22,7 @@ from typing import Any
 
 from oh_goon.core.agent_model_selection import MAX_LOCAL_MODEL_PROPOSAL_PATH_CHARS
 from oh_goon.core.errors import FleetPlanInvalid
+from oh_goon.core.models.agent_source import FrozenSourceMember
 from oh_goon.core.path_authority import RepositoryPathSpace, repository_relative_parts
 from oh_goon.core.source_tree_policy import is_transient_source_path
 from oh_goon.integrations.exact_file_write import (
@@ -161,9 +162,81 @@ def apply_selected_proposal(
 
 
 MAX_BATCH_BYTES = 65536
+MAX_BATCH_OPERATIONS = 32
 
 
-def parse_batch_proposal(text: str, *, candidate_identity: object) -> dict[str, Any]:
+def batch_proposal_schema(
+    candidate_identity: str, *, preimages: tuple[str, ...], queue_ids: tuple[str, ...]
+) -> dict[str, Any]:
+    """Constrain generation only. Parsing and native per-path CAS remain mandatory."""
+
+    def record(**properties: Any) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": properties,
+            "required": list(properties),
+            "additionalProperties": False,
+        }
+
+    digest: dict[str, Any] = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    # A large directory grant may contain more preimages than a batch can
+    # change. Never nominate a subset or exclude a valid repair by truncating.
+    if 0 < len(preimages) <= MAX_BATCH_OPERATIONS:
+        digest["enum"] = list(dict.fromkeys(preimages))
+    operation = record(
+        action={"type": "string", "enum": ["create", "update", "delete"]},
+        path={"type": "string", "maxLength": 240},
+        source_sha256={"anyOf": [digest, {"type": "null"}]},
+        replacement={
+            "anyOf": [
+                {"type": "string"},
+                {"type": "null"},
+                record(old_text={"type": "string", "minLength": 1}, new_text={"type": "string"}),
+            ],
+        },
+    )
+    queue: dict[str, Any] = {"type": "string"}
+    if queue_ids:
+        queue["enum"] = list(queue_ids)
+    regression = record(queue_id=queue, path={"type": "string"}, expectation={"type": "string"})
+    return record(
+        schema={"type": "string", "const": "agent-patch-batch-v1"},
+        candidate_identity={"type": "string", "enum": [candidate_identity]},
+        summary={"type": "string", "maxLength": 4000},
+        operations={
+            "type": "array",
+            "items": operation,
+            "minItems": 1,
+            "maxItems": MAX_BATCH_OPERATIONS,
+        },
+        regressions={"type": "array", "items": regression, "minItems": 1, "maxItems": 128},
+    )
+
+
+def _expand_update(member: FrozenSourceMember, edit: dict[str, Any]) -> str:
+    """Resolve one unambiguous literal edit against the already verified capture."""
+    old, new = edit.get("old_text"), edit.get("new_text")
+    if (
+        set(edit) != {"old_text", "new_text"}
+        or not isinstance(old, str)
+        or not old
+        or not isinstance(new, str)
+        or old == new
+    ):
+        raise FleetPlanInvalid("A scoped update requires one exact text change")
+    try:
+        original = member.data.decode("utf-8")
+    except UnicodeError:
+        raise FleetPlanInvalid("A scoped update requires UTF-8 source") from None
+    offset = original.find(old)
+    if offset < 0 or original.find(old, offset + 1) >= 0:
+        raise FleetPlanInvalid("A scoped update requires one unique source match")
+    return original[:offset] + new + original[offset + len(old) :]
+
+
+def parse_batch_proposal(
+    text: str, *, candidate_identity: object, captured_members: tuple[FrozenSourceMember, ...] = ()
+) -> dict[str, Any]:
     """A proposal is source-bound data; allowed write roots come only from the caller."""
     if (
         not isinstance(candidate_identity, str)
@@ -190,9 +263,10 @@ def parse_batch_proposal(text: str, *, candidate_identity: object) -> dict[str, 
         or not data["summary"].strip()
         or len(data["summary"]) > 4000
         or type(data["operations"]) is not list
-        or not 1 <= len(data["operations"]) <= 32
+        or not 1 <= len(data["operations"]) <= MAX_BATCH_OPERATIONS
     ):
         raise FleetPlanInvalid("batch proposal has an invalid source-bound schema")
+    members = {"repo/" + m.path: m for m in captured_members}
     paths = set()
     for operation in data["operations"]:
         if type(operation) is not dict or set(operation) != {
@@ -223,6 +297,11 @@ def parse_batch_proposal(text: str, *, candidate_identity: object) -> dict[str, 
             and (not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None)
         ):
             raise FleetPlanInvalid("batch operation has invalid preimage")
+        if isinstance(replacement, dict):
+            member = members.get(path)
+            if action != "update" or member is None or member.sha256 != digest:
+                raise FleetPlanInvalid("A scoped update requires its exact captured preimage")
+            replacement = operation["replacement"] = _expand_update(member, replacement)
         if (action == "delete" and replacement is not None) or (
             action != "delete"
             and (
@@ -232,6 +311,8 @@ def parse_batch_proposal(text: str, *, candidate_identity: object) -> dict[str, 
             )
         ):
             raise FleetPlanInvalid("batch replacement exceeds its text budget")
+    if members and len(json.dumps(data, separators=(",", ":")).encode()) + 1 > MAX_BATCH_BYTES:
+        raise FleetPlanInvalid("expanded batch proposal exceeds its byte budget")
     return data
 
 

@@ -72,7 +72,7 @@ daemon-backed capabilities that are missing (`find`, `refs`,
 `affected`, `tests`, `verification-relevance`, `map`) with the exact
 start/sync commands, whether the
 observed version matches the service qualification pin
-(`service_version_qualified`; Codex service `0.164.0`, OpenCode
+(`service_version_qualified`; Codex service `0.172.0`, OpenCode
 service `2.1.2`), and a presence-only readiness verdict per harness:
 `ready` checks the executable, version and local credential prerequisites.
 A key file can exist while the provider refuses the key. Warmup sends no
@@ -253,7 +253,7 @@ oh-goon agent setup pi --config managed-providers.json --profile company-pi \
 Managed setup uses the existing Bubblewrap profile and supported provider wire
 protocols. Setup checks for Bubblewrap. Execution admission tests the actual
 mounts and runtime. `codex-service` setup likewise refuses any build
-other than the qualified `codex-cli 0.164.0`. `--runtime-root` explicitly selects public runtime dependencies when
+other than the qualified `codex-cli 0.172.0`. `--runtime-root` explicitly selects public runtime dependencies when
 needed. Omit `--executable` to reuse the catalog's selection or native PATH lookup.
 Existing native definitions are reused without replacement; select a new profile
 name rather than overwriting one. Unrelated provider/model/profile values and the
@@ -1626,7 +1626,7 @@ oh-goon agent service prepare --agent opencode --executable /opt/native-opencode
 ```
 
 The helper only prints the following native setup contracts, based on the
-observed public Codex 0.164.0 and OpenCode 2.1.2 interfaces. It does not establish
+observed public Codex 0.172.0 and OpenCode 2.1.2 interfaces. It does not establish
 the version or compatibility of the executable at a supplied path:
 
 | Agent | Prepared native recipe and remaining owner work |
@@ -1769,8 +1769,8 @@ tool IPC and version overrides are removed. Native tools receive only the explic
 PATH/TMPDIR environment. Login/config failures remain native failures.
 
 Before the first model turn, the original command owner verifies the selected
-binary's `--version` (currently qualified: `codex-cli 0.164.0`). Other versions,
-including 0.163.0, are refused before service startup. A user-agent version
+binary's `--version` (currently qualified build `codex-cli 0.172.0`). Other versions,
+including 0.164.0, are refused before service startup. A user-agent version
 from readiness is insufficient. Native RPC confirms disabled extension/browser/
 computer/delegation features, MCP exclusion on the actual workload thread, and
 the selected native profile.
@@ -1825,6 +1825,23 @@ client-close checkpoint while the daemon remained alive, and was no longer live
 after original-owner shutdown in each Run case. These observations qualify that
 synthetic child's lifetime, not containment of arbitrary MCP descendants.
 
+For read-only service phases, the tool working directory is the frozen
+repository capture. The live checkout and its Git history stay outside the
+grant. Codex suppresses automatic environment, permission-path and Skill
+messages. Global instruction files in the native home block startup. Review
+the selected Skill, task, source, check output and native configuration for
+disclosure before submission. Use a short, neutral temporary root because
+the model sees the paths of its disposable capture and manifest. Native
+authentication remains with Codex. The configured provider still receives
+model requests.
+
+The service exposes the existing Hashmarks operations through the native
+`repository_evidence` tool. The original Step supplies the capture identity
+and private evidence state. A tool request selects only an operation and query.
+Use the native shell to read the manifest and captured files. Tools no longer
+need read access to the controller's Python installation or writable access
+to the evidence store.
+
 The selected native profile denies the filesystem by default, grants only public
 runtime/frozen context and the admitted workspace, denies the private endpoint and
 native project configuration contents, and disables tool networking. The reserved
@@ -1836,11 +1853,22 @@ read-only. In the bounded campaign, review, adjudication, proposal and fresh
 re-review retain that read-only native policy and the existing typed result
 acceptors. The separate original batch apply Step validates the admitted write
 roots, candidate identity and every preimage before applying proposal data.
-Service review and adjudication pass JSON Schemas derived from their existing
-typed records through native output-schema transport, bound to the exact frozen
-candidate and scope. Review also binds the reviewer occurrence and Skill identity
+Service review and adjudication use neutral schema names in model input,
+prior phase records and structured replies. The adapter checks the received
+discriminator before restoring the internal name for normal acceptance.
+The native schemas bind the exact frozen candidate and scope.
+Review also binds the reviewer occurrence and Skill identity
 and permits explicit reviewed paths or compact complete-scope coverage. The
-original acceptors still independently validate the returned records.
+proposal schema binds the candidate and queue, and lists permitted preimages
+when the writable capture fits one batch. The original acceptors still
+independently validate the returned records and every path's exact preimage.
+For a service update, the proposal may supply one literal
+`{old_text, new_text}` replacement instead of reproducing an entire file.
+The Step requires a nonempty, unique match in the exact captured UTF-8
+member and a matching digest. It expands the change before publishing
+proposal data. The same full-file and batch limits apply after expansion.
+Creates still require complete contents. Native apply accepts only complete
+operations and rechecks the live preimages.
 Apply, regression and verification Steps retain their existing trusted-local
 execution. The controller captures the changed candidate once before subsequent
 reasoning and refuses changes outside the admitted repair phase. Select the
@@ -1898,7 +1926,7 @@ require another tool router or a redundant enclosing Bubblewrap layer. Qualify t
 installed native policy directly first, then reject missing guarantees before
 submission. The historical Codex 0.163.0 stable
 [read-only policy](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/app-server-protocol/schema/typescript/v2/SandboxPolicy.ts)
-does not itself specify private-path read denial. The current 0.164.0 qualification
+does not itself specify private-path read denial. The current 0.172.0 qualification
 uses explicit native permission profiles and measured private-canary denials.
 
 The adapter must bind an explicitly selected endpoint, peer/service identity,

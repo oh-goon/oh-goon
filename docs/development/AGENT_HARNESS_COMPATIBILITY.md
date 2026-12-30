@@ -43,6 +43,33 @@ The [process fixtures](../../backend/tests/dependency_complete/test_fleet_plan_n
 exercise peer survival and retry. Installed harness versions, authenticated
 external traffic and other execution modes require their own qualification.
 
+## Codex service 0.172.0 on Linux
+
+**Retain** the exact executable version check, connected-peer verification,
+per-thread feature and MCP checks, read-only tool policy, independent apply
+and process settlement. **Remove** the controller package, Python environment
+and producer state from automatic service tool grants. Native dynamic tool
+requests use the same frozen Hashmarks operations as the managed relay.
+Only the selected thread and turn may request them. Tool networking stays off.
+
+**Retain** explicit context controls. This build can include native Skill roots
+and helper paths in the model's automatic messages. Disabling project document
+discovery alone still permits global home instructions. Check for those entry
+names before service startup. Review and adjudication translate protocol
+discriminators only at the service boundary. Native structured proposal
+generation complements the existing per-file preimage check. A literal
+update is expanded from the frozen member before the original apply
+contract. The [batch tests](../../backend/tests/unit/integrations/test_agent_batch_apply.py)
+cover ambiguity, overlapping matches, stale source and expanded byte bounds.
+
+The [installed original Run cases](../../backend/tests/integration/services/test_native_codex_service_run.py)
+exercise synthetic source and native state, real Code Mode commands, scoped
+evidence, failed regression recovery and independent verification against a
+local Responses fixture. The [transport cases](../../backend/tests/dependency_complete/test_agent_codex_service.py)
+challenge foreign turns and unsupported tool requests. These scopes leave
+arbitrary native configuration, effect-free MCP startup, live account
+behavior, other builds and other hosts **unqualified**.
+
 ## Native CLI campaigns · 2026-12-27
 
 **Retain** CLI selection, structured terminal parsing, physical exit
