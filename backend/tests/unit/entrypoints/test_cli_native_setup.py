@@ -51,7 +51,7 @@ def setup_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Pa
 def _executable(root: Path, harness: str, *, version: str | None = None) -> Path:
     path = root / "tools" / harness
     path.parent.mkdir(exist_ok=True)
-    text = version or {"codex": "codex-cli 0.164.0", "pi": "1.3.0", "opencode": "2.1.2"}[harness]
+    text = version or {"codex": "codex-cli 0.172.0", "pi": "1.3.0", "opencode": "2.1.2"}[harness]
     path.write_text(
         f"#!{sys.executable}\n"
         "import json, sys\n"
@@ -132,7 +132,7 @@ def test_native_setup_merges_catalog_preserves_native_state_and_observes_only_ve
     assert report["qualification"] == "NOT_QUALIFIED" and report["execution_admitted"] is False
     assert (
         report["native_version"]
-        == {"codex": "0.164.0", "pi": "1.3.0", "opencode": "2.1.2"}[harness]
+        == {"codex": "0.172.0", "pi": "1.3.0", "opencode": "2.1.2"}[harness]
     )
     assert json.loads((paths["root"] / "version-argv.json").read_text()) == ["--version"]
     authored = json.loads(catalog.read_text())

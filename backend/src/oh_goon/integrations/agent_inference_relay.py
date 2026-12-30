@@ -185,42 +185,58 @@ def _interactive_terminal() -> Generator[CommandTerminal, None, None]:
         termios.tcsetattr(descriptor, termios.TCSADRAIN, attributes)
 
 
+EVIDENCE_OPERATIONS = (
+    "task_evidence",
+    "search_text",
+    "list_paths",
+    "correlate_evidence",
+    "navigation_profile",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class NativeEvidenceChannel:
+    """Only the tool and query cross the guest boundary, never source selection."""
+
+    identity: str
+    capture: Path
+    state: Path
+
+    def observe(self, operation: str, query: str) -> str:
+        from oh_goon.integrations.hashmarks import repository_observation
+
+        if operation not in EVIDENCE_OPERATIONS or len(query.encode()) > 65536 or "\0" in query:
+            raise ValueError("Invalid repository evidence request")
+        result = repository_observation(
+            self.capture,
+            tool=operation,
+            query=query or None,
+            capture_identity=self.identity,
+            state_directory=self.state,
+        )
+        encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded.encode()) > MAX_COMMAND_INPUT_BYTES:
+            raise ValueError("Repository evidence exceeds the transport budget")
+        return encoded
+
+
 @contextlib.contextmanager
 def _evidence_channel(identity: str | None) -> Generator[None, None, None]:
     """Bounded guest requests can only address this Step's frozen Hashmarks capture."""
     if identity is None:
         yield
         return
-    from oh_goon.integrations.hashmarks import repository_observation
-
-    capture_identity = identity
+    evidence = NativeEvidenceChannel(
+        identity, Path("/run/capture"), Path("/tmp/oh-goon-hashmarks-state")
+    )
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self) -> None:
             self.connection.settimeout(5)
             try:
                 operation = self.rfile.readline(64).decode("ascii").strip()
-                if operation not in {
-                    "task_evidence",
-                    "search_text",
-                    "list_paths",
-                    "correlate_evidence",
-                    "navigation_profile",
-                }:
-                    return
                 data = self.rfile.read(65537)
-                if len(data) > 65536 or b"\0" in data:
-                    return
-                result = repository_observation(
-                    Path("/run/capture"),
-                    tool=operation,
-                    query=data.decode("utf-8") or None,
-                    capture_identity=capture_identity,
-                    state_directory=Path("/tmp/oh-goon-hashmarks-state"),
-                )
-                encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
-                if len(encoded) <= MAX_COMMAND_INPUT_BYTES:
-                    self.wfile.write(encoded)
+                self.wfile.write(evidence.observe(operation, data.decode("utf-8")).encode())
             except (OSError, ValueError, RuntimeError, RecursionError):
                 return
 

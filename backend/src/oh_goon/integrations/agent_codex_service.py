@@ -17,6 +17,7 @@ import struct
 import sys
 import time
 from collections import deque
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from pathlib import Path
 from typing import Any, Self
@@ -32,6 +33,7 @@ from oh_goon.core.process_birth import (
 )
 
 _MAX_MESSAGE_BYTES = 256 * 1024
+_EVIDENCE_TOOL = "repository_evidence"
 _MAX_REQUEST_BYTES = 4 * 1024 * 1024
 _MAX_PENDING_NOTIFICATIONS = 32
 _MAX_IGNORED_MESSAGES = 128
@@ -131,6 +133,7 @@ class CodexServiceClient(AbstractAsyncContextManager["CodexServiceClient"]):
         self._owner: asyncio.Task[Any] | None = None
         self._next_id = 0
         self._thread: str | None = None
+        self._evidence_enabled = False
         self._profile: str | None = None
         self._instructions: str | None = None
         self._mcp_server_ids: tuple[str, ...] | None = None
@@ -273,6 +276,7 @@ class CodexServiceClient(AbstractAsyncContextManager["CodexServiceClient"]):
         self._peer_verified = False
         self._notifications.clear()
         self._thread = None
+        self._evidence_enabled = False
         self._profile = None
         self._instructions = None
         self._mcp_server_ids = None
@@ -342,7 +346,7 @@ class CodexServiceClient(AbstractAsyncContextManager["CodexServiceClient"]):
                 "Native Codex request acceptance is unknown; automatic replay is unsafe"
             ) from None
 
-    async def _receive(self, deadline: float) -> dict[str, Any]:
+    async def _receive(self, deadline: float, *, progress: bool = False) -> dict[str, Any]:
         self._require_owner()
         if self._session is None:
             raise AgentProviderError("Native Codex service is not connected")
@@ -368,6 +372,8 @@ class CodexServiceClient(AbstractAsyncContextManager["CodexServiceClient"]):
                 "Native Codex response is unavailable or invalid; request acceptance is unknown"
             ) from None
         if "id" in message and "method" in message:
+            if progress and self._evidence_enabled and message["method"] == "item/tool/call":
+                return message
             await self._send(
                 {
                     "id": message["id"],
@@ -623,10 +629,30 @@ class CodexServiceClient(AbstractAsyncContextManager["CodexServiceClient"]):
         developer_instructions: str,
         configuration: dict[str, Any] | None = None,
         ephemeral: bool = True,
+        evidence_operations: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         self._require_experimental()
         if self._thread is not None:
             raise AgentProviderError("A new phase requires a fresh native service connection")
+        tools = {}
+        if evidence_operations:
+            tools["dynamicTools"] = [
+                {
+                    "type": "function",
+                    "name": _EVIDENCE_TOOL,
+                    "description": "Read qualified Hashmarks evidence from the frozen source. Use an empty query to list paths.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "operation": {"type": "string", "enum": list(evidence_operations)},
+                            "query": {"type": "string"},
+                        },
+                        "required": ["operation", "query"],
+                        "additionalProperties": False,
+                    },
+                    "deferLoading": False,
+                }
+            ]
         result = await self._request(
             "thread/start",
             {
@@ -638,6 +664,7 @@ class CodexServiceClient(AbstractAsyncContextManager["CodexServiceClient"]):
                 "ephemeral": ephemeral,
                 "approvalPolicy": "never",
                 "allowProviderModelFallback": False,
+                **tools,
                 "environments": [
                     {
                         "environmentId": "local",
@@ -650,6 +677,7 @@ class CodexServiceClient(AbstractAsyncContextManager["CodexServiceClient"]):
             },
         )
         selected = self._select_thread(result, permissions)
+        self._evidence_enabled = bool(evidence_operations)
         self._instructions = developer_instructions
         return selected
 
@@ -757,6 +785,50 @@ class CodexServiceClient(AbstractAsyncContextManager["CodexServiceClient"]):
             "turn/interrupt", {"threadId": thread_id, "turnId": _identifier(turn_id)}
         )
 
+    async def answer_evidence(
+        self, request: dict[str, Any], *, turn_id: str, observe: Callable[[str, str], str]
+    ) -> None:
+        """Only answer a bounded read on the original peer, thread and live turn."""
+        self._require_owner()
+        self._require_original_peer()
+        params = request.get("params")
+        identifier = request.get("id")
+        if (
+            not self._evidence_enabled
+            or request.get("method") != "item/tool/call"
+            or type(identifier) not in (str, int)
+            or not isinstance(params, dict)
+            or params.get("threadId") != self._thread
+            or params.get("turnId") != turn_id
+            or params.get("tool") != _EVIDENCE_TOOL
+            or params.get("namespace") is not None
+        ):
+            raise AgentProviderError("Unexpected native evidence request")
+        _identifier(params.get("callId"))
+        args = params.get("arguments")
+        if (
+            not isinstance(args, dict)
+            or set(args) != {"operation", "query"}
+            or not isinstance(args["operation"], str)
+            or not isinstance(args["query"], str)
+        ):
+            raise AgentProviderError("Invalid native evidence selection")
+        try:
+            text = observe(args["operation"], args["query"])
+            success = True
+        except (ValueError, RuntimeError, OSError, RecursionError):
+            text = "Repository evidence unavailable. Do not infer absence."
+            success = False
+        await self._send(
+            {
+                "id": identifier,
+                "result": {
+                    "success": success,
+                    "contentItems": [{"type": "inputText", "text": text}],
+                },
+            }
+        )
+
     async def next_notification(self, thread_id: str) -> dict[str, Any]:
         self._require_owner()
         self._require_thread(thread_id)
@@ -765,8 +837,10 @@ class CodexServiceClient(AbstractAsyncContextManager["CodexServiceClient"]):
             return self._notifications.popleft()
         deadline = time.monotonic() + self._timeout
         for _ in range(_MAX_IGNORED_MESSAGES):
-            message = await self._receive(deadline)
+            message = await self._receive(deadline, progress=True)
             if "id" in message:
+                if message.get("method") == "item/tool/call" and self._evidence_enabled:
+                    return message
                 raise AgentProviderError("Native Codex sent an unexpected response")
             self._queue_notification(message)
             if self._notifications:

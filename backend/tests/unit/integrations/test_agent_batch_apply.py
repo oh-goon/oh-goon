@@ -5,7 +5,12 @@ import os
 import pytest
 
 from oh_goon.core.errors import FleetPlanInvalid
-from oh_goon.integrations.agent_patch_apply import BatchApplyIncomplete, apply_batch_proposal
+from oh_goon.core.models.agent_source import FrozenSourceMember
+from oh_goon.integrations.agent_patch_apply import (
+    BatchApplyIncomplete,
+    apply_batch_proposal,
+    parse_batch_proposal,
+)
 
 
 def batch(operations):
@@ -28,6 +33,59 @@ def op(action, path, original=None, replacement=None):
         else None,
         replacement=replacement,
     )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [None, "no_capture", "stale", "missing", "ambiguous", "empty", "overlap", "oversize", "create"],
+)
+def test_scoped_update_expands_only_one_exact_frozen_match(tmp_path, fault):
+    source = "alpha\r\n" + "x" * 12000 + "\r\nend\r\n"
+    member = FrozenSourceMember(
+        "item", hashlib.sha256(source.encode()).hexdigest(), source.encode()
+    )
+    target = tmp_path / "item"
+    target.write_bytes(member.data)
+    edit = {"old_text": "alpha", "new_text": "omega"}
+    operation = op("update", "item", source, edit)
+    if fault == "stale":
+        operation["source_sha256"] = "0" * 64
+    elif fault == "create":
+        operation.update(action="create", source_sha256=None)
+    elif fault == "oversize":
+        edit["new_text"] = "a" * 24000
+    elif fault in ("empty", "missing", "ambiguous", "overlap"):
+        edit["old_text"] = {
+            "empty": "",
+            "missing": "other",
+            "ambiguous": "\r\n",
+            "overlap": "x" * 11999,
+        }[fault]
+    request = batch([operation])
+    with pytest.raises(FleetPlanInvalid):
+        apply_batch_proposal(
+            request, workspace=tmp_path, candidate_identity="candidate", write_roots=("item",)
+        )
+    if fault:
+        with pytest.raises(FleetPlanInvalid):
+            parse_batch_proposal(
+                request,
+                candidate_identity="candidate",
+                captured_members=() if fault == "no_capture" else (member,),
+            )
+        assert target.read_bytes() == member.data
+        return
+    expanded = parse_batch_proposal(
+        request, candidate_identity="candidate", captured_members=(member,)
+    )
+    assert target.read_bytes() == member.data
+    apply_batch_proposal(
+        json.dumps(expanded),
+        workspace=tmp_path,
+        candidate_identity="candidate",
+        write_roots=("item",),
+    )
+    assert target.read_bytes() == b"omega" + member.data[5:]
 
 
 def test_batch_creates_updates_deletes_with_preflight_and_preserves_mode(tmp_path):

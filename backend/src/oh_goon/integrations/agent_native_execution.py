@@ -48,6 +48,10 @@ _MAX_EVENT_RECORD_BYTES = 256 * 1024
 _MAX_OBSERVATIONS = 128
 _MAX_FINAL_TEXT_BYTES = 65536
 
+# Offline service preparation must not import the RPC stack or load metadata.
+# Setup, warmup and the executing service consume this same exact build.
+CODEX_SERVICE_QUALIFIED_VERSION = "0.172.0"
+
 _NATIVE_MODEL_OPTIONS = frozenset({"--model", "-m", "--provider", "--models", "--config", "-c"})
 
 # Arity protects the adapter-owned suffix, rather than interpreting native
@@ -205,7 +209,7 @@ def prepare_native_service_setup(
         endpoint = "unix://" + advertised
         return {
             **shared,
-            "recipe_interface_version": "0.164.0",
+            "recipe_interface_version": CODEX_SERVICE_QUALIFIED_VERSION,
             "transport": "codex-app-server-jsonl-proxy",
             "endpoint": endpoint,
             "launch_argv": [program, "app-server", "--listen", endpoint],
@@ -264,10 +268,6 @@ def native_agent_qualified_service_version(harness: str) -> str | None:
     this predicate instead of importing service modules directly.
     """
     if harness == "codex":
-        from oh_goon.integrations.agent_codex_service_execution import (
-            CODEX_SERVICE_QUALIFIED_VERSION,
-        )
-
         return CODEX_SERVICE_QUALIFIED_VERSION
     if harness == "opencode":
         from oh_goon.integrations.agent_opencode_service import (

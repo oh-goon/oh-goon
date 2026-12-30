@@ -132,8 +132,8 @@ def execute_fixture(
             events.append("version_probe")
             version = {
                 "version": "codex-cli 0.999.0",
-                "previous_version": "codex-cli 0.163.0",
-            }.get(fault or "", "codex-cli 0.164.0")
+                "previous_version": "codex-cli 0.164.0",
+            }.get(fault or "", "codex-cli 0.172.0")
             result = run_command(
                 sys.executable,
                 "-I",
@@ -485,7 +485,8 @@ def test_uncertain_native_turn_is_not_replayed_or_promoted_to_success(
 def test_service_requires_original_process_birth_before_connection_or_model_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
-    valid = tmp_path / "valid"
+    # Keep both paths equally short so socket length cannot decide the birth test.
+    valid = tmp_path / "ok"
     valid.mkdir()
     baseline, valid_events, valid_physical = execute_fixture(valid, monkeypatch)
     assert baseline().outcome.returncode == 0
@@ -493,7 +494,7 @@ def test_service_requires_original_process_birth_before_connection_or_model_work
     assert len(valid_physical) == 1
     assert valid_physical[0].supervisor.final_process_group_quiescent is True
 
-    invalid = tmp_path / "invalid"
+    invalid = tmp_path / "ko"
     invalid.mkdir()
     invoke, events, physical = execute_fixture(invalid, monkeypatch, fault=fault)
     with pytest.raises(execution.CodexServiceExecutionFailure) as failure:
@@ -633,7 +634,19 @@ def test_native_mcp_discovery_or_disable_rejection_closes_original_process_befor
     assert "PRIVATE_NATIVE_REGISTRATION" not in str(error.value)
 
 
-@pytest.mark.parametrize("fault,version", [("version", "0.999.0"), ("previous_version", "0.163.0")])
+@pytest.mark.parametrize("name", ["AGENTS.override.md", "AGENTS.md"])
+def test_service_refuses_global_instructions_before_native_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    invoke, events, physical = execute_fixture(tmp_path, monkeypatch)
+    (tmp_path / "native-home" / "native-state" / name).write_text("PRIVATE_GUIDANCE")
+    with pytest.raises(AgentProviderError, match="global instructions") as error:
+        invoke()
+    assert "PRIVATE_GUIDANCE" not in str(error.value)
+    assert not events and not physical
+
+
+@pytest.mark.parametrize("fault,version", [("version", "0.999.0"), ("previous_version", "0.164.0")])
 def test_unqualified_native_cli_version_blocks_before_daemon_and_model_submission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str, version: str
 ) -> None:

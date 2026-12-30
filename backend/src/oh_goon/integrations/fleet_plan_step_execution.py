@@ -407,7 +407,9 @@ def execute_direct_step(
     package = isinstance(step, ResolvedCommandStep) and step.project_source is not None
     scratch = agent_scratch_parent(repository) if isinstance(step, ResolvedAgentStep) else None
     temporary = tempfile.TemporaryDirectory(
-        prefix="oh-goon-step-", dir=repository.parent if package else scratch, delete=not managed_uv
+        prefix="step-" if scratch is not None else "oh-goon-step-",
+        dir=repository.parent if package else scratch,
+        delete=not managed_uv,
     )
     with temporary as private_root:
         retain_uv_scratch = False

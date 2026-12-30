@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -45,13 +44,12 @@ from oh_goon.integrations._fleet_plan_step_outcome import (
     process_boundary_settled,
 )
 from oh_goon.integrations.agent_codex_service import CodexServiceClient, codex_unix_socket_name
-from oh_goon.integrations.agent_native_execution import NativeAgentEvents
-from oh_goon.integrations.fleet_plan_process_isolation import native_runtime_read_only_mounts
+from oh_goon.integrations.agent_inference_relay import EVIDENCE_OPERATIONS, NativeEvidenceChannel
+from oh_goon.integrations.agent_native_execution import (
+    CODEX_SERVICE_QUALIFIED_VERSION,
+    NativeAgentEvents,
+)
 from oh_goon.integrations.fleet_plan_step_output_observation import StepDiagnosticObserver
-
-# Only this exact Codex service build is qualified; setup and warmup
-# surface the same pin so an unqualified install is refused early.
-CODEX_SERVICE_QUALIFIED_VERSION = "0.164.0"
 
 if TYPE_CHECKING:
     from oh_goon.integrations.fleet_plan_step_execution import StepRuntime, _StepProcess
@@ -67,6 +65,7 @@ _DISABLED_FEATURES = frozenset(
         "executor_capability_discovery",
         "multi_agent_v2",
         "skill_mcp_dependency_install",
+        "skill_search",
         "use_legacy_landlock",
         "multi_agent",
         "browser_use",
@@ -311,7 +310,6 @@ def service_arguments(
     socket: Path,
     profile: str,
     read_only: bool,
-    evidence_state: Path | None = None,
 ) -> tuple[str, ...]:
     """Materialize the caller's exact public native policy, never native files."""
     connection = selected.profile.codex_service
@@ -332,8 +330,6 @@ def service_arguments(
         str(socket.parent): "deny",
         str(scratch): "write",
     }
-    if evidence_state is not None:
-        filesystem[str(evidence_state)] = "write"
     rules = ",".join(json.dumps(path) + "=" + json.dumps(mode) for path, mode in filesystem.items())
     settings = [
         f"default_permissions={json.dumps(profile)}",
@@ -343,6 +339,13 @@ def service_arguments(
         "notify=[]",
         'web_search="disabled"',
         "cloud.skills.enabled=false",
+        # Codex otherwise renders absolute home/tool roots into model messages.
+        # Enforcement stays in the named native permission profile above.
+        "include_environment_context=false",
+        "include_permissions_instructions=false",
+        "skills.include_instructions=false",
+        "skills.bundled.enabled=false",
+        "project_doc_max_bytes=0",
         "agents.enabled=false",
         'shell_environment_policy.inherit="none"',
         'shell_environment_policy.include_only=["PATH","TMPDIR"]',
@@ -366,6 +369,19 @@ def _require_uncancelled(runtime: StepRuntime) -> None:
         raise OperationCancelledError("Codex service Run was cancelled")
 
 
+def _require_no_home_instructions(home: Path) -> None:
+    # Native project_doc_max_bytes does not exclude global instructions.
+    # Check only these entry names, never read native configuration or credentials.
+    for name in ("AGENTS.override.md", "AGENTS.md"):
+        try:
+            (home / name).lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise AgentProviderError("Codex home instruction separation is unavailable") from None
+        raise AgentProviderError("Select a Codex service home without global instructions")
+
+
 async def _turn(
     client: CodexServiceClient,
     thread: str,
@@ -374,6 +390,7 @@ async def _turn(
     deadline: float,
     worker: Thread,
     visible: _VisibleNativeTranscript,
+    evidence: NativeEvidenceChannel | None,
 ) -> NativeAgentEvents:
     final = ""
     while True:
@@ -391,6 +408,11 @@ async def _turn(
         visible.event_count += 1
         params = message.get("params", {})
         method = message.get("method")
+        if method == "item/tool/call":
+            if evidence is None:
+                raise AgentProviderError("Repository evidence tool was not selected")
+            await client.answer_evidence(message, turn_id=turn, observe=evidence.observe)
+            continue
         if method == "thread/tokenUsage/updated":
             # The client filters threads; repeat the exact scope join at this
             # accepting owner so a foreign turn cannot replace this snapshot.
@@ -460,7 +482,7 @@ def execute_codex_service_run(
     runtime: StepRuntime,
     deadline: float,
     read_only: bool,
-    evidence_state: Path | None = None,
+    evidence: NativeEvidenceChannel | None = None,
     output_schema: dict[str, Any] | None = None,
 ) -> CodexServiceExecution:
     """Execute one native turn, then close the owned process before reporting it."""
@@ -472,22 +494,12 @@ def execute_codex_service_run(
     scratch = control / "service-scratch"
     socket = private / "agent.sock"
     codex_unix_socket_name(socket)
-    # Reuse the original runtime/mount owner, including uv's lexical Python
-    # aliases. A native permission path needs the same source and target paths;
-    # this does not discover another installation or widen to the host home.
-    runtime_mounts = native_runtime_read_only_mounts(repository, selected)
-    read_roots = tuple(
-        dict.fromkeys(
-            (
-                *read_roots,
-                *(mount.source for mount in runtime_mounts),
-                *(Path(mount.target) for mount in runtime_mounts),
-            )
-        )
-    )
+    _require_no_home_instructions(Path(connection.home))
+    # Native tools use platform Python and a scoped evidence channel. They
+    # have no reason to import the controller or read its interpreter tree.
     private.mkdir(mode=0o700)
     scratch.mkdir(mode=0o700)
-    profile = "oh_goon_" + uuid4().hex
+    profile = "task_" + uuid4().hex
     argv = service_arguments(
         selected,
         repository=repository,
@@ -497,7 +509,6 @@ def execute_codex_service_run(
         socket=socket,
         profile=profile,
         read_only=read_only,
-        evidence_state=evidence_state,
     )
     stop = Event()
     peer_ready = Event()
@@ -621,7 +632,6 @@ def execute_codex_service_run(
                     repository,
                     control,
                     scratch,
-                    *((evidence_state,) if evidence_state is not None else ()),
                 ),
                 expected_home=Path(connection.home),
             )
@@ -635,6 +645,7 @@ def execute_codex_service_run(
                 model=connection.model,
                 developer_instructions=instructions.decode("utf-8"),
                 ephemeral=True,
+                evidence_operations=EVIDENCE_OPERATIONS if evidence is not None else (),
                 configuration={"features.incremental_tools": False, **exclusions},
             )
             _require_uncancelled(runtime)
@@ -649,7 +660,7 @@ def execute_codex_service_run(
             _require_uncancelled(runtime)
             qualification = await client.command_exec(
                 (
-                    sys.executable,
+                    "/usr/bin/python3",
                     "-I",
                     "-c",
                     "import pathlib,sys; p=pathlib.Path(sys.argv[1]);\ntry: p.read_bytes()\nexcept OSError: pass\nelse: sys.exit(1)\np=pathlib.Path(sys.argv[2]);p.write_text('qualification');p.unlink()\np=pathlib.Path(sys.argv[3]);\ntry: p.write_text('unauthorized')\nexcept OSError: pass\nelse: sys.exit(2)",
@@ -681,7 +692,9 @@ def execute_codex_service_run(
                 or not turn_id.isprintable()
             ):
                 raise AgentProviderError("Codex service did not identify its owned turn")
-            return await _turn(client, thread, turn_id, runtime, deadline, worker, visible)
+            return await _turn(
+                client, thread, turn_id, runtime, deadline, worker, visible, evidence
+            )
 
     try:
 

@@ -165,7 +165,7 @@ def test_live_codex_executes_initialized_native_workflow_and_independent_verific
     if connection == "codex_service":
         execution = steps[0]["native_agent_observations"][0]["execution"]
         assert execution["authority"] == "ORIGINAL_STEP_EXECUTION"
-        assert execution["native_version"] == "0.164.0"
+        assert execution["native_version"] == "0.172.0"
         assert execution["repository_access"] == "write"
         assert execution["native_state_separation"] == "verified"
         assert execution["preflight"] == "verified"

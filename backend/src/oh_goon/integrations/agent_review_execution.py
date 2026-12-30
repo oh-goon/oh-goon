@@ -319,6 +319,19 @@ def agent_phase_output_contract(step: ResolvedAgentStep) -> str:
     """One typed output instruction for provider and selected native phase agents."""
     from oh_goon.core.agent_review_plan import agent_phase_role
 
+    service = (
+        step.workload.harness == "native"
+        and step.workload.native_agent.profile.codex_service is not None
+    )
+    replacement_instruction = (
+        "For updates prefer a replacement object {old_text, new_text} containing one unique "
+        "exact substring from the captured file and its replacement. Include sufficient context "
+        "to distinguish repeated text. Do not copy line numbers. A complete replacement string "
+        "is also allowed. To add a missing file use create with the full new text as a string. "
+        "The expanded full-file and batch byte limits still apply. "
+        if service
+        else "Supply complete replacement text as proposal data. "
+    )
     contracts = {
         "review": (
             'Return one JSON object with schema="oh-goon.agent-review/v1" and top-level '
@@ -363,7 +376,7 @@ def agent_phase_output_contract(step: ResolvedAgentStep) -> str:
             "create requires null source_sha256; delete requires null replacement. "
             "Use the exact captured SHA for update/delete. At most 32 operations, each replacement <=32768 UTF-8 bytes, "
             "entire reply <=65536 UTF-8 bytes. Repair only admitted findings within caller write roots. "
-            "Supply complete replacement text as proposal data. This record grants no write or command authority."
+            f"{replacement_instruction}This record grants no write or command authority."
         ),
     }
     role = agent_phase_role(step)
@@ -508,8 +521,14 @@ def accept_agent_phase_output(
             outcome, observations=(*outcome.observations, AgentReviewObservation(record=record))
         )
     elif role == "proposal":
+        service = (
+            step.workload.harness == "native"
+            and step.workload.native_agent.profile.codex_service is not None
+        )
         output = parse_batch_proposal(
-            outcome.stdout, candidate_identity=handoff.source.repository.content_identity
+            outcome.stdout,
+            candidate_identity=handoff.source.repository.content_identity,
+            captured_members=handoff.source.repository.members if service else (),
         )
         # The effect owner still checks every live preimage before any write.
         members = {

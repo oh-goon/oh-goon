@@ -145,7 +145,7 @@ def test_warmup_next_step_for_configured_harness_asks_to_qualify(
 def test_warmup_reports_service_version_qualification_pins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _fake_executable(tmp_path, "codex", "codex-cli 0.164.0")
+    _fake_executable(tmp_path, "codex", "codex-cli 0.172.0")
     _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.setenv("OH_GOON_DB", str(tmp_path / "never-created.sqlite"))
@@ -207,7 +207,7 @@ def test_warmup_ready_without_overlay_for_bubblewrap_profile(
 def test_warmup_not_ready_without_native_home_auth(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _fake_executable(tmp_path, "codex", "codex-cli 0.164.0")
+    _fake_executable(tmp_path, "codex", "codex-cli 0.172.0")
     home = tmp_path / "native-home"
     home.mkdir()
     catalog = tmp_path / "providers.json"
@@ -259,7 +259,7 @@ def test_warmup_blockers_name_auth_gaps_without_overlay_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _fake_executable(tmp_path, "opencode", "opencode 2.4.3")
-    _fake_executable(tmp_path, "codex", "codex-cli 0.164.0")
+    _fake_executable(tmp_path, "codex", "codex-cli 0.172.0")
     _fake_executable(tmp_path, "bwrap", "bubblewrap 0.9.0")
     home = tmp_path / "native-home"
     home.mkdir()
@@ -532,7 +532,7 @@ def test_doctor_all_is_one_generic_startup_report(
 def test_warmup_reports_default_model_credential_and_native_home_auth(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _fake_executable(tmp_path, "codex", "codex-cli 0.164.0")
+    _fake_executable(tmp_path, "codex", "codex-cli 0.172.0")
     home = tmp_path / "native-home"
     home.mkdir()
     (home / "auth.json").write_text("CANARY-NEVER-READ")
@@ -584,7 +584,7 @@ def test_warmup_reports_default_model_credential_and_native_home_auth(
         },
     }
     codex = report["harnesses"]["codex"]
-    assert codex["version"] == "0.164.0"
+    assert codex["version"] == "0.172.0"
     assert codex["profiles"][0]["auth"] == {
         "kind": "native-home",
         "home": str(home),

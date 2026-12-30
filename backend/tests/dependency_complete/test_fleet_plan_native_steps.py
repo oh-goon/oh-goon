@@ -1422,6 +1422,21 @@ def test_codex_service_failed_preflight_retains_original_cleanup_in_durable_step
     )
 
     def reject_service(**_kwargs: Any) -> Any:
+        prompt = json.loads(_kwargs["instructions"])
+        cwd = _kwargs["repository"]
+        assert str(tmp_path) not in _kwargs["instructions"].decode()
+        assert all(
+            not Path(prompt[key]).is_absolute()
+            for key in ("captured_repository", "captured_skill", "complete_source_manifest")
+        )
+        scope = json.loads((cwd / prompt["complete_source_manifest"]).read_bytes())
+        assert set(scope) == {"repository"}
+        assert scope["repository"] == [
+            {"path": "repo/" + m.path, "sha256": m.sha256}
+            for m in handoff.source.repository.members
+        ]
+        assert (cwd / prompt["captured_skill"] / "SKILL.md").is_file()
+        assert (cwd / prompt["captured_repository"]).samefile(cwd)
         schema = _kwargs["output_schema"]
         if role in ("review", "adjudication"):
             assert schema is not None
@@ -1447,10 +1462,20 @@ def test_codex_service_failed_preflight_retains_original_cleanup_in_durable_step
                 assert "default" not in binding
                 assert {option["type"] for option in binding["anyOf"]} == {"string", "null"}
                 expanded, compact = schema["properties"]["reviewed_paths"]["anyOf"]
-                assert expanded["type"] == "array" and expanded["items"] == {"type": "string"}
+                assert expanded["type"] == "array"
+                for path in (
+                    expanded["items"],
+                    schema["$defs"]["ReviewEvidence"]["properties"]["path"],
+                ):
+                    assert path["type"] == "string" and path["pattern"] == "^repo/"
                 assert compact["properties"]["complete_scope"]["enum"] == [review_scope(handoff)]
                 assert compact["required"] == ["complete_scope"]
                 assert compact["additionalProperties"] is False
+        elif role == "proposal":
+            assert schema["properties"]["candidate_identity"]["enum"] == [
+                handoff.source.repository.content_identity
+            ]
+            assert schema["properties"]["schema"]["const"] == "agent-patch-batch-v1"
         else:
             assert schema is None
         rejected = service_owner.CodexServiceExecutionFailure(failure)
