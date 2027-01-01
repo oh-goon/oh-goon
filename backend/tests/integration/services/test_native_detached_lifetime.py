@@ -68,12 +68,18 @@ def test_native_child_cannot_outlive_original_claimed_run_settlement(
         "ready=int(sys.argv[2]);os.write(ready,b'R');os.close(ready)\n"
         "time.sleep(120)\n"
     )
-    executable = tmp_path / "native-detached-protocol"
+    # Preserve the executable name inside the managed guest. The process
+    # observer matches it after the relay's final command separator.
+    installation = tmp_path / "fixture-installation"
+    installation.mkdir()
+    executable = installation / "native-detached-protocol"
     executable.write_text(
         "#!/usr/bin/python3\n"
         "import json,os,signal,subprocess,sys\n"
         "prompt=json.load(sys.stdin)\n"
-        "assert 'Hashmarks' in prompt['repository_evidence']\n"
+        "packet=json.loads(prompt['repository_evidence'])\n"
+        "assert packet['producer_implementation_identity']\n"
+        "assert packet['capture_identity']==prompt['identity']['candidate_identity']\n"
         "reader,writer=os.pipe()\n"
         f"child=subprocess.Popen([sys.executable,'-I','-c',{child_program!r},{token!r},str(writer)],"
         f"pass_fds=(writer,),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session={escaped!r})\n"
@@ -106,7 +112,9 @@ def test_native_child_cannot_outlive_original_claimed_run_settlement(
     selected = ResolvedNativeAgent(
         agent="codex",
         profile_name="detached-lifetime-fixture",
-        definition=NativeAgentDefinition(executable=str(executable)),
+        definition=NativeAgentDefinition(
+            executable=str(executable), runtime_roots=(str(installation),)
+        ),
         profile=NativeAgentProfile(
             backend="bubblewrap",
             inference_profile="fixture",

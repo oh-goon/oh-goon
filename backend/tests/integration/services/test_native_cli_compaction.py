@@ -294,6 +294,7 @@ def test_controlled_pi_retains_task_across_task_free_context_requests(
         assert evidence["capture_identity"] == case.prompt["identity"]["candidate_identity"]
         assert case.prompt["task"] == case.task
         assert case.prompt["skill_instructions"] == case.skill_text
+        case.assert_prompt_transport()
         assert len(case.requests) == 3
         for request in case.requests:
             assert_frozen_phase_context(request["messages"], case.prompt, with_handoff=True)

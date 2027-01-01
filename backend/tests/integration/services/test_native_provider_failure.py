@@ -63,6 +63,7 @@ def test_managed_refusal_requires_provider_evidence_and_preserves_original_attem
         assert detail.outcome is FleetRunOutcome.ATTENTION_REQUIRED, getattr(
             detail.run, "failure", None
         )
+        case.assert_prompt_transport()
         assert len(case.requests) == 1
         assert case.source.read_text() == "VALUE = 41\n"
         native, verifier = detail.game_tape.repositories[0].steps
