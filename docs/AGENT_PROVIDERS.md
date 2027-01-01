@@ -333,6 +333,26 @@ oh-goon ai --config providers.json --prompt-file task.txt --headless --verify "p
 oh-goon ai --agent pi --config managed-providers.json --profile company-pi --prompt-file task.txt --headless
 ```
 
+Use positional task text and `--prompt` only for non-confidential work.
+Both put the task in the invoking process arguments and can leave it in
+shell history. For a private task, keep a user-owned file outside the
+repository with access restricted to its owner. Choose one of these forms.
+
+```sh
+oh-goon ai --headless --prompt-file "$HOME/private/task.txt"
+oh-goon ai --headless --prompt-file - < "$HOME/private/task.txt"
+```
+
+The first form exposes the filename in the CLI arguments. The second reads
+stdin until EOF or the byte limit. Close the writing end of a pipe after
+sending the task. Use a regular file for a path argument. A named pipe
+without a writer can otherwise block before the Run starts.
+
+These inputs keep task text out of the launch arguments. The selected
+harness and model still receive the task. Treat Run details, JSON exports,
+handoffs, model replies and tool output as private. Downstream programs can
+repeat input in their diagnostics. Never include credentials in a task.
+
 `--profile` overrides the catalog's `default_native_profile`. With neither,
 the built-in `isolated-managed` profile uses the catalog's default managed
 model. An explicit `--agent` must be allowed by the selected profile.
@@ -2031,8 +2051,11 @@ from mock permission tests. Linux, supported WSL2 and advertised container
 combinations require their own evidence. No current result establishes this full
 service contract.
 
-Tasks accept `--prompt`, `--prompt-file PATH`, or `--prompt-file -` for stdin.
-The authored task limit is 4000 characters; file input is bounded before decoding.
+[Choose one task source](#run-a-native-coding-agent). A missing task never
+triggers an implicit stdin read. File and stdin input must contain nonblank
+UTF-8 without NUL. The CLI checks a 65,536-byte limit before decoding and
+a 4,000-character limit before admission. It preserves whitespace and line
+endings in accepted tasks.
 Private prepared task, repository and Skill context stay out of child argv.
 `--skill PATH` selects a captured Skill source, including its supporting files;
 omitted Skills use the task Skill. Larger task context can be supplied as Skill
