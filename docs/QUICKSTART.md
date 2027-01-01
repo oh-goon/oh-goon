@@ -14,8 +14,10 @@ uv run --offline --frozen --no-sync --project backend oh-goon --help
 
 Native uv consumes the committed backend lock and selects Python
 `>=3.12,<3.15`. No Node, npm or frontend build is needed for the source CLI.
-Use the full `uv run ... oh-goon` prefix in place of `oh-goon` in the examples
-below, then continue to [Select one workflow configuration](#select-one-workflow-configuration).
+For the shortest CLI walkthrough, [run Standard Atomic](../examples/standard-atomic/README.md).
+It copies one shell Step to a disposable Git root, keeps the CLI path absolute
+and shows how to verify the recorded Run without live logs. If you already
+have a Python project, [select a workflow](#select-one-workflow-configuration).
 
 For the browser, initialize both owners and start the source UI:
 
@@ -70,59 +72,45 @@ If you are in a source checkout and see `The bundled oh-goon UI is not present`,
 
 ## 3. Add a League folder
 
-On **Repositories**, choose the parent folder containing your repositories. That saved root is a **League folder** and remains saved on this computer between starts. oh-goon scans beneath it for Git roots and shows every discovered repository as a **Repository**.
-
-The canonical repository CI/CD entrypoint is exactly `<git-root>/goon.yml`. A repository without it remains visible as **Missing**; an unsafe/unstable entrypoint remains visible as **Invalid**. Scanning is read-only and never executes the file.
+On **Repositories**, add the parent folder of your Git roots. Oh-Goon saves
+the location and scans it without running any work. The
+[GUI walkthrough](GETTING_STARTED.md#choose-what-to-run) shows how to check
+each root and find the result again.
 
 ## 4. Run a repository locally
 
-For a repository marked ready, press **Run CI/CD** in Repositories. oh-goon resolves that repository's current root `goon.yml`, runs the normal Enforcer admission, then executes exactly that repository through the canonical local FleetRun lifecycle.
+Use **Repositories → Run CI/CD** for that repository’s current root
+`goon.yml`. For one saved Plan over selected repositories, use
+**Runs → New shared run**. [Check readiness and blockers](GETTING_STARTED.md#runs--new-shared-run)
+before submitting. Open the same ID in **Runs** to inspect **Game Tape**.
 
-The browser run waits for the same canonical lifecycle and shows failure/cancellation in Runs and Game Tape. A Git repository does not need `pyproject.toml` merely to be a CI/CD target; language-specific files are requirements declared by its own `goon.yml`. CLI equivalents are collected in the **CLI workflows** section at the end.
+If a Run fails, follow its recorded guidance. For `EXECUTOR_PLACEMENT_LOST`,
+**Retry placement** requests new admission linked to the failed Run. If a
+checkout was replaced, review the target identity before starting fresh.
+Uncertain or partially committed effects need **Recovery**.
 
-### First local launch
+### Saved Plan or run.yml?
 
-If no League folder is configured, the Repositories page starts with one folder picker. Choose the **parent folder that contains your local Git repository folders**. Adding it only saves that path and scans beneath it for Git repository roots; incidental ancestor folder names do not hide repositories. It does not execute Goons or modify repositories. The folder browser stays visible while loading so Add folder never appears to do nothing.
+Suppose you want the same check on `application-one` and `application-two`.
 
-After discovery, use **Run CI/CD** for that repository's own `goon.yml`, or open **Runs → New run** for Shared Plan execution. The browser projects the backend flow directly: **Plan → repositories → backend verification → Run → Game Tape**. No wizard/readiness state machine is stored in the browser.
+| Choose | Source and targets | First action that changes state |
+| --- | --- | --- |
+| [Saved Shared Plan](development/SHARED_PLANS.md#plan-templates-not-goon-templates) | `oh-goon shared-plan` lists, creates and updates saved Plans. Use the UI or service to preview one saved `plan.yml` on both repositories and launch it. | Creating or saving writes local configuration. Preview is read-only. Only a separate Run request can start work. |
+| [CLI workflow with two roots](../templates/README.md#one-plan-over-several-applications) | Repeat `--repository` on `oh-goon init` for one catalog, file or Git Plan. `run.yml` selects that Plan and records both paths under `target.repositories`. | Initialization can register the exact Git roots and writes the workflow and lock. `oh-goon run ./workflow` submits it. |
 
-### Apply one Shared Plan to several repositories
-
-Use **Runs → New run** when the same selected Plan should run across several local repositories. The everyday flow is intentionally short:
-
-1. **Plan** — select the saved Shared Plan you want to apply.
-2. **Repositories** — select explicit repositories. For a large fleet, search by repository name/path, use **Selected only**, and use **Select visible / Clear visible** for the filtered set. Filtering never changes the selected run scope.
-3. **Backend verification** — this happens automatically whenever Plan or repository selection changes. The browser shows the returned ready/blocked counts and exact backend reasons; it does not calculate readiness itself.
-4. **Run** — remains disabled until the latest backend verification says the entire exact selection can run. The browser never silently drops blocked repositories or converts the request into partial execution.
-5. **Game Tape** — review **Overview → Timeline → Logs** first, then open deeper Flow/evidence/analysis views when needed.
-
-If a run fails, start in Game Tape. It remains read-only and shows the canonical safe next action. Ordinary failures stay in Runs, where you can rerun the exact recorded target after you fix the repository; `EXECUTOR_PLACEMENT_LOST` uses **Retry placement**, which creates a backend readmission linked to the failed run; uncertain or partially committed repository effects send you to **Recovery** and never expose blind replay.
-
-If a Plan rerun cannot verify the original repository instance, review the
-current target selection and start a fresh Run. Replacing a checkout at the same
-path or adding a root directory entry can change its recorded observation.
-
-The Shared Plan `plan.yml` lives in oh-goon's local configuration and is not copied into repositories. For this run each repository's own `goon.yml` is completely omitted: it is not read, validated, merged, inherited, or executed. Exact Shared Plan source/revision history and preview details remain available without changing the normal run path.
-
-The same operations are available through the CLI; see **CLI workflows** below.
-
-Preview is read-only and uses the same declared Enforcer/admission requirements as the run. Run remains a separate explicit action. The selected repositories only need to be current managed Git repositories; their repository `goon.yml` may be configured, missing, or invalid because it is not a source for the Shared Run.
-
-
-### Create and maintain a saved Plan
-
-Open **Plans** from the standard navigation. Plans is the single browser authoring surface for saved Plans: create a Plan, start from a shipped template, or edit its `plan.yml`. A Plan still only selects and orders Goons; executable Steps remain owned by Atomic Goons.
-
-**Runs → New run** never edits or creates Plan source. It selects one saved Plan, renders its explicit inputs, selects repositories, requests backend verification, and then starts the exact accepted Run. If no saved Plan exists, open Plans first.
-
-Before Run is enabled, the browser automatically requests the read-only backend preview. A ready result means the Plan resolves for every selected repository. A blocked result exposes the backend admission/resolution reason rather than reconstructing policy in the browser.
+Neither choice merges the repositories’ own Goons. Repository Goons, Agent
+workflows and repair workflows each require a single root. Repeating a root as
+`--repository ./application-one --repository ./application-one` fails
+initialization. No reduced workflow runs. After a successful submission, use
+`oh-goon runs tape RUN_ID --json` with the returned `fleet_run_id`. Check
+that the `repository` entries under `repositories` match both selected roots.
 
 ## 5. Use the everyday browser drill-down
 
 - **Overview** — start broad, then drill into the exact repository/Run population behind an observed execution aggregate. Dependency evidence coverage is shown compactly as current complete snapshots versus repositories needing current evidence.
 - **Repositories** — see managed repositories, run one repository's own CI/CD, or open that repository's observed dependency evidence.
 - **Dependencies** — search observed packages, narrow by version/evidence/advisory facts, inspect why a repository matched, then **Select all matching** to freeze the complete server-side result as explicit repository IDs. **Absent from lock** and **No current dependency evidence** are also clickable server-owned populations; use the latter to select repositories for an explicit `python/dependency-inventory` Shared Plan when evidence needs refreshing.
-- **Runs → New run** — choose a saved Plan and explicit repositories; backend verification updates automatically, then Run becomes available only for an entirely accepted selection. A dependency selection can preload the exact frozen IDs without creating a dependency-specific execution path.
+- **Runs → New shared run** — choose one saved Plan and explicit repositories. The backend must accept every target before execution. A dependency selection can preload the exact frozen IDs without creating a dependency-specific execution path.
 - **Schedules** — choose one or more repositories, one saved Plan and a familiar frequency; each occurrence exposes independent repository Runs that open in Game Tape.
 - **Runs** — opens as history without implicitly selecting the latest Run. Select the exact Run you want to review, then use **Overview → Timeline → Logs** and deeper Game Tape views as needed.
 - **Scout** — inspect read-only workload/resource evidence; Scout never selects or executes dependency maintenance.
@@ -232,6 +220,42 @@ retry, repair or replay authority.
 
 The page limit bounds returned history entries. Opening a fresh CLI process
 still verifies the retained Journal before returning that page.
+
+### Follow a detached Run
+
+By default, `oh-goon run` stays attached. To hand a prepared workflow
+to a systemd user service, run this once from the workflow directory.
+It requires `systemd-run` and a working user manager. If service startup
+is refused, the CLI exits without starting a foreground copy.
+
+```bash
+oh-goon run run.yml --no-input --detach --json
+```
+
+Success here means systemd accepted the service. The child still has to
+admit and execute the Run. For an ordinary Run, copy the returned
+`observe_command` to a second terminal using the same state root. To limit
+the observation to 30 seconds, substitute the returned `fleet_run_id` for
+`RUN_ID` in the following commands.
+
+```bash
+oh-goon runs timeline RUN_ID --follow --duration-seconds 30
+oh-goon runs logs RUN_ID --json
+oh-goon runs show RUN_ID --json
+oh-goon runs steps RUN_ID --json
+```
+
+If the window ends before the ID appears, run the returned `status_command`
+and `logs_command` to check the child before considering another submission.
+A milestone can reuse a campaign, so its receipt may identify only the unit.
+Find the actual campaign ID in the child output and use
+`oh-goon runs campaign CAMPAIGN_ID --json` to locate its linked Runs.
+
+If `runs logs` returns `UNAVAILABLE` (exit 3), use the same ID with `show`
+and `steps` to check the recorded outcome. For example, a completed Run
+can still show a successful Step with exit 0 after its live output expires.
+If the Run is still active, keep observing. Ctrl-C stops the observer.
+In the original attached terminal, Ctrl-C interrupts the Run itself.
 
 ### Request cancellation from another terminal
 
