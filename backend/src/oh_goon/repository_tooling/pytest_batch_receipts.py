@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,8 @@ _NODE_TO_MEMBER: dict[str, str] = {}
 def pytest_configure(config: Any) -> None:
     global _STORE, _EXECUTION_STORE, _ATTEMPT_IDENTITY
     global _BATCH_IDENTITY, _EXECUTION_PLAN_IDENTITY, _EXPECTED_MEMBERS, _ADMISSION_ROOT
+    _STORE = _EXECUTION_STORE = None
+    _EXPECTED_MEMBERS = ()
     register_resume_marker(config)
     directory = os.environ.get("OH_GOON_PYTEST_RECEIPT_DIRECTORY")
     suite_identity = os.environ.get("OH_GOON_PYTEST_RECEIPT_SUITE_IDENTITY")
@@ -58,7 +61,8 @@ def pytest_configure(config: Any) -> None:
     _STORE = MemberReceiptStore(Path(directory), suite_identity=suite_identity)
     _BATCH_IDENTITY = batch
     _EXECUTION_PLAN_IDENTITY = execution_plan
-    _ATTEMPT_IDENTITY = attempt_identity
+    # Standalone plugin sessions may not have an execution journal.
+    _ATTEMPT_IDENTITY = attempt_identity or uuid.uuid4().hex
     _EXPECTED_MEMBERS = tuple(members)
     if execution_plan and execution_run and attempt_identity:
         _EXECUTION_STORE = ExecutionMembershipStore(
@@ -147,10 +151,13 @@ def pytest_collection_finish(session: Any) -> None:
 
 def pytest_runtest_logstart(nodeid: str, location: Any) -> None:
     del location
-    if _EXECUTION_STORE is None or _ATTEMPT_IDENTITY is None or _BATCH_IDENTITY is None:
+    if _STORE is None or _ATTEMPT_IDENTITY is None or _BATCH_IDENTITY is None:
         return
     member = _NODE_TO_MEMBER.get(nodeid)
     if member is None:
+        return
+    _STORE.begin(member, attempt_identity=_ATTEMPT_IDENTITY)
+    if _EXECUTION_STORE is None:
         return
     _EXECUTION_STORE.record_started(
         member,
@@ -202,11 +209,13 @@ def _record_execution_terminal(member: str, status: str) -> None:
 
 
 def pytest_runtest_logreport(report: Any) -> None:
-    if _STORE is None or _BATCH_IDENTITY is None:
+    if _STORE is None or _BATCH_IDENTITY is None or _ATTEMPT_IDENTITY is None:
         return
     member = _NODE_TO_MEMBER.get(report.nodeid)
     if member is None or member not in _EXPECTED_COUNTS:
         return
+    # A report can arrive without a local logstart (e.g. forwarded reports).
+    _STORE.begin(member, attempt_identity=_ATTEMPT_IDENTITY)
     # Only setup can introduce an item. Leave incomplete or ambiguous evidence
     # unfinished so another report cannot turn it into a reusable pass.
     setup_seen = report.nodeid in _ITEM_STATE

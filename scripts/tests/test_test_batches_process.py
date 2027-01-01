@@ -623,6 +623,68 @@ def _four_worker_launcher(tmp_path: Path) -> str:
     )
 
 
+def test_fresh_failure_supersedes_pass_until_a_new_attempt_passes(
+    tmp_path: Path,
+) -> None:
+    import json
+    import subprocess
+    from typing import Any
+
+    root = Path(__file__).resolve().parents[2]
+    changed = tmp_path / "test_sentinel.py"
+    stable = tmp_path / "test_stable.py"
+    sentinel = tmp_path / "fail"
+    changed.write_text(
+        "from pathlib import Path\n"
+        "def test_sentinel(): assert not Path(__file__).with_name('fail').exists()\n",
+        encoding="utf-8",
+    )
+    stable.write_text("def test_stable(): pass\n", encoding="utf-8")
+    report = tmp_path / "report.json"
+    state = tmp_path / "receipts"
+    members = [str(changed), str(stable)]
+
+    def run(*, resume: bool, failure: bool) -> dict[str, Any]:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "backend/src/oh_goon/repository_tooling/test_batches.py",
+                *members,
+                "--workers",
+                "1",
+                "--resume-state-root",
+                str(state),
+                "--report-path",
+                str(report),
+                *(["--resume"] if resume else []),
+            ],
+            cwd=root,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=60,
+        )
+        assert result.returncode == int(failure), result.stdout
+        receipt: dict[str, Any] = json.loads(report.read_text(encoding="utf-8"))[
+            "membership_receipt"
+        ]
+        assert receipt["failed"] == ([str(changed)] if failure else [])
+        return receipt
+
+    assert sorted(run(resume=False, failure=False)["attempted"]) == sorted(members)
+    sentinel.touch()
+    assert sorted(run(resume=False, failure=True)["attempted"]) == sorted(members)
+    retry = run(resume=True, failure=True)
+    assert retry["attempted"] == [str(changed)]
+    assert retry["resumed"] == [str(stable)]
+    sentinel.unlink()
+    assert run(resume=True, failure=False)["attempted"] == [str(changed)]
+    restored = run(resume=True, failure=False)
+    assert restored["attempted"] == []
+    assert sorted(restored["resumed"]) == sorted(members)
+    assert len(list(state.glob("*/[0-9a-f]*/context.json"))) == 1
+
+
 def test_batch_runner_reuses_exact_member_receipt_and_marks_timing_non_comparable(
     tmp_path: Path,
 ) -> None:

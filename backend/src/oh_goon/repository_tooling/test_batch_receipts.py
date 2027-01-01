@@ -20,6 +20,8 @@ import os
 import platform
 import re
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -257,12 +259,33 @@ def _atomic_json_write(path: Path, payload: dict[str, object]) -> None:
             os.close(directory_fd)
 
 
+@contextmanager
+def _member_write(directory: Path) -> Iterator[None]:
+    """Keep the compare and atomic replacement together, never lock during pytest."""
+    import fcntl
+
+    directory.mkdir(parents=True, exist_ok=True)
+    # The directory stays stable across replacement of any individual receipt.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 class MemberReceiptStore:
-    """Exact-context durable proof that one deterministic pytest member completed."""
+    """The most recently started attempt owns publication for this member.
+
+    Supersede an old PASS before running any item. A failure, non-pass or
+    interruption cannot leave it eligible. A delayed older writer keeps its
+    own execution evidence but cannot change a newer attempt's decision.
+    """
 
     def __init__(self, directory: Path, *, suite_identity: str) -> None:
         self.directory = directory
         self.suite_identity = suite_identity
+        self._attempts: dict[str, str] = {}
 
     def _path(self, member: str) -> Path:
         from oh_goon.repository_tooling.pytest_member_identity import pytest_member_identity
@@ -270,23 +293,48 @@ class MemberReceiptStore:
         identity = pytest_member_identity(member).removeprefix("sha256:")
         return self.directory / "members" / f"{identity}.json"
 
-    def reusable(self, member: str) -> bool:
+    def _read(self, member: str) -> dict[str, object] | None:
         from oh_goon.repository_tooling.pytest_member_identity import pytest_member_identity
 
         path = self._path(member)
         try:
             payload: object = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, TypeError):
-            return False
-        if not isinstance(payload, dict):
-            return False
-        return (
-            payload.get("schema") == RECEIPT_SCHEMA
+        except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
+            return None
+        if (
+            isinstance(payload, dict)
+            and payload.get("schema") == RECEIPT_SCHEMA
             and payload.get("suite_identity") == self.suite_identity
             and payload.get("member") == member
             and payload.get("member_identity") == pytest_member_identity(member)
-            and payload.get("status") == "PASSED"
-        )
+        ):
+            return payload
+        return None
+
+    def reusable(self, member: str) -> bool:
+        payload = self._read(member)
+        return payload is not None and payload.get("status") == "PASSED"
+
+    def begin(self, member: str, *, attempt_identity: str) -> None:
+        """Claim once per member, even if a file reports many item starts."""
+        from oh_goon.repository_tooling.pytest_member_identity import pytest_member_identity
+
+        if self._attempts.get(member) == attempt_identity:
+            return
+        path = self._path(member)
+        with _member_write(path.parent):
+            _atomic_json_write(
+                path,
+                {
+                    "schema": RECEIPT_SCHEMA,
+                    "suite_identity": self.suite_identity,
+                    "member": member,
+                    "member_identity": pytest_member_identity(member),
+                    "status": "NOT_REUSABLE",
+                    "attempt_identity": attempt_identity,
+                },
+            )
+        self._attempts[member] = attempt_identity
 
     def record(
         self,
@@ -301,18 +349,25 @@ class MemberReceiptStore:
         from oh_goon.repository_tooling.pytest_member_identity import pytest_member_identity
 
         path = self._path(member)
-        _atomic_json_write(
-            path,
-            {
-                "schema": RECEIPT_SCHEMA,
-                "suite_identity": self.suite_identity,
-                "member": member,
-                "member_identity": pytest_member_identity(member),
-                "status": "PASSED",
-                "outcome": outcome,
-                "execution_plan_identity": execution_plan_identity,
-                "observed_batch_identity": observed_batch_identity,
-                "completed_at_utc": datetime.now(UTC).isoformat(),
-            },
-        )
+        attempt = self._attempts.get(member)
+        with _member_write(path.parent):
+            if attempt is not None:
+                current = self._read(member)
+                if current is None or current.get("attempt_identity") != attempt:
+                    return path
+            _atomic_json_write(
+                path,
+                {
+                    "schema": RECEIPT_SCHEMA,
+                    "suite_identity": self.suite_identity,
+                    "member": member,
+                    "member_identity": pytest_member_identity(member),
+                    "status": "PASSED",
+                    "outcome": outcome,
+                    "attempt_identity": attempt,
+                    "execution_plan_identity": execution_plan_identity,
+                    "observed_batch_identity": observed_batch_identity,
+                    "completed_at_utc": datetime.now(UTC).isoformat(),
+                },
+            )
         return path

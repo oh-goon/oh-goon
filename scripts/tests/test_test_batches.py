@@ -625,6 +625,71 @@ def test_member_receipt_store_requires_exact_suite_and_member_identity_not_batch
     assert not list(path.parent.glob("*.tmp"))
 
 
+@pytest.mark.parametrize("newer_passes", (True, False))
+def test_overlapping_members_follow_start_order_not_finish_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, newer_passes: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from oh_goon.repository_tooling.test_batch_receipts import (
+        MemberReceiptStore,
+        batch_identity,
+    )
+
+    member = "same.py"
+    nodes = [f"{member}::test_{name}" for name in ("first", "last")]
+    suite = "sha256:" + "a" * 64
+    store = MemberReceiptStore(tmp_path, suite_identity=suite)
+    store.record(member, outcome="PYTEST_MEMBER_PASSED")
+
+    def start(attempt: str) -> ModuleType:
+        session = _isolated_receipt_plugin(monkeypatch)
+        monkeypatch.setenv("OH_GOON_PYTEST_RECEIPT_DIRECTORY", str(tmp_path))
+        monkeypatch.setenv("OH_GOON_PYTEST_RECEIPT_SUITE_IDENTITY", suite)
+        monkeypatch.setenv(
+            "OH_GOON_PYTEST_RECEIPT_BATCH_IDENTITY", batch_identity((member,))
+        )
+        monkeypatch.setenv("OH_GOON_PYTEST_RECEIPT_MEMBERS", '["same.py"]')
+        monkeypatch.setenv("OH_GOON_PYTEST_RECEIPT_EXECUTION_PLAN_IDENTITY", "plan")
+        monkeypatch.setenv("OH_GOON_PYTEST_RECEIPT_RUN_IDENTITY", attempt)
+        monkeypatch.setenv("OH_GOON_PYTEST_RECEIPT_ATTEMPT_IDENTITY", attempt)
+        session.pytest_configure(SimpleNamespace(addinivalue_line=lambda *_: None))
+        session.pytest_collection_finish(
+            SimpleNamespace(
+                items=[
+                    SimpleNamespace(nodeid=node, path=Path.cwd() / member)
+                    for node in nodes
+                ]
+            )
+        )
+        session.pytest_runtest_logstart(nodes[0], None)
+        assert not store.reusable(member)
+        return session
+
+    def finish(session: ModuleType, passed: bool) -> None:
+        for node in nodes:
+            if node == nodes[1]:
+                session.pytest_runtest_logstart(node, None)
+            for when in ("setup", "call", "teardown"):
+                failed = not passed and when == "call"
+                session.pytest_runtest_logreport(
+                    SimpleNamespace(
+                        nodeid=node,
+                        when=when,
+                        passed=not failed,
+                        failed=failed,
+                        skipped=False,
+                    )
+                )
+
+    older = start("older")
+    newer = start("newer")
+    finish(newer, newer_passes)
+    assert store.reusable(member) is newer_passes
+    finish(older, not newer_passes)
+    assert store.reusable(member) is newer_passes
+
+
 def test_pytest_receipt_plugin_persists_completed_file_member_before_later_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -724,6 +789,8 @@ def test_pytest_receipt_plugin_requires_complete_passing_member(
             items=[SimpleNamespace(nodeid=member, path=Path.cwd() / "a.py")]
         )
     )
+    store = MemberReceiptStore(receipt_dir, suite_identity=suite_identity)
+    store.record(member, outcome="PYTEST_MEMBER_PASSED")
     for when in ("setup", "call", "teardown"):
         if case == f"missing-{when}":
             continue
