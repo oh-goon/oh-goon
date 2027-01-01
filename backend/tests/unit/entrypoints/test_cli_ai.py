@@ -243,13 +243,14 @@ def test_ai_review_shows_the_accepted_finding_at_completion_and_readback(
     )
     native_cli.detail.operations = (
         SimpleNamespace(
-            repository=SimpleNamespace(name="fixture-project"),
+            registered_repository=SimpleNamespace(name="fixture-project"),
             evidence=FleetPlanOperationEvidence(
                 kind="FLEET_PLAN", plan=FleetPlanResult(plan_id="review-plan", steps=(step,))
             ),
         ),
     )
     native_cli.detail.execution = DirectFleetExecutionAdmission()
+    native_cli.detail.game_tape.executions = native_cli.detail.game_tape.repositories
     native_cli.detail.run.target = SimpleNamespace(plan=SimpleNamespace(plan_id="review-plan"))
     native_cli.detail.run.progress = FleetRunProgress(total=1, succeeded=1, failed=0)
     native_cli.runtime.runs.get = Mock(return_value=native_cli.detail)

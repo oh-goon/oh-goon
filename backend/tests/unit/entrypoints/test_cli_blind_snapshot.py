@@ -9,6 +9,7 @@ destination that cannot be published, fails closed.
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -63,7 +64,7 @@ goons:
     (skill / "SKILL.md").write_text("# Review\n", encoding="utf-8")
     product = tmp_path / "repos" / "product"
     product.mkdir(parents=True)
-    (product / ".git").mkdir()
+    subprocess.run(["git", "init", "-q", str(product)], check=True, timeout=10)
     (product / "app.py").write_text("print('hi')\n", encoding="utf-8")
     answer = product / "docs" / "certification" / "answers" / "synthetic.json"
     answer.parent.mkdir(parents=True)

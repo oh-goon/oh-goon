@@ -35,7 +35,7 @@ def test_unusable_hashmarks_rejects_before_database_or_effect_recovery(
 
 
 @pytest.mark.parametrize("standard_local", [True, False])
-def test_missing_hashmarks_rejects_before_database(
+def test_unimportable_hashmarks_rejects_before_database(
     monkeypatch: pytest.MonkeyPatch, standard_local: bool
 ) -> None:
     import oh_goon._application_foundation as foundation
@@ -46,5 +46,5 @@ def test_missing_hashmarks_rejects_before_database(
     monkeypatch.setitem(sys.modules, "hashmarks", None)
     monkeypatch.setattr(foundation, "LocalDatabase", forbidden_database)
 
-    with pytest.raises(HashmarksRuntimeContractError, match="Hashmarks is required"):
+    with pytest.raises(HashmarksRuntimeContractError, match="Hashmarks environment mismatch"):
         ApplicationRuntime.build(standard_local=standard_local)
