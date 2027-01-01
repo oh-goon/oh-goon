@@ -460,6 +460,27 @@ def test_authored_report_name_mutation_invalidates_current_receipt_reuse(
     assert receipt.is_file() and history.reusable(member)
 
 
+def test_interrupted_pass_publication_cannot_restore_an_earlier_pass(
+    tmp_path: Path,
+) -> None:
+    from oh_goon.repository_tooling.test_batch_receipts import MemberReceiptStore
+
+    suite = "sha256:" + "a" * 64
+    member = "tests/example.py::test_case"
+    writer = MemberReceiptStore(tmp_path, suite_identity=suite)
+    writer.record(member, outcome="PYTEST_MEMBER_PASSED")
+    writer.begin(member, attempt_identity="attempt-2")
+    reader = MemberReceiptStore(tmp_path, suite_identity=suite)
+    assert not reader.reusable(member)
+    with patch("os.replace", side_effect=OSError("interrupted publication")):
+        with pytest.raises(OSError, match="interrupted publication"):
+            writer.record(member, outcome="PYTEST_MEMBER_PASSED")
+    assert not reader.reusable(member)
+    writer.begin(member, attempt_identity="attempt-3")
+    writer.record(member, outcome="PYTEST_MEMBER_PASSED")
+    assert reader.reusable(member)
+
+
 def test_receipt_identity_module_keeps_heavy_product_imports_lazy() -> None:
     root = Path(__file__).resolve().parents[2]
     path = root / "backend/src/oh_goon/repository_tooling/test_batch_receipts.py"
