@@ -593,6 +593,8 @@ def native_project_context(tmp_path_factory: pytest.TempPathFactory) -> dict[str
         "def test_skip(): pytest.skip('native skip')\n"
         "@pytest.mark.xfail(reason='native expected failure')\n"
         "def test_xfail(): assert False\n"
+        "@pytest.mark.xfail(strict=False, reason='unexpected native pass')\n"
+        "def test_xpass(): assert True\n"
         "def test_failure(): assert False\n"
         "@pytest.mark.airflow\ndef test_optional_airflow(): assert False\n"
         "@pytest.mark.daily\ndef test_daily(): assert False\n"
@@ -889,9 +891,17 @@ def test_relocated_native_project_proof_rejects_changed_authority(
 
 
 @pytest.mark.process
-@pytest.mark.parametrize("member", ["test_skip", "test_xfail", "test_failure"])
+@pytest.mark.parametrize(
+    "member,expected",
+    [
+        ("test_skip", "SKIPPED"),
+        ("test_xfail", "XFAILED"),
+        ("test_xpass", "XPASSED"),
+        ("test_failure", "FAILED"),
+    ],
+)
 def test_native_project_nonpassing_members_never_qualify(
-    native_project_context: dict[str, Any], member: str
+    native_project_context: dict[str, Any], member: str, expected: str
 ) -> None:
     case = native_project_context
     admission = python_project_checks.collect_project_pytest(
@@ -903,6 +913,11 @@ def test_native_project_nonpassing_members_never_qualify(
     outcomes = python_project_checks.execute_project_pytest(
         case["root"], admission, source_identity=case["source"]
     )
+    receipt = outcomes[0]["native_report"]["membership_receipt"]
+    (result,) = receipt["effective_pytest_outcomes"]
+    assert result["status"] == ("FAILED" if expected == "FAILED" else "NON_PASSED")
+    (item,) = result["pytest_outcomes"]
+    assert item["outcome"] == expected
     assert outcomes[0]["returncode"] != 0
     with pytest.raises(ValueError):
         python_project_checks.require_project_pytest_outcomes(
@@ -1019,6 +1034,75 @@ def test_native_project_all_deselected_remains_observation_not_execution(
         python_project_checks.execute_project_pytest(
             case["root"], observed, source_identity=case["source"]
         )
+
+
+@pytest.mark.parametrize("interrupt_first", [False, True])
+def test_overlapping_native_project_observations_keep_their_own_item_outcomes(
+    tmp_path: Path, interrupt_first: bool
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    node = "test_case.py::test_shared"
+    item = {"file": "test_case.py", "selector": node, "nodeid": node}
+    first_called, second_called, first_done = Event(), Event(), Event()
+
+    def replay(failed: bool) -> dict[str, Any]:
+        class Phases(list[dict[str, Any]]):
+            def __iter__(self) -> Iterator[dict[str, Any]]:
+                for when in ("setup", "call", "teardown"):
+                    failed_phase = failed and when == "call"
+                    yield {
+                        "nodeid": node,
+                        "when": when,
+                        "outcome": "failed" if failed_phase else "passed",
+                        "failed": failed_phase,
+                        "skipped": False,
+                    }
+                    if when == "call":
+                        # Finish the first observation while the second one is
+                        # between call and teardown for the very same node ID.
+                        if failed:
+                            second_called.set()
+                            assert first_done.wait(10)
+                        else:
+                            first_called.set()
+                            assert second_called.wait(10)
+                            if interrupt_first:
+                                raise InterruptedError("project replay interrupted")
+
+        if failed:
+            assert first_called.wait(10)
+        report = python_project_checks._project_native_report(
+            {"items": [item], "started": [node], "phases": Phases()},
+            (node,),
+            tmp_path / ("second" if failed else "first"),
+            source_identity="sha256:" + "a" * 64,
+            returncode=int(failed),
+        )
+        result = report["membership_receipt"]["effective_pytest_outcomes"][0]
+        assert isinstance(result, dict)
+        return result
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        second = pool.submit(replay, True)
+        try:
+            if interrupt_first:
+                with pytest.raises(
+                    InterruptedError, match="project replay interrupted"
+                ):
+                    replay(False)
+            else:
+                passed = replay(False)
+                assert passed["status"] == "PASSED"
+                assert passed["pytest_outcomes"] == [
+                    {"nodeid": node, "outcome": "PASSED"}
+                ]
+        finally:
+            first_done.set()
+        failed = second.result(timeout=10)
+        assert failed["status"] == "FAILED"
+        assert failed["pytest_outcomes"] == [{"nodeid": node, "outcome": "FAILED"}]
 
 
 @pytest.mark.parametrize(

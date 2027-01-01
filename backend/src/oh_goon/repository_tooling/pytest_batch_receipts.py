@@ -30,9 +30,7 @@ _EXECUTION_PLAN_IDENTITY: str | None = None
 _EXPECTED_MEMBERS: tuple[str, ...] = ()
 _ADMISSION_ROOT = Path.cwd()
 _EXPECTED_COUNTS: dict[str, int] = {}
-_STATE: dict[str, dict[str, Any]] = {}
-_ITEM_STATE: dict[str, bool] = {}
-_ITEM_OUTCOME: dict[str, str] = {}
+_STATE: dict[str, PytestMemberObservation] = {}
 _NODE_TO_MEMBER: dict[str, str] = {}
 
 
@@ -117,8 +115,6 @@ def _member_for_item(item: Any, member_paths: dict[str, Path]) -> str | None:
 def pytest_collection_finish(session: Any) -> None:
     _EXPECTED_COUNTS.clear()
     _STATE.clear()
-    _ITEM_STATE.clear()
-    _ITEM_OUTCOME.clear()
     _NODE_TO_MEMBER.clear()
     collection_path = os.environ.get("OH_GOON_PYTEST_RECEIPT_COLLECTION")
     if collection_path:
@@ -144,9 +140,8 @@ def pytest_collection_finish(session: Any) -> None:
             continue
         _NODE_TO_MEMBER[item.nodeid] = member
         _EXPECTED_COUNTS[member] = _EXPECTED_COUNTS.get(member, 0) + 1
-        _STATE.setdefault(
-            member, {"completed": 0, "failed": False, "non_passed": False, "pytest_outcomes": []}
-        )
+        if member not in _STATE:
+            _STATE[member] = PytestMemberObservation()
 
 
 def pytest_runtest_logstart(nodeid: str, location: Any) -> None:
@@ -166,34 +161,65 @@ def pytest_runtest_logstart(nodeid: str, location: Any) -> None:
     )
 
 
-def _observe_report(report: Any, state: dict[str, Any]) -> None:
-    if report.failed:
-        state["failed"] = True
-        _ITEM_STATE[report.nodeid] = True
-        _ITEM_OUTCOME[report.nodeid] = "FAILED"
-    elif report.skipped or getattr(report, "wasxfail", None) is not None:
-        state["non_passed"] = True
-        _ITEM_STATE[report.nodeid] = True
-        if _ITEM_OUTCOME.get(report.nodeid) != "FAILED":
-            _ITEM_OUTCOME[report.nodeid] = (
-                "XFAILED"
-                if report.skipped and getattr(report, "wasxfail", None) is not None
-                else "SKIPPED"
-                if report.skipped
-                else "XPASSED"
-            )
-    else:
-        _ITEM_STATE.setdefault(report.nodeid, False)
-        if report.when == "call":
-            _ITEM_OUTCOME.setdefault(report.nodeid, "PASSED")
+class PytestMemberObservation:
+    """One file or selector's native phases, independent of other executions."""
 
+    def __init__(self) -> None:
+        self._pending: dict[str, str | None] = {}
+        self._completed: dict[str, str] = {}
 
-def _terminal_status(state: dict[str, Any]) -> str:
-    if state["failed"]:
-        return "FAILED"
-    if state["non_passed"]:
-        return "NON_PASSED"
-    return "PASSED"
+    def observe(self, report: Any) -> bool:
+        """Consume one native report, refusing incomplete or repeated phases."""
+        node = report.nodeid
+        if report.when == "setup":
+            if node in self._pending or node in self._completed:
+                return False
+            self._pending[node] = None
+        elif node not in self._pending:
+            return False
+        elif report.when == "call":
+            if self._pending[node] is not None:
+                return False
+        elif report.when != "teardown":
+            return False
+
+        xfail = getattr(report, "wasxfail", None) is not None
+        if report.failed:
+            self._pending[node] = "FAILED"
+        elif report.skipped or xfail:
+            if self._pending[node] != "FAILED":
+                self._pending[node] = (
+                    "XFAILED"
+                    if report.skipped and xfail
+                    else "SKIPPED"
+                    if report.skipped
+                    else "XPASSED"
+                )
+        elif report.when == "call":
+            self._pending[node] = "PASSED"
+
+        if report.when == "teardown":
+            outcome = self._pending.pop(node)
+            if outcome is None:
+                return False
+            self._completed[node] = outcome
+        return True
+
+    @property
+    def completed(self) -> int:
+        return len(self._completed)
+
+    @property
+    def status(self) -> str:
+        if "FAILED" in self._completed.values():
+            return "FAILED"
+        if any(outcome != "PASSED" for outcome in self._completed.values()):
+            return "NON_PASSED"
+        return "PASSED"
+
+    @property
+    def pytest_outcomes(self) -> list[dict[str, str]]:
+        return [{"nodeid": node, "outcome": outcome} for node, outcome in self._completed.items()]
 
 
 def _record_execution_terminal(member: str, status: str) -> None:
@@ -204,7 +230,7 @@ def _record_execution_terminal(member: str, status: str) -> None:
         attempt_identity=_ATTEMPT_IDENTITY,
         observed_batch_identity=_BATCH_IDENTITY,
         status=status,
-        pytest_outcomes=_STATE[member]["pytest_outcomes"],
+        pytest_outcomes=_STATE[member].pytest_outcomes,
     )
 
 
@@ -216,32 +242,17 @@ def pytest_runtest_logreport(report: Any) -> None:
         return
     # A report can arrive without a local logstart (e.g. forwarded reports).
     _STORE.begin(member, attempt_identity=_ATTEMPT_IDENTITY)
-    # Only setup can introduce an item. Leave incomplete or ambiguous evidence
-    # unfinished so another report cannot turn it into a reusable pass.
-    setup_seen = report.nodeid in _ITEM_STATE
-    if report.when == "setup":
-        valid_phase = not setup_seen
-    elif report.when == "call":
-        valid_phase = setup_seen and report.nodeid not in _ITEM_OUTCOME
-    else:
-        valid_phase = report.when == "teardown" and setup_seen
-    if not valid_phase or not (report.passed or report.failed or report.skipped):
+    state = _STATE[member]
+    if not (report.passed or report.failed or report.skipped) or not state.observe(report):
+        # A later report cannot turn ambiguous evidence into a reusable pass.
         del _NODE_TO_MEMBER[report.nodeid]
         return
-    state = _STATE[member]
-    _observe_report(report, state)
     if report.when != "teardown":
         return
-    # Consume this item once, even if a hook repeats its teardown.
     del _NODE_TO_MEMBER[report.nodeid]
-    outcome = _ITEM_OUTCOME.get(report.nodeid)
-    if outcome is None:
+    if state.completed != _EXPECTED_COUNTS[member]:
         return
-    state["pytest_outcomes"].append({"nodeid": report.nodeid, "outcome": outcome})
-    state["completed"] += 1
-    if state["completed"] != _EXPECTED_COUNTS[member]:
-        return
-    status = _terminal_status(state)
+    status = state.status
     _record_execution_terminal(member, status)
     if status == "PASSED":
         _STORE.record(
