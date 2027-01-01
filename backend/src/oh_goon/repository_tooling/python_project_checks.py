@@ -506,7 +506,7 @@ def _project_native_report(
     source_identity: str,
     returncode: int,
 ) -> dict[str, Any]:
-    from oh_goon.repository_tooling import pytest_batch_receipts as owner
+    from oh_goon.repository_tooling.pytest_batch_receipts import PytestMemberObservation
     from oh_goon.repository_tooling.pytest_execution_membership import (
         ExecutionMembershipStore,
         execution_attempt_identity,
@@ -545,77 +545,53 @@ def _project_native_report(
     by_node = {item["nodeid"]: item["selector"] for item in items}
     if len(by_node) != len(items) or len(set(by_node.values())) != len(items):
         raise ValueError("Native project execution collection has duplicate members")
-    states: dict[str, dict[str, Any]] = {}
-    observed: dict[str, set[str]] = {}
-    previous_states = {node: owner._ITEM_STATE.get(node) for node in by_node}
-    previous_outcomes = {node: owner._ITEM_OUTCOME.get(node) for node in by_node}
-    try:
-        for node, member in by_node.items():
-            owner._ITEM_STATE.pop(node, None)
-            owner._ITEM_OUTCOME.pop(node, None)
-            if member not in selected:
-                store.record_extra(node, attempt_identity=attempt)
-        started = raw.get("started", [])
-        if (
-            not isinstance(started, list)
-            or any(not isinstance(node, str) for node in started)
-            or len(started) != len(set(started))
-        ):
-            raise ValueError("Native project start observations are malformed or duplicated")
-        for node in started:
-            if node not in by_node:
-                raise ValueError("Native project started an uncollected item")
-            store.record_started(
-                by_node[node], attempt_identity=attempt, observed_batch_identity=identity
-            )
-            states[node] = {"failed": False, "non_passed": False}
-        phases = raw.get("phases", [])
-        if not isinstance(phases, list):
-            raise ValueError("Native project phase observations are malformed")
-        for phase in phases:
-            if (
-                not isinstance(phase, dict)
-                or phase.get("nodeid") not in states
-                or phase.get("when") not in {"setup", "call", "teardown"}
-                or phase.get("outcome") not in {"passed", "failed", "skipped"}
-                or phase.get("failed") is not (phase["outcome"] == "failed")
-                or phase.get("skipped") is not (phase["outcome"] == "skipped")
-                or (phase.get("wasxfail") is not None and phase.get("wasxfail") is not True)
-            ):
-                raise ValueError("Native project phase observations are malformed")
-            node, when = phase["nodeid"], phase["when"]
-            seen = observed.setdefault(node, set())
-            if (
-                when in seen
-                or "teardown" in seen
-                or (when != "setup" and "setup" not in seen)
-                or (when == "setup" and seen)
-            ):
-                raise ValueError("Native project phase observations are duplicated")
-            seen.add(when)
-            owner._observe_report(SimpleNamespace(**phase), states[node])
-            if when == "teardown":
-                store.record_terminal(
-                    by_node[node],
-                    attempt_identity=attempt,
-                    observed_batch_identity=identity,
-                    status=owner._terminal_status(states[node]),
-                    pytest_outcomes=[
-                        {"nodeid": node, "outcome": owner._ITEM_OUTCOME.get(node, "UNREPORTED")}
-                    ],
-                )
-        receipt, _path = store.finalize(
-            selected=selected, resumed=(), suite_passed=returncode == 0, recovery_lineage=()
+    states: dict[str, PytestMemberObservation] = {}
+    for node, member in by_node.items():
+        if member not in selected:
+            store.record_extra(node, attempt_identity=attempt)
+    started = raw.get("started", [])
+    if (
+        not isinstance(started, list)
+        or any(not isinstance(node, str) for node in started)
+        or len(started) != len(set(started))
+    ):
+        raise ValueError("Native project start observations are malformed or duplicated")
+    for node in started:
+        if node not in by_node:
+            raise ValueError("Native project started an uncollected item")
+        store.record_started(
+            by_node[node], attempt_identity=attempt, observed_batch_identity=identity
         )
-    finally:
-        for node in by_node:
-            owner._ITEM_STATE.pop(node, None)
-            owner._ITEM_OUTCOME.pop(node, None)
-            previous_state, previous_outcome = previous_states[node], previous_outcomes[node]
-            if previous_state is not None:
-                owner._ITEM_STATE[node] = previous_state
-            if previous_outcome is not None:
-                owner._ITEM_OUTCOME[node] = previous_outcome
+        states[node] = PytestMemberObservation()
+    phases = raw.get("phases", [])
+    if not isinstance(phases, list):
+        raise ValueError("Native project phase observations are malformed")
+    for phase in phases:
+        if (
+            not isinstance(phase, dict)
+            or phase.get("nodeid") not in states
+            or phase.get("when") not in {"setup", "call", "teardown"}
+            or phase.get("outcome") not in {"passed", "failed", "skipped"}
+            or phase.get("failed") is not (phase["outcome"] == "failed")
+            or phase.get("skipped") is not (phase["outcome"] == "skipped")
+            or (phase.get("wasxfail") is not None and phase.get("wasxfail") is not True)
+        ):
+            raise ValueError("Native project phase observations are malformed")
+        node = phase["nodeid"]
+        state = states[node]
+        if not state.observe(SimpleNamespace(**phase)):
+            raise ValueError("Native project phase observations are incomplete or duplicated")
+        if phase["when"] == "teardown":
+            store.record_terminal(
+                by_node[node],
+                attempt_identity=attempt,
+                observed_batch_identity=identity,
+                status=state.status,
+                pytest_outcomes=state.pytest_outcomes,
+            )
+    _receipt, _path = store.finalize(
+        selected=selected, resumed=(), suite_passed=returncode == 0, recovery_lineage=()
+    )
     actual = [item["selector"] for item in items]
     deselected = [item["selector"] for item in raw.get("deselected", [])]
     return {
