@@ -101,6 +101,40 @@ sources. They neither select the current dependency nor create a compatibility
 fallback. Offline terminal-evidence verification inspects a retained result;
 it cannot promote that result into admission for new work.
 
+## Cross-repository evidence review
+
+[Issue #350](https://github.com/oh-goon/oh-goon/issues/350) reviewed
+[Oh-Goon 56ca76a](https://github.com/oh-goon/oh-goon/commit/56ca76aab532e3f8cafca55e3ce416ef4c82c89b)
+against [Hashmarks v0.39.1](https://github.com/Hugloss/Hashmarks/releases/tag/v0.39.1).
+The published wheel digest matched [uv.lock](../../backend/uv.lock).
+All 293 installed Python files under `hashmarks/` matched the paths and Git
+blob IDs at [c3e2f4f](https://github.com/Hugloss/Hashmarks/tree/c3e2f4fde2453b376229a483ecf86ed079d407eb/hashmarks).
+This compares module source. The original wheel archive was unavailable for
+a local byte comparison.
+
+The twelve audit zones below distinguish the existing merged decisions
+from the controls exercised on this revision. The five focused groups
+passed 233 cases in total. One additional
+`test_refinement_receipt_requires_exact_coverage_and_connected_lineage`
+case skipped because Hypothesis was unavailable. Its generated corruption
+checks remain unverified here.
+
+| Zone | Owner and observed boundary |
+| --- | --- |
+| Z01, Z05, Z11 · resolved settings, bootstrap and readiness | [Launch and cleanup changes](https://github.com/oh-goon/oh-goon/pull/215) remain the baseline. [Cancellation controls](../../backend/tests/dependency_complete/test_cli_run_cancel.py) exercised [the CLI](../../backend/src/oh_goon/cli_run_cancel.py) with a changed controller or generation. No redirect is allowed. Ambiguous delivery cannot authorize a retry or establish cancellation. Live launch was outside this sample. |
+| Z02, Z08 · execution mode and Fleet | [Provisioning controls](../../backend/tests/unit/services/test_group_a_fleet_provisioning_authority.py) reject missing enrollment. [Worker transport](../../backend/tests/unit/services/test_lace_wf03c2b_original_worker_transport.py) requires the admitted Run and target. The [kernel owner](../../backend/src/oh_goon/integrations/_fleet_plan_cgroup_resources.py) refuses strict effects without independent custody. The [Fleet hook](../../backend/src/oh_goon/services/fleet_run_lifecycle.py) refuses remote substitution. Positive placement through native effect remains unverified under [#349](https://github.com/oh-goon/oh-goon/issues/349). |
+| Z03 · repository evidence | Hashmarks [validates the diagnostic delta](https://github.com/Hugloss/Hashmarks/blob/c3e2f4fde2453b376229a483ecf86ed079d407eb/hashmarks/codemap/diagnostic_observation.py). The [adapter](../../backend/src/oh_goon/integrations/hashmarks/repository_intelligence.py) preserves its projection. [Both locality cases](../../backend/tests/unit/integrations/test_hashmarks_repository_intelligence.py) passed. An existing file alone leaves locality unknown. A reported path establishes neither completeness nor causality and grants no effect. |
+| Z04, Z09 · source admission and workspace | [Plan admission](https://github.com/oh-goon/oh-goon/pull/214) preserves repository identity. The [rename case](../../backend/tests/unit/integrations/test_hashmarks_development_verification.py) retained the absent old member without nominations and the revised shared verifier for both edited sources on warm reopen. [Workspace tests](../../backend/tests/unit/runtime/test_workspace_foundation.py) checked durable identity and stale version rejection. [Crash tests](../../backend/tests/unit/runtime/test_co_r2b_workspace_recovery.py) separated recovery before commit from reclaim after commit. [Path replacement](../../backend/tests/unit/runtime/test_workspace_authority_behavior.py) blocks release. |
+| Z06 · read projections | [API and fixture ownership](https://github.com/oh-goon/oh-goon/pull/216) remains with the generated contract. The [observation route check](../../scripts/tests/test_observability_projection_contract.py) passed. Browser behavior and full regeneration were not exercised. |
+| Z07 · Journal and recovery | The [commit fence](../../backend/tests/unit/services/test_group_a_commit_lease_fence.py) rolls back both journals on a failed check and rejects replay. [Reconciliation](../../backend/tests/unit/runtime/test_journal_reconciliation_authority.py) cannot replace an existing canonical operation. |
+| Z10 · membership and results | The [producer validator](https://github.com/Hugloss/Hashmarks/blob/c3e2f4fde2453b376229a483ecf86ed079d407eb/hashmarks/consumer_conformance.py) supplies membership to [admission](../../backend/src/oh_goon/integrations/hashmarks/verification_selection.py). [Selection tests](../../backend/tests/unit/integrations/test_hashmarks_verification_selection.py) reject changed source, same-version implementation substitution and missing or duplicate members. [Execution receipts](../../scripts/tests/test_hashmarks_verification_execution.py) distinguish retries, duplicates and unfinished attempts. [Resume](../../backend/tests/unit/runtime/test_shard_execution_provenance.py) binds execution policy independently. |
+| Z12 · release and tooling | [Source and release convergence](https://github.com/oh-goon/oh-goon/pull/217) and [native version controls](../../scripts/tests/test_m89_release_version_native_authority.py) keep lock interpretation with the package owners. [Git removal checks](../../scripts/tests/test_verification_gate_control.py) include the rename source and exclude a copy source. |
+
+The selected cases identified no need for a second evidence or execution
+owner. [Paired startup timing](https://github.com/oh-goon/oh-goon/issues/346)
+remains unmeasured here. Neither strict deployment nor a full release was
+qualified.
+
 ## No execution-policy smuggling
 
 The `hashmarks.verification-selection-envelope.v2` envelope and
