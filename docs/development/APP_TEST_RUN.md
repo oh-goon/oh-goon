@@ -2,107 +2,67 @@
 
 ## Purpose
 
-`make test` is the broad development test boundary. It answers one question:
-
-> Did this source change break code that can be tested on the current machine?
-
-It is deliberately **not** APP self-certification. Strict executor, systemd/cgroup,
-browser installation, formatting, lint, coverage floors, release packaging and
-persistent certification evidence are separate boundaries.
+Use the [focused edit loop](../DEVELOPMENT.md#focused-edit-loop) to run the
+affected case while editing. Once the change is coherent, choose **one** of
+`make check` or `make test`. They select the same checks and keep separate logs.
+For constrained machines, check the [local test resource budget](../DEVELOPMENT.md#local-test-resource-budget)
+and [when a PASS can be reused](../DEVELOPMENT.md#resume-input-authority).
 
 ## Run
 
-From the repository root:
+From the repository root, run `make init` to prepare a fresh checkout. Then
+run `make check`. Both `make check` and `make test` rely on the prepared
+environment and skip dependency installation.
+
+By default, the comparison includes changes since `origin/main` and untracked
+source. Set `VERIFY_BASE` explicitly when you need another base. The following
+command checks one local commit plus any working tree edits.
 
 ```bash
-make test
+make test VERIFY_BASE=HEAD^
 ```
 
-The runner prepares backend and frontend dependency graphs independently. A setup
-failure blocks only the checks that depend on that ecosystem; it does not prevent
-independent checks from running.
-
-After setup, ordinary check failures are collected rather than used as global
-fail-fast gates. For example, a backend unit failure does not prevent tooling,
-integration or frontend checks from running, and a frontend typecheck failure does
-not prevent Vitest or the production build from running.
-
-The current development groups are:
-
-- dependency-light backend diagnostics first, using only already-present host packages and explicitly excluding Hashmarks-dependent tests;
-- dependency-complete backend tests run directly against the native `backend/.venv`; each semantic check reports its own dependency/executable failure without a separate readiness oracle;
-- repository tooling tests;
-- architecture ownership checks;
-- generated-contract freshness;
-- backend integration tests;
-- frontend TypeScript typecheck;
-- frontend Vitest unit/component tests;
-- frontend architecture checks;
-- frontend i18n parity;
-- frontend production build.
-
-Formatting, lint, coverage/quality floors, Playwright browser certification,
-backend P1 repository acceptance, local runtime acceptance and strict release/CI executor
-qualification are intentionally absent from this fast path.
+Both targets call `scripts/development_check.sh`. It captures the source
+identity, runs `make change-check` in focused mode and checks that the
+source stayed stable. The selected tests and static checks depend on the diff.
 
 ## Result semantics
 
-The summary uses four states:
+| Observation | Next step |
+| --- | --- |
+| `RESULT: PASSED` and `FOCUSED / NOT_FULLY_VERIFIED` | Record what ran and inspect the `unverified` list. Selected checks can pass while a changed file still lacks a verifier. |
+| `SELECTION_UNVERIFIED` | Selection is incomplete. For a missing comparison commit, restore the intended base or set `VERIFY_BASE` to its available SHA. For a missing verifier, resolve the reported coverage gap. Rerun before relying on the result. |
+| `BLOCKED` | The runner could not establish or retain a stable checkout. Verify setup and rerun with the source held still. |
+| `FAIL` | Inspect the first failing command or selection diagnostic. Fix it and rerun. Work may stop early. |
 
-- `PASS` — the check ran and passed;
-- `FAIL` — the check ran and found a code/product problem; independent checks continue;
-- `BLOCKED` — a prerequisite for one ecosystem could not be established;
-- `SKIPPED` — a check could not run because its declared prerequisite was blocked.
-
-`make test` exits non-zero when any `FAIL` or `BLOCKED` occurred, but only after all
-independent runnable checks have had a chance to execute.
-
-This means a formatting or lint issue can never prevent code tests from discovering
-real failures. Likewise, missing systemd user delegation can never prevent Python,
-Node or frontend development tests from running.
+A failed or blocked check exits nonzero. Record any unrun, interrupted or
+timed-out checks as unverified. Keep APP certification and release results
+separate from local feedback.
 
 ## Persistent run log
 
-Every `make test` run is streamed to the terminal and persisted outside repository
-source identity under
-`${XDG_STATE_HOME:-~/.local/state}/oh-goon/run-logs/<repository-key>/test/`. The
-retained timestamped log is immutable for that run and `latest.log` follows the most
-recent invocation. Review it without knowing the path:
-
-```bash
-make test-log
-make logs
-```
-
-Logging is observational only: inability to create the log directory never blocks
-tests that can otherwise execute. Run logs are operational state and never enter
-source snapshots, blind exam checkouts, or source packages.
+The terminal streams the result. When log storage is available, the runner
+also keeps logs under
+`${XDG_STATE_HOME:-~/.local/state}/oh-goon/run-logs/<repository-key>/`
+by command kind. Use `make test-log` for the latest `make test` output and
+`make logs` to locate other logs, including those from `make check`.
 
 ## Later boundaries
 
-Use the more expensive/specialized boundaries for their actual purpose:
-
-```bash
-make browser-test
-make check
-make certify
-```
-
-- `make browser-test` proves browser behavior and requires its browser environment.
-- Use the [focused edit loop](../DEVELOPMENT.md#focused-edit-loop) for a selected test during editing. `make check` aggregates bounded backend/tooling checks, architecture/generated contracts, frontend typecheck and frontend unit tests on a stable batch.
-- `make quality-check` owns fresh Python branch coverage plus the Python quality ratchet; `make check-backend` owns backend Ruff, formatting, typing and behavior checks.
-- `make init` is the single normal dependency-materialization boundary: native uv/npm establish the project environments and own any registry/network use. Browser engines remain an explicit browser/release concern rather than an APP-init supply.
-- `make certify` performs the evidence-bearing Oh-Goon APP verification Plan through the real
-  certification frontdoor against the already-initialized checkout. It must not rebuild dependency
-  environments merely to obtain strict CI/CD isolation; strict executor qualification remains a separate execution-system concern.
-
-A successful `make test` is development evidence, not `APP PASS`.
+| Question | Command or evidence |
+| --- | --- |
+| Can I rehearse the candidate checks locally? | `make merge-check` is optional. A successful rehearsal produces selected proof for independent validation. |
+| Was this candidate verified for merge? | Check the required hosted `merge-gate` for the exact candidate and base. See the [CI contract](../CI_CD_CONTRACT.md). |
+| How can I diagnose the whole app? | `make verify` runs whole-app diagnostics and continues independent checks after a failure. `make broad-diagnostic` runs the broader development checks. |
+| Where do I get APP PASS? | `make certify` runs the [APP certification Plan](APP_CERTIFICATION.md) on the initialized checkout. |
+| What covers release regression? | `make release-check` runs the complete portable suite. `make prepare-release` packages the certified source. |
 
 ### Backend dependency staging
 
-The development runner intentionally separates *testability* from *dependency completeness*. Normal `make test` uses the already-materialized **native `backend/.venv`** (and npm-backed frontend): it does **not** invoke or probe the system-Python hosted diagnostic after a successful native sync. In its summary, `Host-only diagnostic SKIPPED — not requested` is a truthful scope statement, **not** evidence that the native project lacks packages. A missing `pytest`, incompatible `cryptography`, or missing `fastapi` under `/usr/bin/python3` says nothing about the dependency-complete uv environment.
-
-`test-python-core-diagnostic` remains the explicit, separate hosted-development fallback: `make test-python-core-diagnostic` runs deterministic samples of backend unit, backend integration, and repository-tooling surfaces using compatible packages already present in the host. `OH_GOON_RUN_HOSTED_DIAGNOSTIC=1 make test` requests that separate host sampling **in addition to** the normal native gates. `OH_GOON_CONSTRAINED_HOST=1 make test` requests it for constrained-host diagnosis, along with any already-ready native owners. When explicitly requested, an unavailable host interpreter or dependency capability is reported **BLOCKED**, not silently skipped or reclassified as a native dependency failure; the direct hosted target retains its own nonzero exit. Normal native checks never acquire dependencies on behalf of the hosted diagnostic. Tests marked `dependency_complete`—including Hashmarks-dependent production/runtime tests—are excluded from the hosted sample. The diagnostic never installs, resolves, privately materializes Hashmarks, writes a lock, or mutates project dependency state.
+Use `make test-python-core-diagnostic` to sample tests against compatible
+packages already on the host. This separate diagnostic excludes
+`dependency_complete` cases and reports its own prerequisites. A missing
+package on the host tells you nothing about the native `backend/.venv`.
 
 Before collection, the hosted diagnostic now binds a machine-readable host-capability receipt to `backend/pyproject.toml`, the exact host interpreter, `project.requires-python`, and observed dependency versions. `cryptography` is a mandatory hosted capability: the observed version must satisfy the repository-owned minimum and the probe must exercise the product-facing Ed25519 sign/verify, PEM serialization/load, and X.509 certificate build/load surfaces, so stale distribution metadata cannot hide a broken native/OpenSSL binding. The capability probe runs isolated from ambient `PYTHONPATH`; the subsequent diagnostic replaces rather than extends ambient `PYTHONPATH`, preventing tests from importing a different cryptography copy than the one that was certified. An installed but incompatible/broken declared dependency blocks the diagnostic; missing non-required leaf packages remain explicit capability gaps rather than product failures. A native uv artifact-cache miss is a different fact from host-package availability and must never be described as “cryptography is unavailable.” The host capability receipt is diagnostic-only and can never satisfy native `.venv`, BP2, or certification authority. Its schema identity is owned by `repository_tooling.hosted_dependency_capability.SCHEMA`; the hosted diagnostic receipt verifier consumes that producer-owned identity rather than maintaining a second schema constant.
 
@@ -110,4 +70,8 @@ The certification-bootstrap stdout framing is also single-owned. `repository_too
 
 `DIAGNOSTIC_SURFACE`, `DIAGNOSTIC_BATCH`, and `DIAGNOSTIC_BATCH_LIMIT` can widen the same runner without introducing another setup; for example `make DIAGNOSTIC_SURFACE=backend-unit DIAGNOSTIC_BATCH=5 DIAGNOSTIC_BATCH_LIMIT=4 test-python-core-diagnostic`.
 
-`test-python-dependency-complete` runs the small `backend/tests/dependency_complete` surface that exercises real leaf-client compatibility. The inner `test-python` owner runs the bounded fast repair surface plus dependency-complete adapters. Final APP certification uses the distinct `test-python-complete` owner, which runs the complete backend unit surface plus dependency-complete adapters under hard batch and whole-suite timeouts. The split changes feedback timing without allowing a fast repair PASS to become certification evidence.
+`make test-python` and `make test-python-complete` offer separate fast and
+complete backend checks. The [APP Plan](../../templates/plans/oh-goon/self-verification/plan.yml)
+selects [backend P0](../../templates/goons/oh-goon/backend-p0/goon.yml),
+which calls `make verify-p0`. Use the evidence from the Plan itself to
+confirm certification.

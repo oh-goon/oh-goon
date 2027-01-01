@@ -67,10 +67,11 @@ help:
 	  'oh-goon repository commands' \
 	  '' \
 	  'Canonical human workflow (locked):' \
-	  '  make init' \
-	  '  make test' \
-	  '  make certify' \
-	  '  make prepare-release                 Canonical release Plan frontdoor' \
+	  '  make init             Install locked dependencies and smoke-test the CLI' \
+	  '  make check            Run focused checks for the current change' \
+	  '  make verify           Diagnose the whole app without issuing APP PASS' \
+	  '  make certify          Run APP certification on the initialized checkout' \
+	  '  make prepare-release  Run the release Plan for the certified source' \
 	  '  All other targets are owner-local validation, diagnostic, internal/generated, or deprecated.' \
 	  '  See docs/development/MAKE_TARGET_SURFACE.yml.' \
 	  '' \
@@ -86,19 +87,19 @@ help:
 	  '  make test-journal-coverage Journal durability checks and coverage report' \
 	  '  make coverage-report  Show the detailed Python coverage table from the latest collected data' \
 	  '' \
-	  'Golden change loops (stop on first failure):' \
-	  '  changed behavior: focused test -> make check -> required merge-gate' \
-	  '  make test/check    Run relevant fast checks. Complete portfolios run on schedule.' \
-	  '  make merge-check: exact change admission + trusted-base merge control' \
-	  '  make broad-diagnostic: explicit broad local diagnostic' \
+	  'While editing:' \
+	  '  Start with the affected pytest or Vitest case, then use make check or make test.' \
+	  '  Both select changes against origin/main by default. Override with VERIFY_BASE=<commit>.' \
+	  '  FOCUSED / NOT_FULLY_VERIFIED covers only the selected checks. Inspect unverified items and SELECTION_UNVERIFIED.' \
+	  '  make merge-check      Rehearse locally. The required hosted merge-gate verifies the candidate.' \
+	  '  make broad-diagnostic Run the broader development diagnostics' \
+	  '  See docs/DEVELOPMENT.md for the focused edit loop.' \
 	  '' \
 	  'Completion evidence:' \
 	  '  owner | focused validation | escalation gates | generated | architecture | unverified' \
 	  '  timeout/interrupted/unavailable checks are unverified, never passed' \
 	  '' \
 	  'Capability-aware constrained development (diagnostic only):' \
-	  '  OH_GOON_CONSTRAINED_HOST=1 make test  Probe and run already-ready backend/frontend owners; never acquire dependencies' \
-	  '  OH_GOON_RUN_HOSTED_DIAGNOSTIC=1 make test  Explicitly request separate host-only sample alongside native checks' \
 	  '  make DIAGNOSTIC_SURFACE=backend-unit DIAGNOSTIC_BATCH=1 DIAGNOSTIC_BATCH_LIMIT=4 test-python-core-diagnostic' \
 	  '  make DIAGNOSTIC_EXTRA_MARKER="not <marker>" test-python-core-diagnostic  Narrow by one MARKER/not MARKER; boolean expressions rejected' \
 	  '  compatible host cryptography is validated from pyproject intent + product-surface cryptography probe; a native uv cache miss is not package absence' \
@@ -123,10 +124,9 @@ help:
 	  '' \
 	  'Diagnostics / local utilities (non-canonical workflow):' \
 	  '  make diagnostic-system-check Read-only environment + lock diagnostics' \
-	  '  make init             Native uv/npm developer materialization + tiny Oh-Goon smoke' \
 	  '  make init-doctor      Diagnostic-only host storage probe; never admits/skips/repairs init' \
-	  '  make storage-status   Show classified Oh-Goon state/cache usage using the repository-local CLI' \
-	  '  make storage-prune    Safely prune owner-proven disposable state, including abandoned certification workspaces' \
+	  '  make storage-status   Measure local usage with storage status --measure' \
+	  '  make storage-prune    Confirm deletion with --yes for eligible disposable storage only' \
 	  '  make diagnostic-dependency-check Inspect the materialized backend dependency environment' \
 	  '  make backend-lock-check Native uv pyproject.toml <-> uv.lock freshness + public publication check' \
 	  '  make backend-package-build-check Native uv editable-package buildability check in an ephemeral venv' \
@@ -142,23 +142,20 @@ help:
 	  '  make strict-local-runtime-acceptance Production-shaped strict Fleet runtime/cancel/restart acceptance' \
 	  '  make browser-targeted-certification Run the seven Gate D Chromium specs sequentially, one worker/process each' \
 	  '  make browser-required-certification Run the complete required browser suite after preflights' \
-	  '  make check            Relevant fast feedback with PASS/FAIL/BLOCKED summary' \
-	  '    run an affected pytest/Vitest file while editing; make test/check selects relevant proof once coherent' \
-	  '  make local-state-check Inspect this checkout local-state schema without mutation' \
-	  '  make local-state-prelaunch-check Prove SQLite write/lock/storage semantics before app launch' \
-	  '  make local-state-reset Reset this checkout disposable SQLite state after an epoch mismatch' \
+	  '  make local-state-path  Show the selected SQLite database path' \
+	  '  make local-state-check Inspect schema and integrity read-only' \
+	  '  make local-state-prelaunch-check Probe SQLite writes and locking before launch' \
+	  '  make local-state-reset Delete selected compatible, fully settled history and SQLite sidecars' \
+	  '    For incompatible state or a failed storage probe, see docs/TROUBLESHOOTING.md.' \
 	  '  make browser-system-deps Explicitly install Playwright OS deps; may require sudo/root' \
 	  '  make browser-test      Run the complete browser certification matrix' \
 	  '  make sync             Intentional dependency authoring: committed native uv.lock + npm lock' \
 	  '  make frontend-lock    Author only frontend/package-lock.json from frontend/package.json' \
 	  '  make dev              Run backend + frontend development servers' \
-	  '  make verify           Exhaustive whole-app diagnosis; continues independent failures; no APP PASS' \
 	  '  make strict-executor-setup One-time WSL/systemd host preparation for explicit strict release/CI execution' \
-	  '  make certify          Lean APP verification of the initialized checkout; no strict executor required' \
 	  '  make test-log         Show the latest saved make test output' \
 	  '  make certify-log      Show the latest saved make certify output' \
 	  '  make diagnostics-log  Show passive application diagnostic evidence' \
-	  '  make check            Relevant fast feedback; see docs/DEVELOPMENT.md' \
 	  '  make build-release    Build validated locked release artifacts' \
 	  '  make assemble-release Assemble locked artifacts after caller-owned checks' \
 	  '  make release-check    Run the complete portable regression suite' \

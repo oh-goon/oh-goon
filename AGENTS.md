@@ -36,6 +36,9 @@ Public documentation of the Oh-Goon and Hashmarks integration is in scope.
 
 ## Ownership and navigation
 
+Trace [one browser Run from click to recorded result](docs/development/CODE_TOUR.md#trace-one-browser-run)
+before choosing a write or display owner.
+
 | Change | Owner and entry point |
 | --- | --- |
 | Domain, API, execution, Python package | Read `backend/AGENTS.md`. Use `backend/README.md` and `backend/src/oh_goon/README.md` to resolve unclear ownership. |

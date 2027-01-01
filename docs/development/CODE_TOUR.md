@@ -4,6 +4,46 @@ oh-goon separates **composition**, **admission**, **physical repository effects*
 
 `backend/src/oh_goon/application.py::ApplicationRuntime` is the only public process composition/lifecycle root. Its private `_application_*.py` builders wire concrete ownership clusters; API/CLI code uses the resulting product services and must not bypass them to manipulate stores/leases directly.
 
+## Trace one browser Run
+
+Keep the same `fleet_run_id` throughout. The [glossary](GLOSSARY.md) explains
+the owners. [Run data flow](../DATAFLOW.md) covers lifecycle facts.
+[Execution dataflow](DATAFLOW.md) covers Step inputs, outputs and artifacts.
+
+1. **Submit.** In [Repositories](../../frontend/src/app/pages/RepositoriesPage.tsx),
+   **Run CI/CD** calls [`runTeam`](../../frontend/src/app/FleetRunProvider.tsx).
+   The [client](../../frontend/src/app/createApiClient.ts) sends `startTeamRun`
+   to [`run_team`](../../backend/src/oh_goon/api/routes/league.py),
+   `POST /api/league/team-runs`. HTTP 202 acknowledges admission. The Run can still fail.
+2. **Execute.** [`GoonService.run`](../../backend/src/oh_goon/services/goon.py)
+   checks the displayed repository instance and root `goon.yml` digest.
+   [`FleetPlanService.run`](../../backend/src/oh_goon/services/fleet_plans.py)
+   prepares that single target and calls
+   [`FleetRunControlPlane.start_prepared_plan`](../../backend/src/oh_goon/services/fleet_run_control_plane.py).
+   Follow the [Fleet write path](WRITE_PATH.md#fleet-plan-write-path) here.
+   Direct maintenance uses separate admission. After
+   [`FleetRunLifecycle.admit`](../../backend/src/oh_goon/services/fleet_run_lifecycle.py),
+   the [fresh worker](../../backend/src/oh_goon/_application_worker.py) claims
+   its ticket and runs [`FleetRunExecution.execute`](../../backend/src/oh_goon/services/fleet_run_execution.py).
+   The lifecycle commits the terminal outcome through the
+   [Journal](../../backend/src/oh_goon/runtime/journal.py).
+3. **Inspect.** Select the original ID in [Runs](../../frontend/src/app/pages/RunsPage.tsx).
+   [`useRunDetail`](../../frontend/src/features/history/hooks/useRunDetail.ts)
+   calls `fleetRunDetail`. The [generated operation map](../../generated/frontend/operations.ts)
+   selects [`get_fleet_run`](../../backend/src/oh_goon/api/routes/fleet_runs.py),
+   `GET /api/fleet/runs/{fleet_run_id}`. On the [read path](READ_PATH.md),
+   `FleetRunControlPlane.get` reads [`JournalReadView.required_run_detail`](../../backend/src/oh_goon/runtime/journal_view.py).
+   The hook checks the returned ID before the page displays the detail in Game Tape.
+
+Use [Debugging](DEBUGGING.md#trace-one-fleet-run) to compare the recorded facts
+with the display. For a wrong historical outcome, start at the originating
+Journal event or operation report. For a stale display, check the pinned read
+view, projection and selected ID. The [backend test](../../backend/tests/integration/api/test_api_missing_executable.py)
+follows an accepted Run to `ATTENTION_REQUIRED` after a Step fails. The
+[frontend test](../../frontend/src/app/createApiClient.test.ts) checks that
+`fleetRunDetail` reads the requested ID without a write. Follow the
+[API change guide](ADDING_AN_API.md) for contract edits.
+
 ## Fleet write path
 
 ```text
