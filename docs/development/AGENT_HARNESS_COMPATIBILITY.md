@@ -1345,8 +1345,44 @@ slot membership, file identity, change and modification times and bytes unchange
 path establishes the prior file, ID and leaf before the prompt, blocks
 changes during the turn and after abort, and retains independent save and
 cleanup evidence. Repeat the affected installed rows on any replacement.
-The [independent release review](https://github.com/oh-goon/oh-goon/issues/364)
-also needs the [fixed-host comparison](https://github.com/oh-goon/oh-goon/issues/334).
+
+### Independent Pi release review
+
+**Release acceptance remains open** for [#364](https://github.com/oh-goon/oh-goon/issues/364).
+At [a8975c3](https://github.com/oh-goon/oh-goon/commit/a8975c3d1909fad9285de557648033404ef3e534),
+the 108 rows above include 98 scoped passes, five NOT_RUN, four UNSUPPORTED
+and one INCONCLUSIVE. Of 87 P0 rows, 86 passed. The counts include expected
+refusals and controlled tests. Installed results apply to the revisions and
+modes recorded with each observation.
+
+[The original review](https://github.com/oh-goon/oh-goon/pull/370) recorded
+95 passes. [Bundle binding](https://github.com/oh-goon/oh-goon/pull/387)
+accounts for all three changes. T36, PA-06 and PA-T06 cover unchanged reopen
+and refusal after package or bundle substitution with the same launcher.
+Keep the exact-open and single-turn controls. No replacement has demonstrated
+equivalent protection.
+
+| Remaining rows | Decision |
+| --- | --- |
+| FR-30, T41 and B-09 | [#371](https://github.com/oh-goon/oh-goon/pull/371) closed #334 with the [procedure](#matched-pi-session-comparison). No matched distributions or clean, mutated and restored comparison results were reported there. The timings remain NOT_RUN and P0 B-09 remains INCONCLUSIVE. |
+| PA-07 and PA-T07 | Sustained growth and bounded reopen remain NOT_RUN under [#326](https://github.com/oh-goon/oh-goon/issues/326). |
+| T42 | Keep the [host limits](#pi-persistent-session-host-qualification--hug-102). Only the selected native Linux tmpfs restart is qualified. WSL2 and custom containers remain NOT_RUN, as do other filesystems and power-loss recovery. Restricted Linux and shipped images are unsupported for this profile. |
+| FR-25, T34, FR-32 and FR-33 | Product fork, steering and arbitrary background extensions remain unsupported. The three Pi 1.4.0 guard cases do not qualify a full version upgrade. |
+
+All 374 test function names from the 20 linked test files at
+[612b2550](https://github.com/oh-goon/oh-goon/commit/612b2550a140e9f35ae9c6b9ffc28f38178018ed)
+remain in their original files. This checks retention only. The
+[portable release checks](../CI_CD_CONTRACT.md) exclude `certification`.
+The native qualification boundary and release lock checks passed separately.
+Collecting 82 certification cases across the eight linked service files
+did not execute them. The full release suite and installed Pi replay were
+not run in this review.
+
+A focused local run of [input][pis-I], [RPC][pis-R], [storage][pis-S],
+[writer][pis-W] and [CLI][pis-K] tests had 169 passes, 42 failures and
+18 setup errors. The review host exposed a filesystem subtree as its root.
+The direct mount check blocked storage and writer cases even with a separate
+temporary mount. These results leave the affected behavior unverified here.
 
 ### Matched Pi session comparison
 

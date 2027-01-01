@@ -72,6 +72,13 @@ cleanup and verification. These commands read the Journal without launching
 Pi. Use `--handoff-from ORIGINAL_RUN` with another selected harness to send
 bounded prior evidence to a fresh native session.
 
+If Oh-Goon reports that the Pi session scope requires a direct filesystem without
+bind aliases, check the mount ancestry of both the repository and private
+state, including `/`. A separate temporary directory cannot fix an aliased
+ancestor. Use the [qualified native Linux setup](../../docs/development/AGENT_HARNESS_COMPATIBILITY.md#pi-persistent-session-host-qualification--hug-102).
+If the installed bundle changed, restore the original installation or
+[start a fresh session](../../docs/AGENT_PROVIDERS.md#run-a-native-coding-agent).
+
 ### Use the same selection in a Plan and Goon
 
 To continue through an initialized workflow instead of the second `ai`
