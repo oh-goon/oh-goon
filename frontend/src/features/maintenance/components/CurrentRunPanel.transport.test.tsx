@@ -1,8 +1,7 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiClientProvider, useApiClient, useMutationBusy } from "@/app/ApiClientProvider";
-import { createApiClient } from "@/app/createApiClient";
 import type { ApiClient } from "@/domain/api/ApiClient";
 import { MutationController } from "@/domain/concurrency/MutationController";
 import { ReadController } from "@/domain/concurrency/ReadController";
@@ -34,7 +33,8 @@ describe("repair cancellation transport", () => {
     const { promise, resolve } = Promise.withResolvers<Response>();
     const fetchMock = vi.fn((_url: string, _init: RequestInit) => promise);
     vi.stubGlobal("fetch", fetchMock);
-    const repair = createApiClient(new MutationController()).repairSharedPlan(repairRequest);
+    const { result } = renderHook(useApiClient, { wrapper: ApiClientProvider });
+    const repair = result.current.repairSharedPlan(repairRequest);
     await vi.advanceTimersByTimeAsync(10_001);
     expect(fetchMock.mock.calls[0]![1].signal!.aborted).toBe(false);
     resolve(Response.json(fixtureUnadmittedCampaignResult(repairRequest.fleet_run_id)));
