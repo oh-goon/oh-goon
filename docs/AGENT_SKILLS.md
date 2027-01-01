@@ -178,7 +178,7 @@ cleanup requirements still apply.
 
 This is the shared acceptance contract for the native Codex campaign and the
 [Hashmarks evidence handoff](https://github.com/Hugloss/Hashmarks/blob/main/docs/integration/OH_GOON_INTEGRATION.md#evidence-across-repair-candidates).
-Use the [native campaign example](../examples/agentic-review-repair-loop/README.md#native-codex-service-campaign)
+Use the [native campaign example](../examples/agentic-review-repair-loop/README.md#native-review-and-correction)
 and existing owners; this contract adds no runtime admission rule or result store.
 
 Installed deterministic qualification and the first live Hashmarks repair are

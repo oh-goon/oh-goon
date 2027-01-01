@@ -319,6 +319,9 @@ See [Fleet Plans](docs/development/FLEET_PLANS.md), [Shared Plans](docs/developm
 
 ## Agent Skills and bounded local model work
 
+[Choose a native sign-in, managed connection or direct text request](docs/AGENT_PROVIDERS.md#which-setup-do-i-need)
+before sending a task or repository evidence.
+
 Agent Steps use the same Resolver, Fleet execution, process supervision, and
 Game Tape as other Steps. They support captured repository and Skill resources,
 provider-backed review and proposals, and installed native coding agents.

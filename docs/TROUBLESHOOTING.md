@@ -22,21 +22,25 @@ Open the exact `http://127.0.0.1:5173/#access=...` URL printed by `make dev`. Us
 
 ## Managed authentication and native configuration
 
-Inspect `oh-goon agent warmup --json` for the selected harness, profile and
-credential reference. Local readiness cannot establish provider acceptance.
-When an explicit connection test is appropriate, use
-`oh-goon agent providers request --model PROFILE --prompt "Reply OK" --json`
-with the same catalog. This sends the supplied text to that provider and
-may incur a charge. A provider-origin HTTP 401 identifies an authentication
-refusal. It does not establish whether the credential expired or the wrong
-connection was selected. Check the [connection owner](AGENT_PROVIDERS.md#opencode-model-selection)
-before admitting more work. Keep secrets out of commands and reports.
+[Identify who owns the connection](AGENT_PROVIDERS.md#which-setup-do-i-need).
+For a native login, check access in the selected CLI. For a managed connection,
+use `oh-goon agent providers list --config managed-providers.json --json` and
+`oh-goon agent warmup --config managed-providers.json --json` with the same
+catalog used at setup. Compare the selected profile, model, provider and
+credential reference locally. Warmup cannot confirm provider acceptance.
 
-If setup reports `OPENCODE_SELECTION_REQUIRED`, resolve the ambiguous
-selection or name the authorized managed profile. A saved OpenCode session
-does not grant access to the managed broker. An interrupted or multi-request
-Run may have an unknown provider outcome. Preserve that Run's recorded facts
-separately from a later connection test.
+- `OPENCODE_SELECTION_REQUIRED` means setup needs a clear choice. Check for
+  competing user configurations or overrides. Follow [managed OpenCode model
+  selection](AGENT_PROVIDERS.md#managed-opencode-model-selection) to select
+  one approved `--inference-profile` explicitly.
+- A provider HTTP 401 means authentication was refused. Confirm the selected
+  endpoint and have the credential owner check access without printing keys,
+  native login files or upstream error bodies. A saved CLI session cannot
+  authenticate the managed broker.
+
+Only perform the [direct connection test](AGENT_PROVIDERS.md#explicit-managed-connection)
+if the prompt and cost are approved. Preserve an interrupted Run's recorded
+facts separately. A later successful request cannot settle its unknown outcome.
 
 ## Verification availability
 

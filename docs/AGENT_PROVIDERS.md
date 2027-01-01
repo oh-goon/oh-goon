@@ -32,6 +32,23 @@ Hashmarks owns repository meaning and its qualifications; Oh-Goon binds that
 evidence to the admitted Run and owns execution/results. Missing producer
 precision never authorizes native or local repository-intelligence replacement.
 
+## Which setup do I need?
+
+| What you want | Setup and credential owner |
+| --- | --- |
+| Use an installed OpenCode or Pi CLI | [Select a native profile](#opencode-and-pi-campaign-defaults). The CLI owns its user settings and sign-in. Refresh access there. |
+| Use an existing Codex sign-in | [Select a Codex login profile](#use-an-existing-codex-sign-in). Codex manages authentication and refresh in the selected native home. |
+| Route an agent through an approved HTTP provider | [Bind a managed connection](#explicit-managed-connection) or [select the managed OpenCode model](#managed-opencode-model-selection). The catalog holds a credential reference. The host broker resolves it at execution. |
+| Send only an explicit text prompt | [Configure a model](#configure-once) and [request it directly](#validate-offline-connect-explicitly). The host HTTP client resolves the managed credential. No agent sign-in or repository access is needed. |
+
+Use [`oh-goon ai`](#run-a-native-coding-agent) for one coding task. Choose a
+[review and repair campaign](../examples/agentic-review-repair-loop/README.md#native-review-and-correction)
+for ordered reviews, bounded changes and independent checks. Setup and
+[`agent warmup --json`](#warm-up-discover-what-is-usable) check local
+prerequisites. They cannot establish provider acceptance. A direct `request`
+sends the prompt. An `ai` task or campaign can send the task, selected Skills
+and repository evidence when a model runs. Either may incur charges.
+
 ## Profile names and defaults
 
 One catalog holds separate selections:
@@ -248,6 +265,22 @@ oh-goon agent providers setup --config managed-providers.json \
 oh-goon agent setup pi --config managed-providers.json --profile company-pi \
   --executable /public/bin/pi --workspace-root /path/to/projects \
   --mode managed --inference-profile approved-code --no-input --json
+```
+
+Keep both setup commands, warmup and any request on the same catalog.
+From the same directory, check the selection locally.
+
+```sh
+oh-goon agent providers list --config managed-providers.json --json
+oh-goon agent warmup --config managed-providers.json --json
+```
+
+Here `ai --profile company-pi` selects the native execution profile.
+Its `inference_profile` points to `approved-code`. To test that model directly,
+send only text approved for the provider. This next command can incur a charge.
+
+```sh
+oh-goon agent providers request --config managed-providers.json --model approved-code --prompt "Reply OK" --json
 ```
 
 Managed setup uses the existing Bubblewrap profile and supported provider wire
