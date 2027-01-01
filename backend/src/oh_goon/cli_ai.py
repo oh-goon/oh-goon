@@ -8,6 +8,7 @@ import os
 import select
 import shlex
 import shutil
+import stat
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
@@ -52,6 +53,11 @@ _MAX_FAILURE_STDERR_BYTES = 16384
 # Fixed presentation data for this CLI's existing checks, never tool discovery
 # or a classification of arbitrary downstream exception text.
 _NATIVE_SETUP_REQUIREMENTS = {
+    "TASK_INPUT_INVALID": (
+        "native_task_input",
+        "Supply one nonblank UTF-8 task without NUL within the task size limits. "
+        "For private input use --prompt-file with a readable regular file or - for stdin.",
+    ),
     "INTERACTIVE_JSON_UNSUPPORTED": (
         "interactive_json_transport",
         "Use --headless with --json, or select --interactive without --json in a POSIX terminal.",
@@ -153,10 +159,16 @@ def add_ai_command[_Parser: argparse.ArgumentParser](
         "Persistence requires a dedicated managed Pi RPC profile.",
     )
     parser.add_argument("--config", type=Path, help="Provider/native execution catalog")
-    parser.add_argument("task", nargs="?", help="Task text, alternative to --prompt/--prompt-file")
+    parser.add_argument(
+        "task", nargs="?", help="Non-confidential task text visible in process arguments"
+    )
     prompt = parser.add_mutually_exclusive_group()
-    prompt.add_argument("--prompt", help="Task for the selected native agent")
-    prompt.add_argument("--prompt-file", type=Path, help="UTF-8 task file, or - for stdin")
+    prompt.add_argument("--prompt", help="Non-confidential task visible in process arguments")
+    prompt.add_argument(
+        "--prompt-file",
+        type=Path,
+        help="Read UTF-8 from a regular file or - for stdin, keeping task text out of argv",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--headless", action="store_true", help="Use native JSON event output")
     mode.add_argument("--interactive", action="store_true", help="Require a native terminal UI")
@@ -180,9 +192,17 @@ def _task(args: argparse.Namespace) -> str:
     elif args.prompt is not None:
         data = args.prompt.encode("utf-8")
     elif args.prompt_file == Path("-"):
+        if sys.stdin is None:
+            raise AgentProviderError("Standard input is unavailable")
         data = sys.stdin.buffer.read(_MAX_TASK_BYTES + 1)
     else:
-        with args.prompt_file.expanduser().open("rb") as stream:
+        # Opening a FIFO for a blocking read can wait forever before fstat.
+        def open_task(path: str, flags: int) -> int:
+            return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+        with open(args.prompt_file.expanduser(), "rb", opener=open_task) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise AgentProviderError("Use a regular task file or - for stdin")
             data = stream.read(_MAX_TASK_BYTES + 1)
     if len(data) > _MAX_TASK_BYTES:
         raise AgentProviderError("Native task exceeds 65536 UTF-8 bytes")
@@ -201,7 +221,7 @@ def _interactive(args: argparse.Namespace) -> bool | None:
         if args.interactive:
             raise _NativeCliRequirementError("CANDIDATE_PROFILE_UNAVAILABLE")
         return False
-    terminal = sys.stdin.isatty() and sys.stdout.isatty()
+    terminal = sys.stdin is not None and sys.stdin.isatty() and sys.stdout.isatty()
     if args.interactive and args.as_json:
         raise _NativeCliRequirementError("INTERACTIVE_JSON_UNSUPPORTED")
     if args.interactive and (not terminal or os.name == "nt"):
@@ -360,7 +380,10 @@ def run_ai_command(args: argparse.Namespace) -> int:
             raise PiSessionSelectionError("Persistent Pi sessions require the direct repository")
         interactive = False if review or session is not None else _interactive(args)
         role = "review" if review else "report"
-        task = _task(args)
+        try:
+            task = _task(args)
+        except (AgentProviderError, OSError, UnicodeError) as exc:
+            raise _NativeCliRequirementError("TASK_INPUT_INVALID") from exc
         workspace = args.workspace.expanduser().resolve(strict=True)
         skill = args.skill.expanduser().resolve(strict=True) if args.skill is not None else None
         verification = tuple(tuple(shlex.split(command)) for command in args.verify)
