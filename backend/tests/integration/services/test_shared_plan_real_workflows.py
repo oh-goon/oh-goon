@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import shlex
@@ -5,16 +6,20 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryFile
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from fastapi import Request, Response
+from starlette.middleware.base import RequestResponseEndpoint
 
 from oh_goon.api import dependencies
 from oh_goon.api.app import create_app
@@ -29,6 +34,7 @@ from oh_goon.core.models.target import FleetPlanTarget
 from oh_goon.core.product_identity import (
     new_fleet_run_id,
     repository_id,
+    repository_subject_instance_id,
     schedule_repository_fleet_run_id,
 )
 from oh_goon.core.time import utc_now
@@ -216,6 +222,89 @@ finally:
             target.repository_id for target in detail.run.targets
         }
     return api
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["ordinary", "shared"])
+def test_run_admission_is_readable_while_acknowledgement_is_held(
+    native_shared_workflow: _NativeSharedWorkflow, shared: bool
+) -> None:
+    case = native_shared_workflow
+    runtime, document = case.runtime, case.document
+    repository = case.repositories[0] if shared else case.repositories[1]
+    if not shared:
+        (repository / "pyproject.toml").write_text("[project]\nname='api'\nversion='0.1.0'\n")
+    selected = repository_id(repository)
+    run_id = new_fleet_run_id()
+    path = "/api/league/shared-plan-runs" if shared else "/api/fleet/runs"
+    request_body: dict[str, Any] = {
+        "fleet_run_id": run_id,
+        "repository_ids": [selected],
+        "repository_instance_ids": {selected: repository_subject_instance_id(repository)},
+    }
+    if shared:
+        preview = runtime.shared_plan.preview(
+            document.plan_key, repository_ids={selected}, expected_revision=document.sha256
+        )
+        request_body.update(
+            plan_key=document.plan_key,
+            expected_plan_revision=document.sha256,
+            expected_plan_id=preview.plan_id,
+            expected_execution_digest=preview.execution_digest,
+        )
+    else:
+        request_body["action"] = "init"
+
+    app = create_app(local_access_token="admission-barrier-test")
+    app.dependency_overrides[dependencies.shared_plan_service] = lambda: runtime.shared_plan
+    app.dependency_overrides[dependencies.fleet_run_control_plane] = lambda: runtime.runs
+    arrived, admit, deliver = Event(), Event(), Event()
+    status = Future[int]()
+
+    @app.middleware("http")
+    async def hold_response(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if request.method != "POST" or request.url.path != path or deliver.is_set():
+            return await call_next(request)
+        arrived.set()
+        assert await asyncio.to_thread(admit.wait, 30)
+        response = await call_next(request)
+        status.set_result(response.status_code)
+        assert await asyncio.to_thread(deliver.wait, 30)
+        return response
+
+    journal = Journal(LocalDatabase(Path(case.environment["OH_GOON_DB"]), read_only=True))
+    with (
+        closing(authenticated_api_client(app)) as client,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        pending = pool.submit(client.post, path, json=request_body)
+        try:
+            # One inconclusive read while the original request is in flight must
+            # never be treated as permission to send another start.
+            assert arrived.wait(30)
+            assert client.get(f"/api/fleet/runs/{run_id}").status_code == 404
+            assert journal.read_view().run_detail(run_id) is None
+            admit.set()
+            assert status.result(timeout=30) == 202
+            observed = client.get(f"/api/fleet/runs/{run_id}")
+            assert observed.status_code == 200, observed.text
+            assert observed.json()["run"]["fleet_run_id"] == run_id
+            recorded = journal.read_view().run_details()
+            assert [item.run.fleet_run_id for item in recorded] == [run_id]
+            assert recorded[0].journal_revision >= observed.json()["journal_revision"] > 0
+            assert not pending.done()
+        finally:
+            admit.set()
+            deliver.set()
+        response = pending.result(timeout=30)
+        assert response.status_code == 202, response.text
+        assert response.json()["fleet_run_id"] == run_id
+
+        refused_id = new_fleet_run_id()
+        refused = client.post(
+            path, json={**request_body, "fleet_run_id": refused_id, "repository_instance_ids": {}}
+        )
+        assert refused.status_code == 422, refused.text
+        assert journal.read_view().run_detail(refused_id) is None
 
 
 def test_saved_shared_plan_lineup_executes_exact_targets_and_reopens_cli_api_history(
