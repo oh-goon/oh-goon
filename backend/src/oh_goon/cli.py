@@ -269,6 +269,7 @@ def _build_application_runtime(
     startup_purpose: RuntimeStartupPurpose = "application",
     as_json: bool = False,
     readback_id: str | None = None,
+    schedule_action: str | None = None,
     run_resource_scope: ResolvedRunResourceScope | None = None,
     run_resource_envelope: RunResourceEnvelopeEvidence | None = None,
 ) -> ApplicationRuntime | None:
@@ -307,7 +308,9 @@ def _build_application_runtime(
         return ApplicationRuntime.build(standard_local=standard_local)
     except DatabaseSchemaMismatch as exc:
         if startup_purpose == "observation":
-            _print_readback_failure(exc, as_json=as_json, fleet_run_id=readback_id)
+            _print_readback_failure(
+                exc, as_json=as_json, fleet_run_id=readback_id, schedule_action=schedule_action
+            )
             return None
         if as_json:
             _print_runtime_json_failure("STATE_SCHEMA_INCOMPATIBLE")
@@ -317,7 +320,9 @@ def _build_application_runtime(
             )
     except DatabasePathIdentityLost as exc:
         if startup_purpose == "observation":
-            _print_readback_failure(exc, as_json=as_json, fleet_run_id=readback_id)
+            _print_readback_failure(
+                exc, as_json=as_json, fleet_run_id=readback_id, schedule_action=schedule_action
+            )
             return None
         if as_json:
             _print_runtime_json_failure("RUNTIME_DATABASE_IDENTITY_LOST")
@@ -328,7 +333,9 @@ def _build_application_runtime(
             if isinstance(
                 exc, (FleetDomainError, OSError, UnicodeError, ValueError, sqlite3.Error)
             ):
-                _print_readback_failure(exc, as_json=as_json, fleet_run_id=readback_id)
+                _print_readback_failure(
+                    exc, as_json=as_json, fleet_run_id=readback_id, schedule_action=schedule_action
+                )
                 return None
         reason = storage_unavailable_reason(exc)
         if reason is None:
@@ -340,7 +347,9 @@ def _build_application_runtime(
     return None
 
 
-def _print_readback_failure(exc: Exception, *, as_json: bool, fleet_run_id: str | None) -> None:
+def _print_readback_failure(
+    exc: Exception, *, as_json: bool, fleet_run_id: str | None, schedule_action: str | None = None
+) -> None:
     code = (
         "STATE_SCHEMA_INCOMPATIBLE"
         if isinstance(exc, DatabaseSchemaMismatch)
@@ -354,12 +363,18 @@ def _print_readback_failure(exc: Exception, *, as_json: bool, fleet_run_id: str 
     if as_json:
         import json
 
+        scope: dict[str, str | None]
+        if schedule_action:
+            from oh_goon.cli_schedules import SCHEDULE_SCHEMA
+
+            scope = {"schema": SCHEDULE_SCHEMA, "action": schedule_action}
+        else:
+            scope = {"schema": "oh-goon.plan-run-read-error/v1", "fleet_run_id": fleet_run_id}
         print(
             json.dumps(
                 {
-                    "schema": "oh-goon.plan-run-read-error/v1",
+                    **scope,
                     "status": "error",
-                    "fleet_run_id": fleet_run_id,
                     "code": code,
                     "safe_next_action": action,
                 },
@@ -367,7 +382,8 @@ def _print_readback_failure(exc: Exception, *, as_json: bool, fleet_run_id: str 
             )
         )
     else:
-        print(f"Run readback refused: {code}")
+        subject = "Schedule" if schedule_action else "Run"
+        print(f"{subject} readback refused: {code}")
         print(action)
 
 
@@ -839,6 +855,31 @@ def _main(
         runtime = _build_application_runtime(
             startup_purpose="observation", as_json=args.as_json, readback_id=args.campaign_id
         )
+    elif args.command == "schedules":
+        mutating = args.schedules_command in {"disable", "delete"}
+        if mutating and (
+            len(args.generation_id) != 1
+            or not args.generation_id[0].strip()
+            or len(args.record_version) != 1
+            or args.record_version[0] < 0
+        ):
+            raise CliUsageRejected(
+                "SCHEDULE_VERSION_REQUIRED",
+                "Use one --generation-id and one nonnegative --record-version from schedules show.",
+            )
+        from oh_goon.integrations.hashmarks import HashmarksRuntimeContractError
+
+        try:
+            runtime = _build_application_runtime(
+                startup_purpose="workflow" if mutating else "observation",
+                as_json=args.as_json,
+                schedule_action=None if mutating else args.schedules_command,
+            )
+        except HashmarksRuntimeContractError as exc:
+            raise CliUsageRejected(
+                "SCHEDULE_RUNTIME_UNAVAILABLE",
+                "Check the selected runtime with oh-goon doctor before changing a Schedule.",
+            ) from exc
     elif args.command == "runs":
         runtime = _build_application_runtime(
             startup_purpose=(

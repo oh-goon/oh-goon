@@ -189,6 +189,37 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
 def add_plan_commands[_Parser: argparse.ArgumentParser](
     subparsers: argparse._SubParsersAction[_Parser],
 ) -> None:
+    schedules = subparsers.add_parser(
+        "schedules", help="Inspect or stop future occurrences of saved Schedules"
+    )
+    actions = schedules.add_subparsers(dest="schedules_command", required=True)
+    for action, description in (
+        ("list", "Read the current Schedule catalog"),
+        ("show", "Read one Schedule and its next expected occurrence"),
+        ("disable", "Pause future triggers without cancelling any child Run"),
+        ("delete", "Remove a definition and preserve occurrence and Run history"),
+    ):
+        command = actions.add_parser(
+            action, help=description, description=description, allow_abbrev=False
+        )
+        if action != "list":
+            command.add_argument("schedule_id")
+        if action in {"disable", "delete"}:
+            command.add_argument(
+                "--generation-id",
+                required=True,
+                action="append",
+                help="Exact generation from schedules show",
+            )
+            command.add_argument(
+                "--record-version",
+                required=True,
+                type=int,
+                action="append",
+                help="Exact record version from schedules show",
+            )
+        command.add_argument("--json", action="store_true", dest="as_json")
+
     plan = subparsers.add_parser(
         "plan", help="Compare authored sources or explicitly schedule work"
     )

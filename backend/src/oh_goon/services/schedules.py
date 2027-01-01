@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from oh_goon.core.errors import (
     InvalidRequest,
@@ -13,6 +14,7 @@ from oh_goon.core.errors import (
     ScheduleNotFound,
     StateConflict,
 )
+from oh_goon.core.models.goon_plan_source import SharedPlanSource
 from oh_goon.core.models.schedule import (
     ScheduleCatalog,
     ScheduleCreate,
@@ -27,8 +29,11 @@ from oh_goon.core.models.schedule_execution import FailedScheduleRun, ScheduleRu
 from oh_goon.core.models.writable_schedule import WritableScheduleTask, writable_schedule_run_id
 from oh_goon.core.product_identity import new_schedule_run_id
 from oh_goon.core.vocabulary import (
+    CommandSafety,
+    ScheduleExecutionStatus,
     ScheduleOccurrenceFilter,
     ScheduleRepositoryRunStatus,
+    ScheduleState,
 )
 from oh_goon.runtime.database import LocalDatabase
 from oh_goon.runtime.schedule_definitions import ScheduleDefinitionStore
@@ -39,6 +44,10 @@ from oh_goon.services.schedule_execution import ScheduleExecutionEngine
 from oh_goon.services.schedule_task_documents import ApprovedTaskDocumentError
 from oh_goon.services.schedule_timing import schedule_timing_decision
 from oh_goon.services.schedule_writable_rounds import WritableScheduleRounds
+
+if TYPE_CHECKING:
+    from oh_goon.services.fleet_plans import FleetPlanService
+    from oh_goon.services.shared_plans import SharedPlanService
 
 
 class ScheduleService:
@@ -65,6 +74,78 @@ class ScheduleService:
         with self._database.transaction() as c:
             statuses = [self._status_in(c, d) for d in self._definitions.definitions_in(c)]
         return ScheduleCatalog(schedules=tuple(statuses))
+
+    def status(self, schedule_id: str) -> ScheduleStatus:
+        with self._database.transaction() as c:
+            return self._status_in(c, self._definitions.get_in(c, schedule_id))
+
+    def stop_future(
+        self,
+        schedule_id: str,
+        *,
+        expected_generation_id: str,
+        expected_record_version: int,
+        delete: bool,
+        plans: FleetPlanService,
+        shared_plan: SharedPlanService,
+    ) -> ScheduleDefinition | None:
+        """Stop automatic triggers without altering admitted Runs or their history."""
+        cut = self._runtime_safety.admit_effect_cut()
+        status = self.status(schedule_id)
+        current = status.definition
+        if (current.generation_id, current.record_version) != (
+            expected_generation_id,
+            expected_record_version,
+        ):
+            raise ScheduleDefinitionStale("Refresh the Schedule before changing it")
+        if any(run.schedule_id == schedule_id for run in cut.active_schedules):
+            raise ScheduleExecutionActive("An occurrence is still active")
+        latest = status.latest_occurrence
+        if latest and (
+            latest.status
+            in {ScheduleExecutionStatus.CANCELLED, ScheduleExecutionStatus.ATTENTION_REQUIRED}
+            or latest.cancelled
+            or latest.attention_count
+            or latest.attention_required
+        ):
+            raise ScheduleExecutionStale("Inspect the cancelled or unresolved occurrence")
+        self._runtime_safety.require_repository_effects_allowed(
+            cut, safety=CommandSafety.ENVIRONMENT_MUTATION, repository_ids=current.repository_ids
+        )
+        source = current.target.source
+        if isinstance(source, SharedPlanSource):
+            shared_plan.read(source.plan_key, expected_revision=source.sha256)
+        plans.repository_instance_ids_for_target(
+            current.target,
+            repository_ids=set(current.repository_ids),
+            expected_repository_instance_ids=current.repository_instance_ids,
+        )
+        # The definition version alone cannot detect an intervening occurrence.
+        if delete:
+            self._definitions.delete(
+                schedule_id,
+                ScheduleDeleteRequest(
+                    generation_id=expected_generation_id, record_version=expected_record_version
+                ),
+                expected_durable_revision=cut.durable_revision,
+            )
+            return None
+        if current.state is not ScheduleState.ACTIVE:
+            raise StateConflict("Only active Schedules can be paused")
+        return self._definitions.replace(
+            schedule_id,
+            ScheduleReplace(
+                generation_id=expected_generation_id,
+                record_version=expected_record_version,
+                name=current.name,
+                target=current.target,
+                repository_ids=current.repository_ids,
+                repository_instance_ids=current.repository_instance_ids,
+                interval_minutes=current.interval_minutes,
+                state=ScheduleState.PAUSED,
+            ),
+            expected_durable_revision=cut.durable_revision,
+        )
 
     def definition(self, schedule_id: str) -> ScheduleDefinition:
         return self._definitions.get(schedule_id)

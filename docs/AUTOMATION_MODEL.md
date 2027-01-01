@@ -102,6 +102,37 @@ this public process/CLI/API path with the existing training project and retained
 Run evidence. Its real wall-clock witness is distinct from bounded owner-clock
 tests and from an explicitly requested manual occurrence.
 
+### Inspect and stop future occurrences
+
+Use the same state directory as the running application. Both read commands
+report the saved Plan revision, repository scope, generation, record version,
+interval, state and next occurrence from the Schedule service. A null
+`next_run_at` means the service has no next time to report.
+
+```sh
+oh-goon schedules list --json
+oh-goon schedules show nightly-security --json
+oh-goon schedules disable nightly-security --generation-id "$GENERATION_ID" --record-version "$RECORD_VERSION" --json
+```
+
+Set `GENERATION_ID` and `RECORD_VERSION` from the exact Schedule you reviewed.
+`disable` pauses future triggers and advances the record version. To remove
+the definition, refresh both values with `show` first.
+
+```sh
+oh-goon schedules delete nightly-security --generation-id "$GENERATION_ID" --record-version "$RECORD_VERSION" --json
+```
+
+Both actions preserve occurrence and Run history. An active, cancelled or
+unresolved occurrence blocks the change. To request cancellation of a live
+child, use `oh-goon runs cancel RUN_ID` separately and verify cleanup with
+`oh-goon runs show RUN_ID`.
+
+Success returns exit code 0 and `--json` uses `oh-goon.schedules/v1`.
+Invalid arguments, stale versions, changed repository instances and other
+refusals return exit code 2 with `code` and `safe_next_action`. Inspect the
+current definition and original evidence before retrying.
+
 ### Recurring native reviews
 
 With a managed Pi/Bubblewrap profile, seed one successful, read-only review on a
