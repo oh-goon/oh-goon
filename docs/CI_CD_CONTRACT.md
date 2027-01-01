@@ -633,6 +633,40 @@ empirical cohort, not a prerequisite for safe functional cutover. Report cold/wa
 setup, failures, cancellation and fallback separately using existing timestamps
 and receipts.
 
+### Observed PR latency, 27 December 2026 to 1 January 2027
+
+The [#330 observation](https://github.com/oh-goon/oh-goon/issues/330)
+uses 30 successful first-attempt Actions runs on 30 heads across 29 PRs.
+The 28 selected plans took **442 seconds at p50 and 1,369 seconds at p95**
+from workflow creation through gate completion. Both targets were missed.
+Only three finished within 300 seconds. Two broader routes took 187 and
+2,577 seconds and are excluded from the selected distribution.
+
+| Selected path, 28 runs | p50 seconds | p95 seconds |
+| --- | ---: | ---: |
+| Creation to first job start | 7 | 15 |
+| Gaps between dependent jobs | 20 | 32 |
+| Admission setup | 12 | 24 |
+| Candidate admission and selection step | 96 | 380 |
+| Last-finishing parallel job setup | 27 | 40 |
+| Execution step in that job | 155 | 574 |
+| Admission and parallel job teardown | 10 | 13 |
+| Proof aggregation job | 19 | 26 |
+| Independent merge gate job | 84 | 473 |
+
+Use the parallel job that finished last to avoid double counting.
+Behavioral finished last 17 times and static 11 times. The intervals add
+up within each run. Percentiles use nearest ranks and cannot be summed.
+Dispatch and handoff gaps include scheduling overhead. They do not measure
+runner contention directly.
+
+The 28 behavioral jobs reported 21,229 fresh pytest passes, 23 jobs with
+four effective workers and five with one. All reported a setup-uv cache
+hit. A cold comparison remains unavailable. Two PRs overlapped native work
+in the [failed scheduled run](https://github.com/oh-goon/oh-goon/actions/runs/52084759513).
+The timestamps establish overlap only. Compare like scopes, cache states
+and timeout recovery before tuning. Preserve the existing coverage and gates.
+
 ## Use Oh-Goon in another repository's CI
 
 The [Python CI walkthrough](../examples/python-ci/README.md) supplies a small
