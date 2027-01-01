@@ -103,8 +103,11 @@ sanitize_stream() {
     done
     boundary=$((${#buffer} - overlap))
     (( boundary < 0 )) && boundary=0
-    suffix="${buffer##*$'\n'}"
-    (( ${#buffer} - ${#suffix} > boundary )) && boundary=$((${#buffer} - ${#suffix}))
+    # Searching every suffix for an absent newline is expensive on long lines.
+    if [[ "$buffer" == *$'\n'* ]]; then
+      suffix="${buffer##*$'\n'}"
+      (( ${#buffer} - ${#suffix} > boundary )) && boundary=$((${#buffer} - ${#suffix}))
+    fi
     if (( rc != 0 )); then boundary=${#buffer}; fi
     printf '%s' "${buffer:0:boundary}"
     pending="${buffer:boundary}"
