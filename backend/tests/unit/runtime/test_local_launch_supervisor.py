@@ -220,6 +220,61 @@ def test_all_services_share_one_absolute_startup_budget() -> None:
     assert owner.events[-1][0] == "launch_failed"
 
 
+def test_contributor_registration_and_final_probe_share_deadline_and_teardown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import oh_goon.runtime.local_launch_supervisor as supervisor
+
+    clock = 100.0
+    plan = contributor_dev_plan(tmp_path)
+    database = tmp_path / "state" / "oh-goon.db"
+    store = LocalLaunchEventStore.from_database(database)
+    started = []
+    stopped = []
+
+    def spawn(*, service, owner, **kwargs):
+        nonlocal clock
+        clock += plan.startup_timeout_seconds / 2 - 0.1
+        process = _FakeProcess([None])
+        process.pid = os.getpid()
+        started.append(process)
+        owner.spawned(service.service, service.generation, process.pid)
+        if service.service == "backend":
+            owner.startup_complete(service.service, service.generation)
+        return process
+
+    def probe(service):
+        nonlocal clock
+        # Both endpoints reply successfully, but the last response is too late.
+        clock += 0.15
+        return True, f"HTTP {service.readiness_status}"
+
+    monkeypatch.setattr(supervisor, "_spawn_registered_service", spawn)
+    monkeypatch.setattr(
+        supervisor,
+        "stop_process_group",
+        lambda pgid, processes: stopped.append((pgid, processes)),
+    )
+    with pytest.raises(supervisor.LocalLaunchStartupError) as raised:
+        supervisor.start_contributor_launch(
+            root=tmp_path,
+            env={"OH_GOON_DB": str(database)},
+            plan=plan,
+            token="fixture",
+            now=lambda: clock,
+            probe=probe,
+        )
+
+    evidence = raised.value.evidence
+    assert evidence.code == "readiness_timeout"
+    assert evidence.launch_id is not None
+    assert store.manifest(evidence.launch_id).lifecycle.state.value == "failed"
+    events = store.events(evidence.launch_id)
+    assert [e.service for e in events if e.event.value == "service.ready"] == ["backend"]
+    assert len(started) == 2
+    assert stopped == [(started[0].pid, tuple(started))]
+
+
 def test_ready_publishes_only_after_every_required_service_is_ready() -> None:
     from oh_goon.runtime.local_launch_supervisor import wait_for_services_ready
 
@@ -336,6 +391,28 @@ def test_spawn_bridge_ack_is_required_before_runtime_observation(monkeypatch) ->
         deadline=1.0,
         now=lambda: 0.0,
     )
+
+
+def test_registration_at_deadline_reports_timeout_even_with_a_pending_ack() -> None:
+    import oh_goon.runtime.local_launch_supervisor as supervisor
+
+    owner = _FakeOwner()
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, b"1")
+    os.close(write_fd)
+    clock = iter((0.99, 1.01))
+    with pytest.raises(supervisor.LocalLaunchStartupError) as raised:
+        supervisor._await_spawn_registration(
+            owner=owner,
+            service=_two_service_plan().services[1],
+            process=_FakeProcess([None]),
+            read_fd=read_fd,
+            deadline=1.0,
+            now=lambda: next(clock, 1.01),
+        )
+    assert raised.value.evidence.code == "spawn_registration_timeout"
+    assert raised.value.evidence.service == "frontend"
+    assert [event[0] for event in owner.events] == ["launch_failed"]
 
 
 def test_spawn_bridge_close_fails_before_readiness() -> None:
