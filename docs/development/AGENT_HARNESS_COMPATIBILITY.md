@@ -43,6 +43,42 @@ The [process fixtures](../../backend/tests/dependency_complete/test_fleet_plan_n
 exercise peer survival and retry. Installed harness versions, authenticated
 external traffic and other execution modes require their own qualification.
 
+## Native account trials
+
+**Opt in per account and environment.** For [#335](https://github.com/oh-goon/oh-goon/issues/335),
+live authentication and refresh remain **NOT_RUN / UNQUALIFIED**. Keep
+[offline warmup](../../backend/tests/unit/entrypoints/test_cli_native_warmup.py)
+and synthetic transport checks available without sign-in. An installed
+executable, a successful loopback turn or a public free model cannot establish
+access on a personal or managed account.
+
+Run a live trial only on explicit request for the selected host, harness,
+account tier, disclosure and cost. Leave login, refresh and session storage
+to the native client. Do not inspect or export its credential store. Use a
+synthetic task and retain only the approved tier, platform, client version,
+mode, sanitized event kinds, terminal outcome and independent check result.
+Exclude identities, raw payloads and private paths. Record absent refresh
+events as unobserved, refusals as refusals and untested tiers separately.
+Keep this trial outside bootstrap and merge checks.
+
+## Pi steering decision
+
+**Deferred** for [#360](https://github.com/oh-goon/oh-goon/issues/360).
+The managed Pi Step owns one turn. A queued prompt acknowledges delivery
+only. Saving or reopening a session grants no live command route. The
+[control projection](../../backend/src/oh_goon/core/projections/agent_controls.py)
+leaves steering and user follow-up unsupported. Use a fresh admission with
+explicit context for a changed task, or request cancellation through the
+original Run owner. Ordinary session work can continue.
+
+Reconsider only for a task that needs intervention during an active turn.
+Before enabling it, use the existing Step child and installed Pi RPC to
+correlate requests, acknowledgements and terminal events. Exercise reordered,
+partial, malformed, oversized and split Unicode input, backpressure, crashes
+and late effects after cancellation. Require original cleanup and independent
+verification. These live steering cases remain **NOT_RUN**. No second
+controller, replay queue or daemon is planned.
+
 ## Codex service 0.172.0 on Linux
 
 **Retain** the exact executable version check, connected-peer verification,
