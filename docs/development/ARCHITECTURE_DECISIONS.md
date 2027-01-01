@@ -5,6 +5,39 @@ phase-by-phase records remain in prior checkpoints or Git history. Executable
 architecture checks enforce current ownership contracts; an older check does
 not redefine a decision merely because it still passes.
 
+## Training after terminal loss
+
+**Decision for [#333](https://github.com/oh-goon/oh-goon/issues/333)**
+
+Keep attended training as the supported workflow. Defer a guarantee that
+training survives loss of its submitting client. Training launches ordinary
+Plan work. A second launcher or automatic retry could repeat a fit and
+publish competing outputs while ownership of the first attempt is unknown.
+
+The [waited CLI](../../backend/src/oh_goon/cli_runtime_plans.py) uses the
+original Fleet lifecycle. SIGINT and SIGTERM request interruption and
+termination respectively. Inspect the same Run after restart and confirm
+settlement and child cleanup before using its outputs. An unconfirmed exit
+or ambiguous effect requires reconciliation. Never infer success from a
+disconnected terminal or an output file alone.
+
+The existing [detach command](../../backend/src/oh_goon/cli_run_detach.py)
+can submit the same CLI to a systemd user unit with `Restart=no`. Missing
+support or service refusal gives no foreground fallback. Service acceptance
+precedes Run admission. If submission times out, check the named unit and
+original Run before retrying. [Observation](EXECUTION_SUPERVISOR.md#detached-runs-and-native-observation)
+can reopen evidence without starting another worker or transferring control.
+
+The [training tests](../../backend/tests/integration/services/test_training_cli_lifecycle.py)
+cover the attached lifecycle. The [detach tests](../../backend/tests/unit/entrypoints/test_cli_run_detach.py)
+cover submission and refusal. Supervised training after client loss remains
+**NOT_RUN**. Revisit only with a real user manager and a long synthetic fit.
+Disconnect the submitter, reopen from a fresh client twice and verify a single
+admission, worker and publication with matching retained output identity.
+Exercise cancellation and timeout separately, proving descendant cleanup,
+lease release and terminal readback under the original owner. Leave hosts
+without that supervision unqualified.
+
 ## Fail-before-work and certification authority
 
 ### The valid path is the simplest path
