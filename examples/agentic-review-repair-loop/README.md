@@ -4,55 +4,108 @@ Classification: runnable-with-prerequisites
 
 Run four ordered pinned agentsCookbook reviews, adjudication, proposal, scoped native apply, regressions and final verification. Repository evidence is disclosed to the configured model; admitted repair can write only the explicitly selected roots.
 
-**Prerequisites:** an initialized Oh-Goon installation, registered workload repository, explicit approved repository root, configured provider/model profile and captured Skills. The project must supply executable regression and verification scripts. Keep the workflow outside that workload source. A native campaign additionally needs an installed supported agent and qualified compatible profile. External/native availability is not established by this example.
+You need an initialized Oh-Goon installation, a registered workload with
+executable checks, an approved repository root and a compatible provider
+profile. Native campaigns also need the selected supported CLI. The example
+does not establish live provider access.
 
-Initialize a new workflow using the shipped Plan:
+## Native review and correction
+
+Start outside the registered workload. In this example the approved root is
+`/approved/repositories` and the workload is `/approved/repositories/my-project`.
+Substitute your actual paths throughout. If using a nondefault catalog, set
+`OH_GOON_PROVIDERS_FILE` to its absolute path for setup and this walkthrough.
+Select a [native profile](../../docs/AGENT_PROVIDERS.md#opencode-and-pi-campaign-defaults)
+with `--make-default` **before** creating the draft, or edit the generated
+selection below. Keep sign-in and refresh in the selected native CLI.
 
 ```sh
 oh-goon init --template agents/agentic-review-repair-loop --kind plan --output ./workflow --draft \
-  --repository /absolute/path/to/registered-repository
+  --repository /approved/repositories/my-project
 ```
 
-For a new draft, [configure an OpenCode or Pi review profile](../../docs/AGENT_PROVIDERS.md#opencode-and-pi-campaign-defaults)
-with `--make-default` to start with that harness and profile. Sign in through
-the selected CLI. Use `agent.native_model` for an explicit per-workflow choice.
-The initializer writes the Skill registry, local phase Skills and an
-unlocked workflow. Choose the [native selection](run.yml) or one explicit
-managed model profile, then set the check paths and write roots. Keep
-credentials in their original owner. The [registry](.goonskills.yml)
-selects the cookbook and `goon.lock` pins the captured commit.
+Open `./workflow/run.yml`. The initializer writes the [shipped Plan](../../templates/plans/agents/agentic-review-repair-loop/plan.yml)
+selection, Skill registry and local phase Skills, leaving the draft unlocked.
+It reads the saved native default once. For example, a default restricted to Pi
+named `pi-review` produces `implementation: pi` and `profile: pi-review`.
+With no saved default, the draft selects OpenCode and `isolated-managed`.
+Changing the default later leaves the draft unchanged.
 
-| Caller selection | Required choice and path base |
+Check or edit these two fields **inside the existing** `agent` mapping.
+The [checked-in sample](run.yml) selects `implementation: opencode` and
+`profile: opencode-managed`. That profile must exist in the selected catalog.
+If you configured the native `local-review` example instead, keep `opencode`
+and set `profile: local-review`. For a supported Codex installation, configure
+the [Codex service profile](../../docs/AGENT_PROVIDERS.md#native-service-adapter-design)
+with the approved workspace root. Set `implementation: codex` and
+`profile: native-service` for that example. Keep the public installation
+separate from native state and retain service preflight and tool restrictions.
+
+Complete the other fields in the same file.
+
+| Field | Example and checks |
 | --- | --- |
-| `target.repository` | The registered workload directory. Relative paths resolve from `run.yml`'s parent; prefer an explicit absolute path for this separate workflow. |
-| `inputs.repo` + `agent.repository_root` | `local:my-project` means `my-project` beneath the absolute approved repository root; it must select the same directory as `target.repository`. It is a source path, not an internal repository ID. |
-| `inputs.regression_command`, `inputs.verification_command` | Required executable script paths relative to the workload repository, not the workflow. The existing check Goons invoke each script directly, without appending arguments. |
-| Agent selection | Choose `agent.implementation` and `agent.profile` for a native harness or `agent.model_profile` for a direct provider. Both use the same Plan and Goons. |
-| `agent.acceptance`, `agent.skill_root` | Required acceptance and workflow-contained Skill root. Keep acceptance out of `inputs`; `skill_root: .` keeps the registry and local phase Skills together. |
-| `repair` | Required explicit review-pass, write-root and timeout choices for this invocation. Write roots are relative to the workload repository. The values in the example are selections, not defaults imposed on other projects. |
+| `target.repository` | Keep the generated path to `/approved/repositories/my-project`. Relative paths resolve from the directory containing `run.yml`. |
+| `inputs.repo`, `agent.repository_root` | `local:my-project` under `/approved/repositories` must select that same workload. |
+| `inputs.regression_command`, `inputs.verification_command` | Use `scripts/regression` and `scripts/verify`. Both files must be executable under `/approved/repositories/my-project`. The check Goons call them directly without arguments. Keep them outside the write roots. |
+| `agent.acceptance`, `agent.skill_root` | Keep `agentic-review` and `.` for this example. The Skill root holds the registry and local phase Skills. |
+| `repair` | Check the review and timeout budgets. Add `write_roots` relative to the workload, such as `[src, tests]` if both exist and are approved. |
 
-The Plan/Goon declares input types and defaults. Inspection reports the default
-designation and declaring owners for optional `goal`, `adjudication_skill` and
-`repair_skill` inputs; override them through
-`inputs` only when needed. Keep ordinary omitted defaults in their declaring
-Goon rather than copying another schema into `run.yml`.
+Inspection shows which Goon supplies each default. Override optional
+`goal`, `adjudication_skill` or `repair_skill` in `inputs` only when needed.
+
+Inspect the completed selection locally. Stop if the target, disclosure
+recipient or allowed write roots differ from what you approved.
 
 ```sh
 oh-goon workflow inspect ./workflow/run.yml --json
-oh-goon workflow prepare ./workflow/run.yml
-oh-goon workflow validate ./workflow/run.yml
-oh-goon run ./workflow/run.yml --authorize-repair
 ```
 
-Preparation explicitly acquires the selected remote Skills and writes the lock.
-On a fresh cache, do that before validation. Inspection and validation are
-read-only; neither executes the regression scripts or contacts a model.
+Preparation can acquire the remote Skills named by the [registry](.goonskills.yml)
+and writes `./workflow/goon.lock` with the selected commit. Validate after
+preparation. Inspection and validation as shown do not run the checks or send
+a model request. Repeat preparation and validation after changing the Plan,
+agent, profile, inputs, write roots or Skills. Use `--refresh skills` on
+`workflow prepare` only when intentionally refreshing the pinned Skill selection.
+
+```sh
+oh-goon workflow prepare ./workflow/run.yml
+oh-goon workflow validate ./workflow/run.yml
+```
+
+Run only after approving disclosure of task, Skill and repository evidence to
+the selected model and the possible charge. Review and proposal are read-only.
+The native apply Step can publish proposed edits inside `repair.write_roots`.
+Every effectful repair invocation needs fresh `--authorize-repair`, including
+after interruption. The workflow and lock never supply that consent.
+
+```sh
+oh-goon run ./workflow/run.yml --authorize-repair --json
+```
+
+Save the returned `repair_id` (campaign ID) and any `admitted_run_ids` outside
+the workload. Replace the placeholder below with the campaign ID or any linked
+Run ID to read the original Journal after restart.
+
+```sh
+oh-goon runs campaign CAMPAIGN_OR_RUN_ID --json
+```
+
+Check `result`, `controller_result` and `runs`. If initial admission was refused
+after intent was recorded, use the campaign ID even when `runs` is empty.
+If preparation stopped before intent was committed, there is no retained
+campaign. A successful child verification without a committed controller
+decision is still incomplete. Readback starts no work and grants no writes.
+Use `oh-goon runs handoff RUN_ID --json`, `oh-goon runs steps RUN_ID` and
+`oh-goon runs tape RUN_ID` for details of an admitted Run.
 
 The [shipped Composite](../../templates/goons/agents/agentic-review-repair-loop/goon.yml) owns phase order. Every review pass runs all four reviews over one captured candidate. Incomplete execution/evidence stops the phase. Findings lead to adjudication, proposal, native scoped apply and regressions; the next pass restarts at the first reviewer. Five passes allow at most four repairs. Completion requires fresh accepted CLEAN records from all reviewers with exact scope accounting and successful final verification on that same candidate.
 
-The `--authorize-repair` action grants fresh consent for this invocation; it is required on each effectful run and is never stored in `run.yml`. A checked-in selection grants no fresh write consent. Interrupted/expired runs do not silently resume writes. Lock/source/provider/Skill changes need explicit refreshed authority. Native checks own their result; a model’s test claim is not regression proof.
+Each phase uses FleetRun admission, the claimed Run worker and the existing
+Step and harness. Native checks own the regression verdict. A model's test
+claim cannot establish it. These outcomes do not grant APP certification.
 
-Read the returned Run IDs with `oh-goon runs handoff RUN_ID --json`, `oh-goon runs steps RUN_ID` and `oh-goon runs tape RUN_ID`. Earlier findings, failures and candidate identities remain in their original Runs. Every phase uses the same FleetRun admission, claimed Run worker and existing Step/harness path; a campaign or native session is not another execution owner. These outcomes do not grant APP certification.
+## Customize the reviewer roster
 
 To choose a different reviewer roster, initialize a fresh workflow with explicit ordered authoring choices:
 
@@ -68,7 +121,7 @@ Edit the ordinary imports to replace, append or reorder reviews. Duplicate/missi
 
 ## Direct OpenAI API campaign
 
-Use the same `run.yml` above with the shipped
+For a direct provider, edit `./workflow/run.yml` with the shipped
 `agents/agentic-review-repair-loop` Plan and
 `agent.model_profile: openai-sol-low`. Add this profile to a private copy of the
 [provider catalog example](../agent-providers/providers.toml), which already defines
@@ -93,14 +146,7 @@ Prepare a new lock for each changed selection. Start a new Run when changing
 providers or implementations. A previous native session grants no access to
 the new execution.
 
-## Native review and correction
-
-Use the same [run.yml](run.yml) and the [shipped Plan](../../templates/plans/agents/agentic-review-repair-loop/plan.yml).
-Keep the registered target and approved repository root aligned. Select an
-installed read-only harness profile in the [provider catalog](../../docs/AGENT_PROVIDERS.md).
-The resolver binds each role to the chosen implementation and disclosure
-recipient before capture. The native batch apply Step alone can publish
-the proposed changes inside the admitted roots.
+## Check a bounded repair
 
 For a bounded dogfood pass, start with a disposable repository and a small
 observable defect. Keep the regression and verification scripts outside
@@ -111,19 +157,11 @@ A valid correction has a fresh candidate, a passing regression, a complete
 clean review and successful verification. An incomplete phase stays visible.
 Correct its owning machinery before authorizing more work.
 
-Choose a complete supported public Codex installation outside private native state. Configure it through the [native service profile](../../docs/AGENT_PROVIDERS.md#native-service-adapter-design); do not copy or read personal auth/config stores. Native preflight and per-thread tool restrictions remain mandatory under that owner. Use the inspect/prepare/validate/run commands above with `./native-workflow/run.yml` as the single selection, including fresh `--authorize-repair` on execution.
-
 Set `inputs.goal` to the task’s actual scope and phase contract: reviews apply only the selected Skill and report proven in-class findings; adjudication accounts for those findings; proposal supplies scoped repair data with behavioral regressions. The read-only phases never apply edits.
 
-Keep the workflow and report outside the source checkout. The invocation's JSON
-result includes the controller stop reason and structured campaign view.
-`oh-goon runs campaign CAMPAIGN_OR_RUN_ID --json` reopens the committed intent,
-linked Runs and controller decisions from the original Journal after restart.
-The campaign ID also works when initial admission was refused and no Run exists.
 The browser's campaign route uses the same durable read owner through
-`GET /api/fleet/runs/campaigns/{campaign_id}`. Successful child verification without
-a committed controller decision remains incomplete. Readback never resumes work
-or authorizes PR publication.
+`GET /api/fleet/runs/campaigns/{campaign_id}`. Readback does not authorize PR
+publication.
 
 For a controlled Hashmarks workload, start from a disposable public-source
 export with an independent Git database. Exclude native project configuration
