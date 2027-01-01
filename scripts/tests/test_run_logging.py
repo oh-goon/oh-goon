@@ -452,13 +452,9 @@ def test_newline_free_output_preserves_boundaries_and_path_redaction(
         (tools / "sh").symlink_to(shell)
         (tools / "bash").symlink_to(bash)
         env["PATH"] = str(tools)
-    payload = (
-        b"x" * 8190
-        + os.fsencode(ROOT)
-        + b"/file /tmp/tmp."
-        + b"A" * 65536
-        + b"/next\nlast-output\n"
-    )
+    # A complete line followed by several newline-free chunks and a partial EOF.
+    tail = b"/next\nOH-GOON RUN RESULT: PASS (exit 0)\n" + b"z" * 16384 + b"last-output"
+    payload = b"x" * 8190 + os.fsencode(ROOT) + b"/file /tmp/tmp." + b"A" * 65536 + tail
     child = (
         "import os; data=" + repr(payload) + "; os.write(1,data); raise SystemExit(7)"
     )
@@ -472,13 +468,16 @@ def test_newline_free_output_preserves_boundaries_and_path_redaction(
     assert result.returncode == 7
     assert os.fsencode(ROOT) not in result.stdout
     assert b"A" * 64 not in result.stdout
-    assert b"<repo>/file <tmp>/next\nlast-output\n" in result.stdout
-    assert b"OH-GOON RUN RESULT: FAIL (exit 7)" in result.stdout
+    expected = b"x" * 8190 + b"<repo>/file <tmp>" + tail
+    assert result.stdout.count(expected) == 1
+    assert result.stdout.rindex(
+        b"OH-GOON RUN RESULT: FAIL (exit 7)"
+    ) > result.stdout.index(b"last-output")
     if prepared:
-        assert (
-            b"<repo>/file <tmp>/next\nlast-output\n"
-            in (tmp_path / "logs/test/latest.log").read_bytes()
-        )
+        assert expected in (tmp_path / "logs/test/latest.log").read_bytes()
+    else:
+        assert b"Continuing without persistent command logging" in result.stderr
+        assert not (tmp_path / "logs").exists()
 
 
 def test_replaced_log_directory_cannot_redirect_active_writes(tmp_path: Path) -> None:
@@ -867,6 +866,18 @@ def test_logged_runner_bounds_completed_run_logs(tmp_path: Path) -> None:
     assert (log_dir / "latest.log").read_text(encoding="utf-8").find("new-run") >= 0
 
 
+def _wait_for_pid(path: Path, *, timeout: float) -> int:
+    # Creation precedes the buffered write. Signal only after a complete PID line.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            line = path.read_text(encoding="ascii")
+            if line.endswith("\n"):
+                return int(line)
+        time.sleep(0.01)
+    pytest.fail(f"missing complete PID in {path.name}")
+
+
 @pytest.mark.process
 def test_logged_runner_sigint_exits_130_and_leaves_no_owned_child(
     tmp_path: Path,
@@ -878,7 +889,7 @@ def test_logged_runner_sigint_exits_130_and_leaves_no_owned_child(
     child_pid_file = tmp_path / "child.pid"
     child = (
         "import os,time; "
-        f"open({str(child_pid_file)!r},'w').write(str(os.getpid())); "
+        f"open({str(child_pid_file)!r},'w').write(str(os.getpid()) + '\\n'); "
         "time.sleep(30)"
     )
     process = subprocess.Popen(
@@ -890,13 +901,8 @@ def test_logged_runner_sigint_exits_130_and_leaves_no_owned_child(
         text=True,
         start_new_session=True,
     )
-    deadline = time.monotonic() + 3
-    while not child_pid_file.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert child_pid_file.exists()
-    child_pid = int(child_pid_file.read_text())
-
     try:
+        child_pid = _wait_for_pid(child_pid_file, timeout=3)
         os.killpg(process.pid, signal.SIGINT)
         assert process.wait(timeout=5) == 130
         deadline = time.monotonic() + 2
@@ -929,7 +935,7 @@ def test_logged_runner_ctrl_c_reaps_nested_workflow_process_group(
     nested = (
         "import subprocess,sys,time; "
         f"p=subprocess.Popen([sys.executable,'-c','import signal,time; signal.signal(signal.SIGINT, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)']); "
-        f"open({str(grandchild_pid_file)!r},'w').write(str(p.pid)); time.sleep(30)"
+        f"open({str(grandchild_pid_file)!r},'w').write(str(p.pid) + '\\n'); time.sleep(30)"
     )
     workflow_probe = (
         "import sys; from oh_goon import workflow; "
@@ -945,13 +951,8 @@ def test_logged_runner_ctrl_c_reaps_nested_workflow_process_group(
         text=True,
         start_new_session=True,
     )
-    deadline = time.monotonic() + 4
-    while not grandchild_pid_file.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert grandchild_pid_file.exists()
-    grandchild_pid = int(grandchild_pid_file.read_text())
-
     try:
+        grandchild_pid = _wait_for_pid(grandchild_pid_file, timeout=4)
         os.killpg(process.pid, signal.SIGINT)
         assert process.wait(timeout=6) == 130
         deadline = time.monotonic() + 2
@@ -1014,7 +1015,7 @@ def test_logged_runner_ctrl_c_kills_direct_child_that_ignores_int_and_term(
         "import os,signal,time; "
         "signal.signal(signal.SIGINT, signal.SIG_IGN); "
         "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-        f"open({str(child_pid_file)!r},'w').write(str(os.getpid())); "
+        f"open({str(child_pid_file)!r},'w').write(str(os.getpid()) + '\\n'); "
         "time.sleep(30)"
     )
     process = subprocess.Popen(
@@ -1026,13 +1027,8 @@ def test_logged_runner_ctrl_c_kills_direct_child_that_ignores_int_and_term(
         text=True,
         start_new_session=True,
     )
-    deadline = time.monotonic() + 3
-    while not child_pid_file.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert child_pid_file.exists()
-    child_pid = int(child_pid_file.read_text())
-
     try:
+        child_pid = _wait_for_pid(child_pid_file, timeout=3)
         os.killpg(process.pid, signal.SIGINT)
         time.sleep(0.05)
         os.kill(process.pid, signal.SIGINT)
@@ -1080,12 +1076,13 @@ def test_ctrl_c_releases_certification_state_for_immediate_reacquisition(
         text=True,
         start_new_session=True,
     )
-    deadline = time.monotonic() + 4
-    while not ready.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert ready.exists()
-
     try:
+        # A cold certification import can take longer than the cancellation itself.
+        deadline = time.monotonic() + 15
+        while not ready.exists() and time.monotonic() < deadline:
+            assert process.poll() is None, "logger exited before the lease was acquired"
+            time.sleep(0.01)
+        assert ready.exists(), "timed out waiting for lease acquisition"
         os.killpg(process.pid, signal.SIGINT)
         assert process.wait(timeout=6) == 130
         from oh_goon.services.certification_bootstrap import certification_state_lease

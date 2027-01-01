@@ -628,6 +628,20 @@ runs, so replacing the directory cannot redirect its later writes. Completed-log
 retention remains owned by the existing retention policy; active logs stay outside
 that pruning set.
 
+On a mounted volume, check the entire path. Even a private log directory
+can have a group- or world-writable ancestor. The
+[log owner](../backend/src/oh_goon/repository_tooling/run_logging.py) accepts
+ancestors owned by the caller or root and permits shared write access only
+on root-owned sticky ancestors. The base and command directory must always
+be private to the caller. Choose another trusted location if these checks
+fail. Leave shared permissions alone.
+
+If logging warns that it is continuing without persistence, the command
+still runs and its exit status still counts. An older `latest.log` can
+remain in place. Check the current console result before relying on
+`make test-log`. A successful read reports that a log was readable, even
+when the command in it failed.
+
 Both console and persistent streams process bounded chunks, including output
 without newlines. Repository/home/temporary path replacement is privacy-aware
 presentation, not arbitrary credential redaction. Framework headers omit command
