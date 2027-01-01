@@ -75,6 +75,10 @@ class _PlanSourceIdentity(TypedDict, total=False):
 
 
 def run_plan_command(runtime: ApplicationRuntime, args: argparse.Namespace) -> int | None:
+    if args.command == "schedules":
+        from oh_goon.cli_schedules import run_schedules_command
+
+        return run_schedules_command(runtime, args)
     if args.command == "campaign":
         from oh_goon.cli_campaign_plan import run_campaign_plan_command
 

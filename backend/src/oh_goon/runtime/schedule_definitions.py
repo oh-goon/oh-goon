@@ -281,9 +281,18 @@ class ScheduleDefinitionStore:
             )
         return existing
 
-    def replace(self, schedule_id: str, request: ScheduleReplace) -> ScheduleDefinition:
+    def replace(
+        self,
+        schedule_id: str,
+        request: ScheduleReplace,
+        *,
+        expected_durable_revision: int | None = None,
+    ) -> ScheduleDefinition:
+        updated = False
         try:
             with self._database.transaction(write=True) as connection:
+                if expected_durable_revision is not None:
+                    require_durable_revision(connection, expected_durable_revision)
                 current = self.get_in(connection, schedule_id)
                 if request.generation_id != current.generation_id:
                     raise ScheduleDefinitionStale(
@@ -333,8 +342,11 @@ class ScheduleDefinitionStore:
                     raise ScheduleDefinitionStale(
                         f"Schedule definition changed concurrently: {schedule_id}"
                     )
+                updated = True
                 return definition
         except BaseException:
+            if expected_durable_revision is not None and not updated:
+                raise
             existing = self._find(schedule_id)
             if (
                 existing is not None
@@ -345,10 +357,18 @@ class ScheduleDefinitionStore:
                 return existing
             raise
 
-    def delete(self, schedule_id: str, request: ScheduleDeleteRequest) -> None:
+    def delete(
+        self,
+        schedule_id: str,
+        request: ScheduleDeleteRequest,
+        *,
+        expected_durable_revision: int | None = None,
+    ) -> None:
         deleted = False
         try:
             with self._database.transaction(write=True) as connection:
+                if expected_durable_revision is not None:
+                    require_durable_revision(connection, expected_durable_revision)
                 row = connection.execute(
                     "SELECT * FROM schedule_definitions WHERE schedule_id=?", (schedule_id,)
                 ).fetchone()
