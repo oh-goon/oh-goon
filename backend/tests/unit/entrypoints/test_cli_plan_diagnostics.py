@@ -95,7 +95,7 @@ def test_plan_run_completed_attention_required_is_nonzero(monkeypatch, capsys):
         game_tape=SimpleNamespace(
             pi_session=None,
             why_not=None,
-            repositories=(),
+            executions=(),
             summary=GameTapeSummary(
                 repositories=0,
                 passed=0,

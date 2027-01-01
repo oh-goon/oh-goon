@@ -1395,8 +1395,10 @@ def test_validated_native_resource_prefix_is_transported_without_rediscovery(
 
     def validate(
         request: StandardIsolatedProcessRequest,
+        *,
+        hidden: list[tuple[Path, bool]] | None = None,
     ) -> tuple[frozenset[tuple[int, int]], tuple[str, ...]]:
-        identities, prefix = original_validation(request)
+        identities, prefix = original_validation(request, hidden=hidden)
         validated.append(prefix)
         return identities, prefix
 

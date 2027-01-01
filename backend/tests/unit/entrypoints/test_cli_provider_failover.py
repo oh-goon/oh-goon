@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,7 +22,7 @@ _ALTERNATE = "--failover-provider"
 @pytest.fixture
 def workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _, plan, repository, options = agent_review_case(tmp_path)
-    (repository / ".git").mkdir()
+    subprocess.run(["git", "init", "-q", str(repository)], check=True, timeout=10)
     league = tmp_path / "league.yml"
     league.write_text(yaml.safe_dump({"version": 1, "folders": [str(repository)]}))
     monkeypatch.setenv("OH_GOON_LEAGUE_FILE", str(league))
