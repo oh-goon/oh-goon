@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiClientProvider, useApiClient, useMutationBusy } from "@/app/ApiClientProvider";
@@ -25,9 +25,23 @@ const repairRequest: Parameters<ApiClient["repairSharedPlan"]>[0] = {
 const activeRun = runState("admitted-review-phase", FleetRunStatus.RUNNING, [PRIMARY_REPOSITORY], 1, 0);
 const cancelledRun = runState(activeRun.fleet_run_id, FleetRunStatus.CANCELLING, [PRIMARY_REPOSITORY], 1, 0);
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("repair cancellation transport", () => {
+  it("keeps an authorized repair open beyond the ordinary Run admission deadline", async () => {
+    vi.useFakeTimers();
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    const fetchMock = vi.fn((_url: string, _init: RequestInit) => promise);
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(useApiClient, { wrapper: ApiClientProvider });
+    const repair = result.current.repairSharedPlan(repairRequest);
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(fetchMock.mock.calls[0]![1].signal!.aborted).toBe(false);
+    resolve(Response.json(fixtureUnadmittedCampaignResult(repairRequest.fleet_run_id)));
+    await expect(repair).resolves.toMatchObject({ outcome: "saved" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["cancel-first", "repair-first"] as const)("keeps live Run cancellation available and preserves both writes when %s", async (order) => {
     const responses: Array<(response: Response) => void> = [];
     const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { responses.push(resolve); }));
