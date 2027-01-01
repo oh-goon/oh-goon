@@ -65,6 +65,10 @@ Before `make dev`, `oh-goon app start`, or `oh-goon app serve` launches applicat
 
 Normal add/remove writes must not publish `league.yml` and the SQLite admission projection independently. `LocalState` is the only read-modify-write owner; `LeagueFolderStore` exposes only read plus whole-value replacement. Runtime mutation and startup reconciliation hold the exact `league.yml` file lock across their SQLite transaction, so cooperating maintenance/file writers cannot interleave between preference observation, projection preparation, publication, commit or compensation. The projection is prepared first, then `league.yml` is atomically replaced. If the transaction response is ambiguous after publication, `LocalState` rereads the committed SQLite projection while still holding that file lock: the intended projection proves the mutation committed and keeps the new preference, while the previous projection proves rollback and permits restoring the previous preference. An unverified or unexpected projection fails closed instead of promoting disposable SQLite state into `league.yml`. Startup reconciliation uses the same one-way proof: if its SQLite commit response is lost, it returns success only when a fresh projection exactly equals the locked `league.yml` tuple; otherwise the startup error remains visible. Tests must compare committed reads and restart/reload state, not a mutable in-memory shadow.
 
+For low disk space, [inspect usage and retained Run data](TROUBLESHOOTING.md#disk-pressure-and-retained-run-data)
+before considering cleanup. For a failed prelaunch probe, [check the selected
+database and storage](TROUBLESHOOTING.md#check-startup-storage).
+
 ## Reset behavior
 
 For compatible, fully settled state, `make local-state-reset` explicitly deletes only the selected SQLite database and its sidecars. `league.yml` remains; the next `make dev` recreates the operational store and restores the League-folder projection.

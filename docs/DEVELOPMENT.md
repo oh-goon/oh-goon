@@ -198,6 +198,15 @@ are captured once for collection and execution and contribute only a digest to
 the receipt context. Worker count, grouping, timeout and CPU budgets remain
 execution facts; changing those alone preserves a valid deterministic receipt.
 
+For one member in the same suite, a fresh start supersedes the older PASS.
+If that attempt fails or is interrupted, `--resume` must try the member again.
+A late success from an earlier attempt still counts in its own report, but
+only the most recently started attempt can publish a reusable PASS.
+Unrelated members keep their own receipts. During timeout refinement, the
+runner still credits members already completed in that invocation.
+See the [receipt owner](../backend/src/oh_goon/repository_tooling/test_batch_receipts.py)
+and [process regressions](../scripts/tests/test_test_batches_process.py).
+
 The unqualified interpreter also binds native Python import selectors:
 `PYTHONPATH`, `PYTHONHOME`, `PYTHONUSERBASE`, `PYTHONNOUSERSITE` and
 `PYTHONSAFEPATH`. Qualified execution retains its existing cleaned environment
@@ -269,6 +278,13 @@ exercise refusal with a missing controller fixture. The
 [batch tests](../scripts/tests/test_test_batches_process.py) exercise timeout
 refinement and exact resume. WSL2 and Windows-mounted checkouts remain
 unqualified by this Linux check.
+
+For the [local verification audit](https://github.com/oh-goon/oh-goon/issues/331),
+check [source and member reuse](development/REAL_LIFECYCLE_QA.md#source-resume-and-worker-authority-qualification)
+separately from [output and private logs](development/REAL_LIFECYCLE_QA.md#output-and-developer-log-qualification).
+The [performance trials](development/LOCAL_TEST_PERFORMANCE.md) describe their
+tested revisions and hosts. A container daemon creates work outside the
+caller's quota. Measure its workloads separately.
 
 To check a Linux or WSL2 checkout with a systemd user manager, delegated CPU
 control, Node and the prepared backend environment, run the focused probe

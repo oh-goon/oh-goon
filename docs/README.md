@@ -10,6 +10,7 @@ Start with the current operator and developer guides. The linked owners define b
 4. [Safety](SAFETY.md), [Policy](POLICY.md), and [Privacy](PRIVACY.md) — operator boundaries and local data handling.
 5. [Agent Skills](AGENT_SKILLS.md) — captured Skills, bounded local model work, failed-test feedback, and caller-authorized repair/retest loops.
 6. [Agent provider setup](AGENT_PROVIDERS.md#which-setup-do-i-need) — choose a native sign-in, a managed connection or a direct text request.
+7. [Disk pressure and retained Run data](TROUBLESHOOTING.md#disk-pressure-and-retained-run-data) — check usage and understand cleanup refusals.
 
 ## Developer guides
 
@@ -19,6 +20,7 @@ Start with the current operator and developer guides. The linked owners define b
 4. [Fail-before-work](development/FAIL_BEFORE_WORK.md) and [Native tool authority](development/NATIVE_TOOL_AUTHORITY.md) — resolve and validate once, then consume the original native tool contract.
 5. [QA baseline](development/REAL_LIFECYCLE_QA.md#before-implementing-a-backlog-item), [Test quality](development/TEST_QUALITY.md), [Local test performance](development/LOCAL_TEST_PERFORMANCE.md) and [Generated files](development/GENERATED_FILES.md) — distinguish implemented behavior from remaining qualification, choose focused proof using measured test costs, and follow the backend-to-frontend contract generation path.
 6. [Run configuration and inspection](development/TEMPLATE_INPUT_INSPECTION.md), [Template developer journey](../templates/README.md), and [Template input resolution](development/TEMPLATE_INPUT_RESOLUTION_TRANSPORT.md) — select one `run.yml`, inspect it, then validate, lock and run the existing Plan/Goon graph.
+7. [Code tour](development/CODE_TOUR.md#trace-one-browser-run) and [glossary](development/GLOSSARY.md) — follow a browser Run from admission to Game Tape.
 
 ## Execution contracts
 

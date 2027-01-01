@@ -122,22 +122,25 @@ policy; it never authorizes local repository-intelligence replacement.
 
 ## Test this checkout
 
-For ordinary development feedback from a fresh checkout:
+Prepare the repository once with `make init`, then check your change from the root.
 
 ```bash
 make init
-make test
+make check
 ```
 
-`make init` is the idempotent first-checkout and reconciliation boundary. `backend/pyproject.toml` owns dependency intent and committed `backend/uv.lock` is the sole exact Python resolution authority. Native `uv sync --locked` and native `npm ci` materialize the environment and own their own network, cache, retry, installation, and environment semantics. Oh-Goon does not require a separate certification dependency universe or maintain a parallel dependency cache. `make sync` is the explicit authoring boundary allowed to update native lock bytes after intentional dependency-intent changes. `make certify` consumes that already-materialized native authority and then proves only release-critical Oh-Goon semantics; it does not invoke `make init` again.
+`make check` and `make test` select the same focused checks for changes against
+`origin/main`, including untracked source. To compare with another commit, use
+`make check VERIFY_BASE=<commit>` or `make test VERIFY_BASE=<commit>`.
+A pass reports **FOCUSED / NOT_FULLY_VERIFIED**. Check the `unverified` list
+even on a pass. For gaps or a `SELECTION_UNVERIFIED` refusal, inspect the
+reported cause, check the base and rerun. A failure can stop remaining checks.
+See the [focused edit loop](docs/DEVELOPMENT.md#focused-edit-loop)
+for choosing a test while editing and the [runbook](docs/development/APP_TEST_RUN.md#result-semantics)
+for reading the result.
 
-Use the [focused edit loop](docs/DEVELOPMENT.md#focused-edit-loop) for a selected
-test while editing. `make test` aggregates the ordinary backend, integration and
-frontend checks for a stable batch. Independent checks continue after an
-ordinary test failure. Supported Make checks verify their native CPU budget
-before work; browser, quality and release checks retain their separate owners.
-
-On WSL, dependency and test startup is usually much faster when the checkout lives on the native Linux filesystem (for example `~/oh-goon`) instead of a Windows-mounted `/mnt/c/...` path. `make test` prints a non-blocking note when it detects the slower mounted layout; the mounted layout remains supported.
+On WSL, keeping the checkout on the native Linux filesystem (for example
+`~/oh-goon`) can reduce setup and test startup time.
 
 Both `make test` and `make certify` retain streamed output outside source identity under
 `${XDG_STATE_HOME:-~/.local/state}/oh-goon/run-logs/<repository-key>/`; the logging
@@ -405,6 +408,9 @@ tests/integration/ True cross-owner integration behavior
 docs/              Current architecture, operations, and durable rationale
 ```
 
+Follow the [code tour](docs/development/CODE_TOUR.md#trace-one-browser-run)
+to see where **Run CI/CD** executes and how Game Tape displays the result.
+
 Read [AGENTS.md](AGENTS.md) before changing ownership. Backend and frontend add only owner-local instructions in their own `AGENTS.md` files.
 
 ## Validation lanes
@@ -422,13 +428,11 @@ make test-integration
 
 `make architecture` is a small repository-only lane for cross-owner dependency direction, local-only frontend networking, exact template package grammar, production-template safety, Scout's read-only dependency boundary, release identity, and the dependency-intent/resolution ownership boundary. Runtime safety remains proved by behavioral backend and integration tests.
 
-`make check` is a broad development feedback boundary after `make init`. It
-runs backend fast tests, repository-tooling tests, architecture,
-generated-contract freshness, frontend typecheck, and frontend unit tests.
-`make quality-check` and the owner checks above cover the separate lint,
-coverage, and quality surfaces. `make verify` is the broader diagnostic run;
-`make certify` owns APP certification. A development import is not a claim
-that any of these broader checks already passed.
+[Focused feedback](#test-this-checkout) leaves broader checks outstanding.
+`make merge-check` rehearses candidate checks locally. The required hosted
+`merge-gate` independently validates the exact candidate. Use `make verify`
+for whole-app diagnostics, `make certify` for APP certification and
+`make release-check` for the complete portable regression suite.
 
 Browser matrices, containers, scale probes, and installed-wheel journeys remain
 explicit qualification/release work:
@@ -444,7 +448,7 @@ See [Development](docs/DEVELOPMENT.md) and [release reproducibility](docs/develo
 
 ## Dependency and release ownership
 
-Python dependency ownership is explicit. `backend/pyproject.toml` owns intent and committed `backend/uv.lock` owns exact resolution. `make init` delegates frozen consumption/materialization directly to native uv and npm; `make sync` is the operation allowed to create new dependency-resolution history and update native lock bytes. npm separately owns committed `frontend/package-lock.json`. Public-source privacy checks reject private registry or host-absolute identity from the committed lock.
+Python dependency ownership is explicit. `backend/pyproject.toml` owns intent and committed `backend/uv.lock` owns exact resolution. `make init` installs the locked dependencies with `uv sync --locked` and `npm ci`. Use `make sync` to update the locks for intentional dependency changes. npm separately owns committed `frontend/package-lock.json`. Public-source privacy checks reject private registry or host-absolute identity from the committed lock.
 
 Normal startup never authors new dependency history:
 

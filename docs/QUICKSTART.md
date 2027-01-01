@@ -35,26 +35,26 @@ A new operational database is created automatically. If an existing database is 
 
 ### Verify a source checkout
 
-For ordinary development feedback:
+Prepare the checkout and run a focused check from the repository root.
 
 ```bash
-make init   # fresh or existing checkout
-make test
+make init
+make check
 ```
 
-Use `make check` for the repository's fast development check sequence. When you
-explicitly need APP certification, follow the
-[APP runbook](development/APP_TEST_RUN.md) after initialization. Browser setup,
-strict executor preparation, and high-security host qualification are separate
-from starting a normal source checkout.
+`make init` installs the committed dependencies with `uv sync --locked` and
+`npm ci`, then smoke-tests the CLI. Later commands using
+`uv run --offline --frozen --no-sync` use the prepared environment without
+installing or updating packages. Re-run `make init` if setup is incomplete.
+Reserve `make sync` for intentional dependency changes.
 
-`make init` delegates dependency materialization directly to native uv and npm. uv consumes committed
-`backend/uv.lock` with frozen semantics and owns its environment, cache, registry, retry, and installation
-behavior; npm owns `package-lock.json`, `node_modules`, cache, and install behavior. Oh-Goon does not
-require a separate acquisition phase, does not maintain a second dependency cache, and does not infer
-dependency availability from cache or registry failures. There is no separate developer acquisition/setup command.
-Certification consumes the already initialized native environments. Use `make sync` only after intentionally changing
-dependency intent; review the native-authored lock changes before committing.
+`make check` and `make test` select checks for changes against `origin/main`.
+Set `VERIFY_BASE` to compare with a different commit. A pass means
+**FOCUSED / NOT_FULLY_VERIFIED**. Check for `unverified` items even on
+success. Resolve these gaps or a `SELECTION_UNVERIFIED` refusal and rerun.
+Follow the [focused edit loop](DEVELOPMENT.md#focused-edit-loop)
+for local work and the [APP runbook](development/APP_TEST_RUN.md#later-boundaries)
+for merge proof, full diagnostics and certification.
 
 ## 2. Built release startup
 
