@@ -111,6 +111,7 @@ def test_controlled_readonly_context_still_requires_typed_role_acceptance(
         packet = case.prompt["repository_evidence"]
         assert case.prompt["task"] == case.task
         assert case.prompt["skill_instructions"] == case.skill_text
+        case.assert_prompt_transport()
         assert len(case.requests) == 3
         for request in case.requests:
             context = "\n".join(

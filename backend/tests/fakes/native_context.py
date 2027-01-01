@@ -7,6 +7,7 @@ or installed-harness qualification.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -43,6 +44,26 @@ from oh_goon.integrations.fleet_plan_process_isolation import native_profile_com
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
 
 _FAILED_RUN = "failed-verifier-context-fixture"
+
+
+def controlled_prompt(scratch: Path, digest: str) -> dict[str, Any]:
+    """Match guest stdin to exactly one live prompt in this fixture's private TMPDIR."""
+    matches = []
+    for path in scratch.glob("step-*/tmp/native-*/prompt.txt"):
+        try:
+            assert path.resolve(strict=True).is_relative_to(scratch)
+            with path.open("rb") as stream:
+                data = stream.read(1_048_577)
+        except FileNotFoundError:
+            # An unrelated completed attempt can retire during observation.
+            continue
+        assert len(data) <= 1_048_576
+        if hashlib.sha256(data).hexdigest() == digest:
+            matches.append(data)
+    assert len(matches) == 1, "expected one live native input matching the guest digest"
+    prompt = json.loads(matches[0])
+    assert isinstance(prompt, dict)
+    return prompt
 
 
 def failed_verification_handoff(runtime: ApplicationRuntime, root: Path, repository: Path) -> str:
@@ -225,6 +246,14 @@ class ControlledNativeContext:
     skill_text: str
     source: Path
 
+    def assert_prompt_transport(self) -> None:
+        """All requests identify one frozen input without forwarding a filesystem path."""
+        encoded = json.dumps(self.prompt, ensure_ascii=False, separators=(",", ":")).encode()
+        expected = {"fixture_prompt_sha256": hashlib.sha256(encoded).hexdigest()}
+        assert self.requests
+        for request in self.requests:
+            assert request["metadata"] == expected
+
 
 @contextmanager
 def controlled_native_context(
@@ -251,16 +280,9 @@ def controlled_native_context(
             assert self.headers["Authorization"] == "Bearer host-only-key"
             body = json.loads(self.rfile.read(size))
             assert body["model"] == "fixture/model"
-            # Observe the actual worker's command input while its request is
-            # live. A parent-process monkeypatch cannot observe a fresh worker.
-            # Only the path crosses this controlled fixture's metadata; native
-            # message history still contains no task, Skill or producer packet.
-            prompt_file = Path(body["metadata"]["fixture_prompt_file"])
-            assert prompt_file.is_relative_to(scratch_root) and prompt_file.name == "prompt.txt"
-            with prompt_file.open("rb") as stream:
-                prompt_bytes = stream.read(1_048_577)
-            assert len(prompt_bytes) <= 1_048_576
-            prompt = json.loads(prompt_bytes)
+            # Guest paths are private to the sandbox. Only a digest of stdin
+            # crosses the fixture metadata, leaving native message history task-free.
+            prompt = controlled_prompt(scratch_root, body["metadata"]["fixture_prompt_sha256"])
             if prompts:
                 assert prompts[0] == prompt
             else:
@@ -303,7 +325,7 @@ def controlled_native_context(
     executable = tmp_path / "native-fixture"
     executable.write_text(
         "#!/usr/bin/python3\n"
-        "import json, os, pathlib, sys, tomllib, urllib.error, urllib.request\n"
+        "import hashlib, json, os, pathlib, sys, tomllib, urllib.error, urllib.request\n"
         f"agent={agent!r}\nrole={role!r}\nreview_payload={review_payload!r}\n"
         f"failure_probe={provider_failure_probe[0] if provider_failure_probe is not None else None!r}\n"
         f"report_tool={report_tool!r}\n"
@@ -312,12 +334,13 @@ def controlled_native_context(
         "    assert config['web_search']=='disabled'\n"
         "assert 'NATIVE_RUN_KEY' not in os.environ\n"
         "assert os.environ['OH_GOON_NATIVE_BROKER_KEY']=='oh-goon-local'\n"
-        "prompt=json.load(sys.stdin)\n"
+        "raw=sys.stdin.buffer.read()\n"
+        "prompt=json.loads(raw)\n"
         "assert prompt['working_workspace']['repository_access']==('write' if role=='report' else 'read_only')\n"
         "for index,label in enumerate(('initial reasoning','tool output without task history','summarize retained tool history')):\n"
         "    if index==2 and agent=='pi': print(json.dumps({'type':'compaction_start'}),flush=True)\n"
         "    field='input' if agent=='codex' else 'messages'\n"
-        "    metadata={'fixture_prompt_file':str(pathlib.Path(prompt['complete_source_manifest']).with_name('prompt.txt'))}\n"
+        "    metadata={'fixture_prompt_sha256':hashlib.sha256(raw).hexdigest()}\n"
         "    body=json.dumps({'model':'fixture/model','metadata':metadata,field:[{'role':'user','content':label}]}).encode()\n"
         "    route='responses' if agent=='codex' else 'chat/completions'\n"
         "    if report_tool:\n"

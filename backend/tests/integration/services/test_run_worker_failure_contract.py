@@ -41,7 +41,7 @@ worker._restore_handoff = capture
 def fail(*args, **kwargs):
     raise ValueError('protected-failure-canary ' + private['claim'])
 if cut == 'identity':
-    worker.require_loaded_hashmarks_runtime = fail
+    worker.require_hashmarks_environment = fail
 elif cut == 'database':
     def unavailable(*args, **kwargs):
         raise DatabasePathIdentityLost('protected-failure-canary ' + private['claim'])

@@ -82,6 +82,7 @@ def test_controlled_codex_keeps_prepared_context_when_native_requests_drop_histo
             if verification_value == 42
             else FleetRunOutcome.ATTENTION_REQUIRED
         )
+        case.assert_prompt_transport()
         assert len(case.requests) == 3
         evidence_text = case.prompt["repository_evidence"]
         evidence = json.loads(evidence_text)

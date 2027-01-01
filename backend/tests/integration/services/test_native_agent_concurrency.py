@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import select
@@ -47,8 +48,27 @@ from oh_goon.runtime.execution import ExecutionLease
 from oh_goon.runtime.execution.run_supervisor import RunExecutionSupervisor, RunWorkerLaunch
 from oh_goon.runtime.journal import Journal
 from oh_goon.runtime.workspaces import RepositoryWorkspaceAuthority
+from tests.fakes.native_context import controlled_prompt
 
 _Agent = Literal["pi", "opencode"]
+
+
+def test_controlled_prompt_requires_one_live_matching_input(tmp_path: Path) -> None:
+    raw = b'{"complete_source_manifest":"/run/control/source-manifest.json","task":"A"}'
+    digest = hashlib.sha256(raw).hexdigest()
+    first, second = (tmp_path / f"step-{name}/tmp/native-control/prompt.txt" for name in ("a", "b"))
+    for path in (first, second):
+        path.parent.mkdir(parents=True)
+    first.write_bytes(raw)
+    second.write_bytes(raw.replace(b'"A"', b'"B"'))
+    assert controlled_prompt(tmp_path, digest)["task"] == "A"
+    first.unlink()
+    with pytest.raises(AssertionError, match="one live native input"):
+        controlled_prompt(tmp_path, digest)
+    first.write_bytes(raw)
+    second.write_bytes(raw)
+    with pytest.raises(AssertionError, match="one live native input"):
+        controlled_prompt(tmp_path, digest)
 
 
 @dataclass(frozen=True)
@@ -87,12 +107,15 @@ class _NativeAdmissionCase:
 def _controlled_program(path: Path, agent: _Agent) -> None:
     path.write_text(
         "#!/usr/bin/python3\n"
-        "import json,os,pathlib,sys,urllib.request\n"
+        "import hashlib,json,os,pathlib,sys,urllib.request\n"
         f"agent={agent!r}\n"
         "assert not any(key.startswith('HUG122_KEY_') for key in os.environ)\n"
-        "prompt=json.load(sys.stdin)\n"
+        "raw=sys.stdin.buffer.read()\n"
+        "prompt=json.loads(raw)\n"
+        "manifest=pathlib.Path(prompt['complete_source_manifest']).read_bytes()\n"
+        "metadata={'fixture_prompt_sha256':hashlib.sha256(raw).hexdigest(),'manifest_sha256':hashlib.sha256(manifest).hexdigest()}\n"
         "for phase in ('initial request','followup without task history'):\n"
-        "    body=json.dumps({'model':'selected','metadata':{'fixture_prompt_file':str(pathlib.Path(prompt['complete_source_manifest']).with_name('prompt.txt'))},'messages':[{'role':'user','content':phase}]}).encode()\n"
+        "    body=json.dumps({'model':'selected','metadata':metadata,'messages':[{'role':'user','content':phase}]}).encode()\n"
         "    request=urllib.request.Request('http://127.0.0.1:18743/v1/chat/completions',data=body,headers={'Content-Type':'application/json'})\n"
         "    with urllib.request.urlopen(request,timeout=90) as response: assert json.load(response)['choices']\n"
         "record={'schema':'oh-goon.agent-review/v1',**prompt['identity'],'verdict':'CLEAN','summary':'Genuine review: '+prompt['task'],'reviewed_paths':{'complete_scope':prompt['identity']['scope_identity']},'findings':[]}\n"
@@ -175,13 +198,8 @@ def _native_admission_case(
                     assert body["model"] == "selected"
                     prompt: dict[str, Any] | None = None
                     metadata = body.get("metadata", {})
-                    if "fixture_prompt_file" in metadata:
-                        path = Path(metadata["fixture_prompt_file"])
-                        assert path.is_relative_to(scratch_root) and path.name == "prompt.txt"
-                        with path.open("rb") as stream:
-                            encoded = stream.read(1_048_577)
-                        assert len(encoded) <= 1_048_576
-                        prompt = json.loads(encoded)
+                    if not installed:
+                        prompt = controlled_prompt(scratch_root, metadata["fixture_prompt_sha256"])
                     else:
                         for message in body["messages"]:
                             if message.get("role") != "user":
@@ -539,10 +557,13 @@ def test_busy_native_run_is_refused_without_another_worker_or_model_request(
         _assert_context(case, "b")
         _assert_physical_partition(detail_b)
         assert case.prompts["a"]["identity"] != case.prompts["b"]["identity"]
-        assert (
-            case.prompts["a"]["complete_source_manifest"]
-            != case.prompts["b"]["complete_source_manifest"]
-        )
+        # Both guests mount the same logical path. Compare the bytes seen by each.
+        manifests = [
+            {body["metadata"]["manifest_sha256"] for body in case.requests[label]}
+            for label in ("a", "b")
+        ]
+        assert all(len(values) == 1 for values in manifests)
+        assert manifests[0].isdisjoint(manifests[1])
         assert all(step.exit_code == 0 for step in detail_b.game_tape.repositories[0].steps)
         assert detail_b.game_tape.repositories[0].steps[1].native_agent_observations == ()
         case.release.set()
@@ -627,9 +648,11 @@ def test_installed_mixed_native_runs_refuse_overlap_and_start_fresh(
             case.prompts["a"]["identity"]["candidate_identity"]
             != case.prompts["b"]["identity"]["candidate_identity"]
         )
-        assert (
-            case.prompts["a"]["complete_source_manifest"]
-            != case.prompts["b"]["complete_source_manifest"]
+        # The guest path is shared across namespaces. Each prompt must bind
+        # its own candidate, as verified by _assert_context above.
+        assert all(
+            prompt["complete_source_manifest"] == "/run/control/source-manifest.json"
+            for prompt in case.prompts.values()
         )
         process_ids = []
         event_lists = [
