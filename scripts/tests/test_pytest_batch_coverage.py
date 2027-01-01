@@ -41,6 +41,124 @@ def _record_arcs(path: Path, subject: Path, arcs: tuple[tuple[int, int], ...]) -
     data.write()
 
 
+@pytest.mark.process
+def test_conflicting_report_cannot_replace_a_reopenable_native_union(
+    tmp_path: Path,
+) -> None:
+    subject = tmp_path / "subject.py"
+    subject.write_text("answer = 42\n")
+    final = tmp_path / "union"
+    config = _configuration(tmp_path)
+    with BatchCoverageSession(
+        CoverageOptions(data_file=Path("union"), reports=("json:report.json",)),
+        cwd=tmp_path,
+        config_file=config,
+    ) as session:
+        attempt = session.environment_for_attempt({}, "one")
+        _record_arcs(Path(attempt["COVERAGE_FILE"]), subject, ((-1, 1), (1, -1)))
+        status, output, _ = session.finish()
+    assert status == 0, output
+    assert (
+        json.loads((tmp_path / "report.json").read_text())["totals"]["missing_lines"]
+        == 0
+    )
+    before = final.read_bytes()
+    with pytest.raises(ValueError, match="destination"):
+        BatchCoverageSession(
+            CoverageOptions(data_file=Path("union"), reports=("json:union",)),
+            cwd=tmp_path,
+            config_file=config,
+        )
+    assert final.read_bytes() == before
+    data = CoverageData(basename=str(final))
+    data.read()
+    assert data.arcs(str(subject)) == [(-1, 1), (1, -1)]
+
+
+@pytest.mark.parametrize(
+    "reports",
+    [
+        ("json:./union",),
+        ("xml:reports/../union",),
+        ("lcov:alias",),
+        ("markdown-append:linked",),
+        ("markdown:union",),
+        ("json",),
+        ("html:union",),
+        ("annotate:union",),
+        ("annotate", "xml:subject.py,cover"),
+        ("json:report", "xml:./report"),
+        ("json:report", "markdown-append:report"),
+        ("html", "xml:htmlcov/index.html"),
+        ("json:report", "lcov:report/data"),
+    ],
+)
+def test_incompatible_coverage_destinations_are_refused_at_admission(
+    tmp_path: Path, reports: tuple[str, ...]
+) -> None:
+    config = _configuration(tmp_path)
+    with config.open("a") as stream:
+        stream.write("[json]\noutput = union\n")
+    final = tmp_path / "union"
+    final.write_bytes(b"previous")
+    (tmp_path / "alias").symlink_to(final)
+    (tmp_path / "linked").hardlink_to(final)
+    with pytest.raises(ValueError, match="destination"):
+        BatchCoverageSession(
+            CoverageOptions(data_file=final, reports=reports),
+            cwd=tmp_path,
+            config_file=config,
+        )
+    assert final.read_bytes() == b"previous"
+
+
+@pytest.mark.process
+def test_alias_created_during_collection_leaves_prior_data_intact(
+    tmp_path: Path,
+) -> None:
+    final = tmp_path / "union"
+    final.write_bytes(b"previous")
+    with BatchCoverageSession(
+        CoverageOptions(data_file=final, reports=("xml:report.xml",)),
+        cwd=tmp_path,
+        config_file=_configuration(tmp_path),
+    ) as session:
+        attempt = session.environment_for_attempt({}, "one")
+        _record_arcs(
+            Path(attempt["COVERAGE_FILE"]), _subject(tmp_path), ((-1, 1), (1, -1))
+        )
+        (tmp_path / "report.xml").symlink_to(final)
+        status, output, _ = session.finish()
+    assert status != 0 and "destination conflict" in output
+    assert final.read_bytes() == b"previous"
+
+
+def test_native_default_paths_and_stdout_are_distinct(tmp_path: Path) -> None:
+    config = _configuration(tmp_path)
+    with pytest.raises(ValueError, match="destination"):
+        BatchCoverageSession(
+            CoverageOptions(data_file=Path("coverage.xml"), reports=("xml",)),
+            cwd=tmp_path,
+            config_file=config,
+        )
+    with BatchCoverageSession(
+        CoverageOptions(
+            data_file=Path("coverage.xml"),
+            reports=(
+                "xml:-",
+                "json:-",
+                "term:skip-covered",
+                "html",
+                "annotate",
+                "markdown-append",
+            ),
+        ),
+        cwd=tmp_path,
+        config_file=config,
+    ):
+        assert not (tmp_path / "coverage.xml").exists()
+
+
 @pytest.mark.parametrize(
     "report", ["invented:result.json", "term:result.txt", "json:bad\0path"]
 )

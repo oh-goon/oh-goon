@@ -16,6 +16,7 @@ import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import combinations
 from pathlib import Path
 from types import TracebackType
 from typing import Callable, NoReturn, TextIO, cast
@@ -103,6 +104,15 @@ class BatchCoverageSession:
 
         try:
             native_configuration = Coverage(config_file=str(self.config_file))
+            self._reports = dict(options._native_reports)
+            for kind, destination in self._reports.items():
+                if destination is None and kind in ("html", "json", "xml", "lcov"):
+                    option = "html:directory" if kind == "html" else f"{kind}:output"
+                    # Pass the same native defaults we validate to the report commands.
+                    self._reports[kind] = cast(str, native_configuration.get_option(option))
+                elif kind in ("markdown", "markdown-append") and not destination:
+                    self._reports[kind] = "coverage.md"
+            self._check_destinations()
             self._fail_under = (
                 options.fail_under
                 if options.fail_under is not None
@@ -125,6 +135,30 @@ class BatchCoverageSession:
 
     def _absolute(self, path: Path) -> Path:
         return path if path.is_absolute() else self.cwd / path
+
+    def _check_destinations(self) -> None:
+        # A directory report owns its tree. Bare annotate writes alongside each
+        # measured source and therefore has no single output directory.
+        outputs = {"data": self.data_file.resolve()}
+        for kind, destination in self._reports.items():
+            if not kind or kind in ("term", "term-missing") or destination is None:
+                continue
+            if kind in ("json", "xml", "lcov") and destination == "-":
+                continue
+            outputs[kind] = self._absolute(Path(destination)).resolve()
+
+        if "annotate" in self._reports and not self._reports["annotate"]:
+            for kind, path in outputs.items():
+                if path.name.endswith(",cover"):
+                    raise ValueError(f"coverage destination conflict between {kind} and annotate")
+
+        for (first, left), (second, right) in combinations(outputs.items(), 2):
+            if (
+                left.is_relative_to(right)
+                or right.is_relative_to(left)
+                or (left.exists() and right.exists() and left.samefile(right))
+            ):
+                raise ValueError(f"coverage destination conflict between {first} and {second}")
 
     @property
     def native_args(self) -> tuple[str, ...]:
@@ -276,8 +310,13 @@ class BatchCoverageSession:
         # Reporting stays in the isolated data directory: coverage.py's native
         # report command may auto-combine siblings. Old final .coverage.* files
         # therefore cannot contaminate this invocation's coverage union.
+        # Collection and test execution can have created new destination aliases.
+        try:
+            self._check_destinations()
+        except ValueError as exc:
+            return 74, f"NATIVE COVERAGE ARTIFACT FAILED: {exc}\n", time.monotonic() - started
         self._promote_data()
-        reports = dict(self.options._native_reports)
+        reports = self._reports.copy()
         if "term-missing" in reports:
             if reports.get("term") == "skip-covered":
                 reports["term-missing"] = "skip-covered"
@@ -287,7 +326,8 @@ class BatchCoverageSession:
                 continue
             arguments = self._report_arguments(kind, destination)
             if kind in ("markdown", "markdown-append"):
-                path = self._absolute(Path(destination or "coverage.md"))
+                assert destination is not None
+                path = self._absolute(Path(destination))
                 # Native stdout can contain a partial report even on failure.
                 with tempfile.TemporaryFile(
                     mode="w+", encoding="utf-8", dir=self._combined_data.parent
