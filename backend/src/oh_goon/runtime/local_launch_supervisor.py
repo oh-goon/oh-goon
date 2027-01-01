@@ -169,10 +169,13 @@ def _await_spawn_registration(
 ) -> None:
     """Do not expose a child to runtime observation before durable spawn evidence."""
     try:
-        while deadline > now():
-            readable, _, _ = select.select([read_fd], [], [], min(0.1, deadline - now()))
-            if readable and _accept_spawn_marker(owner, service, process, read_fd):
-                return
+        while (remaining := deadline - now()) > 0:
+            readable, _, _ = select.select([read_fd], [], [], min(0.1, remaining))
+            if readable:
+                if now() >= deadline:
+                    break
+                if _accept_spawn_marker(owner, service, process, read_fd):
+                    return
             status = process.poll()
             if status is not None:
                 _fail_spawn_registration(
@@ -368,11 +371,18 @@ def _observe_readiness(
     ready: set[str],
     last: dict[str, str],
     probe: Callable[[LocalServicePlan], tuple[bool, str]],
+    deadline: float,
+    now: Callable[[], float],
 ) -> None:
     for service in plan.services:
         if service.service in ready:
             continue
+        if now() >= deadline:
+            return
         ok, detail = probe(service)
+        if now() >= deadline:
+            last[service.service] = f"late response ({detail})"
+            return
         last[service.service] = detail
         if not ok:
             continue
@@ -399,7 +409,7 @@ def wait_for_services_ready(
     last: dict[str, str] = {}
     while len(ready) != len(plan.services):
         _fail_if_required_service_exited(owner, plan, processes, log_tail)
-        _observe_readiness(owner, plan, ready, last, probe)
+        _observe_readiness(owner, plan, ready, last, probe, deadline, now)
         if len(ready) == len(plan.services):
             break
         if now() >= deadline:
