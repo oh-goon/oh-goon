@@ -20,7 +20,7 @@
 | Surface | Browser journey | Critical visible information | Quality coverage |
 | --- | --- | --- | --- |
 | Repositories | find repository → Run CI/CD → current Run → Runs | repository name, backend status/blocker, action | Playwright journey, long repository fixture, mobile/reflow, axe |
-| New run | Plan → repositories → backend verification → Run | selected Plan, exact repository scope, backend verification/blockers | Playwright journey, long Plan/repository fixtures, fail-closed action visibility, axe |
+| Runs → New shared run | Saved Plan → inputs → repositories → backend verification → Run | selected Plan, exact repository scope, backend verification/blockers | Playwright journey, long Plan/repository fixtures, blocked selection refuses execution, axe |
 | Schedules | create → edit → pause/enable → Run now → Game Tape | repository, Plan, friendly frequency, execution state | Playwright journey, long names, form semantics, axe |
 | Runs/Game Tape | latest/deep link → Steps (CI/CD Flow) → Overview → Timeline → Logs → technical evidence | Plan/Goon/Step sequence, lane navigation/status scoreboard, non-destructive Flow finder, repository outcomes, long Step/error/evidence text, recovery guidance | Playwright multi-lane journey, clipping/zoom gate, axe, reduced-motion navigation, visual regression |
 | Settings/Help | utility navigation | preference/folder/help text | route smoke + accessibility |
@@ -31,7 +31,7 @@
 
 Browser quality includes architectural fidelity, not only visual polish. Backend/generated contracts own execution identity, verification/admission decisions, Run lifecycle, and Game Tape evidence. The browser may search/filter repositories, preserve investigation context, request read-only verification, summarize returned facts, and progressively disclose details. It must not introduce a second readiness/admission model, silently convert a blocked whole selection into partial execution, or add wizard state that becomes execution authority. Shared Plan is the reference flow: **Plan → repositories → backend verification → Run**.
 
-The reference flow is also a performance boundary. Opening New run must not preload Plan history, Game Tape, saved selections, Plan templates, or editable Plan documents. Those facts either belong to Runs/Game Tape or are fetched only after the user opens the relevant Advanced disclosure. A successful Run write navigates to the exact canonical Run; a failed write leaves the current selection intact.
+The reference flow is also a performance boundary. Opening **New shared run** must not preload Plan history, Game Tape, saved selections, Plan templates, or editable Plan documents. Those facts either belong to Runs/Game Tape or are fetched only after the user opens the relevant Advanced disclosure. An accepted Shared Run shows **Run result** with **Open run** for the selected repository. A failed write leaves the current selection intact. With a fresh blocked preview, **Run on … repositories** can explain why nothing started. Check the [GUI walkthrough](../GETTING_STARTED.md#choose-what-to-run) against both paths.
 
 At fleet scale, browser selection state is never authority over a newer backend catalog. Repository and Plan IDs that disappear from the latest catalog are removed from the form before an action can be presented as valid. Blocked repository removal is an explicit user edit to the target set, followed by a new backend verification; it is never automatic partial execution.
 

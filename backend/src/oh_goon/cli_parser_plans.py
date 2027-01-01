@@ -144,9 +144,9 @@ def add_workflow_commands[_Parser: argparse.ArgumentParser](
     run.add_argument(
         "--detach",
         action="store_true",
-        help="Admit the Run under a systemd --user unit and return immediately; "
-        "the Run survives terminal and shell closure. Requires systemd-run; "
-        "without it the Run is refused rather than run in the foreground",
+        help="Start a systemd user service and return after service acceptance. "
+        "Check the child result for Run admission and completion. Requires "
+        "systemd-run and a user manager. No foreground fallback.",
     )
     run.add_argument(
         "--yes",

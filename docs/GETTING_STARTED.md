@@ -1,16 +1,57 @@
 # Getting started in the GUI
 
-oh-goon is designed so a junior developer can perform normal fleet maintenance without understanding its internal state model.
+## Choose what to run
 
-## The primary pages
+Open **Repositories** and choose **Add repository location**. Pick the
+parent folder containing your Git repositories, then **Use this folder**.
+This saved location is a **League folder**. Each Git root found beneath it
+is a **repository** in the UI and a **Team** in the execution model.
+Scanning finds files without executing them.
 
 ### Repositories
 
-Your repository inventory and repository-owned CI/CD workspace. Add League folders, inspect current repository health and each root `goon.yml` state, then use **Run CI/CD** for that repository's declared work.
+Use **Run CI/CD** on one repository to run its own work. Check the
+**CI/CD file** column first.
 
-### Shared Runs — Runs → New run
+| State | What to do |
+| --- | --- |
+| **Ready to run** | Review the repository’s root `goon.yml`, then press **Run CI/CD**. The backend checks the current file and requirements again before admission. |
+| **No goon.yml** | Check the selected Git root and filename. A file in a subdirectory does not count. Add the root file and scan again. |
+| **Invalid goon.yml** | Check the reason. Use a readable regular file, check for symlinks and rescan after edits finish. |
 
-Run one explicitly selected Shared Plan over one or more explicitly selected repositories. A Shared Run never reads, merges, inherits, or falls back to the selected repositories' own `goon.yml` files.
+Only configured Teams offer **Run CI/CD**. A scan checks the entrypoint’s
+presence and identity. The actual work can still fail validation at launch.
+
+### Runs → New shared run
+
+1. If no Plans are saved, choose **Manage Plans** here or open **Plans**. In
+   **Plan Builder**, expand **Create Plan from template**, pick a template
+   and choose **Create and select Plan**. Saving a Plan starts no work.
+2. Open **Runs → New shared run**, choose one **Saved Plan**, check its
+   inputs and select the exact repositories. The saved `plan.yml` supplies
+   the work for all of them. Their root Goons are ignored, even when missing
+   or invalid. Filtering the list leaves your selection intact.
+3. Wait for fresh backend verification and a matching `goon.lock` preview.
+   Changing the Plan, inputs or repository set invalidates the earlier check.
+   Verify the count on **Run on … repositories** before pressing it.
+4. A single blocked repository stops the entire selection. The button can
+   still be enabled to explain the refusal. **The run did not start** opens
+   the problems without executing any repository. Fix the blocker or choose
+   **Remove from this run** deliberately, then check the new result and count.
+
+To compare this selection with a two-repository CLI workflow, see
+[Saved Plan or run.yml?](QUICKSTART.md#saved-plan-or-runyml).
+
+### Find the original result
+
+Acceptance means the Run was submitted. For repository CI/CD, choose
+**Open in Runs** on **Current run**. For a Shared Run, choose **Open run**
+on a repository under **Run result**. Later, open **Runs** and select the
+same Run ID. Check the recorded outcome in **Game Tape**, then open the
+repository and Step for details. Missing live logs do not require a second
+submission.
+
+## The primary pages
 
 ### Explore code
 
@@ -83,35 +124,18 @@ For compatible state with fully settled ownership, `make local-state-reset` can 
 
 ## Reusable Shared Plans
 
-For checks you want to repeat across repositories, save a normal `plan.yml` as a Shared Plan rather than copying execution definitions into every repository. Creating from a shipped Plan template is explicit, and the saved Plan survives restarts and disposable DB resets.
-
-Shared Plan editing and multi-repository selection remain explicit UI/service
-operations. Normal CLI setup selects a registered target in one `run.yml`; it
-never infers a fleet from an empty target or merges a target's repository Goon.
+Shared Plans live in local configuration and survive restarts and operational
+database resets. Use [Plans to author one](#runs--new-shared-run) and
+[compare the CLI choices](QUICKSTART.md#saved-plan-or-runyml) before moving
+a multi-repository workflow to the terminal.
 
 ## Select and run a workflow
 
-```bash
-oh-goon init --template python/quality --repository /absolute/path/to/project --no-input
-oh-goon run ./workflow --no-input
-```
-
-Initialization validates typed caller values, explicitly registers the selected
-exact Git root when needed, and publishes a v2 path-selected `run.yml` together
-with the first canonical `goon.lock`. Supply nondefault values with
-`--input NAME=VALUE`; the compiler owns conversion and constraints.
-
-The CLI waits for the original terminal outcome. Optional `workflow inspect`
-and `workflow validate` remain read-only by default. After changing the selected
-source or inputs, review them and use `workflow prepare ./workflow` before Run.
-Fresh admission still owns permissions, target-instance and source freshness.
-Agent/repair authoring uses explicit `init --draft`, then completion and prepare;
-see [run configuration](development/TEMPLATE_INPUT_INSPECTION.md) and
-[Agent Skills](AGENT_SKILLS.md).
-
-Internal APP/release and enrolled deployment flows use their original
-owner-controlled frontdoors; the ordinary selection file does not grant their
-privileged custody or turn a Run result into a certification claim.
+For a CLI example, follow the [Standard Atomic walkthrough](../examples/standard-atomic/README.md)
+or [initialize a Python workflow](QUICKSTART.md#select-one-workflow-configuration).
+For Agent or repair workflows, use `init --draft`, complete the selection and
+prepare it as described in [Agent Skills](AGENT_SKILLS.md). Ordinary Run
+results do not certify APP, release or privileged deployment requirements.
 
 ## Inspect an admitted Fleet Run (RUN-2)
 

@@ -83,7 +83,11 @@ Starting and browsing the local app does not require network access. Network aut
 
 ## Local Team runs
 
-The normal CI/CD action is one click from the League map: **Run team**. Only a Team whose exact repository-root `goon.yml` is structurally configured gets that action. Pressing it does not execute the scan result; the effectful boundary resolves the current `goon.yml` again and admits exactly that Team through the same FleetRun lifecycle used by history, cancellation, Enforcer receipts and recovery.
+Choose **Repositories → Run CI/CD** for a single Team. The scan must
+find that Git root’s `goon.yml` before the action appears. Admission checks
+the current file again. To apply a saved Plan instead, choose
+**Runs → New shared run**. [Walk through both actions](GETTING_STARTED.md#choose-what-to-run)
+and reopen the original result in Game Tape.
 
 The CLI selects the registered repository in `run.yml` with
 `source: {kind: repository-goon}`:
@@ -92,9 +96,13 @@ The CLI selects the registered repository in `run.yml` with
 oh-goon run /path/to/workflow/run.yml
 ```
 
-The local CLI stays attached until the durable FleetRun is terminal. This is intentionally different from the browser API, which is asynchronous because the local app process remains alive and watches the same run. There is no second local-run state machine.
+The CLI stays attached by default. With `--detach`, the CLI returns when
+systemd accepts the user service. The child reports Run admission and
+completion. Without a working user service manager, detached execution is
+refused. [Follow the original Run](QUICKSTART.md#follow-a-detached-run)
+even when transient logs have expired. The browser API is asynchronous.
 
-`runs` commands observe existing state through the original SQLite, Journal and
+Read-only `runs` commands observe existing state through the original SQLite, Journal and
 Game Tape owners. They do not bootstrap or repair a database, reconcile saved
 League folders, recover an interrupted Run or cancel work on shutdown. A
 nonterminal recorded Run stays nonterminal until its execution/recovery owner
@@ -116,15 +124,19 @@ Shared Run     -> oh-goon plans/<key>/plan.yml
 
 When a Shared Plan is chosen, repository `goon.yml` files are omitted completely for that Shared Run. They are not read by execution target selection, resolved, validated, merged, inherited, executed, or used as fallback. Therefore a selected Git Team may participate even when its own `goon.yml` is missing or invalid.
 
-The browser **Plans** page is the single saved-Plan authoring surface. Shared Runs select one saved Plan plus current League Teams and start the same canonical FleetRun path; Schedules also consume saved Plans rather than authoring them. Shared Plan editing remains available through the existing UI/service owner.
-Normal CLI selection uses the single `run.yml` contract. See [`development/SHARED_PLANS.md`](development/SHARED_PLANS.md).
+Author saved Plans under **Plans**. Use **Runs → New shared run** to select
+one saved Plan and explicit repositories. Schedules can also consume saved
+Plans. Compare [saved Plans and CLI workflows](QUICKSTART.md#saved-plan-or-runyml)
+before switching to `run.yml`.
 
 ## Reusable Lineups
 
 For repeated Shared Runs, save a **Lineup** instead of re-selecting the same Teams each time. A Lineup remembers only exact managed Team roots and survives restarts/operational DB resets as local configuration. It does not auto-run anything and it does not inspect or inherit repository `goon.yml` files.
 
-The browser requests the read-only Shared Plan preview automatically whenever the selected Plan or repositories change; `Run` remains disabled until the latest exact selection is accepted. Normal CLI users inspect their explicit selection with `oh-goon workflow inspect run.yml`. A moved or removed saved repository is shown as unavailable and must be fixed explicitly; oh-goon never silently substitutes another repository.
-
+Changing the Plan, inputs or repositories triggers a fresh backend check.
+If a selected target is blocked, the Run button can explain the refusal, but
+no work starts. A moved or removed repository must be fixed explicitly.
+Oh-Goon never silently substitutes another root.
 
 ## Container persistence boundary
 

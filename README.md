@@ -6,11 +6,12 @@
 
 Oh Goon is a general-purpose workflow and Agent execution engine for repository maintenance, CI/CD, and explicitly bounded agentic work. It is built for stability engineers who need to run the same declared work across one repository or a fleet and inspect what happened.
 
-**Development repository.** This source is available for development and review;
-it is not a released or fully qualified product. Start a source checkout with
-`make backend-install` for CLI use, or `make init` followed by `make dev` for the
-browser. Ordinary Linux/WSL development does not require historical checkpoint
-archives or release certification.
+**Development repository.** This source is available for development and review.
+Release qualification is separate. Choose how to start on Linux or WSL.
+
+- **Source CLI** — With Git, Bash, GNU Make and uv, follow the [CLI setup](#cli-first--no-frontend-setup) and [run the Standard Atomic shell example](examples/standard-atomic/README.md). No Node, global install or model account is needed.
+- **Source browser** — Add Node and npm, then use [`make init` and `make dev`](#browser-start).
+- **Already installed a built release?** Use [`oh-goon app start`](#built-release) for the bundled UI or `oh-goon` directly for CLI commands.
 
 **Execution first. Security proportional to the workload.** Standard local work
 uses the existing execution lifecycle on Linux/WSL, with process supervision,
@@ -167,9 +168,11 @@ uv run --offline --frozen --no-sync --project backend oh-goon --help
 
 `backend-install` consumes the committed native uv lock and prepares the source
 CLI, including Hashmarks. Native uv selects Python `>=3.12,<3.15`. This path does
-not need Node, npm or a frontend build. Replace `--help` with a CLI command below;
-the [Quickstart](docs/QUICKSTART.md#select-one-workflow-configuration) shows the
-short path from repository selection to a completed local workflow.
+not need Node, npm or a frontend build. For a first recorded Run, follow the
+[Standard Atomic example](examples/standard-atomic/README.md). It keeps the
+`--project` path absolute when you leave this checkout. See the
+[Quickstart](docs/QUICKSTART.md#select-one-workflow-configuration) for a
+prepared Python project.
 
 ### Browser start
 
@@ -361,7 +364,12 @@ Overview
 → logs / outputs / evidence
 ```
 
-Primary areas are Overview, Repositories, Runs, Schedules, and Scout. Dependency investigation is entered from observed evidence/repository context, and a Shared Plan execution starts as **New run** from Runs rather than becoming another top-level architecture concept. Game Tape provides Overview, Timeline, Steps (including CI/CD Flow), Logs, Outputs, and Enforcer evidence while preserving the backend's recorded order and identity.
+Use **Repositories → Run CI/CD** for one repository’s root `goon.yml`.
+Use **Runs → New shared run** for one saved Plan over selected repositories.
+[Follow both paths in the GUI](docs/GETTING_STARTED.md#choose-what-to-run)
+and reopen the original Run in **Runs**. Game Tape preserves the recorded
+order and identity across Overview, Timeline, Steps (including CI/CD Flow),
+Logs, Outputs and Enforcer evidence.
 
 Timelines use a fixed elapsed-time domain. Compared Runs share the same scale so the visualization cannot make unequal durations look equal. Long logs and large repository sets use bounded rendering without changing backend retention or selection meaning.
 

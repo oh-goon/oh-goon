@@ -66,21 +66,21 @@ Agents and operators must use these native lifecycle interfaces instead of
 shell supervision (`setsid`, background jobs, temporary result files, or
 sleep-polling):
 
-1. **Admit detached:** `oh-goon run <run.yml> --detach --no-input` admits the
-   Run under a named `systemd --user` unit (`cli_run_detach.py`) and returns immediately with the unit name, a
-   status command, a logs command, and an `observe_command` for fresh Runs. Admission
-   proves only service admission; it never claims execution success.
-   Without `systemd-run`, admission is refused fail-closed — there is no
-   foreground fallback.
-2. **Identify:** admission returns the exact canonical `fleet_run_id`
+1. **Start the service.** `oh-goon run <run.yml> --detach --no-input --json`
+   returns the unit name and status and log commands when the systemd user
+   manager accepts the service. The child reports Run admission and completion.
+   Missing `systemd-run` or service refusal leaves no foreground fallback.
+2. **Identify the Run.** For ordinary work the service receipt includes
+   `observe_command` and the exact `fleet_run_id`
    (allocated before launch and handed to the child through the
    existing `--fleet-run-id` handoff). No discovery inference is
    needed. A milestone request can reuse a previous decision. Its service
    receipt identifies only the unit. Read the actual campaign ID and linked
    Runs from the child result in the unit log.
-3. **Observe:** `oh-goon runs timeline <run-id> --follow` streams phase
-   progression from the canonical Journal until the Run settles.
-   `runs steps` and `runs logs` read settled state.
+3. **Observe progress.** [Follow the timeline](../QUICKSTART.md#follow-a-detached-run)
+   from the Journal. `runs logs` reads transient output and can return
+   `UNAVAILABLE` (exit 3). Confirm settlement with `runs show` and
+   `runs steps` for the same ID. Stopping observation does not cancel work.
 4. **Recover:** an interrupted Run is reconciled with
    `oh-goon runs reconcile <run-id>`; uncertain repository effects
    quarantine and are inspected with `oh-goon dev effect-quarantines`.

@@ -1,11 +1,14 @@
 # Local Team run contract
 
-The normal local CI/CD action is **Run Team**. This is **Team Goon mode**: a Team is one Git repository discovered beneath a saved League folder, the root plan source is exactly that Team's `<git-root>/goon.yml`, and the execution scope is exactly that one Team.
+Choose **Repositories → Run CI/CD** to run a single Team’s root
+`goon.yml`. A Team is one Git repository discovered beneath a saved League
+folder. **Runs → New shared run** uses a saved Plan instead. See the
+[GUI walkthrough](../GETTING_STARTED.md#choose-what-to-run).
 
 ## Team Goon: one repository-owned `goon.yml`, one Team
 
 ```text
-League map / CLI / CI-style plan invocation
+Repositories → Run CI/CD / CLI / CI-style plan invocation
   -> repository-root goon.yml
   -> FleetPlanService resolves the immutable plan
   -> FleetPlanService previews it or performs the single FleetRun admission
@@ -23,7 +26,7 @@ There is therefore no "local execution path" in the backend. **Local** describes
 
 `oh-goon team validate` and `oh-goon enforcer run` do not apply a separate local baseline. They resolve the Team's current root `goon.yml` and call the same read-only Fleet-plan preview/admission owner used immediately before execution. A requirement belongs in `goon.yml`; local repository inspection must not rediscover or invent it from project type.
 
-The League Map itself remains a cheap structural discovery view: it tells you whether the exact root `goon.yml` is present/safe to read and fingerprints its bytes. Semantic CI/CD readiness is established only by explicit inspection or run admission, so scanning a large League never executes or silently validates every pipeline.
+The **Repositories** scan checks whether the root `goon.yml` is present and safe to read, then fingerprints its bytes. Semantic CI/CD readiness is established only by explicit inspection or run admission, so scanning a large League never executes or silently validates every pipeline.
 
 ## Generic CI/CD Teams
 

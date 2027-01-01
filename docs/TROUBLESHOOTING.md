@@ -4,7 +4,7 @@
 
 | If you see this error | It means | Fix |
 | --- | --- | --- |
-| `command not found: oh-goon` | The shell has no global CLI command. | For the source UI use `make dev`. After `make init`, run source CLI commands with `uv run --offline --frozen --no-sync --project backend oh-goon` from the repository root. |
+| `command not found: oh-goon` | The shell has no global CLI command. | Follow [CLI-only setup](../README.md#cli-first--no-frontend-setup). From outside the checkout, use the [absolute uv project path](../examples/standard-atomic/README.md) to run the prepared CLI. |
 | `standard release wheel requires generated/release/static/index.html` | A standard wheel was built before the release UI payload existed, for example through `make cli-install`. | For development use `make init` and the source CLI above. Building a distributable wheel requires the release owner's UI build. |
 | `The bundled oh-goon UI is not present` | `oh-goon app start` was used from a source checkout instead of a built release. | Run `make dev` and open the exact `http://127.0.0.1:5173/#access=...` URL it prints. |
 | `Startup stopped before opening the application.` | Check the accompanying local state and SQLite diagnostics. An incompatible or damaged database and a failed write or lock probe both stop startup. | [Check the selected database and storage](#check-startup-storage). Preserve incompatible or unresolved state for [recovery](#local-database-schema-mismatch). |
@@ -111,7 +111,13 @@ Use the Fleet Attention Center. Expand **Technical details** only when needed, f
 
 ## A run looks stuck
 
-Open the exact current Run and request cancellation through its original owner.
+Start by [following the original Run](QUICKSTART.md#follow-a-detached-run).
+Check the timeline and recorded Steps before intervening. If a detached
+child has yet to record the Run, check its unit status and journal first.
+Missing live output alone gives no reason to repeat the work.
+
+If work must stop, [request cancellation](QUICKSTART.md#request-cancellation-from-another-terminal)
+through the original owner.
 Inspect the recorded cancellation, process cleanup and terminal outcome;
 accepting the request does not itself prove quiescence or lease release. The
 original lifecycle settles owned work and its exact lease. Unproven cleanup or
